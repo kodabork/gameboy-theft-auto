@@ -22,6 +22,11 @@ read and learn from the code, change it and share it for free. You may **not** s
 cartridges or ROMs of it, or use it in anything commercial without written permission from the
 copyright holder (kodabork).
 
+## What's new in v1.0
+- **Version 1.0: the finished first game.** Same game as v0.49, marked as the final release of
+  this build. Work on the next version (prettier graphics, better gun mechanics and a new map that
+  isn't just a grid) continues from here.
+
 ## What's new in v0.49
 - **Strip clubs.** Four "Velvet Room" clubs around the city (Docks, Downtown, Industrial and the
   Heights), shown in magenta on the pause map. Walk in from the street and:
