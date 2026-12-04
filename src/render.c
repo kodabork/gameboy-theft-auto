@@ -123,7 +123,9 @@ static inline __attribute__((always_inline)) int tile_col(const TexTile *T, int 
     int hm = T->h >> mip, xm = x >> mip, wm = T->w >> mip;
     if (xm >= wm) xm = wm - 1;
     if (xm < 0) xm = 0;
-    *ce = tex_pixels + T->off[ve] + xm * (hm + TEX_PAD); *co = tex_pixels + T->off[vo] + xm * (hm + TEX_PAD);   /* + padding texels */
+    const int xo = xm * (hm + TEX_PAD);                                     /* + padding texels */
+    *ce = tex_pixels + T->off[ve] + xo;
+    *co = ve == vo ? *ce : tex_pixels + T->off[vo] + xo;
     return hm;
 }
 /* rows cr..r1-1 of one facade section whose top edge is at screen y16 (16.16): texel (y - y16) * dvt */
