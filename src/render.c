@@ -139,7 +139,7 @@ static inline __attribute__((always_inline)) u16 *tex_run(u16 *p, int cr, int r1
     return TEXCOL(p, n, (cr & 1) ? co : ce, (cr & 1) ? ce : co, t, dvt);
 }
 /* the textured part of one wall column: parapet, storeys and ground floor (rows rs..re) */
-typedef struct { const TexStyle *TS; int H, camh, seed; int bay, shu, kmax; const TexTile *Tst; } WallK;   /* bay..Tst: storey tile of the last bay */
+typedef struct { const TexStyle *TS; int H, camh, seed; int bay, shu, kmax; const TexTile *Tst; int gb; const TexTile *Tgr; } WallK;   /* bay..Tst: storey tile of the last bay */
 static __attribute__((noinline)) void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt, u32 dvt0, int mv, int tu)
 {
     const TexStyle *TS = K->TS;
@@ -187,7 +187,8 @@ static __attribute__((noinline)) void tex_column(WallK *K, u16 *p, int rs, int r
             }
             if (cr <= re) {
                 int gb = (tu * 17477) >> 20;                          /* tu / 60 */
-                const TexTile *G = &tex_tiles[TS->gr[(((u32)gb * 2654435761u + (u32)seed * 40503u) >> 29)]];
+                if (gb != K->gb) { K->gb = gb; K->Tgr = &tex_tiles[TS->gr[(((u32)gb * 2654435761u + (u32)seed * 40503u) >> 29)]]; }
+                const TexTile *G = K->Tgr;
                 int r1 = HORIZON - (((0 - camh) * izc) >> 16); if (r1 > re + 1) r1 = re + 1;
                 if (r1 > cr) {
                     const u8 *ce, *co; tile_col(G, tu - gb * 60, mip, ve, vo, &ce, &co);
@@ -244,7 +245,7 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
     int ua = 0, ub = 0, blk = -1, cstart = 0;
     u32 dva = 0, dvb = 0; int izb_last = -1;             /* dvb = K / izb_last: reused when the next block starts there */
 
-    WallK K = { &tex_styles[style], H, camh, seed, -1, 0, 0, 0 };
+    WallK K = { &tex_styles[style], H, camh, seed, -1, 0, 0, 0, -1, 0 };
     for (int c = c0; c < c1; c++, iz += izstep, uz += uzstep) {
         int ym = col_ymax[c];
         if (ym < 0) continue;
