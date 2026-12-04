@@ -5,7 +5,7 @@ from sprites_sdf import *
 from frame_render import crop, run_all
 
 OUT_C, OUT_BIN = sys.argv[1], sys.argv[2]
-NCOL = 148                       # sprite colours (palette indices 104..254); 0 = transparent
+NCOL = 120                       # sprite colours (palette indices 104..254); 0 = transparent
 
 frames = []                      # (rgb_logical, mask, shadowmask, ox, oy, upx_q8)
 
@@ -24,7 +24,34 @@ t0 = time.time()
 from sprites_people import Human, SportCar, blood_pool
 from cars_real import RealCar
 from cars3 import Car3
-CARS = [('CAR_COUPE_BLUE', Car3('gt', (0.60, 0.04, 0.04))),
+NEXT = bool(os.environ.get('NEXT_ASSETS'))            # next version: photoreal mesh cars and people
+if NEXT:
+    from carmesh import MeshCar
+    from car_models import M as CM, PAINT as CP
+    from humanmesh import MeshHuman
+    def mc(n, col): return MeshCar(CM[n], CP[col])
+    # the game's 26 car slots (names kept for the game code), filled with the new line-up
+    CARS = [('CAR_COUPE_BLUE', mc('tuner_00s', 'lime')), ('CAR_COUPE_BLACK', mc('pony_modern', 'grey')),
+            ('CAR_MUSCLE_ORANGE', mc('muscle_coupe', 'orange')), ('CAR_MUSCLE_SILVER', mc('muscle_fastback', 'blue')),
+            ('CAR_HATCH_LIME', mc('hatch_modern', 'red')), ('CAR_HATCH_WHITE', mc('hatch_90s', 'white')),
+            ('CAR_SUPER_RED', mc('supercar', 'red')), ('CAR_SUPER_YELLOW', mc('tuner_90s', 'white')),
+            ('CAR_SEDAN_SILVER', mc('sedan_mid', 'silver')), ('CAR_SEDAN_BLUE', mc('sedan_90s', 'blue')),
+            ('CAR_TAXI', mc('taxi', 'yellow')), ('CAR_SUV_BLACK', mc('suv_large', 'black')), ('CAR_SUV_WHITE', mc('crossover', 'white')),
+            ('CAR_POLICE', mc('police_90s', 'black')), ('CAR_HATCH5_RED', mc('sedan_compact', 'white')), ('CAR_HATCH5_GREEN', mc('hatch_00s', 'silver')),
+            ('CAR_PICKUP_WHITE', mc('pickup_crew', 'white')), ('CAR_PICKUP_BLUE', mc('pickup_80s', 'blue')), ('CAR_VAN_WHITE', mc('van_cargo', 'white')),
+            ('CAR_WAGON_BROWN', mc('wagon_90s', 'green')), ('CAR_TUNER_GREEN', mc('ev_fastback', 'white')), ('CAR_LUXURY_BLACK', mc('luxury', 'black')),
+            ('CAR_MINIVAN_SILVER', mc('minivan', 'blue')), ('CAR_BOXTRUCK_WHITE', mc('box_truck', 'white')), ('CAR_YACHT_MAROON', mc('land_yacht', 'green')),
+            ('CAR_AMBULANCE', mc('ambulance', 'white')),
+            # the other 13 models of the line-up, as new slots after the original 26
+            ('CAR_SEDAN00', mc('sedan_00s', 'beige')), ('CAR_SUV00', mc('suv_00s', 'green')), ('CAR_PICKUP00', mc('pickup_00s', 'red')),
+            ('CAR_WAGON00', mc('wagon_00s', 'grey')), ('CAR_TAXI90', mc('taxi_90s', 'yellow')), ('CAR_SUV90', mc('suv_90s', 'brown')),
+            ('CAR_MINIVAN90', mc('minivan_90s', 'silver')), ('CAR_SEDAN80', mc('sedan_80s', 'brown')), ('CAR_WEDGE80', mc('wedge_80s', 'red')),
+            ('CAR_VAN80', mc('van_80s', 'beige')), ('CAR_CLASSIC_PICKUP', mc('classic_pickup', 'red')), ('CAR_LIMO', mc('limo', 'black')),
+            ('CAR_POLICE_SUV', mc('police_suv', 'black'))]
+    HUMAN, PED_SS, CAR_SS, CAR_OUT = MeshHuman, 3, 4, False
+else:
+    HUMAN, PED_SS, CAR_SS, CAR_OUT = Human, 1, 2, True
+if not NEXT: CARS = [('CAR_COUPE_BLUE', Car3('gt', (0.60, 0.04, 0.04))),
         ('CAR_COUPE_BLACK', Car3('gt', (0.025, 0.025, 0.03))),
         ('CAR_MUSCLE_ORANGE', Car3('muscle', (0.80, 0.30, 0.03), stripe=(0.03, 0.03, 0.03))),
         ('CAR_MUSCLE_SILVER', Car3('muscle', (0.60, 0.61, 0.64), stripe=(0.05, 0.10, 0.40))),
@@ -59,11 +86,11 @@ CAR_ANGLES = (64, 64, 32, 32)
 car_dims = []
 for name, car in CARS:
     begin(name)
-    tall = max(0, max([z for _, z in car.S['top']] + [car.S.get('box_z', (0, 0))[1]]) - 2.2) if hasattr(car, 'S') else 0
+    tall = max(0, car.top_z() - 2.2) if hasattr(car, 'top_z') else (max(0, max([z for _, z in car.S['top']] + [car.S.get('box_z', (0, 0))[1]]) - 2.2) if hasattr(car, 'S') else 0)
     for (e, s_, w, up, dn), na in zip(ELEV, CAR_ANGLES):
         upx = up + int(np.ceil(tall / s_)) + (6 if tall else 0)
         # only headings 0..180 degrees are stored; the game mirrors them for the other half
-        for i in range(na // 2 + 1): add(car, i * 2 * np.pi / na, np.radians(e), s_, w, upx, dn, ss=2, outline=True)
+        for i in range(na // 2 + 1): add(car, i * 2 * np.pi / na, np.radians(e), s_, w, upx, dn, ss=CAR_SS, outline=CAR_OUT)
     if hasattr(car, 'S'): car_dims.append((int(round((car.S['L'] / 2 - 0.05) * 16)), int(round((car.S['W'] / 2) * 16))))
     print(name, round(time.time() - t0, 1), flush=True)
 group()
@@ -75,15 +102,15 @@ PED_DIR_FRAMES = PED_IDLE + 2 * PED_CYCLE + 1
 def ped_block(outfit, elev, s_, w, up, dn):
     for d in range(PED_DIRS):
         yaw = d * 2 * np.pi / 16
-        for f in range(PED_IDLE): add(Human(outfit, f * 2 * np.pi / PED_IDLE, mode='idle'), yaw, np.radians(elev), s_, w, up, dn)
-        for f in range(PED_CYCLE): add(Human(outfit, f * 2 * np.pi / PED_CYCLE, mode='walk'), yaw, np.radians(elev), s_, w, up, dn)
-        for f in range(PED_CYCLE): add(Human(outfit, f * 2 * np.pi / PED_CYCLE, mode='run'), yaw, np.radians(elev), s_, w, up, dn)
-        add(Human(outfit, 0, mode='aim'), yaw, np.radians(elev), s_, w, up, dn)
+        for f in range(PED_IDLE): add(HUMAN(outfit, f * 2 * np.pi / PED_IDLE, mode='idle'), yaw, np.radians(elev), s_, w, up, dn, ss=PED_SS)
+        for f in range(PED_CYCLE): add(HUMAN(outfit, f * 2 * np.pi / PED_CYCLE, mode='walk'), yaw, np.radians(elev), s_, w, up, dn, ss=PED_SS)
+        for f in range(PED_CYCLE): add(HUMAN(outfit, f * 2 * np.pi / PED_CYCLE, mode='run'), yaw, np.radians(elev), s_, w, up, dn, ss=PED_SS)
+        add(HUMAN(outfit, 0, mode='aim'), yaw, np.radians(elev), s_, w, up, dn, ss=PED_SS)
     for d in range(8):
-        add(Human(outfit, 0, mode='down', down_seed=d % 3), d * 2 * np.pi / 8, np.radians(elev), s_, int(w * 2), up // 3, dn * 2)
+        add(HUMAN(outfit, 0, mode='down', down_seed=d % 3), d * 2 * np.pi / 8, np.radians(elev), s_, int(w * 2), up // 3, dn * 2, ss=PED_SS)
     for view in (0.0, np.pi / 2, np.pi):
         for k in range(8):
-            add(Human(outfit, mode='tumble', tumble=k * 2 * np.pi / 8), view, np.radians(elev), s_, int(w * 2), int(up * 1.15), dn, shadow=False)
+            add(HUMAN(outfit, mode='tumble', tumble=k * 2 * np.pi / 8), view, np.radians(elev), s_, int(w * 2), int(up * 1.15), dn, shadow=False, ss=PED_SS)
 PED_DOWN = PED_DIRS * PED_DIR_FRAMES
 PED_TUMBLE = PED_DOWN + 8
 PED_BLOCK = PED_TUMBLE + 24
@@ -93,7 +120,7 @@ begin('PED_PLAYER'); ped_block('player', 17, 0.022, 56, 92, 8)
 STANCES = ('smg', 'shotgun', 'rifle', 'rocket')
 for d in range(PED_DIRS):
     for wpn in STANCES:
-        add(Human('player', 0, mode='aim', weapon=wpn), d * 2 * np.pi / 16, np.radians(17), 0.022, 100, 96, 8)
+        add(HUMAN('player', 0, mode='aim', weapon=wpn), d * 2 * np.pi / 16, np.radians(17), 0.022, 100, 96, 8, ss=PED_SS)
 print('PED_PLAYER', round(time.time() - t0, 1), flush=True)
 for name, outfit in (('PED_GREY', 'grey'), ('PED_RED', 'red'), ('PED_NAVY', 'navy'), ('PED_SUIT', 'suit'),
                      ('PED_GREEN', 'green'), ('PED_WHITE', 'white'), ('PED_COP', 'cop'),
@@ -228,6 +255,23 @@ def rgb15(c):
     return r | (g << 5) | (b << 10)
 L.append('  ' + ','.join(str(rgb15(c)) for c in pal_rgb) + ',')
 L.append('};')
+def lamp_info(self):
+    """where the lamps are, for the game's night light dots (1/16 m): front height, rear height,
+    front half-spacing, rear half-spacing, roof height (siren)"""
+    S, L2 = self.S, self.L / 2
+    zbf = float(self.bot(L2 - 0.15)); hood = float(self.body(L2 - 0.15)) - zbf
+    fh = zbf + hood - S.get('lamp_top', 0.06) - S.get('lamp_h', 0.11) / 2 + 0.03
+    zbr = float(self.bot(-L2 + 0.15)); deck = float(self.body(-L2 + 0.15)) - zbr
+    rh = zbr + deck - 0.04 - S.get('tail_h', 0.20) / 2
+    flat = self.hw * (S.get('lamp_y0', 0.45) + S.get('lamp_y1', 0.90)) / 2
+    rlat = self.hw * (0.80 if S.get('tl', 'corner') in ('vertical',) else 0.72)
+    roof = self.top_z()
+    q = lambda v: int(round(v * 16))
+    return [q(fh), q(rh), q(flat), q(rlat), q(roof)]
+car_lamps = [lamp_info(car) if hasattr(car, 'top_z') else [10, 13, 11, 12, 24] for _, car in CARS]
+L.append('const unsigned char car_lamps[%d][5] = {' % len(car_lamps))
+L.append('  ' + ' '.join('{%s},' % ','.join(str(v) for v in c) for c in car_lamps))
+L.append('};')
 L.append('const unsigned char car_dims[%d][2] = {' % len(car_dims))
 L.append('  ' + ' '.join('{%d,%d},' % d for d in car_dims))
 L.append('};')
@@ -237,6 +281,7 @@ H = ['#ifndef ASSETS_H', '#define ASSETS_H',
      'extern const SprFrame spr_frames[];', 'extern const unsigned short spr_palette[];',
      'extern const unsigned char spr_pixels[];', '#define SPR_NCOL %d' % NCOL, '#define SPR_PAL_BASE 103',
      'extern const unsigned char car_dims[][2];   /* half length, half width per car set (1/16 m) */',
+     'extern const unsigned char car_lamps[][5];  /* front/rear lamp height, front/rear half spacing, roof height (1/16 m) */',
      '#define CAR_SET_FRAMES %d' % sum(n // 2 + 1 for n in CAR_ANGLES), '#define CAR_NSETS %d' % len(car_dims),
      '#define PED_DIR_FRAMES %d' % PED_DIR_FRAMES, '#define PED_CYCLE %d' % PED_CYCLE, '#define PED_IDLE %d' % PED_IDLE, '#define PED_DOWN %d' % PED_DOWN,
      '#define PED_TUMBLE %d' % PED_TUMBLE, '#define PED_BLOCK %d' % PED_BLOCK,

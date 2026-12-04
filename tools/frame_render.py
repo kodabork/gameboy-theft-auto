@@ -16,17 +16,24 @@ def _file_hash(name):
 def job_key(model, args):
     mod = type(model).__module__
     files = ['frame_render.py', 'sprites_sdf.py'] + ([mod + '.py'] if os.path.exists(os.path.join(HERE, mod + '.py')) else [])
+    if hasattr(model, 'cache_key'): files += ['carmesh.py', 'sprites_people.py', 'car_models.py', 'raster.c']
     h = hashlib.sha1()
     for f in files: h.update(_file_hash(f).encode())
     h.update(type(model).__name__.encode())
-    h.update(pickle.dumps(sorted((k, v.tolist() if isinstance(v, np.ndarray) else v)
-                                 for k, v in vars(model).items()), protocol=4))
+    if hasattr(model, 'cache_key'):
+        h.update(model.cache_key()); h.update(repr(sorted((k, v) for k, v in os.environ.items() if k in ('CAR_PR', 'PEOPLE_PR', 'CAR_HDRI'))).encode())
+    else:
+        h.update(pickle.dumps(sorted((k, v.tolist() if isinstance(v, np.ndarray) else v)
+                                     for k, v in vars(model).items()), protocol=4))
     h.update(repr(args).encode())
     return h.hexdigest()
 
 def render_frame(model, yaw, elev, s, w_sq, up, down, shadow=True, ss=1, outline=False):
     """Returns (rgb, mask, shadowmask, ox, oy, upx) cropped to the visible pixels."""
-    rgb, a, sh, core = render(model, yaw, elev, s / ss, w_sq * ss, up * ss, down * ss, shadow, core=True)
+    if hasattr(model, 'render_mesh'):
+        rgb, a, sh, core = model.render_mesh(yaw, elev, s / ss, w_sq * ss, up * ss, down * ss, shadow)
+    else:
+        rgb, a, sh, core = render(model, yaw, elev, s / ss, w_sq * ss, up * ss, down * ss, shadow, core=True)
     if ss > 1:
         H0, W0 = a.shape                          # anti-aliasing: average ss x ss samples
         core = core.reshape(H0 // ss, ss, W0 // ss, ss).mean((1, 3)) >= 0.5
@@ -42,7 +49,7 @@ def render_frame(model, yaw, elev, s, w_sq, up, down, shadow=True, ss=1, outline
         inner = a.copy()
         inner[1:, :] &= a[:-1, :]; inner[:-1, :] &= a[1:, :]; inner[:, 1:] &= a[:, :-1]; inner[:, :-1] &= a[:, 1:]
         edge = a & ~inner
-        rgb = rgb.copy(); rgb[edge] = rgb[edge] * 0.35
+        rgb = rgb.copy(); rgb[edge] = rgb[edge] * float(os.environ.get('OUTLINE_K', '0.35'))
     yy, xx = np.mgrid[0:H, 0:W]
     smask = sh & (((xx + yy) & 1) == 0)          # dithered = see-through shadow
     smask |= core & ~a                           # solid where the body blocks all light

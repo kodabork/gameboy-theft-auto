@@ -7,6 +7,7 @@
 #include "interiors.h"
 #include "club_art.h"
 #include "minigames.h"
+#include "hudart.h"
 #define SHOW_PORTRAITS 0
 #include "ground.h"
 
@@ -100,7 +101,7 @@ static void text(int x, int y, const char *s, int col, int scale)
         if (g == 0) continue;
         if (g_ntxt >= MAX_TXT) { text_fb(x, y, s, col, scale); return; }   /* out of hardware glyphs: draw the rest */
         TxtObj *o = &g_txt[g_ntxt++];
-        o->x = (s16)x; o->y = (s16)y; o->g = (u8)g; o->bank = (u8)bank; o->scale = (u8)scale;
+        o->x = (s16)x; o->y = (s16)y; o->tile = (u16)(592 + g); o->bank = (u8)bank; o->scale = (u8)scale; o->shape = 0;
     }
 }
 void hud_glyph_tile(int g, u32 *tile)       /* 4bpp: 1 = colour, 2 = shadow */
@@ -132,6 +133,36 @@ static void text(int x, int y, const char *s, int col, int scale)
 #ifndef HOST
 #undef text
 #endif
+/* HUD art sprite: tile index into hud_art_tiles, shape 0 8x8, 1 8x16, 2 32x16 */
+static void spr(int x, int y, int tile, int shape)
+{
+#ifndef HOST
+    if (g_ntxt >= MAX_TXT) return;
+    TxtObj *o = &g_txt[g_ntxt++];
+    o->x = (s16)x; o->y = (s16)y; o->tile = (u16)(672 + tile); o->bank = 6; o->scale = 1; o->shape = (u8)shape;
+#else
+    static const u8 map16[16] = { 0, 254, 255, 254, 254, 255, 253, 255, 253, 255, 252, 252, 252, 254, 255, 255 };   /* PC preview: nearest HUD colours */
+    int tw = shape == 2 ? 4 : 1, th = shape == 0 ? 1 : 2;
+    for (int ty = 0; ty < th; ty++) for (int tx = 0; tx < tw; tx++) {
+        const unsigned int *t = hud_art_tiles[tile + ty * tw + tx];
+        for (int py = 0; py < 8; py++) for (int px = 0; px < 8; px++) {
+            int c = (t[py] >> (px * 4)) & 15;
+            if (c) put_px(x + tx * 8 + px, y + ty * 8 + py, map16[c]);
+        }
+    }
+#endif
+}
+static int big_num(int xr, int y, const char *s, int green)       /* big outlined digits, right-aligned at xr */
+{
+    int n = 0; while (s[n]) n++;
+    int x = xr - n * 7;
+    for (int i = 0; i < n; i++) {
+        char ch = s[i]; int g = ch == '$' ? 10 : ch == ':' ? 11 : ch - '0';
+        if (g < 0 || g > 11) continue;
+        spr(x + i * 7, y, (green ? HA_BIGG : HA_BIGW) + g * 2, 1);
+    }
+    return x;
+}
 static void text_center(int y, const char *s, int col, int scale) { text(120 - text_width(s, scale) / 2, y, s, col, scale); }
 /* text drawn into the frame buffer even on hardware (static screens with lots of text, like shops) */
 #define text_f text                       /* hardware glyphs while they last, then the frame buffer */
@@ -429,31 +460,34 @@ void hud_draw(u16 *fb)
         return;
     }
     if (g_hud.radio_t > 0 && g_hud.radio_name) text_center(4, g_hud.radio_name, COL_YELLOW, 1);   /* radio station */
-    /* money, top right */
-    buf[0] = '$'; fmt_int(buf + 1, g_hud.money);
-    text(236 - text_width(buf, 1), 4, buf, COL_WHITE, 1);
-    {   /* the clock, under the money */
+    /* GTA-style cluster, flush with the right edge: clock, money, health (and the car), stars stacked in
+       one column the width of the money; the weapon icon and ammo sit to its left while on foot */
+    {
+        const int XR = 237, W = 63, XL = XR - W;         /* the column: right edge and the money's width */
         int m = g_hud.clock_min;
         buf[0] = (char)('0' + m / 600); buf[1] = (char)('0' + m / 60 % 10); buf[2] = ':'; buf[3] = (char)('0' + m % 60 / 10); buf[4] = (char)('0' + m % 10); buf[5] = 0;
-        text(236 - text_width(buf, 1), 24, buf, COL_WHITE, 1);
-    }
-    /* wanted stars */
-    if (g_hud.wanted > 0)
-        for (int i = 0; i < 5; i++)
-            text(206 + i * 6, 14, "*", i < g_hud.wanted ? COL_YELLOW : COL_BLACK, 1);
-    /* weapon / ammo, top left under the fps counter */
-    if (g_hud.weapon) {
-        p = buf; const char *w = g_hud.weapon_name; while (*w) *p++ = *w++;
-        *p++ = ' '; fmt_int(p, g_hud.ammo);
-        text(4, 37, buf, COL_WHITE, 1);
-    }
-    /* health bar, and the car's condition under it while driving */
-    rect(3, 24, 52, 5, COL_BLACK);
-    rect(4, 25, g_hud.hp / 2, 3, g_hud.hurt_t > 0 ? COL_WHITE : COL_RED);
-    if (g_hud.car_hp >= 0) {
-        rect(3, 30, 52, 4, COL_BLACK);
-        int ch = g_hud.car_hp < 0 ? 0 : g_hud.car_hp;
-        rect(4, 31, ch / 2, 2, ch < 12 ? COL_RED : ch < 35 ? COL_YELLOW : COL_WHITE);
+        big_num(XR, 1, buf, 0);
+        int v = g_hud.money < 0 ? 0 : g_hud.money; if (v > 99999999) v = 99999999;
+        buf[0] = '$'; for (int i = 8; i >= 1; i--) { buf[i] = (char)('0' + v % 10); v /= 10; } buf[9] = 0;
+        big_num(XR, 16, buf, 1);
+        int y = 33;
+        spr(XL - 9, y - 1, HA_HEART, 0);                 /* health bar, as wide as the money */
+        rect(XL, y, W, 5, COL_BLACK);
+        rect(XL + 1, y + 1, g_hud.hp * (W - 2) / 100, 3, g_hud.hurt_t > 0 ? COL_WHITE : COL_RED);
+        y += 7;
+        if (g_hud.car_hp >= 0) {                         /* the car's condition while driving */
+            int ch = g_hud.car_hp < 0 ? 0 : g_hud.car_hp;
+            rect(XL, y, W, 4, COL_BLACK);
+            rect(XL + 1, y + 1, ch * (W - 2) / 100, 2, ch < 12 ? COL_RED : ch < 35 ? COL_YELLOW : COL_WHITE);
+            y += 6;
+        }
+        if (g_hud.wanted > 0)                            /* stars spread across the column, right-aligned */
+            for (int i = 0; i < 5; i++) spr(XR - 8 - (4 - i) * 11, y + 1, i < g_hud.wanted ? HA_STAR_ON : HA_STAR_OFF, 0);
+        if (g_hud.weapon >= 0 && g_hud.car_hp < 0) {    /* on foot: the weapon, left of the clock, ammo under it */
+            int ix = XR - 7 * 5 - 4 - 32;                /* just left of the clock */
+            spr(ix, 1, HA_ICON + g_hud.weapon * 8, 2);
+            if (g_hud.weapon > 0) { fmt_int(buf, g_hud.ammo); text(ix + 32 - text_width(buf, 1), 18, buf, COL_WHITE, 1); }
+        }
     }
     /* race progress / countdown */
     if (g_hud.countdown > 0) { buf[0] = (char)('0' + g_hud.countdown); buf[1] = 0; text_center(50, buf, COL_YELLOW, 4); }

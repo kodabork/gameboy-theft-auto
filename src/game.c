@@ -93,6 +93,7 @@ static struct {
 } pl;
 
 static int wanted, wanted_cool;
+static int heat; static u32 last_crime_frame;     /* next version: stars come from accumulated heat, one count per incident */
 static int nitro = 1000;
 static int drifting, boosting;
 static int cam_ang, cam_dist = M(7);
@@ -369,7 +370,7 @@ static void spawn_police(void)
         Car *c = &cars[SLOT_POLICE0 + i];
         if (c->active) continue;
         spawn_traffic_near(c);
-        c->model = CAR_POLICE; c->police = 1; c->ai = AI_POLICE; c->crew = 1; c->speed = Q8(M(15)); c->dmg = 0; c->burn = 0;
+        c->model = (rnd() & 1) ? CAR_POLICE_SUV : CAR_POLICE; c->police = 1; c->ai = AI_POLICE; c->crew = 1; c->speed = Q8(M(15)); c->dmg = 0; c->burn = 0;
         c->stuck = 0; c->rev = 0;
         return;
     }
@@ -565,6 +566,14 @@ static void eject_driver(Car *c);
 static void kill_ped(Ped *p, int vx, int vy, int by_player, int fling);
 static void player_hurt(int dmg);
 static void crime(int level);
+static int car_set_of(int model)
+{
+    enum { RCP_ = ((1 << 22) + CAR_SET_FRAMES - 1) / CAR_SET_FRAMES };
+    int off = model - CAR_COUPE_BLUE;
+    if (off < 0) return -1;
+    int k = (int)(((unsigned)off * RCP_) >> 22);
+    return k < CAR_NSETS ? k : -1;
+}
 static int witnessed(int x, int y, int cop_range);
 static void msg(const char *a, const char *b, int secs);
 
@@ -692,7 +701,7 @@ static void collide_pair(Car *A, Car *B)
     if (pa_ || pb_) {
         int v = -vn / 4096; if (v > impact) impact = v;
         Car *o = pa_ ? B : A;
-        if (o->police && wanted == 0 && -vn / 4096 > 6) { wanted = 1; wanted_cool = 0; }   /* a real ram, not a scrape */
+        if (o->police && wanted == 0 && -vn / 4096 > 9) { wanted = 1; wanted_cool = 0; heat = 5; }   /* a real ram, not a scrape */
         Car *p = pa_ ? A : B;
         int a2 = p->head >> 8;
         p->speed = ((p->vx >> 4) * icos(a2) + (p->vy >> 4) * isin(a2)) >> 10;
@@ -797,15 +806,22 @@ static int witnessed(int x, int y, int cop_range)
     for (int i = 0; i < PED_CIV_END; i++) {
         Ped *p = &peds[i];
         if (!p->active || p->down || p->type != P_CIV) continue;
-        if (dist_approx((p->x >> 8) - x, (p->y >> 8) - y) < M(18)) return (rnd() & 3) == 0;
+        if (dist_approx((p->x >> 8) - x, (p->y >> 8) - y) < M(18)) return (rnd() % 6) == 0;
     }
     return 0;
 }
+static const u8 heat_star[6] = { 0, 1, 14, 32, 55, 85 };    /* heat needed for each star */
 static void crime(int level)
 {
-    int nw = level;
-    if (wanted >= level) nw = wanted + (cop_nearby(M(45)) ? 1 : 0);
-    if (nw > 5) nw = 5;
+    /* one incident counts once: a crash or a burst of fire inside 1.5 s does not keep adding */
+    if (frame_no - last_crime_frame < 30 && level <= wanted) return;
+    last_crime_frame = frame_no;
+    heat += level <= 1 ? 5 : level == 2 ? 10 : 16;
+    if (heat > 120) heat = 120;
+    int nw = 0;
+    while (nw < 5 && heat >= heat_star[nw + 1]) nw++;
+    int floor_ = level >= 2 ? 2 : 1;                         /* attacking police: two stars at once */
+    if (nw < floor_) nw = floor_;
     if (nw > wanted) { wanted = nw; wanted_cool = 0; }
 }
 
@@ -870,7 +886,7 @@ static void kill_ped(Ped *p, int vx, int vy, int by_player, int fling_m)
     }
     if (by_player) {
         if (p->type == P_COP) crime(wanted + 2 > 2 ? wanted + 2 : 2);
-        else if (p->type == P_CIV && witnessed(p->x >> 8, p->y >> 8, M(35))) crime(1);
+        else if (p->type == P_CIV && witnessed(p->x >> 8, p->y >> 8, M(28))) crime(1);
     }
 }
 
@@ -1123,7 +1139,7 @@ static void dispatch_police(int x, int y)
         Car *c = &cars[SLOT_POLICE0 + i];
         if (c->active) continue;
         spawn_traffic_near(c);
-        c->model = CAR_POLICE; c->police = 1; c->ai = AI_POLICE; c->crew = 1; c->speed = Q8(M(15)); c->dmg = 0; c->burn = 0;
+        c->model = (rnd() & 1) ? CAR_POLICE_SUV : CAR_POLICE; c->police = 1; c->ai = AI_POLICE; c->crew = 1; c->speed = Q8(M(15)); c->dmg = 0; c->burn = 0;
         c->stuck = 0; c->rev = 0;
         crim_police = SLOT_POLICE0 + i;
         return;
@@ -2147,7 +2163,7 @@ static void reward(int money, const char *text)
     int done = mission;
     mission++; mstate = 0; phase = 0;
     if (done == NACT1 - 1) {                      /* the end of Act One */
-        wanted = 0; wanted_cool = 0;
+        wanted = 0; wanted_cool = 0; heat = 0;
         for (int i = 0; i < NPOLICE; i++) cars[SLOT_POLICE0 + i].active = 0;
         cutscene(st_end, NPAGES(st_end), 0, PED_WHITE);
     }
@@ -2672,7 +2688,7 @@ static void respawn_player(void)
     pl.hp = 100;
     if (arrested) { pl.owned = 0; pl.weapon = 0; pl.ammo[1] = pl.ammo[2] = pl.ammo[3] = pl.ammo[4] = pl.ammo[5] = 0; pl.money -= pl.money / 10; }
     else { pl.money -= 100; if (pl.money < 0) pl.money = 0; }
-    wanted = 0; wanted_cool = 0;
+    wanted = 0; wanted_cool = 0; heat = 0;
 #ifdef DEBUG_WANTED                            /* test builds: start with the police after you */
     wanted = DEBUG_WANTED;
 #endif
@@ -2685,10 +2701,12 @@ static void respawn_player(void)
 /* ------------------------------------------------------------ init */
 /* Parked cars: a fixed pool of slots that follows the player. A parked car that is left far
    behind (and nobody is using) is moved to a free kerb 80-140 m ahead of you, out of sight. */
-static const u16 park_models[20] = { CAR_SEDAN_SILVER, CAR_COUPE_BLACK, CAR_SUV_BLACK, CAR_MUSCLE_ORANGE, CAR_HATCH_WHITE,
+static const u16 park_models[32] = { CAR_SEDAN_SILVER, CAR_COUPE_BLACK, CAR_SUV_BLACK, CAR_MUSCLE_ORANGE, CAR_HATCH_WHITE,
                                      CAR_SEDAN_BLUE, CAR_MUSCLE_SILVER, CAR_HATCH_LIME, CAR_SUPER_RED, CAR_HATCH5_RED,
                                      CAR_PICKUP_WHITE, CAR_PICKUP_BLUE, CAR_VAN_WHITE, CAR_HATCH5_GREEN,
-                                     CAR_WAGON_BROWN, CAR_TUNER_GREEN, CAR_LUXURY_BLACK, CAR_MINIVAN_SILVER, CAR_YACHT_MAROON, CAR_BOXTRUCK_WHITE };
+                                     CAR_WAGON_BROWN, CAR_TUNER_GREEN, CAR_LUXURY_BLACK, CAR_MINIVAN_SILVER, CAR_YACHT_MAROON, CAR_BOXTRUCK_WHITE,
+                                     CAR_SEDAN00, CAR_SUV00, CAR_PICKUP00, CAR_WAGON00, CAR_SUV90, CAR_MINIVAN90, CAR_SEDAN80, CAR_WEDGE80,
+                                     CAR_VAN80, CAR_CLASSIC_PICKUP, CAR_LIMO, CAR_SUPER_YELLOW };
 static int park_spot(Car *c, int dmin, int dmax)
 {
     int pbx = plx() >> 10, pby = ply() >> 10;
@@ -2708,7 +2726,7 @@ static int park_spot(Car *c, int dmin, int dmax)
         if (busy) continue;
         c->x = Q8(x); c->y = Q8(y);
         if (axis == 0) c->head = Q8(side < 0 ? 0 : 2048); else c->head = Q8(side > 0 ? 1024 : 3072);
-        c->model = park_models[rnd() % 20]; c->ai = AI_NONE; c->speed = 0; c->vx = c->vy = 0; c->active = 1; c->police = 0;
+        c->model = park_models[rnd() & 31]; c->ai = AI_NONE; c->speed = 0; c->vx = c->vy = 0; c->active = 1; c->police = 0;
         c->kx = c->ky = c->spin = 0; c->dmg = 0; c->burn = 0;
         return 1;
     }
@@ -2844,12 +2862,14 @@ void game_init(void)
     Car *p = &cars[0];
     p->model = CAR_HATCH_LIME; p->ai = AI_NONE; p->speed = 0; p->vx = p->vy = 0; p->active = 1;
     p->x = pl.x; p->y = pl.y; p->head = 0;
-    static const u16 tm[16] = { CAR_TAXI, CAR_HATCH_WHITE, CAR_PICKUP_WHITE, CAR_SUV_BLACK, CAR_SEDAN_BLUE, CAR_VAN_WHITE, CAR_TAXI, CAR_HATCH5_GREEN,
-                                CAR_WAGON_BROWN, CAR_MINIVAN_SILVER, CAR_BOXTRUCK_WHITE, CAR_LUXURY_BLACK, CAR_TUNER_GREEN, CAR_YACHT_MAROON, CAR_AMBULANCE, CAR_SEDAN_SILVER };
+    static const u16 tm[32] = { CAR_TAXI, CAR_HATCH_WHITE, CAR_PICKUP_WHITE, CAR_SUV_BLACK, CAR_SEDAN_BLUE, CAR_VAN_WHITE, CAR_TAXI, CAR_HATCH5_GREEN,
+                                CAR_WAGON_BROWN, CAR_MINIVAN_SILVER, CAR_BOXTRUCK_WHITE, CAR_LUXURY_BLACK, CAR_TUNER_GREEN, CAR_YACHT_MAROON, CAR_AMBULANCE, CAR_SEDAN_SILVER,
+                                CAR_SEDAN00, CAR_SUV00, CAR_PICKUP00, CAR_TAXI90, CAR_WAGON00, CAR_SUV90, CAR_MINIVAN90, CAR_SEDAN80,
+                                CAR_WEDGE80, CAR_VAN80, CAR_CLASSIC_PICKUP, CAR_LIMO, CAR_SUV_WHITE, CAR_HATCH5_RED, CAR_COUPE_BLACK, CAR_TAXI90 };
     for (int i = 0; i < NTRAFFIC; i++) {
         Car *c = &cars[SLOT_TRAFFIC0 + i];
         spawn_traffic_near(c);
-        c->model = tm[i & 15];
+        c->model = tm[i & 31];
     }
     /* a few cars on the starting street */
     for (int i = 0; i < 3; i++) {
@@ -2972,7 +2992,7 @@ static void new_game_state(void)
     p->x = Q8(ROAD_C(3) + M(18)); p->y = Q8(ROAD_C(4) - LANE_OFS); p->head = 0;
 #endif
     pl.x = p->x; pl.y = p->y; pl.head = 0; cam_ang = 0;
-    wanted = 0; wanted_cool = 0;
+    wanted = 0; wanted_cool = 0; heat = 0;
 #ifdef DEBUG_WANTED                            /* test builds: start with the police after you */
     wanted = DEBUG_WANTED;
 #endif
@@ -3236,9 +3256,10 @@ void game_update(u16 keys, int dt)
             int dts = far ? dt * 2 : dt;
             if (i >= SLOT_TRAFFIC0 && i < SLOT_TRAFFIC0 + NTRAFFIC && dist_approx((c->x >> 8) - pbx, (c->y >> 8) - pby) > M(150)) {
                 u16 m = c->model; spawn_traffic_near(c);
-                static const u16 fresh[10] = { CAR_TAXI, CAR_HATCH_WHITE, CAR_SEDAN_BLUE, CAR_PICKUP_WHITE, CAR_HATCH5_RED, CAR_SUV_WHITE,
-                                               CAR_WAGON_BROWN, CAR_MINIVAN_SILVER, CAR_LUXURY_BLACK, CAR_BOXTRUCK_WHITE };
-                c->model = m == CAR_WRECK ? fresh[rnd() % 10] : m;
+                static const u16 fresh[16] = { CAR_TAXI, CAR_HATCH_WHITE, CAR_SEDAN_BLUE, CAR_PICKUP_WHITE, CAR_HATCH5_RED, CAR_SUV_WHITE,
+                                               CAR_WAGON_BROWN, CAR_MINIVAN_SILVER, CAR_LUXURY_BLACK, CAR_BOXTRUCK_WHITE,
+                                               CAR_SEDAN00, CAR_TAXI90, CAR_SUV90, CAR_SEDAN80, CAR_VAN80, CAR_PICKUP00 };
+                c->model = m == CAR_WRECK ? fresh[rnd() & 15] : m;
             }
             update_traffic(i, dts);
             mdt[i] = dts;
@@ -3319,7 +3340,7 @@ void game_update(u16 keys, int dt)
         if (cop_nearby(M(45))) wanted_cool = 0;
         else {
             wanted_cool += dt;
-            if (wanted_cool > 9 * TICKS) { wanted--; wanted_cool = 0; }
+            if (wanted_cool > 7 * TICKS) { wanted--; wanted_cool = 0; heat = heat_star[wanted]; }
         }
         if (pl.arrest_t > TICKS * 6 / 5 && pl.dead_t <= 0) { pl.dead_t = 3 * TICKS; pl.dead_kind = 1; big("BUSTED", 0, 3); g_snd.sfx |= SFX_FAIL; }
     } else {
@@ -3756,10 +3777,13 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
             if (iabs(cr) > 4096) {
                 int hl, hw; dims_of(cars[i].model, &hl, &hw);
                 int a = cars[i].head >> 8, fx = icos(a), fy = isin(a);
-                int back = cr > 0, fwd = back ? -(hl - 2) : hl - 1, lat = hw - (back ? 3 : 4);
+                int back = cr > 0, fwd = back ? -(hl - 1) : hl - 1;
+                int set = car_set_of(cars[i].model);
+                const u8 *lp = car_lamps[set < 0 ? 0 : set];          /* each model's real lamp positions */
+                int lat = back ? lp[3] : lp[2];
                 int cx = x + ((fx * fwd) >> 14), cy = y + ((fy * fwd) >> 14);
                 int lx = (-fy * lat) >> 14, ly = (fx * lat) >> 14;
-                int f = SPR_LIGHT + back, hgt = back ? M(0.80) : M(0.62);
+                int f = SPR_LIGHT + back, hgt = back ? lp[1] : lp[0];
                 /* the car sprite is drawn at the depth of its centre, so put each dot at that depth too and
                    turn its depth offset into height, as the pre-rendered view (elevation e) does */
                 static const s16 sin_e[4] = { 4516, 3126, 1997, 1143 };
@@ -3772,7 +3796,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
             }
         }
         if (cars[i].police && wanted > 0 && dd < M(90))
-            push_h(x, y, FX_SIREN + ((frame_no >> 2) & 1), M(1.65));
+            push_h(x, y, FX_SIREN + ((frame_no >> 2) & 1), car_lamps[car_set_of(cars[i].model) < 0 ? 0 : car_set_of(cars[i].model)][4] + 2);
     }
     for (int i = 0; i < MAX_PEDS; i++) {
         Ped *p = &peds[i];
@@ -3943,6 +3967,9 @@ void game_debug_shop(int i)            /* stand 3 m in front of shop i's door, f
     if (pl.in_car >= 0) { cars[pl.in_car].ai = AI_NONE; pl.in_car = -1; }
     i %= nshops;
     pl.x = Q8(shops[i].x + M(3)); pl.y = Q8(shops[i].y); pl.head = Q8(2048); cam_ang = pl.head; wanted = 0; pl.money += 5000;
+#ifdef DEBUG_GUNS
+    pl.owned = 31; pl.ammo[1] = 50; pl.ammo[2] = 200; pl.ammo[3] = 20; pl.ammo[4] = 40; pl.ammo[5] = 10; pl.weapon = DEBUG_GUNS;
+#endif
 }
 #endif
 #ifdef HOST

@@ -7,6 +7,7 @@
    - Cars, people, trees, lamps: pre-rendered sprites, scaled, occluded by walls. */
 #include "engine.h"
 #include "assets.h"
+#include "textures.h"
 #include "terrain.h"
 #include "world.h"
 #include "ground.h"
@@ -92,18 +93,37 @@ static inline int band(u16 *col, int cr, int re, int until, u16 c0, u16 c1)
     return cr;
 }
 
-typedef struct { u8 bay, w0, w1, v0, v1, storey, lintel, sill; } StyleDef;
-static const StyleDef styles[4] = {
-    { 48, 10, 38, 14, 40, 56, 1, 1 },     /* brick tenement: paired sash windows, lintels, sills */
-    { 40, 12, 28, 12, 44, 56, 1, 2 },     /* brownstone: tall narrow windows, stone lintels and sills */
-    { 48,  0, 48, 10, 48, 64, 0, 0 },     /* office: ribbon glazing with mullions */
-    { 64,  6, 58, 12, 42, 56, 0, 0 },     /* modern: wide windows */
-};
-static const u16 bay_rcp[4] = { 21846, 26215, 21846, 16384 };   /* ceil(2^20 / bay) */
+
 
 #define ZK (FY * 65536)
 static s16 col_gfl[SCR_W];               /* first row of ground below the nearest wall */
 
+u16 *texcol(u16 *p, int n, const u8 *ca, const u8 *cb, u32 t, u32 dt);   /* vfill.s */
+static inline u16 *texcol_c(u16 *p, int n, const u8 *ca, const u8 *cb, u32 t, u32 dt)
+{
+    for (int i = 0; i < n; i++, p += SCR_W, t += dt) *p = PIX2((i & 1 ? cb : ca)[t >> 16]);
+    return p;
+}
+/* magnified texture column (3+ rows per texel): fill each texel's run of rows at once.
+   rpt = rows per texel (16.16), t = texel position of row 0 (16.16), rows alternate variants ca/cb */
+static u16 *texrun(u16 *p, int n, const u8 *ca, const u8 *cb, u32 t, u32 rpt, int tmax)
+{
+    int ti = t >> 16;
+    u32 y = (u32)(((unsigned long long)(0x10000 - (t & 0xFFFF)) * rpt) >> 16);   /* rows (16.16) until the next texel */
+    int cur = 0, par = 0;
+    while (cur < n) {
+        int e = (int)((y + 0xFFFF) >> 16); if (e > n) e = n;
+        int k = e - cur;
+        if (k > 0) {
+            int tt = ti > tmax ? tmax : ti;
+            u32 pc = (u32)PIX2(ca[tt]) | ((u32)PIX2(cb[tt]) << 16);
+            p = vfill2(p, k, par ? ROR16(pc) : pc);
+            par ^= k & 1; cur = e;
+        }
+        ti++; y += rpt;
+    }
+    return p;
+}
 static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
                       int L, int H, int B, int mat, int wmat, int light, int seed, int style)
 {
@@ -148,10 +168,11 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
     int iz = iz0 + (int)(((s64)izstep * frac) >> 8);
     int uz = uz0 + (int)(((s64)uzstep * frac) >> 8);
     int ua = 0, ub = 0, blk = -1, cstart = 0;
+    u32 dva = 0, dvb = 0;
     /* storeys above the shop level: the same for every column of this wall */
-    int nfl = (H - 16 - 64) / styles[style].storey;
+    int nfl = (H - 16 - 64) / 56;
     if (nfl < 0) nfl = 0;
-    const int hb = 64 + nfl * styles[style].storey;
+    const int hb = 64 + nfl * 56;
 
     for (int c = c0; c < c1; c++, iz += izstep, uz += uzstep) {
         int ym = col_ymax[c];
@@ -174,12 +195,10 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
         int detail = f16 < 40;
         u16 cw0 = PIX2(WPAL(mat, fe, light)), cw1 = PIX2(WPAL(mat, fo, light));
         if (!detail) { vspan(col, rs, re, cw0, cw1); continue; }
-        u16 ct0 = PIX2(WPAL(MAT_TRIM, fe, light)), ct1 = PIX2(WPAL(MAT_TRIM, fo, light));
         /* texture u: exact every 4 columns, linear in between */
         int b = c >> 2;
         if (b != blk) {
             int izb = iz + izstep * 4; if (izb < 64) izb = 64;
-            /* consecutive blocks share an edge: reuse the previous block's end instead of dividing again */
             if (b == blk + 1 && c == cstart + 4) ua = ub;
             else ua = uz / (izc >> 4 > 0 ? izc >> 4 : 1);
             ub = (uz + uzstep * 4) / (izb >> 4 > 0 ? izb >> 4 : 1);
@@ -187,89 +206,75 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
         }
         int u = ua + (((ub - ua) * (c - cstart)) >> 2);
         if (u < 0) u = 0;
-        /* facade style: 0 brick tenement, 1 brownstone, 2 office ribbon glass, 3 modern concrete */
-        const StyleDef *S = &styles[style];
-        int bq = (int)(((unsigned)u * bay_rcp[style]) >> 20);   /* u / bay without a division (unsigned: long walls) */
-        int um = u - bq * S->bay;
-        int edge = (u >= 16 && u <= L - 16);
-        int wincol = edge && um >= S->w0 && um < S->w1;
-        int mullion = (style == 2) && (um % 16) < 2;
-        int shopcol = edge && (u % 48) >= 4 && (u % 48) < 44;
-        /* colour pairs (even row | odd row << 16) */
-        #define PAIR(m, l) ((u32)PIX2(WPAL(m, fe, l)) | ((u32)PIX2(WPAL(m, fo, l)) << 16))
-        const u32 cw = (u32)cw0 | ((u32)cw1 << 16), ct = (u32)ct0 | ((u32)ct1 << 16), cs = PAIR(MAT_SILVER, light);
-        /* the facade is a stack of horizontal bands; each maps to a run of rows */
-        #define ROW(hh) (HORIZON - (((hh) - camh) * izc >> 16))
-        int cr = rs, re1 = re + 1;
-        u16 *p = col + rs * SCR_W;
-        BANDP(ROW(H - 16), ct);                     /* cornice */
-        if (cr <= re) {
-            int SH = S->storey;
-            BANDP(ROW(hb), cw);
-            int bay = bq + seed;
-            /* storeys, top down. v = (floor base - eye height) * izc, so a band edge at height base + o
-               is on row HORIZON - ((v + o * izc) >> 16), exactly ROW(base + o) */
-            int fl = nfl - 1;
-            const int dv = SH * izc;
-            int v = (64 + fl * SH - camh) * izc;
-            const int K = HORIZON - cr;
-            while (fl >= 0 && (v >> 16) >= K) { fl--; v -= dv; }   /* floors wholly above the rows still to fill draw nothing */
-            #define ROWV(o) (HORIZON - ((v + (o)) >> 16))
-            if (wincol) {
-                const u32 glit = PAIR(wmat, 1), gdark = PAIR(wmat, 0);
-                const int o1 = S->v1 * izc, o0 = S->v0 * izc;
-                if (S->lintel) {
-                    const int o13 = o1 + 3 * izc, o02 = o0 - 2 * izc;
-                    const u32 sc = S->sill == 2 ? cs : ct;
-                    for (; fl >= 0 && cr <= re; fl--, v -= dv) {
-                        u32 g = mullion ? ct : ((((u32)(bay * 7 + fl * 13) * 2654435761u) >> 29) < 3 ? glit : gdark);
-                        BANDP(ROWV(o13), cw);
-                        BANDP(ROWV(o1), cs);                /* stone lintel */
-                        BANDP(ROWV(o0), g);
-                        if (S->sill) BANDP(ROWV(o02), sc);
-                        BANDP(ROWV(0), cw);
-                    }
-                } else {
-                    const int o02 = o0 - 2 * izc;
-                    const u32 sc = S->sill == 2 ? cs : ct;
-                    for (; fl >= 0 && cr <= re; fl--, v -= dv) {
-                        u32 g = mullion ? ct : ((((u32)(bay * 7 + fl * 13) * 2654435761u) >> 29) < 3 ? glit : gdark);
-                        BANDP(ROWV(o1), cw);
-                        BANDP(ROWV(o0), g);
-                        if (S->sill) BANDP(ROWV(o02), sc);
-                        BANDP(ROWV(0), cw);
-                    }
-                }
-            } else if (style == 2) {
-                const int o1 = S->v1 * izc, o0 = S->v0 * izc;
-                for (; fl >= 0 && cr <= re; fl--, v -= dv) {   /* spandrel line between ribbon windows */
-                    BANDP(ROWV(o1), cw);
-                    BANDP(ROWV(o0), ct);
-                    BANDP(ROWV(0), cw);
-                }
-            } else {
-                for (; fl >= 0 && cr <= re; fl--, v -= dv) BANDP(ROWV(0), cw);
-            }
-            #undef ROWV
-            /* storefront level: optional striped awning, band, shop glass, plinth */
-            int awning = (style < 2) && ((seed >> 3) & 1) && edge;
-            if (awning) {
-                static const u8 awn_mat[3] = { MAT_BRICK, MAT_GRASS, MAT_GLASS };
-                int am = awn_mat[(seed >> 4) % 3];
-                int stripe = (u / 6) & 1;
-                BANDP(ROW(58), ct);
-                BANDP(ROW(48), stripe ? cs : PAIR(am, 1));
-                BANDP(ROW(46), PAIR(MAT_TRIM, 0));          /* shade under it */
-            } else BANDP(ROW(56), ct);
-            if (shopcol) {
-                if (!awning) BANDP(ROW(48), cw);
-                BANDP(ROW(6), PAIR(wmat, (seed >> 1) & 1));
-            }
-            BANDP(ROW(4), cw);
-            BANDP(re1, ct);                                 /* dark plinth at street level */
+        if (u > L) u = L;                 /* past the wall's end (edge of screen, near plane): stay on the wall */
+        #ifdef HOST
+        #define TEXCOL texcol_c
+#else
+        #define TEXCOL texcol
+#endif
+        /* photo-textured facade (make_photo_textures.py): one texel lookup per row pair-pixel */
+        const TexStyle *TS = &tex_styles[style];
+        /* texels per screen row (16.16) = units per row * 10/16; units per row = 65536 / izc */
+        if (c == cstart) {                                            /* texels per row: exact every 4 columns, linear between */
+            int izb = iz + izstep * 4; if (izb < (izc >> 1)) izb = izc >> 1; if (izb < 64) izb = 64;   /* never extrapolate wildly past the wall */
+            dva = 2684354560u / (u32)izc; dvb = 2684354560u / (u32)izb;
         }
-        #undef PAIR
-        #undef ROW
+        u32 dvt = dva + (u32)(((s32)(dvb - dva) * (c - cstart)) >> 2);
+        const u32 rpt = (u32)(((unsigned long long)izc * 26215) >> 14);              /* rows per texel at mip 0 (16.16) = izc * 1.6 */
+        const u32 dvt0 = dvt;
+        int mip = 0;
+        while (dvt > 0x10000 && mip < 3) { dvt >>= 1; mip++; }
+        const int ve = (light * 4 + fe) * 4 + mip, vo = (light * 4 + fo) * 4 + mip;
+        int tu = (u * 5) >> 3;                                       /* texels along the wall */
+        int cr = rs;
+        u16 *p = col + rs * SCR_W;
+        /* one section of the facade: tile ti, texel column x, from world height top down to bot */
+        #define SECTION(ti, x, top, bot) do { \
+            const TexTile *T_ = &tex_tiles[ti]; \
+            int r1_ = HORIZON - ((((bot) - camh) * izc) >> 16); if (r1_ > re + 1) r1_ = re + 1; \
+            if (r1_ > cr) { \
+                int hm_ = T_->h >> mip, xm_ = ((x) >> mip); if (xm_ >= (T_->w >> mip)) xm_ = (T_->w >> mip) - 1; if (xm_ < 0) xm_ = 0; \
+                const u8 *ce_ = tex_pixels + T_->off[ve] + xm_ * hm_, *co_ = tex_pixels + T_->off[vo] + xm_ * hm_; \
+                s32 y16_ = (HORIZON << 16) - ((top) - camh) * izc; \
+                u32 t_ = (u32)(((s64)((cr << 16) + 32768 - y16_) * dvt) >> 16); \
+                u32 tmax_ = ((u32)hm_ << 16) - 1; \
+                if ((s32)t_ < 0) t_ = 0; \
+                int n_ = r1_ - cr; \
+                if (t_ + (u32)(n_ - 1) * dvt > tmax_) { n_--; } \
+                if (dvt <= 0 && n_ > 6) { p = texrun(p, r1_ - cr, (cr & 1) ? co_ : ce_, (cr & 1) ? ce_ : co_, t_, rpt, hm_ - 1); n_ = r1_ - cr; } \
+                else if (n_ > 0) p = TEXCOL(p, n_, (cr & 1) ? co_ : ce_, (cr & 1) ? ce_ : co_, t_, dvt); \
+                if (n_ < r1_ - cr) { int r_ = r1_ - 1; *p = PIX2(((r_ & 1) ? co_ : ce_)[hm_ - 1]); p += SCR_W; } \
+                cr = r1_; } } while (0)
+        {
+            int cti = TS->co;                                         /* parapet: top metre */
+            #define MODW(x, T) ((x) - (int)(((u32)(x) * (T)->rw) >> 20) * (T)->w)
+            SECTION(cti, MODW(tu, &tex_tiles[cti]), H, H - 16);
+            if (cr <= re) {
+                int bay = (tu * 26215) >> 20;                             /* tu / 40 */
+                int sti = TS->st[((u32)(bay + seed) * 2654435761u) >> 30];
+                int sw = tex_tiles[sti].w, sh = tex_tiles[sti].h;        /* storey tile: sw x sh texels */
+                int shu = (sh * 8) / 5;                                   /* storey height in units */
+                int sx = MODW(tu, &tex_tiles[sti]);
+                /* storeys from 4 m up; the topmost one is cut by the parapet */
+                int k = shu == 56 ? ((H - 80) * 1171) >> 16 : (((H - 80) >> 1) * 1171) >> 16;   /* (H - 16 - 64) / shu */
+                {   /* skip storeys wholly above row cr: height at row cr from units per row (= dvt0 * 1.6) */
+                    int hcr = camh + (int)(((s64)(HORIZON - cr) * (s64)dvt0 * 26215) >> 30);
+                    int k1 = shu == 56 ? ((hcr - 64) * 1171) >> 16 : (((hcr - 64) >> 1) * 1171) >> 16;
+                    if (hcr >= 64 && k1 + 1 < k) k = k1 + 1;
+                }
+                for (; k >= 0 && cr <= re; k--) {
+                    int bot = 64 + k * shu;
+                    if (HORIZON - (((bot - camh) * izc) >> 16) <= cr) continue;
+                    SECTION(sti, sx, 64 + (k + 1) * shu, bot);
+                }
+                if (cr <= re) {
+                    int gb = (tu * 17477) >> 20;                          /* tu / 60 */
+                    int gti = TS->gr[(((u32)gb * 2654435761u + (u32)seed * 40503u) >> 29)];
+                    SECTION(gti, tu - gb * 60, 64, 0);
+                }
+            }
+        }
+        #undef SECTION
     }
 }
 
@@ -312,8 +317,8 @@ static void draw_buildings(void)
         int bi = vis[k].idx;
         const Building *b = &w->b[bi];
         int H = b->h;
-        int style = (b->mat == MAT_GLASS) ? 2 : (b->mat == MAT_BROWN) ? 1 :
-                    (b->mat == MAT_CONCRETE) ? ((bi & 1) ? 3 : 2) : (bi % 3 == 0 ? 3 : 0);
+        int style = (b->mat == MAT_GLASS) ? 2 : (b->mat == MAT_BROWN) ? 1 : (b->mat == MAT_TRIM) ? 5 :
+                    (b->mat == MAT_CONCRETE) ? ((bi & 1) ? 3 : 2) : (b->mat == MAT_SAND || b->mat == MAT_SIDEWALK) ? 4 : (bi % 3 == 0 ? 4 : 0);
         int xa, za, xb, zb;
         if (cx < b->x0) {
             to_cam(b->x0, b->y1, &xa, &za); to_cam(b->x0, b->y0, &xb, &zb);

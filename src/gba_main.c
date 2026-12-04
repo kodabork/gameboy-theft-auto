@@ -1,6 +1,7 @@
 /* New York - GBA hardware layer: video setup, input, timing, HUD sprites. */
 #include "engine.h"
 #include "game.h"
+#include "hudart.h"
 #include "sound.h"
 #include "portraits.h"
 extern int g_face, g_face_x, g_face_y;
@@ -65,6 +66,9 @@ static void make_tiles(void)
     static const u16 tcol[4] = { 0x7FFF, 0x03FF, 0x10DF, 0x0000 };
     for (int b = 0; b < 4; b++) { PAL_OBJ[(2 + b) * 16 + 1] = tcol[b]; PAL_OBJ[(2 + b) * 16 + 2] = 0x0421; }
     OAM[3] = 128; OAM[7] = 0; OAM[11] = 0; OAM[15] = 128;      /* affine 0: 2x */
+    /* HUD art (big digits, weapon icons, stars): tiles 160.. (OBJ tile 672..), palette bank 6 */
+    for (int t = 0; t < HUD_ART_NTILES; t++) for (int y = 0; y < 8; y++) OBJ_TILES[(160 + t) * 8 + y] = hud_art_tiles[t][y];
+    for (int i = 0; i < 16; i++) PAL_OBJ[6 * 16 + i] = hud_art_pal[i];
 }
 
 static void text_objs(void)
@@ -74,9 +78,10 @@ static void text_objs(void)
         volatile u16 *o = OAM + (24 + i) * 4;
         if (i >= n) { o[0] = 0x0200; continue; }
         const TxtObj *t = &g_txt[i];
-        o[0] = (u16)((t->y & 255) | (t->scale > 1 ? 0x0300 : 0));
-        o[1] = (u16)(t->x & 511);
-        o[2] = (u16)((592 + t->g) | (t->bank << 12));
+        static const u16 sh0[3] = { 0x0000, 0x8000, 0x4000 }, sh1[3] = { 0x0000, 0x0000, 0x8000 };   /* 8x8, 8x16, 32x16 */
+        o[0] = (u16)((t->y & 255) | (t->scale > 1 ? 0x0300 : 0) | sh0[t->shape]);
+        o[1] = (u16)((t->x & 511) | sh1[t->shape]);
+        o[2] = (u16)(t->tile | (t->bank << 12));
     }
 }
 

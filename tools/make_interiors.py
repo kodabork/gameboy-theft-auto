@@ -550,19 +550,30 @@ class Clerk(Human):
             arms.append((sh, el, wr, wr + fa * 0.05))
         self.arms = arms
 
+import os as _os
+NEXTP = bool(_os.environ.get('NEXT_ASSETS'))        # next version: realistic mesh people
+if NEXTP:
+    from humanmesh import MeshHuman
 def sprite_img(model, yaw, elev, scale, w, up, down):
-    rgb, m, sm, ox, oy, upx = render_frame(model, yaw, elev, scale, w, up, down, shadow=False, ss=2, outline=True)
+    mesh = hasattr(model, 'render_mesh')
+    rgb, m, sm, ox, oy, upx = render_frame(model, yaw, elev, scale, w, up, down, shadow=False, ss=3 if mesh else 2, outline=not mesh)
     return rgb, m, ox, oy
 
 def clerk_layer(hands_up, outfit, x):
     fx, fy, ppm = project((x, CLERK_Y, 0.0))
     s = 1.0 / ppm
-    rgb, m, ox, oy = sprite_img(Clerk(outfit, hands_up), math.pi, math.radians(4), s, 90, 130, 4)
+    who = MeshHuman(outfit, human=Clerk(outfit, hands_up)) if NEXTP else Clerk(outfit, hands_up)
+    rgb, m, ox, oy = sprite_img(who, math.pi, math.radians(4), s, 90, 130, 4)
     return rgb, m, int(round(fx + ox)), int(round(fy + oy))
 
 def car_layer():
-    from cars3 import Car3
-    car = Car3('gt', (0.62, 0.05, 0.05))
+    if NEXTP:
+        from carmesh import MeshCar
+        from car_models import M as CM, PAINT as CP
+        car = MeshCar(CM['pony_modern'], CP['red'])
+    else:
+        from cars3 import Car3
+        car = Car3('gt', (0.62, 0.05, 0.05))
     cx, cy, ppm = project((-1.5, 4.6, 0.0))
     rgb, m, ox, oy = sprite_img(car, math.radians(125), math.radians(6), 1.0 / ppm, 200, 110, 30)
     return rgb, m, int(round(cx + ox)), int(round(cy + oy))
@@ -668,9 +679,11 @@ if __name__ == '__main__':
     def char_layer(model, yaw, pos, elev=4):
         fx, fy, ppm = project(pos)
         up, w = int(2.35 * ppm) + 6, int(1.7 * ppm) + 8
-        rgb, m, sm, ox, oy, upx = render_frame(model, yaw, math.radians(elev), 1.0 / ppm, w, up, 4, shadow=False, ss=2, outline=True)
+        mesh = hasattr(model, 'render_mesh')
+        rgb, m, sm, ox, oy, upx = render_frame(model, yaw, math.radians(elev), 1.0 / ppm, w, up, 4, shadow=False, ss=3 if mesh else 2, outline=not mesh)
         return to_idx(rgb, m), int(round(fx + ox)), int(round(fy + oy))
     from sprites_people import Human as _H
+    if NEXTP: _H = MeshHuman
     NDF = 8
     club = []                                        # (name, image or position)
     stage = [('dancer_a', POLES[0] + 0.32, 0.0), ('dancer_b', POLES[1] + 0.32, math.pi)]

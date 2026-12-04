@@ -328,7 +328,13 @@ def render(model, yaw, elev, s, w_sq, rows_up, rows_down, shadow=True, max_t=30.
                       model.sdf(p + (0, e, 0)) - model.sdf(p - (0, e, 0)),
                       model.sdf(p + (0, 0, e)) - model.sdf(p - (0, 0, e))], -1)
         n = nrm(n)
-        rgb[hi] = model.shade(p, n, np.tile(dl, (len(hi), 1)))
+        if PR_PEOPLE and type(model).__name__ == 'Human':
+            model._pr = True
+            alb, mat = model.shade(p, n, np.tile(dl, (len(hi), 1)))
+            model._pr = False
+            rgb[hi] = pr_shade_sdf(model, p, n, dl.astype(f32), alb, mat)
+        else:
+            rgb[hi] = model.shade(p, n, np.tile(dl, (len(hi), 1)))
     shad = np.zeros(len(o), bool)
     if shadow:
         tg = o[:, 2] / max(-dl[2], 1e-4)
@@ -351,3 +357,63 @@ def render(model, yaw, elev, s, w_sq, rows_up, rows_down, shadow=True, max_t=30.
         if not shadow: cshad = np.zeros(len(o), bool)
         return rgb.reshape(H, w_sq, 3), hit.reshape(H, w_sq), shad.reshape(H, w_sq), (cshad & ~hit).reshape(H, w_sq)
     return rgb.reshape(H, w_sq, 3), hit.reshape(H, w_sq), shad.reshape(H, w_sq)
+
+
+# ====================================================================== photoreal people (next version)
+import os as _os
+PR_PEOPLE = bool(_os.environ.get('PEOPLE_PR'))
+def pr_shade_sdf(model, p, n, dl, alb, mat):
+    """Image-based lighting for distance-field characters: the street panorama from mirror-symmetric sky
+    directions and a high sun, each shadowed by soft distance-field shadow rays, skin with a warm
+    light-through-the-edges term, cloth sheen, glossy leather and hair; film tone mapping at the end."""
+    from carmesh import _dirs, env_lvl, lin, aces
+    vh = dl.copy(); vh[2] = 0; vh /= max(np.linalg.norm(vh), 1e-6)
+    dirs, n_up = _dirs(vh, 16, 4)
+    Ls = nrm(-vh * 0.30 + np.array((0, 0, 0.95), f32))
+    N = len(p)
+    def vis(dv, k=6.0):
+        t = np.full(N, 0.02, f32); res = np.ones(N, f32)
+        o = p + n * 0.006
+        for _ in range(12):
+            h = model.sdf(o + dv[None] * t[:, None])
+            res = np.minimum(res, np.clip(k * h / t, 0, 1))
+            t += np.clip(h, 0.015, 0.22)
+        gnd = (o[:, 2] + dv[2] * 1.0) < 0 if dv[2] < 0 else np.zeros(N, bool)
+        return res
+    Lsky = env_lvl(dirs, vh, 3)
+    E_sky_h = (Lsky[:n_up] * np.clip(dirs[:n_up, 2:3], 0, 1)).sum(0) * (2 * np.pi / n_up)
+    SUN = np.array((1.00, 0.95, 0.86), f32) * float(E_sky_h.mean()) * 4.5 / max(float(Ls[2]), 0.3)
+    Lg = (E_sky_h + SUN * float(Ls[2])) * 0.16 / np.pi
+    E = np.zeros((N, 3), f32)
+    for k, dv in enumerate(dirs):
+        v_ = vis(dv)
+        Lk = Lsky[k] if k < n_up else Lg
+        w_ = (2 * np.pi / n_up) if k < n_up else (2 * np.pi / (len(dirs) - n_up))
+        E += Lk[None] * (np.clip((n * dv).sum(-1), 0, 1) * v_ * w_)[:, None]
+    vs = vis(Ls, 10.0)
+    ndl = (n * Ls).sum(-1)
+    skin = mat == 13
+    wrap = np.where(skin, np.clip((ndl + 0.35) / 1.35, 0, 1), np.clip(ndl, 0, 1))
+    E_sun = SUN[None] * (wrap * vs)[:, None]
+    A = np.maximum(lin(alb), 0.030)                    # very dark cloth still catches some light
+    V = np.tile(dl, (N, 1))
+    cosv = np.clip(-(V * n).sum(-1), 0, 1)
+    F = 0.04 + 0.96 * (1 - cosv) ** 5
+    Rr = V - 2 * (V * n).sum(-1)[:, None] * n
+    e2 = env_lvl(Rr, vh, 2); e1 = env_lvl(Rr, vh, 1)
+    h = nrm(Ls - V); nh = np.clip((n * h).sum(-1), 0, 1)
+    out = A * (E + E_sun) / np.pi
+    # skin: shadows go warm where light passes through the edges (ears, fingers, the terminator)
+    sss = np.array((1.0, 0.45, 0.30), f32)
+    out[skin] += A[skin] * sss * (SUN[None] * (np.clip(0.35 - np.abs(ndl[skin, None] - 0.0), 0, 0.35) * vs[skin, None])) / np.pi * 0.6
+    out[skin] += (0.03 + F[skin, None] * 0.25) * e2[skin] + (SUN[None] * (nh[skin] ** 40 * 0.02 * vs[skin])[:, None])
+    cl = (mat == 10) | (mat == 11)                         # cloth: soft sheen toward the silhouette
+    out[cl] += A[cl] * 0.5 * ((1 - cosv[cl]) ** 3)[:, None] * float(E_sky_h.mean()) / np.pi
+    sh = mat == 12                                        # leather shoes
+    out[sh] += 0.08 * e1[sh] + SUN[None] * (nh[sh] ** 60 * 0.05 * vs[sh])[:, None]
+    hr = mat == 14                                        # hair: soft broad highlight
+    out[hr] += SUN[None] * (nh[hr] ** 18 * 0.035 * vs[hr])[:, None] + 0.03 * e2[hr]
+    gm = mat == 7
+    out[gm] = A[gm] * 0.3 * E[gm] / np.pi + 0.5 * e1[gm] + SUN[None] * (nh[gm] ** 80 * 0.1 * vs[gm])[:, None]
+    expo = 0.55 / max(float((E_sky_h + SUN * float(Ls[2])).mean()) / np.pi * 0.5, 1e-6) * 0.5 * 1.55   # people: brighter so dark clothes read
+    return aces(out * expo) ** (1 / 2.2)

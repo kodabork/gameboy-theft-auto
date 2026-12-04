@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds steelharbor.gba with clang + lld (no devkitPro needed).
 #   LOGO_ROM=/path/to/a_gba_rom_you_own.gba ./build.sh        (logo needed for real hardware)
-#   REGEN_ASSETS=1 ./build.sh                                  (re-render all sprites, ~40 min)
+#   REGEN_ASSETS=1 ./build.sh                                  (re-render all sprites, ~40 min; cached per frame in build/cache)
 set -e
 cd "$(dirname "$0")"
 mkdir -p build
@@ -9,6 +9,11 @@ python3 tools/gen_tables.py src/tables.c
 [ -f build/terrain.bin ] && [ build/terrain.bin -nt tools/gen_terrain.py ] || python3 tools/gen_terrain.py build/terrain.bin src/terrain.c src/terrain.h
 [ -f build/tring.bin ] && [ build/tring.bin -nt build/terrain.bin ] && [ build/tring.bin -nt tools/pack_terrain.py ] || python3 tools/pack_terrain.py build/terrain.bin build/tring.bin
 [ -f build/laneside.bin ] && [ build/laneside.bin -nt build/terrain.bin ] && [ build/laneside.bin -nt tools/gen_lanez.py ] || python3 tools/gen_lanez.py build/terrain.bin build/lanering.bin build/laneside.bin
+# next version: photoreal mesh cars and people, lit by a free CC0 street HDRI (art/hdri)
+export NEXT_ASSETS=1 CAR_PR=1 PEOPLE_PR=1 CAR_HDRI="${CAR_HDRI:-$PWD/art/hdri/wide_street_01_1k.hdr}"
+[ -x tools/raster ] && [ tools/raster -nt tools/raster.c ] || cc -O2 -o tools/raster tools/raster.c -lm
+[ -f build/textures.bin ] && [ build/textures.bin -nt tools/make_photo_textures.py ] && [ build/textures.bin -nt tools/signs.py ] || \
+    python3 tools/make_photo_textures.py art/cc0 src/textures.c src/textures.h build/textures_prev.png > /dev/null
 if [ -n "$REGEN_ASSETS" ] || [ ! -f build/assets.bin ]; then
     python3 tools/make_assets.py src/assets.c build/assets.bin
     python3 tools/append_props.py src/assets.c src/assets.h build/assets.bin
@@ -18,7 +23,8 @@ CF="$EXTRA_CF -g --target=arm-none-eabi -mcpu=arm7tdmi -mfloat-abi=soft -O2 -ffr
 python3 tools/make_logo.py src/assets.c src/logo.c build/logo_preview.png > /dev/null
 python3 tools/make_portraits.py src/assets.c src/portraits.c > /dev/null
 [ src/interiors.c -nt tools/make_interiors.py ] && [ src/interiors.c -nt src/assets.c ] || python3 tools/make_interiors.py src/assets.c src/interiors.c build/interiors_preview.png > /dev/null
-for f in game world tables gba_main libc assets hud terrain logo portraits interiors minigames minigame_art club_art; do clang $CF $ROMOPT -mthumb -c src/$f.c -o build/$f.o; done
+[ src/hudart.c -nt tools/make_hudart.py ] || python3 tools/make_hudart.py src/hudart.c src/hudart.h build/hudart_prev.png > /dev/null
+for f in game world tables gba_main libc assets hud terrain logo portraits interiors minigames minigame_art club_art textures hudart; do clang $CF $ROMOPT -mthumb -c src/$f.c -o build/$f.o; done
 for f in render collide sound; do clang $CF -marm -c src/$f.c -o build/$f.o; done
 for f in crt0 divmod assets_bin; do :; done
 clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/crt0.s -o build/crt0.o
@@ -28,8 +34,9 @@ clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/assets.s -o build/assets_bin.
 clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/terrain.s -o build/terrain_bin.o
 clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/lanez.s -o build/lanez_bin.o
 clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/tring.s -o build/tring_bin.o
+clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/textures.s -o build/textures_bin.o
 ld.lld -T src/gba.ld -o build/steelharbor.elf build/crt0.o build/vfill.o build/gba_main.o build/game.o build/world.o \
-    build/render.o build/tables.o build/divmod.o build/libc.o build/assets.o build/assets_bin.o build/sound.o build/hud.o build/collide.o build/terrain.o build/terrain_bin.o build/lanez_bin.o build/tring_bin.o build/logo.o build/portraits.o build/interiors.o build/minigames.o build/minigame_art.o build/club_art.o
+    build/render.o build/tables.o build/divmod.o build/libc.o build/assets.o build/assets_bin.o build/sound.o build/hud.o build/collide.o build/terrain.o build/terrain_bin.o build/lanez_bin.o build/tring_bin.o build/logo.o build/portraits.o build/interiors.o build/minigames.o build/minigame_art.o build/club_art.o build/textures.o build/textures_bin.o build/hudart.o
 llvm-objcopy -O binary build/steelharbor.elf build/steelharbor.gba
 python3 tools/fixrom.py build/steelharbor.gba "$LOGO_ROM"
 echo "built build/steelharbor.gba"
