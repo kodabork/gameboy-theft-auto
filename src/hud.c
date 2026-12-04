@@ -595,22 +595,32 @@ IWRAM_ARM void radar_build(u32 *t, int part)
         int u = ox + y * syx - xo * sxx, v = oy + y * syy - xo * sxy;
         int py = 32 + y;
         u32 *trow = t + (py >> 3) * 64 + (py & 7);
-        u32 acc = 0;
-        /* left rim, interior (map lookups), right rim: same pixels as a per-pixel rim test */
+        /* left rim, interior (map lookups), right rim into a row of nibbles, then 8 pixels per word.
+           Pixels of the edge words outside the disc are 0 (the buffer was cleared at part 0). */
         int lo = xi < 0 ? xo + 1 : -xi, hi = xi < 0 ? xo : xi;
-        int px = 32 - xo, sh = (px & 7) * 4;
-        u32 *dst = trow + (px >> 3) * 8;
-#define RPUT(c) do { acc |= (u32)(c) << sh; sh += 4; if (sh == 32) { *dst = acc; dst += 8; acc = 0; sh = 0; } } while (0)
+        u8 row[64] __attribute__((aligned(4)));
+        int w0 = (32 - xo) >> 3, w1 = (32 + xo) >> 3;
+        u32 *rz = (u32 *)(row + w0 * 8);
+        for (int k = 0; k < (w1 - w0 + 1) * 2; k++) rz[k] = 0;
         int x = -xo;
-        for (; x < lo; x++) RPUT(4);
+        for (; x < lo; x++) row[32 + x] = 4;
         u += (x + xo) * sxx; v += (x + xo) * sxy;
-        for (; x <= hi; x++, u += sxx, v += sxy) {
-            unsigned mx = (unsigned)u >> 16, my = (unsigned)v >> 16;
-            RPUT((mx < MM_W && my < MM_W) ? minimap[my * MM_W + mx] : 3);
+        if (x <= hi) {
+            int ue = u + (hi - x) * sxx, ve = v + (hi - x) * sxy;   /* linear: both ends inside means all inside */
+            if ((unsigned)u >> 16 < MM_W && (unsigned)v >> 16 < MM_W && (unsigned)ue >> 16 < MM_W && (unsigned)ve >> 16 < MM_W) {
+                for (; x <= hi; x++, u += sxx, v += sxy) row[32 + x] = minimap[((unsigned)v >> 16) * MM_W + ((unsigned)u >> 16)];
+            } else {
+                for (; x <= hi; x++, u += sxx, v += sxy) {
+                    unsigned mx = (unsigned)u >> 16, my = (unsigned)v >> 16;
+                    row[32 + x] = (mx < MM_W && my < MM_W) ? minimap[my * MM_W + mx] : 3;
+                }
+            }
         }
-        for (; x <= xo; x++) RPUT(4);
-#undef RPUT
-        if (sh) *dst = acc;
+        for (; x <= xo; x++) row[32 + x] = 4;
+        for (int w = w0; w <= w1; w++) {
+            const u8 *q = row + w * 8;
+            trow[w * 8] = q[0] | (q[1] << 4) | (q[2] << 8) | (q[3] << 12) | (q[4] << 16) | (q[5] << 20) | (q[6] << 24) | ((u32)q[7] << 28);
+        }
     }
     if (part != 3) return;
     radar_icons(t, c, s, px0, py0);
