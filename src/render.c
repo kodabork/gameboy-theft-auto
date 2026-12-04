@@ -786,9 +786,8 @@ extern const unsigned char spr_span[];
 /* n / d for the sprite scale divisors (15 distinct f->upx values): an exact multiply by a cached
    reciprocal (Granlund-Montgomery: for n < 2^31 and 2^(l-1) < d <= 2^l, m = ceil(2^(31+l) / d) gives
    floor(n * m / 2^(31+l)) == floor(n / d) for every n). Reciprocals are built with shifts and subtracts. */
-typedef struct { u16 d; u8 sh; u32 m; } UpxRecip;
-EWRAM_BSS static UpxRecip upx_rc[32];
-static int upx_n;
+typedef struct { u32 m; u32 sh; } UpxRecip;
+EWRAM_BSS static UpxRecip upx_rc[512];                /* by divisor (every f->upx is below 512); m == 0: not built yet */
 __attribute__((noinline, section(".romcode"))) u32 upx_recip(u32 d, int *sh)   /* ROM: runs once per divisor */
 {
     int l = 0; while ((1u << l) < d) l++;
@@ -801,10 +800,10 @@ __attribute__((noinline, section(".romcode"))) u32 upx_recip(u32 d, int *sh)   /
 }
 static inline u32 upx_div(u32 n, u32 d)
 {
-    const UpxRecip *c = upx_rc;
-    for (int i = 0; i < upx_n; i++, c++) if (c->d == d) return (u32)(((unsigned long long)n * c->m) >> c->sh);
-    if (upx_n < 32) { int sh; UpxRecip *e = &upx_rc[upx_n++]; e->d = (u16)d; e->m = upx_recip(d, &sh); e->sh = (u8)sh; return (u32)(((unsigned long long)n * e->m) >> sh); }
-    return n / d;
+    if (d >= 512) return n / d;
+    UpxRecip *c = &upx_rc[d];
+    if (!c->m) { int sh; c->m = upx_recip(d, &sh); c->sh = (u32)sh; }
+    return (u32)(((unsigned long long)n * c->m) >> c->sh);
 }
 void sprcol1(u16 *p, int n, const u8 *s, u32 v, u32 inv);              /* vfill.s */
 void sprcol2(u16 *p, int n, const u8 *sa, const u8 *sb, u32 v, u32 inv);
