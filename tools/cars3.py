@@ -3,7 +3,29 @@
 # shape and a cross-section with tumblehome; details (glass, pillars, seams, lamps, grille, plates,
 # mirrors, handles, wheels) are painted onto the surface in shade(), and the lighting adds
 # SDF ambient occlusion and a clear-coat environment reflection.
-import numpy as np
+import numpy as np, os
+# image-based reflections (next version): a CC0 street panorama (Poly Haven, wide_street_01) seen from
+# the car, mirrored left/right in view space so a car at heading -a is still the mirror image of +a
+HDRI = None
+REAL = bool(os.environ.get('CAR_REAL'))           # next version: realism pass (interior, grime, stronger clear coat)
+_hp = os.environ.get('CAR_HDRI')
+if _hp and os.path.exists(_hp):
+    from hdr import read_hdr
+    _h = read_hdr(_hp)
+    _h = np.minimum(_h, 3.0)                                   # tame the sun: the sun highlight is its own term
+    up = _h[: _h.shape[0] // 2].reshape(-1, 3).mean(0)
+    HDRI = (_h * (0.80 / up.mean())).astype(np.float32)        # sky averages about the old sky brightness
+def env_hdri(r, vh):
+    right = np.array((-vh[1], vh[0], 0.0), np.float32)
+    f = r @ vh.astype(np.float32); s = r @ right; z = np.clip(r[:, 2], -1, 1)
+    H, W = HDRI.shape[:2]
+    el = np.arcsin(z); yy = np.clip(((0.5 - el / np.pi) * H).astype(int), 0, H - 1)
+    out = 0
+    for sg in (1, -1):                                         # symmetric: average the two mirror directions
+        az = np.arctan2(sg * s, f)
+        xx = (((az / (2 * np.pi)) + 0.5) * W).astype(int) % W
+        out = out + HDRI[yy, xx]
+    return out * 0.5
 from sprites_sdf import nrm, length, f32, smin
 
 def smooth_table(xs, ys, x0, x1, sig):
@@ -92,6 +114,16 @@ SPECS = {
                   top=[(2.85, 0.66), (2.83, 0.86), (2.70, 0.90), (0.95, 0.98), (0.85, 0.99), (0.20, 1.36), (-0.75, 1.37), (-1.20, 1.04), (-2.80, 1.02), (-2.85, 0.84)],
                   belt=[(0.85, 0.99), (-1.20, 1.05)], bot=[(2.85, 0.34), (2.50, 0.22), (-2.50, 0.22), (-2.85, 0.36)],
                   gh=0.86, nose=9.0, tail=9.0, lamp='quad', grille='wide', tail_l='bar', sport=False, vinyl=True),
+    # modern mid-size sedan: high belt, fast windscreen, short deck, big wheels
+    'modern': dict(L=4.90, W=1.86, wb=2.85, xf=1.45, wr=0.35, tw=0.24, zr=0.15, sharp=0.09,
+                   top=[(2.45, 0.62), (2.42, 0.78), (2.20, 0.86), (1.10, 0.98), (0.98, 1.00), (0.20, 1.40), (-0.60, 1.44), (-1.45, 1.12), (-2.05, 1.06), (-2.40, 1.02), (-2.45, 0.84)],
+                   belt=[(0.98, 1.00), (-1.45, 1.10)], bot=[(2.45, 0.30), (2.20, 0.19), (-2.20, 0.19), (-2.45, 0.34)],
+                   gh=0.84, nose=3.2, tail=4.5, lamp='slim', grille='wide', tail_l='bar', sport=False, crown=0.04, roof_crown=0.08),
+    # modern crossover SUV: raked tailgate, chunky arches
+    'crossover': dict(L=4.70, W=1.90, wb=2.80, xf=1.35, wr=0.38, tw=0.25, zr=0.24, sharp=0.08,
+                      top=[(2.35, 0.78), (2.32, 0.98), (2.10, 1.06), (1.05, 1.16), (0.92, 1.18), (0.25, 1.66), (-1.40, 1.68), (-2.15, 1.50), (-2.30, 1.20), (-2.35, 0.96)],
+                      belt=[(0.92, 1.18), (-2.10, 1.28)], bot=[(2.35, 0.44), (2.05, 0.30), (-2.05, 0.30), (-2.35, 0.46)],
+                      gh=0.86, nose=3.6, tail=6.0, lamp='slim', grille='tall', tail_l='bar', sport=False, crown=0.04, roof_crown=0.08, cladding=True),
 }
 
 class Car3:
@@ -112,7 +144,7 @@ class Car3:
         tx, tz = zip(*sorted(S['top']))
         bx, bz = zip(*sorted(S['bot']))
         if kind not in ('pickup', 'boxtruck', 'van', 'suv'): bz = tuple(v - 0.025 for v in bz)   # sit lower
-        sh = S.get('sharp', 0.05)
+        sh = S.get('sharp', 0.05) * (0.55 if REAL else 1.0)       # realism: crisper profile breaks
         self.gx, self.gT = smooth_table(tx, tz, x0, x1, sh)
         _, self.gB = smooth_table(bx, bz, x0, x1, sh * 1.5)
         # body top (hood -> beltline -> deck): roof clipped down to the belt line between cowl and backlight
@@ -123,7 +155,7 @@ class Car3:
         _, self.gTb = smooth_table(self.gx, tb, x0, x1, sh)
         self.cowl, self.blx = cx, rx
         self.wx = (S['xf'], S['xf'] - S['wb'])
-        self.wr, self.tw = S['wr'] * 1.10, S['tw'] * 1.12   # v0.23: bigger wheels, filling the arches
+        self.wr, self.tw = (S['wr'] * 1.02, S['tw'] * 1.08) if REAL else (S['wr'] * 1.16, S['tw'] * 1.20)   # real tyre sizes
         self.hw = S['W'] / 2
         # Lipschitz factors: the profiles are height fields, and where one drops steeply (an upright
         # tailgate, rear window or nose) "z - T(x)" overstates the true distance by sqrt(1 + T'^2).
@@ -150,6 +182,12 @@ class Car3:
         # a square tail keeps some width at the very end, so the tailgate plane (not the tapering
         # flank) defines the surface there and its shading is clean
         xn = np.clip(np.abs(x) / L2, 0, np.where(x > 0, 1.0, S.get('tail_xn', 1.0)))
+        if REAL:
+            # nearly square from above: full width to a tight rounded corner, a little taper toward the nose
+            rc = np.where(x > 0, 0.42, 0.30) * (8.0 / np.maximum(p, 3.0)) ** 0.35
+            d = np.clip(np.abs(x) - (L2 - rc), 0, None) / rc
+            taper = 1 - 0.035 * np.clip((x - 0.8) / (L2 - 0.8), 0, 1) ** 2
+            return self.hw * taper * np.sqrt(np.clip(1 - d ** 2, 0, 1)) ** 0.85
         return self.hw * (1 - xn ** p) ** (1 / p)
 
     def parts(self, p):
@@ -178,11 +216,19 @@ class Car3:
         # crisp shoulder line at 70 % height: flat flank below, rolled-in upper body above
         tumble = 1 - 0.04 * (1 - np.clip(zn / 0.30, 0, 1)) ** 2 - np.where(zn > 0.78, 0.010 + 0.05 * np.clip((zn - 0.78) / 0.22, 0, 1), 0)
         Wz = Wp * tumble
-        r = S.get('corner', 0.032)
+        r = S.get('corner', 0.032) * (0.6 if REAL else 1.0)
         kT, kTb, kB, kW = self.kfac(x)
         q = np.stack([(ay - Wz) * kW + r, np.maximum((z - Tb) * kTb, (B - z) * kB) + r], -1)
         body = (length(np.maximum(q, 0)) + np.minimum(q.max(-1), 0) - r) * 0.85
         body = np.maximum(body, np.abs(x) - S['L'] / 2)
+        if REAL:
+            # bumper band: 2.5 cm proud of the faces between 12 and 38 cm above the rocker, full width
+            zb = z - B
+            band = (zb > 0.02) & (zb < 0.36)
+            bq = np.stack([np.abs(x) - (S['L'] / 2 + 0.025), ay - (Wp + 0.012), np.maximum(0.02 - zb, zb - 0.36)], -1)
+            bump = length(np.maximum(bq, 0)) + np.minimum(bq.max(-1), 0) - 0.02
+            bump = np.maximum(bump, (S['L'] / 2 - 0.45) - np.abs(x))        # only at the ends
+            body = np.minimum(body, bump)
         # greenhouse: narrower, leaning in toward the roof
         gh_on = T0 > Tb0 + 0.02
         gt = np.clip((z - Tb) / np.maximum(T - Tb, 0.05), 0, 1)
@@ -227,7 +273,7 @@ class Car3:
         tires = 9.0
         for wx in self.wx:
             rad = np.sqrt((x - wx) ** 2 + (z - self.wr) ** 2)
-            arch = np.maximum(rad - (self.wr + 0.028), (self.hw - 0.34) - ay)
+            arch = np.maximum(rad - (self.wr + 0.022), (self.hw - 0.34) - ay)
             shell = np.maximum(shell, -arch)
             yc = self.hw - self.tw / 2 - 0.004                  # flush with the body side
             qt = np.stack([rad - self.wr + 0.04, np.abs(ay - yc) - self.tw / 2 + 0.04], -1)
@@ -293,6 +339,9 @@ class Car3:
         winframe = g & side & (edge_top | edge_bot)
         glass = g & ~a_pillar & ~b_pillar & ~c_pillar & ~winframe
         alb[g & (a_pillar | b_pillar | winframe)] = (0.03, 0.03, 0.035); mat[g & (a_pillar | b_pillar | winframe)] = 5
+        if self.kind in ('fullsize', 'luxury', 'wagon', 'yacht', 'compact'):
+            trimline = g & side & edge_bot & ((z - Tb) > frame - 0.006)
+            alb[trimline] = (0.78, 0.79, 0.82); mat[trimline] = 7     # bright belt trim under the side glass
         # windscreen and rear window: the sloped part of the cabin top, inside a painted frame
         slope = np.interp(x, self.gx, np.gradient(self.gT, self.gx))
         roof = float(self.gT.max())
@@ -318,6 +367,15 @@ class Car3:
         cp = g & c_pillar & ~glass
         alb[cp] = self.paint; mat[cp] = 0
         mat[glass] = 1; alb[glass] = (0.02, 0.025, 0.03)
+        if REAL:
+            sideg = glass & side
+            hz = z - Tb                                              # height above the window line
+            seat_x = [self.cowl - 0.70, self.cowl - 1.55] if not S.get('van') else [self.cowl - 0.70]
+            for sx_ in seat_x:
+                back = sideg & (np.abs(x - sx_) < 0.17) & (hz < 0.20)
+                alb[back] = (0.10, 0.10, 0.11)
+                head = sideg & (((x - sx_ - 0.02) / 0.09) ** 2 + ((hz - 0.27) / 0.075) ** 2 < 1)
+                alb[head] = (0.12, 0.12, 0.13)
         # ---- front and rear faces
         front = car & (nx > 0.35) & (x > L2 - 0.55)
         rear = car & (nx < -0.35) & (x < -L2 + 0.55)
@@ -330,7 +388,7 @@ class Car3:
         lk = {'compact': 'teardrop', 'luxury': 'teardrop', 'minivan': 'teardrop', 'fullsize': 'composite',
               'pickup': 'composite', 'wagon': 'composite', 'van': 'composite', 'hatch5': 'twinround',
               'gt': 'popup', 'super': 'popup', 'muscle': 'quad', 'suv': 'stacked', 'boxtruck': 'stacked',
-              'tuner': 'slim', 'yacht': 'quadrect'}.get(self.kind, 'composite')
+              'tuner': 'slim', 'yacht': 'quadrect', 'modern': 'slim', 'crossover': 'slim'}.get(self.kind, 'composite')
         crown = S.get('crown', 0.035)
         top_z = hood_z - 0.085                             # inner top edge; the outer end rises 7 cm toward the hood line
         LH = {'composite': 0.15, 'teardrop': 0.17, 'twinround': 0.16, 'quad': 0.15, 'quadrect': 0.12,
@@ -453,7 +511,7 @@ class Car3:
         if not S['sport']: alb[fplate] = (0.86, 0.86, 0.82); mat[fplate] = 9
         # rear: tail lamps, plate, reverse lights, exhaust
         tk = S['tail_l']
-        tz0, tz1 = rz - 0.24, rz - 0.04
+        tz0, tz1 = rz - 0.30, rz - 0.03
         if tk == 'vertical':
             tl = rear & (ay > self.hw * 0.80) & (fz > rz * 0.40) & (fz < rz - 0.03)
         elif tk == 'bar':
@@ -484,11 +542,16 @@ class Car3:
         lip = car & (fz < 0.06) & (np.abs(nz) < 0.7) & ~glass
         alb[lip] = (0.04, 0.04, 0.045); mat[lip] = 5
         if self.kind in ('pickup', 'fullsize'):
-            cb = (front | rear) & (fz > 0.07) & (fz < 0.22) & ~fplate & ~plate & ~exh & ~gr
-            alb[cb] = (0.55, 0.56, 0.58); mat[cb] = 7
+            cb = (front | rear) & (fz > 0.15) & (fz < 0.19) & ~fplate & ~plate & ~exh & ~gr
+            alb[cb] = (0.72, 0.73, 0.76); mat[cb] = 7
         # side: rocker in black, door seams, handles, wheel-arch liners
         sideb = car & (np.abs(ny) > 0.45) & ~g
-        rock = sideb & (z < B + 0.07)
+        rock = sideb & (z < B + (0.16 if S.get('cladding') else 0.07))
+        if S.get('cladding'):
+            for wx_ in self.wx:
+                rr = np.sqrt((x - wx_) ** 2 + (z - self.wr) ** 2)
+                clad = car & (np.abs(ny) > 0.3) & (rr < self.wr + 0.10) & (rr > self.wr + 0.01)
+                alb[clad] = (0.06, 0.06, 0.065); mat[clad] = 5
         alb[rock] = (0.05, 0.05, 0.055); mat[rock] = 5
         seams = []
         if self.kind in ('compact', 'fullsize', 'hatch5', 'suv'):
@@ -542,7 +605,7 @@ class Car3:
         dx = x - wxs[k]; dz = z - self.wr
         rad = np.sqrt(dx ** 2 + dz ** 2)
         outer = wheel & (np.abs(ny) > 0.6)
-        rim_r = self.wr * (0.74 if self.sport else 0.68)
+        rim_r = self.wr * (0.76 if self.sport else 0.72)
         rim = outer & (rad < rim_r)
         ang = np.arctan2(dz, dx)
         nsp = 10 if self.sport else 5
@@ -557,6 +620,17 @@ class Car3:
         alb[disc] = (0.30, 0.29, 0.28); mat[disc] = 3
         wall = outer & (rad > rim_r) & (rad < rim_r + 0.03)
         alb[wall] = (0.08, 0.08, 0.085)
+        side_wall = outer & (rad > rim_r + 0.03) & (rad < self.wr - 0.03)
+        alb[side_wall] = (0.075, 0.075, 0.08)                      # sidewall a shade lighter than the tread
+        alb[rim & lip_r] = (0.80, 0.81, 0.84); mat[rim & lip_r] = 7  # polished rim lip
+        if REAL:
+            low = car & (mat == 0)
+            g_ = np.clip(1 - (z - B) / 0.35, 0, 1) * 0.22
+            for wx_ in self.wx:
+                rr = np.sqrt((x - wx_) ** 2 + (z - self.wr) ** 2)
+                g_ = np.maximum(g_, np.clip(1 - (rr - self.wr) / 0.25, 0, 1) * 0.28)
+            dirt = np.array((0.30, 0.27, 0.22), f32)
+            alb[low] = alb[low] * (1 - g_[low, None]) + dirt * g_[low, None]
         return self.light(p, n, view, alb, mat)
 
     # ------------------------------------------------------------ lighting
@@ -580,11 +654,14 @@ class Car3:
         r = view - 2 * (view * n).sum(-1)[:, None] * n
         cosv = np.clip(-(view * n).sum(-1), 0, 1)
         F = (0.04 + 0.96 * (1 - cosv) ** 5)[:, None]
-        envc = self.env(r)
+        envc = env_hdri(r, vh) if HDRI is not None else self.env(r)
         h = nrm(Ls - view)
         sp = np.clip((n * h).sum(-1), 0, 1)[:, None]
         m = mat[:, None]
-        paint = base * 0.92 + envc * (0.13 + 0.80 * F) * ao + (1.0 * sp ** 150 + 0.18 * sp ** 14) * ao
+        if HDRI is not None:      # clear coat over the paint: reflections tinted by nothing, strength by Fresnel
+            paint = base * 0.92 + envc * (0.06 + (0.75 if REAL else 0.42) * F) * ao + (1.0 * sp ** 150 + 0.18 * sp ** 14) * ao
+        else:
+            paint = base * 0.92 + envc * (0.13 + 0.80 * F) * ao + (1.0 * sp ** 150 + 0.18 * sp ** 14) * ao
         # tinted glass: dark interior, a soft sky reflection that is stronger on the raked screens
         # (they face the sky) and toward their top edge, so windows read as glass, not holes
         sky_t = np.clip(r[:, 2:3] * 2.0, 0, 1)

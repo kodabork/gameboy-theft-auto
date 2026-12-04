@@ -133,6 +133,25 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
 - Test builds: `EXTRA_CF="-DDEBUG_SHOP=33"` starts on foot at shop 33's door (gbaprof/mGBA screenshots); host key `0xF10 + i` reaches every shop (0xF30-0xF33 are the clubs).
 - v0.49 also: coast traffic stays on the road (`Car.cp` is u16; only cops leave it), drivers flee gunfire and explosions (`car_panic`, `traffic_rejoin`, `Car.flee`), and the ROM trim (29.1 -> 24.7 MB): `tools/pack_terrain.py` packs the coast ring into `build/tring.bin` (`src/tring.s`, lookups `tm_cell`/`tr_cell` in collide.c, full arrays on HOST), `gen_lanez.py` dedupes texel maps. ROM wait states 2/1 (`0x431B`). `__bss_end` is 0x74FC, lowest stack 0x7850: fine, but check with `STACK=1` after IWRAM changes.
 
+## Next version (v1.1, from v1.0)
+- **Build defaults.** `build.sh` exports `NEXT_ASSETS=1 CAR_PR=1 PEOPLE_PR=1 CAR_HDRI=art/hdri/wide_street_01_1k.hdr` and compiles `tools/raster` (C triangle rasteriser, git-ignored).
+- **Sprite cache.** The cache key (`frame_render.job_key`) includes those variables (`CAR_HDRI` is an absolute path) and the hashes of `carmesh.py`, `sprites_people.py`, `car_models.py` and `raster.c`. Editing any of them re-renders about 13k frames (about 30 min). Per-car lamp positions live in `make_assets.py` (`lamp_info`) for that reason.
+- **Cars.** `tools/carmesh.py` `MeshCar` builds lofted meshes from the specs in `tools/car_models.py` (39 models, mixed eras).
+  - `render_pr` does image-based lighting from the HDRI (`cars3.env_hdri`, light directions mirror-symmetric because stored frames are mirrored), shadow maps through `raster`, sun at 4.5x sky and ACES tone mapping.
+  - Material ids: 0-9 car, 10-14 cloth/trousers/leather/skin/hair.
+  - `make_assets.py` writes `car_lamps[N][5]` (front height, rear height, front and rear lateral offsets, roof). game.c uses it for night lamp dots and the siren.
+- **People.** `tools/humanmesh.py` `MeshHuman` (lofted body sections, posed by the `sprites_people` skeleton) is rendered with the same lighting. PED_SS 3, CAR_SS 4, no outline. `make_interiors.py` uses it for dancers, bouncer and clerks (`Clerk`).
+- **Building textures.**
+  - Inputs: `art/cc0` (ambientCG CC0 photos, 256 px) plus `make_facades.py` and `signs.py` (our own windows, shop fronts, signs).
+  - `tools/make_photo_textures.py` writes `src/textures.c/.h` and `build/textures.bin` (`src/textures.s`). build.sh regenerates it when missing. The output is deterministic: a clean build gives a byte-identical ROM.
+  - Palette: textures 224..251, sprites 104..223.
+  - render.c `draw_wall` samples per pixel through `texcol` (vfill.s), with 8 variants (lit/shade x 4 fog) x 4 mips. The screen-edge fix clamps `u` and the near-plane `izb`.
+  - Cost: about 11% (city bench 18.7 vs 21.1 fps in gbaprof).
+- **HUD.** `tools/make_hudart.py` writes `src/hudart.c/.h`: big digits, weapon icons from `tools/real_icons.py` (pistol and SMG shrunk from real profiles; long guns and the fist laid out pixel by pixel), stars and a heart. These are 4bpp OBJ tiles at OBJ tile 672, palette bank 6.
+  - hud.c `spr()` and `big_num()` draw the right-aligned cluster (`XR = 237`). `TxtObj` has `shape`.
+  - Test build: `EXTRA_CF="-DDEBUG_SHOP=3 -DDEBUG_GUNS=1"` starts on foot with every gun (L cycles).
+- **Wanted heat.** game.c `crime(level)` adds heat (5/10/16), stars at `heat_star[] = {0,1,14,32,55,85}`, floor of 2 stars for level-2 crimes. Witnesses are 1 in 6 within 28 m; police ram threshold `> 9`; cool-down 7 s per step.
+
 ## Memory budget
 - **IWRAM:** the stack sits at 0x7E00. v0.48: `__bss_end` 0x739C, deepest stack about 0x77F0 (check both with `STACK=1` after any IWRAM change). Keep `__bss_end` (`llvm-nm build/steelharbor.elf | grep __bss_end`) at or below about 0x7400 (v0.20: 0x6A5C, after `g_world` moved to EWRAM; v0.31: 0x6CDC, after the radar icons moved to ROM). render.o, collide.o and sound.o code lives in IWRAM; code that runs once or rarely goes in ROM with `__attribute__((section(".romcode")))`.
 - Put big arrays in EWRAM with `EWRAM_BSS`.

@@ -384,3 +384,48 @@ gmiss:
     PACK    16
     ldmfd   sp!, {pc}
     .pool
+
+@ Photo-textured wall column: one texel per row, rows alternating between two fog variants.
+@ u16 *texcol(u16 *dst, int rows, const u8 *ca, const u8 *cb, u32 t, u32 dt)   rows >= 1
+@ row i reads (i even ? ca : cb)[t >> 16] then t += dt; each texel is written to both pixels.
+    .section .iwram, "ax", %progbits
+    .arm
+    .align 2
+    .global texcol
+texcol:
+    push    {r4-r7, lr}
+    ldr     r4, [sp, #20]               @ t
+    ldr     r5, [sp, #24]               @ dt
+    subs    r1, r1, #4
+    blt     2f
+1:  ldrb    r6, [r2, r4, lsr #16]
+    add     r4, r4, r5
+    ldrb    r7, [r3, r4, lsr #16]
+    add     r4, r4, r5
+    orr     r6, r6, r6, lsl #8
+    orr     r7, r7, r7, lsl #8
+    strh    r6, [r0], #240
+    strh    r7, [r0], #240
+    ldrb    r6, [r2, r4, lsr #16]
+    add     r4, r4, r5
+    ldrb    r7, [r3, r4, lsr #16]
+    add     r4, r4, r5
+    orr     r6, r6, r6, lsl #8
+    orr     r7, r7, r7, lsl #8
+    strh    r6, [r0], #240
+    strh    r7, [r0], #240
+    subs    r1, r1, #4
+    bge     1b
+2:  adds    r1, r1, #4
+    beq     4f
+3:  ldrb    r6, [r2, r4, lsr #16]
+    add     r4, r4, r5
+    orr     r6, r6, r6, lsl #8
+    strh    r6, [r0], #240
+    mov     r7, r2                      @ swap variants for the next row
+    mov     r2, r3
+    mov     r3, r7
+    subs    r1, r1, #1
+    bne     3b
+4:  pop     {r4-r7, lr}
+    bx      lr

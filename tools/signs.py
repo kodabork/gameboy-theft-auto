@@ -1,0 +1,107 @@
+# Shop signs drawn straight at game-texel size (10 per metre) on a 60 x 40 ground-floor tile, so the
+# lettering stays crisp: lightboxes, neon, painted awning valances, blade signs, channel letters.
+import numpy as np
+from PIL import Image, ImageDraw, ImageFont, ImageFilter
+
+FD = '/usr/share/fonts/'
+FONTS = {'bold': FD + 'truetype/dejavu/DejaVuSans-Bold.ttf', 'serif': FD + 'truetype/dejavu/DejaVuSerif-Bold.ttf',
+         'italic': FD + 'truetype/freefont/FreeSansBoldOblique.ttf', 'script': FD + 'truetype/liberation/LiberationSerif-BoldItalic.ttf',
+         'black': FD + 'opentype/inter/Inter-ExtraBold.otf', 'cond': FD + 'truetype/liberation/LiberationSans-Bold.ttf'}
+def C(*c): return np.array(c, np.float32) / 255
+
+def mask(text, font, size, w=60, h=40, x=0, y=0, sw=0):
+    """1-bit text mask at texel resolution (no anti-aliasing: palette-friendly)"""
+    im = Image.new('L', (w, h), 0); d = ImageDraw.Draw(im)
+    f = ImageFont.truetype(FONTS[font], size)
+    d.fontmode = '1'
+    d.text((x, y), text, fill=255, font=f, stroke_width=sw, stroke_fill=255)
+    return np.asarray(im) > 127
+def text_box(text, font, size):
+    f = ImageFont.truetype(FONTS[font], size); b = f.getbbox(text); return b[2] - b[0], b[3] - b[1], b
+def put(t, text, font, size, cx, cy, col, outline=None, glow=None, maxw=None):
+    w, h, b = text_box(text, font, size)
+    while maxw and w > maxw and size > 5:
+        size -= 1; w, h, b = text_box(text, font, size)
+    x, y = int(round(cx - w / 2 - b[0])), int(round(cy - h / 2 - b[1]))
+    if glow is not None:                                              # neon halo
+        m = mask(text, font, size, t.shape[1], t.shape[0], x, y)
+        g = np.asarray(Image.fromarray((m * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.2))).astype(np.float32) / 255
+        g = np.clip(g * 1.6, 0, 1)[..., None]
+        t[:] = t * (1 - g * 0.85) + glow * g * 0.85
+    if outline is not None:
+        m = mask(text, font, size, t.shape[1], t.shape[0], x, y, sw=1); t[m] = outline
+    m = mask(text, font, size, t.shape[1], t.shape[0], x, y); t[m] = col
+def box(t, x0, y0, x1, y1, col): t[y0:y1, x0:x1] = col
+def frame(t, x0, y0, x1, y1, col): t[y0, x0:x1] = col; t[y1 - 1, x0:x1] = col; t[y0:y1, x0] = col; t[y0:y1, x1 - 1] = col
+def shadow(t, x0, y0, x1, y1, k=0.6): t[y1:y1 + 1, x0 + 1:x1 + 1] *= k; t[y0 + 1:y1 + 1, x1:x1 + 1] *= k
+def lightbox(t, x0, y0, x1, y1, face, rim=C(40, 40, 44)):
+    shadow(t, x0, y0, x1, y1); box(t, x0, y0, x1, y1, face); frame(t, x0, y0, x1, y1, rim)
+    t[y0 + 1, x0 + 1:x1 - 1] = np.clip(face * 1.15, 0, 1)            # lit top edge
+
+def blade(t, x0, y0, letters, face, ink, rim=C(30, 30, 34), font='bold', size=7):
+    """projecting sign, letters stacked vertically"""
+    h = len(letters) * 7 + 3
+    shadow(t, x0, y0, x0 + 8, y0 + h); box(t, x0, y0, x0 + 8, y0 + h, face); frame(t, x0, y0, x0 + 8, y0 + h, rim)
+    t[y0 + 2:y0 + 3, x0 - 2:x0] = rim                                  # bracket
+    for i, ch in enumerate(letters): put(t, ch, font, size, x0 + 4, y0 + 5 + i * 7, ink)
+
+# ------------------------------------------------------------------ the shops
+def sals_pizza(t):
+    lightbox(t, 3, 1, 57, 12, C(176, 28, 30))
+    put(t, "Sal's", 'script', 10, 15, 6, C(255, 250, 236), outline=C(90, 10, 10), maxw=22)
+    put(t, 'PIZZA', 'black', 8, 41, 6, C(255, 214, 90), outline=C(90, 10, 10), maxw=26)
+    for x in range(3, 57): t[12, x] = C(30, 140, 60) if x < 21 else (C(240, 240, 236) if x < 39 else C(200, 30, 36))
+def lucky_deli(t):
+    box(t, 2, 16, 58, 19, C(26, 100, 52))                              # awning valance with the name painted on
+    put(t, 'LUCKY DELI', 'cond', 6, 30, 17, C(248, 244, 228), maxw=52)
+    lightbox(t, 3, 2, 48, 11, C(250, 244, 222), C(30, 80, 44))
+    put(t, 'DELI', 'black', 8, 25, 6, C(26, 100, 52), maxw=40)
+    blade(t, 51, 2, 'DELI', C(250, 222, 70), C(170, 30, 30))
+def bodega(t):
+    lightbox(t, 2, 1, 58, 12, C(252, 214, 56), C(60, 40, 10))
+    put(t, 'BODEGA', 'black', 9, 22, 6, C(196, 22, 28), maxw=38)
+    box(t, 44, 3, 56, 10, C(196, 22, 28)); put(t, '24H', 'bold', 6, 50, 6, C(255, 255, 255), maxw=11)
+    put(t, 'OPEN', 'bold', 6, 14, 26, C(255, 60, 60), glow=C(255, 40, 60))          # neon in the window
+def suds(t):
+    lightbox(t, 4, 1, 56, 12, C(36, 110, 196), C(20, 50, 100))
+    put(t, 'SUDS', 'black', 10, 23, 6, C(255, 255, 255), outline=C(20, 60, 120), maxw=34)
+    yy, xx = np.mgrid[0:40, 0:60]
+    for x, y, r in ((46, 5, 2.2), (51, 8, 1.4), (52, 3, 1.2)):
+        ring = np.abs(np.hypot(xx - x, yy - y) - r) < 0.6; t[ring] = C(190, 236, 255)
+def rusty_nail(t):
+    put(t, 'Rusty Nail', 'script', 10, 30, 6, C(255, 150, 210), glow=C(255, 60, 170), maxw=54)
+    put(t, 'BAR', 'bold', 6, 49, 22, C(120, 230, 255), glow=C(40, 180, 255))
+    for i in range(4): t[30 - i, 47 + i] = t[30 - i, 53 - i] = C(120, 230, 255)    # neon martini glass
+    t[30:33, 50] = C(120, 230, 255)
+def rosas_diner(t):
+    box(t, 1, 1, 59, 13, C(210, 214, 220)); frame(t, 1, 1, 59, 13, C(130, 134, 140))
+    for x in range(2, 58, 2): t[12, x] = C(240, 242, 246)
+    put(t, "Rosa's", 'script', 8, 14, 7, C(30, 120, 140), maxw=22)
+    put(t, 'DINER', 'black', 9, 41, 7, C(255, 70, 70), glow=C(255, 40, 40), maxw=30)
+def nails(t):
+    lightbox(t, 6, 2, 54, 12, C(244, 170, 200), C(150, 60, 100))
+    put(t, 'NAILS', 'serif', 8, 22, 7, C(120, 20, 70), maxw=26)
+    put(t, 'by Kim', 'script', 7, 42, 7, C(255, 255, 255), maxw=18)
+def fresh_market(t):
+    for i, ch in enumerate('FRESH'):                                   # channel letters straight on the wall
+        put(t, ch, 'black', 8, 6 + i * 7, 6, C(60, 170, 70), outline=C(20, 60, 24))
+    put(t, 'MARKET', 'cond', 6, 48, 6, C(250, 250, 240), outline=C(30, 30, 30), maxw=20)
+    for k, col in enumerate((C(220, 60, 40), C(250, 170, 30), C(110, 180, 50), C(240, 220, 60))):   # fruit crates out front
+        x = 4 + k * 7; box(t, x, 33, x + 6, 37, C(140, 100, 60))
+        for j in range(3): t[32, x + 1 + j * 2] = col; t[33, x + j * 2] = col
+def cafe_luna(t):
+    lightbox(t, 6, 1, 54, 12, C(20, 22, 26), C(150, 120, 60))
+    put(t, 'Cafe Luna', 'serif', 7, 34, 6, C(232, 196, 110), maxw=36)
+    yy, xx = np.mgrid[0:40, 0:60]
+    moon = (np.hypot(xx - 11, yy - 6) < 3.2) & ~(np.hypot(xx - 12.6, yy - 5) < 2.6); t[moon] = C(250, 230, 150)
+def bolt_hardware(t):
+    lightbox(t, 2, 1, 58, 12, C(236, 120, 30), C(80, 40, 10))
+    put(t, 'BOLT', 'black', 9, 15, 6, C(20, 20, 24), maxw=22)
+    put(t, 'HARDWARE', 'cond', 6, 40, 6, C(255, 255, 255), maxw=30)
+    for (x, y) in ((54, 2), (53, 4), (55, 4), (54, 6), (53, 8), (54, 10)): t[y:y + 2, x] = C(255, 240, 60)
+def lobby_number(t):
+    put(t, '1200', 'serif', 8, 30, 3, C(220, 180, 90), outline=C(60, 44, 20))
+def garage(t):
+    put(t, 'NO PARKING', 'cond', 6, 19, 5, C(250, 250, 250), outline=C(170, 20, 20), maxw=34)
+SIGNS = {'pizza': sals_pizza, 'deli': lucky_deli, 'bodega': bodega, 'laundry': suds, 'bar': rusty_nail, 'diner': rosas_diner,
+         'nails': nails, 'grocery': fresh_market, 'cafe': cafe_luna, 'hardware': bolt_hardware, 'lobby': lobby_number, 'garage': garage}

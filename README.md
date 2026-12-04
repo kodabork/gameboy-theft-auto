@@ -22,6 +22,32 @@ read and learn from the code, change it and share it for free. You may **not** s
 cartridges or ROMs of it, or use it in anything commercial without written permission from the
 copyright holder (kodabork).
 
+## What's new in v1.1 (the next version, work in progress)
+- **New look.**
+  - Buildings use free CC0 photo textures (brick, plaster, concrete) with our own windows, shop fronts, awnings and signs.
+  - The texture stays steady at the screen edges.
+- **39 realistic cars from several eras.**
+  - Muscle cars, tuners, sedans, hatchbacks, wagons, vans, pickups, trucks, SUVs, taxis and police cars.
+  - Built as 3D models, lit like a photo by a real street sky (HDRI) with soft shadows, then shrunk to Game Boy size.
+  - Night headlights and tail lights sit on each model's real lamps.
+- **Realistic people.**
+  - Real 3D body shapes with natural shoulders and arms, instead of the old rounded figures.
+  - Same photoreal lighting as the cars; ragdolls still work.
+  - The strip club dancers, bouncer and shop clerks use the new people too.
+- **New HUD.**
+  - Right-aligned with big outlined digits for the clock and money, a health bar with a heart, and gold wanted stars.
+  - New weapon icons drawn from real guns: pistol, SMG, pump shotgun, scoped sniper rifle, rocket launcher, fist.
+- **Wanted level is harder to get.**
+  - Crimes build up "heat"; a single bump or punch rarely brings the police.
+  - Fewer witnesses call it in, and the heat cools down while you hide.
+- **Known:** the city runs about 11% slower than v1.0 because of the photo textures. Speeding it back up is next, along with
+  compressing the ROM to make room for a new map and better gun mechanics.
+
+## What's new in v1.0
+- **Version 1.0: the finished first game.** Same game as v0.49, marked as the final release of
+  this build. Work on the next version (prettier graphics, better gun mechanics and a new map that
+  isn't just a grid) continues from here.
+
 ## What's new in v0.49
 - **Strip clubs.** Four "Velvet Room" clubs around the city (Docks, Downtown, Industrial and the
   Heights), shown in magenta on the pause map. Walk in from the street and:

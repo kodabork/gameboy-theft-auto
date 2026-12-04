@@ -74,6 +74,26 @@ OUTFITS = {
                    skin=(0.90, 0.74, 0.64), hair=(0.92, 0.80, 0.50), long=True, female=True, bikini=True),
 }
 
+import os as _os
+REALP = bool(_os.environ.get('PEOPLE_PR'))          # next version: realistic bodies and clothes
+GARMENT = {'player': 'jacket', 'grey': 'jacket', 'red': 'hoodie', 'navy': 'tshirt', 'suit': 'suit', 'green': 'jacket',
+           'white': 'tshirt', 'cop': 'uniform', 'bohdan': 'jacket', 'dee': 'jacket', 'marta': 'hoodie', 'woman_a': 'tshirt',
+           'woman_b': 'jacket'}
+BUILD = {'green': 'heavy', 'navy': 'athletic', 'player': 'athletic', 'cop': 'athletic', 'grey': 'slim', 'bohdan': 'heavy'}
+HAIRSTYLE = {'player': 'crop', 'grey': 'crop', 'navy': 'crop', 'suit': 'long', 'green': 'crop', 'cop': 'crop', 'red': 'ponytail', 'white': 'long'}
+STUBBLE = {'player', 'green', 'grey', 'navy'}
+SNEAKERS = {'red', 'navy', 'white', 'green', 'woman_b', 'marta', 'woman_a'}
+
+def _seg(p, a, b):
+    ab = b - a; L = float(np.linalg.norm(ab))
+    t = np.clip(((p - a) * ab).sum(-1) / max(L * L, 1e-9), 0, 1)
+    return t, L
+def folds_along(p, a, b, centre_t, amp, freq, width):
+    """ring-shaped cloth wrinkles around a bone, strongest near centre_t (e.g. the elbow end)"""
+    t, L = _seg(p, a, b)
+    sdist = (t - centre_t) * L
+    return amp * np.exp(-(sdist / width) ** 2) * np.sin(sdist * freq + 0.6 * np.sin(p[..., 0] * 70 + p[..., 1] * 50))
+
 def wrapa(a): return (a + np.pi) % (2 * np.pi) - np.pi
 def bump(phi, c, w): return np.exp(-(wrapa(phi - c) / w) ** 2)
 
@@ -93,11 +113,14 @@ GAIT = {   # hip flexion, knee flexion curves (radians) for one leg over its cyc
 class Human:
     def __init__(self, outfit, phase=0.0, moving=True, down=False, down_seed=0, mode=None, gun=False, tumble=0.0, weapon='pistol'):
         o = OUTFITS[outfit]
+        self.name = outfit
         self.o = {k: np.array(v, f32) for k, v in o.items() if k not in ('long', 'cap', 'female', 'skirt', 'bob', 'older', 'bikini')}
         self.older = o.get('older', False)
         self.long = o['long']; self.cap = o.get('cap', False)
         self.fem = o.get('female', False); self.skirt = o.get('skirt', False); self.bob = o.get('bob', False)
         self.bikini = o.get('bikini', False)
+        if REALP and outfit == 'suit':                # a dark suit photographs as charcoal, not black
+            self.o['top'] = self.o['legs'] = np.array((0.27, 0.27, 0.30), f32)
         sway = 0.0
         if mode is None: mode = 'down' if down else ('walk' if moving else 'idle')
         self.down = down or mode == 'down'
@@ -121,11 +144,14 @@ class Human:
             elif mode in GAIT:
                 g = GAIT[mode]
                 f = phase + (0.0 if sg > 0 else np.pi)
-                th = g['hip'](f); kn = g['knee'](f); push = g['push'](f)
+                th = g['hip'](f); kn = g['knee'](f); push = g['push'](f) * (1.8 if REALP else 1.0)   # realistic: a proper toe-off, heel up
                 spread = 0.0; ar_out = 0.10
                 ar_fwd = g['sh'](f); eb = g['el'](f)        # arm swings opposite to the same-side leg
-                lean = g['lean']; lift = g['lift'] * max(0.0, np.cos(2 * phase))
-                twist = g['tw'] * np.cos(phase)             # hips turn with the left leg, shoulders counter-turn
+                if REALP:                                     # looser: elbows softer, a little hip sway, arms out from the body
+                    eb += 0.18 if mode == 'walk' else 0.30; ar_out = 0.16 if mode == 'walk' else 0.20
+                    sway = 0.016 * np.sin(phase) if mode == 'walk' else 0.010 * np.sin(phase)
+                lean = g['lean'] + (0.08 if (REALP and mode == 'run') else 0.0); lift = g['lift'] * max(0.0, np.cos(2 * phase))
+                twist = g['tw'] * np.cos(phase) * (1.45 if REALP else 1.0)   # hips turn with the left leg, shoulders counter-turn
             elif mode == 'aim' and long_gun:     # two-handed: bladed stance, left foot forward
                 th = 0.20 if sg > 0 else -0.10; kn = 0.18 if sg > 0 else 0.08; push = 0.0
                 spread = 0.09 if self.weapon == 'rocket' else 0.06
@@ -141,13 +167,22 @@ class Human:
                 if sg > 0:  ar_fwd, ar_out, eb = 2.55 + 0.30 * np.sin(phase), 0.35 + 0.15 * np.cos(phase), 0.55 + 0.25 * np.sin(phase)   # left arm up
                 else:       ar_fwd, ar_out, eb = 1.20 + 1.10 * max(0.0, np.sin(phase + 1.2)), 0.45, 1.10 - 0.5 * max(0.0, np.sin(phase + 1.2))  # right: hip to overhead
                 sway = 0.055 * np.sin(phase); twist = 0.10 * np.sin(phase * 2.0); lean = -0.03
+            elif REALP and mode == 'idle':   # relaxed stance: weight on the right leg, left knee eased, arms loose and uneven
+                bs = np.sin(phase)
+                if sg > 0:  th, kn, spread = 0.10 + 0.02 * bs, 0.26 + 0.03 * bs, 0.07
+                else:       th, kn, spread = -0.02, 0.03, 0.035
+                push = 0.0
+                if sg > 0:  ar_fwd, ar_out, eb = 0.10 + 0.02 * bs, 0.16, 0.62 + 0.04 * bs
+                else:       ar_fwd, ar_out, eb = 0.00, 0.13, 0.42 + 0.03 * bs
+                sway = -0.030 - 0.004 * bs; twist = 0.10 + 0.02 * bs; lean = 0.01 + 0.01 * bs
             else:   # idle: a slow breath and weight shift over the cycle (phase 0 = the old still pose)
                 bs = np.sin(phase)
                 th = 0.03 * sg + 0.025 * bs; kn = (0.06 if sg > 0 else 0.02) + 0.03 * max(0.0, sg * bs); push = 0.0; spread = 0.045
                 ar_fwd, ar_out, eb = 0.02 + 0.03 * bs * sg, 0.11 + 0.02 * bs, 0.24 + 0.04 * bs
                 lean = 0.018 * bs; twist = 0.045 * bs
             if self.older and mode not in ('down', 'tumble'): lean += 0.06 if sg > 0 else 0.0   # a slight stoop
-            hip = np.array((sg * 0.098 * np.sin(twist), sg * 0.098 * np.cos(twist), -0.045), f32)
+            drop = (0.014 * sg * np.sin(phase) if (REALP and mode in GAIT) else 0.0)   # pelvis tips over the stance leg
+            hip = np.array((sg * 0.098 * np.sin(twist), sg * 0.098 * np.cos(twist), -0.045 + drop), f32)
             knee = hip + np.array((np.sin(th), sg * spread, -np.cos(th)), f32) * 0.43
             sha = th - kn
             ankle = knee + np.array((np.sin(sha), sg * spread * 0.5, -np.cos(sha)), f32) * 0.415
@@ -157,6 +192,18 @@ class Human:
             heel = ankle - fdir * 0.05 + np.array((0, 0, -0.045), f32)
             toe = ankle + fdir * 0.17 + np.array((0, 0, -0.05), f32)
             legs_rel.append([hip, knee, ankle, heel, toe])
+            if REALP and mode in ('idle', 'walk', 'run'):
+                # arms as third-person game characters carry them: hanging close to the body, swinging fore and aft
+                f2 = phase + (0.0 if sg > 0 else np.pi)
+                if mode == 'idle':
+                    bs = np.sin(phase)
+                    ar_fwd, ar_out, eb = (-0.06 + 0.02 * bs, 0.05, 0.22 + 0.03 * bs) if sg > 0 else (-0.02, 0.04, 0.30)
+                elif mode == 'walk':
+                    cw = -np.cos(f2)                                  # arm swings opposite the same-side leg
+                    ar_fwd = 0.30 * cw - 0.04; ar_out = 0.06; eb = 0.18 + 0.30 * max(0.0, cw)
+                else:
+                    cw = -np.cos(f2)
+                    ar_fwd = 0.62 * cw + 0.10; ar_out = 0.10; eb = 1.45 + 0.20 * max(0.0, cw)   # elbows near 90 degrees
             arms_spec.append((sg, ar_fwd, ar_out, eb))
         self.twist = twist
         if sway:                                     # hips shift sideways over planted feet
@@ -179,19 +226,22 @@ class Human:
         J['waist'] = leaned(np.array((0.005, 0, 0.18), f32))
         J['chest'] = leaned(np.array((0.01, 0, 0.355), f32))
         J['neck0'] = leaned(np.array((0.0, 0, 0.53), f32))
-        J['neck1'] = leaned(np.array((0.018, 0, 0.60), f32))
-        J['head'] = leaned(np.array((0.012, 0, 0.705), f32))
+        J['neck1'] = leaned(np.array((0.030 if REALP else 0.018, 0, 0.60), f32))
+        J['head'] = leaned(np.array((0.030 if REALP else 0.012, (0.012 if mode == 'idle' else 0.0) if REALP else 0, 0.700 if REALP else 0.705), f32))
         legs = [[v + P for v in l] for l in legs_rel]
         arms = []
         for sg, ar_fwd, ar_out, eb in arms_spec:
             ts = -twist * 1.2                             # shoulders counter-rotate against the hips
             sw = 0.165 if self.fem else 0.19              # women: narrower shoulders
-            shoulder = leaned(np.array((-sg * sw * np.sin(ts), sg * sw * np.cos(ts), 0.455), f32))
+            stilt = (0.018 * sg if (REALP and mode == 'idle') else 0.0)
+            shoulder = leaned(np.array((-sg * sw * np.sin(ts), sg * sw * np.cos(ts), 0.455 + stilt), f32))
             up_dir = np.array((np.sin(ar_fwd) * np.cos(ar_out), sg * np.sin(ar_out), -np.cos(ar_fwd) * np.cos(ar_out)), f32)
             up_dir /= np.linalg.norm(up_dir)
             elbow = shoulder + up_dir * 0.28
             fa = ar_fwd + eb
             fa_dir = np.array((np.sin(fa) * np.cos(ar_out), sg * np.sin(ar_out) * 0.8, -np.cos(fa) * np.cos(ar_out)), f32)
+            if REALP and self.mode in ('idle', 'walk', 'run'):          # forearms turn in: hands come to the thighs / the chest
+                fa_dir = fa_dir + np.array((0, -sg * (0.10 if self.mode != 'run' else 0.28), 0), f32)
             fa_dir /= np.linalg.norm(fa_dir)
             wrist = elbow + fa_dir * 0.25
             hand = wrist + fa_dir * 0.05
@@ -279,6 +329,63 @@ class Human:
         q[..., 2] = p[..., 0] + 0.90           # body up       <- world x
         return q
 
+    def _chain(self, p, pts, radii, offs=None):
+        """a limb as a chain of tapered segments: the radius follows real muscle profiles"""
+        d = np.full(p.shape[:-1], 9, f32)
+        for i in range(len(pts) - 1):
+            d = np.minimum(d, sd_round_cone(p, pts[i], pts[i + 1], radii[i], radii[i + 1]))
+        return d
+
+    def _anatomy(self, p, lk):
+        """realistic body shape (next version): proportions and muscle masses that read in silhouette"""
+        J = self.J; f = self.fem
+        bld = BUILD.get(self.name)
+        V = lambda *a: np.array(a, f32)
+        P, W, C = J['pelvis'], J['waist'], J['chest']
+        if f:
+            pelvis = sd_ellipsoid(p, P + V(0.0, 0, 0.02), (0.112, 0.182, 0.105))
+            glutes = np.minimum(sd_ellipsoid(p, P + V(-0.058, 0.066, -0.035), (0.078, 0.078, 0.090)), sd_ellipsoid(p, P + V(-0.058, -0.066, -0.035), (0.078, 0.078, 0.090)))
+            waist = sd_ellipsoid(p, W + V(-0.005, 0, 0.0), (0.085, 0.120, 0.10))
+            ribs = sd_ellipsoid(p, C + V(0.0, 0, -0.025), (0.100, 0.140, 0.135))
+            chest = smin(ribs, self._bust, 0.035)
+            back = sd_ellipsoid(p, C + V(-0.04, 0, 0.10), (0.06, 0.125, 0.06))
+        else:
+            pelvis = sd_ellipsoid(p, P + V(0.0, 0, 0.02), (0.104, 0.165, 0.100))
+            glutes = np.minimum(sd_ellipsoid(p, P + V(-0.060, 0.064, -0.030), (0.072, 0.072, 0.082)), sd_ellipsoid(p, P + V(-0.060, -0.064, -0.030), (0.072, 0.072, 0.082)))
+            waist = sd_ellipsoid(p, W + V(-0.008, 0, 0.0), (0.096, 0.142, 0.10))                 # narrower than the chest: a V
+            ribs = sd_ellipsoid(p, C + V(0.0, 0, -0.025), (0.112, 0.162, 0.145))
+            pecs = np.minimum(sd_ellipsoid(p, C + V(0.068, 0.068, 0.035), (0.045, 0.072, 0.058)), sd_ellipsoid(p, C + V(0.068, -0.068, 0.035), (0.045, 0.072, 0.058)))
+            lats = sd_ellipsoid(p, C + V(-0.035, 0, -0.04), (0.092, 0.168, 0.10))
+            chest = smin(smin(ribs, pecs, 0.03), lats, 0.05)
+            back = sd_ellipsoid(p, C + V(-0.045, 0, 0.11), (0.065, 0.150, 0.06))               # upper back and traps
+        abdomen = sd_ellipsoid(p, W + V(0.035, 0, 0.0), (0.075, 0.115 if not f else 0.100, 0.10))
+        torso = smin(smin(smin(pelvis, glutes, 0.04), smin(waist, abdomen, 0.04), 0.06), smin(chest, back, 0.05), 0.06)
+        if bld == 'heavy' or self.older:
+            torso = smin(torso, sd_ellipsoid(p, W + V(0.050, 0, 0.0), (0.125, 0.165, 0.13)), 0.05)
+        if bld == 'athletic':
+            torso = smin(torso, sd_ellipsoid(p, C + V(0.0, 0, 0.03), (0.118, 0.185, 0.12)), 0.05)
+        if bld == 'slim': torso = torso + 0.010
+        ms = 1.08 if bld == 'athletic' else (0.92 if bld == 'slim' else 1.0)
+        legd = np.full(p.shape[:-1], 9, f32); arm = legd.copy(); delts = legd.copy()
+        for hip, knee, ankle, heel, toe in self.legs:
+            fwd = V(1, 0, 0)
+            th = [hip + V(0.0, 0, 0.02), hip + (knee - hip) * 0.35 + fwd * 0.008, knee]
+            thigh = self._chain(p, th, [0.094 * lk * ms, 0.080 * lk * ms, 0.056 * lk])          # full at the top, slim knee
+            sh = [knee, knee + (ankle - knee) * 0.30 - fwd * 0.016, knee + (ankle - knee) * 0.70, ankle]
+            shin = self._chain(p, sh, [0.052 * lk, 0.058 * lk * ms, 0.040 * lk, 0.031 * lk])      # calf bulge behind, thin ankle
+            legd = np.minimum(legd, smin(thigh, shin, 0.02))
+        for shoulder, elbow, wrist, hnd in self.arms:
+            ua = [shoulder, shoulder + (elbow - shoulder) * 0.5, elbow]
+            upper = self._chain(p, ua, [0.050 * lk * ms, 0.045 * lk * ms, 0.036 * lk])
+            fa = [elbow, elbow + (wrist - elbow) * 0.25, wrist]
+            fore = self._chain(p, fa, [0.039 * lk, 0.043 * lk * ms, 0.028 * lk])                  # forearm muscle near the elbow
+            arm = np.minimum(arm, smin(upper, fore, 0.015))
+            c = shoulder + (elbow - shoulder) * 0.12 + V(0, 0, -0.005)
+            delts = np.minimum(delts, sd_ellipsoid(p, c + V(0, 0, -0.012), (0.054 * lk * ms, 0.052 * lk * ms, 0.060 * lk * ms)))
+            base = J['neck0'] + V(-0.015, 0, -0.01)
+            delts = np.minimum(delts, sd_round_cone(p, base + V(0, 0, 0.01), shoulder + V(-0.01, 0, -0.025), 0.058, 0.042))   # traps slope down to the shoulder
+        return torso, legd, arm, delts
+
     def parts(self, p):
         p = self._local(p)
         J = self.J
@@ -308,15 +415,22 @@ class Human:
         if self.older:                               # a comfortable middle
             belly = sd_ellipsoid(p, J['waist'] + np.array((0.045, 0, 0.0), f32), (0.115, 0.150, 0.125))
             torso = smin(torso, belly, 0.05)
+        bld = BUILD.get(self.name) if REALP else None
+        if bld == 'heavy':
+            torso = smin(torso, sd_ellipsoid(p, J['waist'] + np.array((0.040, 0, 0.0), f32), (0.135, 0.175, 0.14)), 0.05)
+        elif bld == 'athletic':
+            torso = smin(torso, sd_ellipsoid(p, J['chest'] + np.array((0.015, 0, 0.02), f32), (0.130, 0.200, 0.14)), 0.05)
+        elif bld == 'slim':
+            torso = torso + 0.008
         neck = sd_round_cone(p, J['neck0'], J['neck1'], 0.056, 0.050)
         h = J['head']
-        head = sd_ellipsoid(p, h, (0.103, 0.085, 0.118))
+        head = sd_ellipsoid(p, h, (0.103, 0.077 if REALP else 0.085, 0.118))
         jaw = sd_ellipsoid(p, h + (0.022, 0, -0.050), (0.070, 0.060, 0.062))
         nose = sd_ellipsoid(p, h + (0.090, 0, -0.012), (0.022, 0.012, 0.024))
         ears = np.minimum(sd_ellipsoid(p, h + (-0.005, 0.077, -0.005), (0.018, 0.010, 0.028)),
                           sd_ellipsoid(p, h + (-0.005, -0.077, -0.005), (0.018, 0.010, 0.028)))
         face = smin(smin(head, jaw, 0.03), np.minimum(nose, ears), 0.01)
-        hair = sd_ellipsoid(p, h + (-0.012, 0, 0.022), (0.102, 0.085, 0.108))
+        hair = sd_ellipsoid(p, h + (-0.012, 0, 0.022), (0.102, 0.079 if REALP else 0.085, 0.108))
         hair = np.maximum(hair, plane(p, h + (0.055, 0, 0.012), (0.85, 0, -0.55)))
         if self.older:                               # receding: a bare crown, grey at the sides and back, and a moustache
             hair = np.maximum(hair, -np.maximum(sd_ellipsoid(p, h + (0.03, 0, 0.07), (0.075, 0.060, 0.06)), h[2] + 0.035 - p[..., 2]))
@@ -363,6 +477,8 @@ class Human:
             # trapezius: a sloping ridge from the base of the neck down to the shoulder
             base = J['neck0'] + np.array((-0.01, 0, 0.0), f32)
             delts = np.minimum(delts, sd_round_cone(p, base, sh_ + np.array((-0.005, 0, 0.0), f32), 0.058, 0.050))
+        if REALP and not self.bikini:
+            torso, legd, arm, delts = self._anatomy(p, lk)
         top = smin(smin(torso, delts, 0.06), arm, 0.04)
         bare = np.full(p.shape[:-1], 9, f32)
         if self.skirt:                               # a flared skirt to just above the knee; bare legs below
@@ -381,7 +497,83 @@ class Human:
             grip = sd_round_cone(p, self.gun_a, self.gun_a + np.array((0, 0, -0.08), f32), 0.018, 0.016)
             gun = np.minimum(gun, grip)
         bustd = self._bust if self.fem else np.full(p.shape[:-1], 9, f32)
-        return dict(bust=bustd, top=top, legs=hips_legs, shoes=np.minimum(shoe, gun) if False else shoe, gun=gun, skin=np.minimum(np.minimum(smin(face, neck, 0.03), hand), bare),
+        forearm = np.full(p.shape[:-1], 9, f32)
+        if REALP and not self.bikini:
+            g = GARMENT.get(self.name, 'jacket')
+            # clothes have thickness and hang off the body: a looser upper garment, a collar, real trouser legs
+            # clothes as their own shapes: a top that hangs straight from the chest to its hem, sleeves wider
+            # than the arm that end at the wrist (or mid upper arm for a T-shirt), the body's V hidden under it
+            C_, W_, P_ = J['chest'], J['waist'], J['pelvis']
+            V_ = lambda *a: np.array(a, f32)
+            fw = 0.90 if self.fem else 1.0
+            drape = smin(sd_ellipsoid(p, C_ + V_(0.005, 0, -0.010), (0.124, 0.176 * fw, 0.165)),
+                         sd_ellipsoid(p, W_ + V_(0.012, 0, 0.0), (0.118, 0.168 * fw, 0.13)), 0.08)
+            hem_z = {'jacket': self.hz - 0.035, 'suit': self.hz - 0.06, 'hoodie': self.hz - 0.02, 'tshirt': self.hz + 0.03, 'uniform': self.hz + 0.03}[g]
+            drape = smin(drape, sd_ellipsoid(p, P_ + V_(0.0, 0, 0.03), (0.118, 0.172 * fw, 0.10)), 0.06)
+            if self.fem: drape = smin(drape, self._bust - 0.006, 0.03)
+            drape = np.maximum(drape, hem_z - p[..., 2])
+            sleeves = np.full(p.shape[:-1], 9, f32)
+            for sh_, el_, wr2, hd_ in self.arms:
+                if g == 'tshirt':
+                    sleeves = np.minimum(sleeves, sd_round_cone(p, sh_ + V_(0, 0, -0.01), sh_ + (el_ - sh_) * 0.45, 0.064 * fw, 0.058 * fw))
+                else:
+                    dv = (wr2 - el_) / max(float(np.linalg.norm(wr2 - el_)), 1e-6)
+                    sleeves = np.minimum(sleeves, smin(sd_round_cone(p, sh_ + V_(0, 0, -0.01), el_, 0.062 * fw, 0.054 * fw),
+                                                       sd_round_cone(p, el_, wr2 - dv * 0.005, 0.052 * fw, 0.046 * fw), 0.02))
+            shoulders = delts - 0.004
+            top = smin(smin(drape, shoulders, 0.05), sleeves, 0.03)
+            if g == 'tshirt': top = smin(top, arm, 0.0) if False else np.minimum(top, arm)   # bare arms below the sleeve
+            wr_ = np.zeros(p.shape[:-1], f32)
+            for sh_, el_, wr2, hd_ in self.arms:
+                wr_ += folds_along(p, sh_, el_, 1.0, 0.0025, 95, 0.07)
+            top = top + wr_
+            collar = sd_round_cone(p, J['neck0'] + np.array((-0.01, 0, -0.03), f32), J['neck0'] + np.array((0.0, 0, 0.035), f32), 0.072, 0.062)
+            collar = np.maximum(collar, -sd_round_cone(p, J['neck0'] + np.array((0.02, 0, -0.05), f32), J['neck1'] + np.array((0.03, 0, 0.02), f32), 0.050, 0.050))
+            if g == 'hoodie':                      # the hood bunched up behind the neck
+                collar = smin(collar, sd_ellipsoid(p, J['neck0'] + np.array((-0.075, 0, 0.035), f32), (0.065, 0.105, 0.075)), 0.03)
+            if g != 'tshirt': top = smin(top, collar, 0.02)
+            if not self.skirt:                                                         # trousers: straight legs from hip to ankle
+                tr = np.full(p.shape[:-1], 9, f32)
+                for hip_, knee_, ankle_, heel_, toe_ in self.legs:
+                    tr = np.minimum(tr, self._chain(p, [hip_ + np.array((0, 0, 0.03), f32), knee_, ankle_ + (knee_ - ankle_) * 0.08],
+                                                    [0.098 * lk, 0.080 * lk, 0.070 * lk]))
+                seat = sd_ellipsoid(p, J['pelvis'] + np.array((-0.01, 0, 0.0), f32), (0.118, 0.176 * (0.95 if self.fem else 1.0), 0.11))
+                hips_legs = smin(seat, tr, 0.05)
+            for sh_, el_, wr_, hd_ in self.arms:
+                forearm = np.minimum(forearm, sd_round_cone(p, el_ + (wr_ - el_) * 0.12, wr_, 0.050 * lk, 0.041 * lk))
+            # hands: a palm and a thumb instead of a ball
+            hand = np.full(p.shape[:-1], 9, f32)
+            for sh_, el_, wr_, hd_ in self.arms:
+                dvec = (hd_ - wr_) / max(float(np.linalg.norm(hd_ - wr_)), 1e-6)
+                side = np.cross(dvec, np.array((0, 0, 1), f32)); side = side / max(float(np.linalg.norm(side)), 1e-6)
+                palm = sd_round_cone(p, wr_ - dvec * 0.005, hd_ + dvec * 0.06, 0.032 * lk, 0.027 * lk)
+                thumb = sd_round_cone(p, wr_ + dvec * 0.02 + side * 0.022, wr_ + dvec * 0.06 + side * 0.035 + np.array((0, 0, 0.01), f32), 0.012, 0.010)
+                hand = np.minimum(hand, smin(palm, thumb, 0.012))
+            neck = sd_round_cone(p, J['neck0'], J['neck1'], 0.064, 0.056)
+            # face: brow ridge, cheekbones, chin; hair with volume
+            brow = sd_ellipsoid(p, h + (0.072, 0, 0.030), (0.030, 0.070, 0.016))
+            cheeks = np.minimum(sd_ellipsoid(p, h + (0.058, 0.046, -0.018), (0.032, 0.026, 0.026)), sd_ellipsoid(p, h + (0.058, -0.046, -0.018), (0.032, 0.026, 0.026)))
+            chin = sd_ellipsoid(p, h + (0.072, 0, -0.088), (0.032, 0.032, 0.026))
+            face = smin(face, smin(smin(brow, cheeks, 0.02), chin, 0.02), 0.02)
+            lips = sd_ellipsoid(p, h + (0.090, 0, -0.056), (0.012, 0.024, 0.009))
+            bridge = sd_round_cone(p, h + (0.088, 0, 0.022), h + (0.103, 0, -0.012), 0.010, 0.014)
+            face = smin(face, np.minimum(lips, bridge), 0.008)
+            for sgy in (1, -1):                                                      # eye sockets, eyeballs set in them
+                face = np.maximum(face, -sd_ellipsoid(p, h + (0.088, sgy * 0.033, 0.010), (0.016, 0.018, 0.012)))
+            self._eyes = np.minimum(sd_sphere(p, h + (0.078, 0.033, 0.010), 0.013), sd_sphere(p, h + (0.078, -0.033, 0.010), 0.013))
+            face = np.minimum(face, self._eyes)
+            hs = HAIRSTYLE.get(self.name)
+            if hs == 'crop' and not self.cap and not self.older:                     # short crop hugging the scalp
+                hair = np.maximum(sd_ellipsoid(p, h + (-0.008, 0, 0.012), (0.110, 0.091, 0.118)), plane(p, h + (0.060, 0, 0.040), (0.80, 0, -0.60)))
+                hair = np.maximum(hair, h[2] - 0.040 - p[..., 2] - np.clip(-(p[..., 0] - h[0]) * 1.2, 0, 0.06))
+            if hs == 'ponytail' and not self.cap:
+                tail = sd_round_cone(p, h + (-0.095, 0, 0.02), h + (-0.13, 0, -0.16), 0.030, 0.018)
+                hair = smin(np.maximum(sd_ellipsoid(p, h + (-0.010, 0, 0.016), (0.110, 0.091, 0.116)), plane(p, h + (0.055, 0, 0.030), (0.82, 0, -0.57))), tail, 0.02)
+            if not self.cap:
+                tex = 0.0018 * np.sin(p[..., 1] * 420 + np.sin(p[..., 2] * 90) * 3.0 + p[..., 0] * 60)      # fine strands
+                hair = hair - 0.004 + tex
+        eyes = getattr(self, '_eyes', None) if REALP else None
+        return dict(bust=bustd, forearm=forearm, eyes=eyes if eyes is not None else np.full(p.shape[:-1], 9, f32), top=top, legs=hips_legs, shoes=np.minimum(shoe, gun) if False else shoe, gun=gun, skin=np.minimum(np.minimum(smin(face, neck, 0.03), hand), bare),
                     hair=hair, torso=torso, pelvis=pelvis, arm=arm, local=p, bare=bare)
 
     def sdf(self, p):
@@ -436,11 +628,58 @@ class Human:
             alb[body & ~covered] = o['skin']
             alb[covered] = o['top']
             idx = np.where(body & ~covered, 3, idx)
+        if REALP and not self.bikini:
+            g = GARMENT.get(self.name, 'jacket')
+            if g == 'tshirt':                              # short sleeves: bare forearms
+                fa = (idx == 0) & (d['forearm'] < d['top'] + 0.012)
+                alb[fa] = o['skin']; idx = np.where(fa, 3, idx)
+            if g == 'suit':                               # a tie down the shirt front
+                tie = (idx == 0) & (x > 0.07) & (np.abs(y) < 0.012) & (z > hz + 0.18) & (z < hz + 0.48)
+                alb[tie] = (0.30, 0.05, 0.07)
+            if g == 'hoodie':
+                strings = (idx == 0) & (x > 0.08) & (np.abs(np.abs(y) - 0.03) < 0.005) & (z > hz + 0.36) & (z < hz + 0.47)
+                alb[strings] = (0.85, 0.85, 0.82)
+                pouch = (idx == 0) & (x > 0.07) & (np.abs(y) < 0.09) & (np.abs(z - (hz + 0.14)) < 0.006)
+                alb[pouch] *= 0.6
+            if g == 'uniform':                            # duty belt and badge
+                dbelt = ((idx == 0) | (idx == 1)) & (np.abs(z - (hz + 0.05)) < 0.025)
+                alb[dbelt] = (0.04, 0.04, 0.045)
+                badge = (idx == 0) & (x > 0.06) & (np.abs(y - 0.07) < 0.018) & (np.abs(z - (hz + 0.40)) < 0.018)
+                alb[badge] = (0.85, 0.72, 0.30)
+            soles = (idx == 2) & (z < 0.028)                # trainer soles are white, shoe soles dark
+            alb[soles] = (0.88, 0.87, 0.84) if self.name in SNEAKERS else (0.05, 0.04, 0.04)
+            sk3 = idx == 3
+            eyesm = sk3 & (d['eyes'] < 0.002)
+            alb[eyesm] = (0.80, 0.78, 0.74)
+            iris = eyesm & (x > h[0] + 0.086)
+            alb[iris] = (0.12, 0.08, 0.05)
+            lipm = sk3 & (x > h[0] + 0.08) & (np.abs(y) < 0.024) & (np.abs(z - (h[2] - 0.056)) < 0.009)
+            alb[lipm] = alb[lipm] * np.array((0.85, 0.62, 0.60), f32)
+            cheek = sk3 & (x > h[0] + 0.05) & (np.abs(np.abs(y) - 0.045) < 0.022) & (np.abs(z - (h[2] - 0.020)) < 0.022)
+            alb[cheek] = alb[cheek] * np.array((1.05, 0.93, 0.90), f32)
+            if self.name in STUBBLE:                        # stubble shadow on the jaw and upper lip
+                jaw = sk3 & (z < h[2] - 0.035) & (z > h[2] - 0.11) & (x > h[0] + 0.01) & ~lipm
+                alb[jaw] = alb[jaw] * np.array((0.82, 0.82, 0.86), f32)
+            lg = idx == 1
+            if lg.any() and float(o['legs'][2]) > float(o['legs'][0]) + 0.05:   # blue trousers read as denim: worn thighs and knees, seams
+                kz = float(np.mean([l_[1][2] for l_ in self.legs]))
+                fade = np.exp(-((z - kz) / 0.06) ** 2) * 0.22 + np.exp(-((z - (kz + 0.25)) / 0.10) ** 2) * 0.15
+                alb[lg] = np.clip(alb[lg] * (1 + fade[lg, None] * (x[lg, None] > -0.02)), 0, 1)
+                seam = lg & (np.abs(np.abs(y) - 0.15) < 0.006) & (z < self.hz)
+                alb[seam] *= 0.75
+            if g in ('jacket', 'hoodie'):                   # zip down the front
+                zipm = (idx == 0) & (x > 0.06) & (np.abs(y) < 0.004) & (z > self.hz + 0.05) & (z < self.hz + 0.50)
+                alb[zipm] = alb[zipm] * 0.55 + 0.12
         # subtle cloth folds
         cloth = (idx == 0) | (idx == 1)
         fold = 0.93 + 0.07 * np.sin(z * 55 + np.sin(y * 30) * 2) * np.sin(x * 40 + z * 13)
         alb[cloth] *= fold[cloth, None]
         kind = np.full(len(z), 5, np.int32)
+        if getattr(self, '_pr', False):                       # photoreal path: albedo + material, lit in sprites_sdf
+            matp = np.array([10, 11, 12, 13, 14, 7], np.int32)[idx]   # top cloth, trousers, shoes, skin, hair, gun
+            if self.name == 'player': matp = np.where(idx == 0, 12, matp)                     # leather jacket
+            if self.cap: matp = np.where(idx == 4, 10, matp)
+            return alb, matp
         col = lighting(alb, kind, n, view, p[..., 2] + 0.45)
         # skin & hair get a soft sheen, everything a cool rim light
         hv = nrm(L - view)

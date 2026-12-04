@@ -122,6 +122,7 @@ void world_generate(void)
 
 /* ------------------------------------------------------------ palette */
 #include "assets.h"
+#include "textures.h"
 static const u8 base_rgb[NUM_MATS][3] = {
     {74,74,77},    /* asphalt  */ {150,147,140}, /* sidewalk */ {200,168,62},  /* yellow */
     {70,96,52},    /* grass    */ {124,62,48},   /* brick    */ {98,72,58},    /* brownstone */
@@ -160,6 +161,7 @@ void palette_build(u16 *pal)
         pal[WPAL(m, f, l)] = rgb15(c[0], c[1], c[2]);
     }
     for (int i = 0; i < SPR_NCOL; i++) pal[SPR_PAL_BASE + 1 + i] = spr_palette[i];
+    for (int i = 0; i < TEX_NCOL; i++) pal[TEX_PAL_BASE + i] = tex_palette[i];
     pal[252] = 0x0C3F;          /* HUD red   */
     pal[253] = 0x1BDF;          /* HUD yellow */
     pal[254] = 0x7FFF;          /* HUD white */

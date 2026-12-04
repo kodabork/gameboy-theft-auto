@@ -8,6 +8,7 @@
 static u16 fb[SCR_W * SCR_H], pal[256];
 static Sprite objs[MAX_SPRITES];
 unsigned char spr_pixels[1 << 25];
+unsigned char tex_pixels[1 << 24];
 unsigned char terrain_m[TMAP_W * TMAP_W], terrain_r[TMAP_W * TMAP_W], radar_map[RADAR_MAP_W * RADAR_MAP_W];
 
 static u32 beam_tab[SCR_H]; static u16 beam_lv[SCR_H]; static int beam_lvl;
@@ -33,6 +34,7 @@ void game_debug_set(int w, int guns);
 int main(int argc, char **argv)
 {
     FILE *af = fopen("../build/assets.bin", "rb"); fread(spr_pixels, 1, sizeof spr_pixels, af); fclose(af);
+    { FILE *xf = fopen("../build/textures.bin", "rb"); fread(tex_pixels, 1, sizeof tex_pixels, xf); fclose(xf); }
     FILE *tf = fopen("../build/terrain.bin", "rb"); fread(terrain_m, 1, sizeof terrain_m, tf); fread(terrain_r, 1, sizeof terrain_r, tf); fread(radar_map, 1, sizeof radar_map, tf); fclose(tf);
     palette_build(pal);
     static u16 day_pal[256]; for (int i = 0; i < 256; i++) day_pal[i] = pal[i];

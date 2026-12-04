@@ -41,7 +41,7 @@ typedef struct {
     s16 map_x[MAX_MAP_ICONS], map_y[MAX_MAP_ICONS]; u8 map_t[MAX_MAP_ICONS]; int map_n;   /* 10 + shop type, 1 job */
 } GameHud;
 void hud_draw(u16 *fb);
-typedef struct { s16 x, y; u8 g, bank, scale, pad; } TxtObj;
+typedef struct { s16 x, y; u16 tile; u8 bank, scale, shape, pad; } TxtObj;   /* shape: 0 8x8, 1 8x16, 2 32x16 */
 #define MAX_TXT 96
 extern TxtObj g_txt[MAX_TXT]; extern int g_ntxt;
 void hud_glyph_tile(int g, u32 *tile); int hud_nglyphs(void); void radar_init(void);
