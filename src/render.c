@@ -110,24 +110,35 @@ static inline u16 *texcol1_c(u16 *p, int n, const u8 *c, u32 t, u32 dt)
     for (int i = 0; i < n; i++, p += SCR_W, t += dt) *p = PIX2(c[t >> 16]);
     return p;
 }
-/* magnified texture column (3+ rows per texel): fill each texel's run of rows at once.
-   rpt = rows per texel (16.16), t = texel position of row 0 (16.16), rows alternate variants ca/cb */
-static u16 *texrun(u16 *p, int n, const u8 *ca, const u8 *cb, u32 t, u32 rpt, int tmax)
+#ifdef HOST
+#define TEXCOL texcol_c
+#define TEXCOL1 texcol1_c
+#else
+#define TEXCOL texcol
+#define TEXCOL1 texcol1
+#endif
+/* texel column x of tile T at this mip, both fog variants; returns the column height in texels */
+static inline __attribute__((always_inline)) int tile_col(const TexTile *T, int x, int mip, int ve, int vo, const u8 **ce, const u8 **co)
 {
-    int ti = t >> 16;
-    u32 y = (u32)(((unsigned long long)(0x10000 - (t & 0xFFFF)) * rpt) >> 16);   /* rows (16.16) until the next texel */
-    int cur = 0, par = 0;
-    while (cur < n) {
-        int e = (int)((y + 0xFFFF) >> 16); if (e > n) e = n;
-        int k = e - cur;
-        if (k > 0) {
-            int tt = ti > tmax ? tmax : ti;
-            u32 pc = (u32)PIX2(ca[tt]) | ((u32)PIX2(cb[tt]) << 16);
-            p = vfill2(p, k, par ? ROR16(pc) : pc);
-            par ^= k & 1; cur = e;
-        }
-        ti++; y += rpt;
+    int hm = T->h >> mip, xm = x >> mip, wm = T->w >> mip;
+    if (xm >= wm) xm = wm - 1;
+    if (xm < 0) xm = 0;
+    *ce = tex_pixels + T->off[ve] + xm * hm; *co = tex_pixels + T->off[vo] + xm * hm;
+    return hm;
+}
+/* rows cr..r1-1 of one facade section whose top edge is at screen y16 (16.16): texel (y - y16) * dvt */
+static inline __attribute__((always_inline)) u16 *tex_run(u16 *p, int cr, int r1, const u8 *ce, const u8 *co, int hm, s32 y16, u32 dvt)
+{
+    u32 t = (u32)(((s64)((cr << 16) + 32768 - y16) * dvt) >> 16);
+    u32 tmax = ((u32)hm << 16) - 1;
+    if ((s32)t < 0) t = 0;
+    int n0 = r1 - cr, n = n0;
+    if (t + (u32)(n - 1) * dvt > tmax) n--;                  /* the last row would run past the tile */
+    if (n > 0) {
+        if (ce == co && dvt < 0x10000) p = TEXCOL1(p, n, ce, t, dvt);
+        else p = TEXCOL(p, n, (cr & 1) ? co : ce, (cr & 1) ? ce : co, t, dvt);
     }
+    if (n < n0) { int r = r1 - 1; *p = PIX2(((r & 1) ? co : ce)[hm - 1]); p += SCR_W; }
     return p;
 }
 static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
@@ -174,11 +185,7 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
     int iz = iz0 + (int)(((s64)izstep * frac) >> 8);
     int uz = uz0 + (int)(((s64)uzstep * frac) >> 8);
     int ua = 0, ub = 0, blk = -1, cstart = 0;
-    u32 dva = 0, dvb = 0;
-    /* storeys above the shop level: the same for every column of this wall */
-    int nfl = (H - 16 - 64) / 56;
-    if (nfl < 0) nfl = 0;
-    const int hb = 64 + nfl * 56;
+    u32 dva = 0, dvb = 0; int izb_last = -1;             /* dvb = K / izb_last: reused when the next block starts there */
 
     for (int c = c0; c < c1; c++, iz += izstep, uz += uzstep) {
         int ym = col_ymax[c];
@@ -213,22 +220,15 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
         int u = ua + (((ub - ua) * (c - cstart)) >> 2);
         if (u < 0) u = 0;
         if (u > L) u = L;                 /* past the wall's end (edge of screen, near plane): stay on the wall */
-        #ifdef HOST
-        #define TEXCOL texcol_c
-        #define TEXCOL1 texcol1_c
-#else
-        #define TEXCOL texcol
-        #define TEXCOL1 texcol1
-#endif
         /* photo-textured facade (make_photo_textures.py): one texel lookup per row pair-pixel */
         const TexStyle *TS = &tex_styles[style];
         /* texels per screen row (16.16) = units per row * 10/16; units per row = 65536 / izc */
         if (c == cstart) {                                            /* texels per row: exact every 4 columns, linear between */
             int izb = iz + izstep * 4; if (izb < (izc >> 1)) izb = izc >> 1; if (izb < 64) izb = 64;   /* never extrapolate wildly past the wall */
-            dva = 2684354560u / (u32)izc; dvb = 2684354560u / (u32)izb;
+            dva = izc == izb_last ? dvb : 2684354560u / (u32)izc;
+            dvb = izb == izc ? dva : 2684354560u / (u32)izb; izb_last = izb;
         }
         u32 dvt = dva + (u32)(((s32)(dvb - dva) * (c - cstart)) >> 2);
-        const u32 rpt = (u32)(((unsigned long long)izc * 26215) >> 14);              /* rows per texel at mip 0 (16.16) = izc * 1.6 */
         const u32 dvt0 = dvt;
         int mip = 0;
         while (dvt > 0x10000 && mip < 3) { dvt >>= 1; mip++; }
@@ -236,54 +236,52 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
         int tu = (u * 5) >> 3;                                       /* texels along the wall */
         int cr = rs;
         u16 *p = col + rs * SCR_W;
-        /* one section of the facade: tile ti, texel column x, from world height top down to bot */
-        #define SECTION(ti, x, top, bot) do { \
-            const TexTile *T_ = &tex_tiles[ti]; \
-            int r1_ = HORIZON - ((((bot) - camh) * izc) >> 16); if (r1_ > re + 1) r1_ = re + 1; \
-            if (r1_ > cr) { \
-                int hm_ = T_->h >> mip, xm_ = ((x) >> mip); if (xm_ >= (T_->w >> mip)) xm_ = (T_->w >> mip) - 1; if (xm_ < 0) xm_ = 0; \
-                const u8 *ce_ = tex_pixels + T_->off[ve] + xm_ * hm_, *co_ = tex_pixels + T_->off[vo] + xm_ * hm_; \
-                s32 y16_ = (HORIZON << 16) - ((top) - camh) * izc; \
-                u32 t_ = (u32)(((s64)((cr << 16) + 32768 - y16_) * dvt) >> 16); \
-                u32 tmax_ = ((u32)hm_ << 16) - 1; \
-                if ((s32)t_ < 0) t_ = 0; \
-                int n_ = r1_ - cr; \
-                if (t_ + (u32)(n_ - 1) * dvt > tmax_) { n_--; } \
-                if (dvt <= 0 && n_ > 6) { p = texrun(p, r1_ - cr, (cr & 1) ? co_ : ce_, (cr & 1) ? ce_ : co_, t_, rpt, hm_ - 1); n_ = r1_ - cr; } \
-                else if (n_ > 0 && ce_ == co_ && dvt < 0x10000) p = TEXCOL1(p, n_, ce_, t_, dvt); \
-                else if (n_ > 0) p = TEXCOL(p, n_, (cr & 1) ? co_ : ce_, (cr & 1) ? ce_ : co_, t_, dvt); \
-                if (n_ < r1_ - cr) { int r_ = r1_ - 1; *p = PIX2(((r_ & 1) ? co_ : ce_)[hm_ - 1]); p += SCR_W; } \
-                cr = r1_; } } while (0)
-        {
-            int cti = TS->co;                                         /* parapet: top metre */
-            #define MODW(x, T) ((x) - (int)(((u32)(x) * (T)->rw) >> 20) * (T)->w)
-            SECTION(cti, MODW(tu, &tex_tiles[cti]), H, H - 16);
+        const s32 hz16 = HORIZON << 16;
+        #define MODW(x, T) ((x) - (int)(((u32)(x) * (T)->rw) >> 20) * (T)->w)
+        {   /* parapet: top metre */
+            const TexTile *T = &tex_tiles[TS->co];
+            int r1 = HORIZON - ((((H - 16) - camh) * izc) >> 16); if (r1 > re + 1) r1 = re + 1;
+            if (r1 > cr) {
+                const u8 *ce, *co; int hm = tile_col(T, MODW(tu, T), mip, ve, vo, &ce, &co);
+                p = tex_run(p, cr, r1, ce, co, hm, hz16 - (H - camh) * izc, dvt);
+                cr = r1;
+            }
+        }
+        if (cr <= re) {
+            int bay = (tu * 26215) >> 20;                             /* tu / 40 */
+            const TexTile *T = &tex_tiles[TS->st[((u32)(bay + seed) * 2654435761u) >> 30]];
+            int shu = (T->h * 8) / 5;                                 /* storey height in units */
+            /* storeys from 4 m up; the topmost one is cut by the parapet */
+            int k = shu == 56 ? ((H - 80) * 1171) >> 16 : (((H - 80) >> 1) * 1171) >> 16;   /* (H - 16 - 64) / shu */
+            {   /* skip storeys wholly above row cr: height at row cr from units per row (= dvt0 * 1.6) */
+                int hcr = camh + (int)(((s64)(HORIZON - cr) * (s64)dvt0 * 26215) >> 30);
+                int k1 = shu == 56 ? ((hcr - 64) * 1171) >> 16 : (((hcr - 64) >> 1) * 1171) >> 16;
+                if (hcr >= 64 && k1 + 1 < k) k = k1 + 1;
+            }
+            if (k >= 0) {
+                const u8 *ce, *co; int hm = tile_col(T, MODW(tu, T), mip, ve, vo, &ce, &co);
+                const s32 step = shu * izc;
+                s32 pb = (64 + k * shu - camh) * izc;                 /* (bottom of storey k - camh) * izc */
+                for (; k >= 0 && cr <= re; k--, pb -= step) {
+                    int r1 = HORIZON - (pb >> 16);
+                    if (r1 <= cr) continue;
+                    if (r1 > re + 1) r1 = re + 1;
+                    p = tex_run(p, cr, r1, ce, co, hm, hz16 - (pb + step), dvt);
+                    cr = r1;
+                }
+            }
             if (cr <= re) {
-                int bay = (tu * 26215) >> 20;                             /* tu / 40 */
-                int sti = TS->st[((u32)(bay + seed) * 2654435761u) >> 30];
-                int sw = tex_tiles[sti].w, sh = tex_tiles[sti].h;        /* storey tile: sw x sh texels */
-                int shu = (sh * 8) / 5;                                   /* storey height in units */
-                int sx = MODW(tu, &tex_tiles[sti]);
-                /* storeys from 4 m up; the topmost one is cut by the parapet */
-                int k = shu == 56 ? ((H - 80) * 1171) >> 16 : (((H - 80) >> 1) * 1171) >> 16;   /* (H - 16 - 64) / shu */
-                {   /* skip storeys wholly above row cr: height at row cr from units per row (= dvt0 * 1.6) */
-                    int hcr = camh + (int)(((s64)(HORIZON - cr) * (s64)dvt0 * 26215) >> 30);
-                    int k1 = shu == 56 ? ((hcr - 64) * 1171) >> 16 : (((hcr - 64) >> 1) * 1171) >> 16;
-                    if (hcr >= 64 && k1 + 1 < k) k = k1 + 1;
-                }
-                for (; k >= 0 && cr <= re; k--) {
-                    int bot = 64 + k * shu;
-                    if (HORIZON - (((bot - camh) * izc) >> 16) <= cr) continue;
-                    SECTION(sti, sx, 64 + (k + 1) * shu, bot);
-                }
-                if (cr <= re) {
-                    int gb = (tu * 17477) >> 20;                          /* tu / 60 */
-                    int gti = TS->gr[(((u32)gb * 2654435761u + (u32)seed * 40503u) >> 29)];
-                    SECTION(gti, tu - gb * 60, 64, 0);
+                int gb = (tu * 17477) >> 20;                          /* tu / 60 */
+                const TexTile *G = &tex_tiles[TS->gr[(((u32)gb * 2654435761u + (u32)seed * 40503u) >> 29)]];
+                int r1 = HORIZON - (((0 - camh) * izc) >> 16); if (r1 > re + 1) r1 = re + 1;
+                if (r1 > cr) {
+                    const u8 *ce, *co; int hm = tile_col(G, tu - gb * 60, mip, ve, vo, &ce, &co);
+                    p = tex_run(p, cr, r1, ce, co, hm, hz16 - (64 - camh) * izc, dvt);
+                    cr = r1;
                 }
             }
         }
-        #undef SECTION
+        #undef MODW
     }
 }
 
@@ -775,6 +773,8 @@ unsigned char spr_span[1 << 21] __attribute__((aligned(4))); int spr_span_on;
 #else
 extern const unsigned char spr_span[];
 #endif
+void sprcol1(u16 *p, int n, const u8 *s, u32 v, u32 inv);              /* vfill.s */
+void sprcol2(u16 *p, int n, const u8 *sa, const u8 *sb, u32 v, u32 inv);
 static void blit(const SprFrame *f, int sx8, int sb8, int z, const u8 *occ, int flip)
 {
     int izs = recip_z[z > 4095 ? 4095 : z];
@@ -841,6 +841,10 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, const u8 *occ, int 
         const u8 *sa = pix + ia * h;
         const u8 *sb = pix + ib * h;
         u16 *p = FB + rc * SCR_W + c;
+#ifndef HOST
+        if (va && vb && sa == sb) sprcol1(p, rend - rc, sa, (u32)v, (u32)inv);   /* vfill.s */
+        else if (va && vb) sprcol2(p, rend - rc, sa, sb, (u32)v, (u32)inv);
+#else
         if (va && vb && sa == sb) {                    /* magnified: both pixels of the pair share a source column */
             for (int r = rc; r < rend; r++) {
                 int a = sa[v >> 16];
@@ -856,7 +860,9 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, const u8 *occ, int 
                 else if (b) { volatile u16 *q = p; *q = (u16)((*q & 0x00FF) | ((b + SPR_PAL_BASE) << 8)); }
                 p += SCR_W; v += inv;
             }
-        } else if (va) {
+        }
+#endif
+        else if (va) {
             for (int r = rc; r < rend; r++) {
                 int vi = v >> 16;
                 int a = sa[vi]; if (a) { volatile u16 *q = p; *q = (u16)((*q & 0xFF00) | (a + SPR_PAL_BASE)); }

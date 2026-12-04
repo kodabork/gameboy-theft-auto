@@ -475,3 +475,109 @@ texcol1:
     bne     3b
 4:  pop     {r4, r5, lr}
     bx      lr
+
+@ Sprite columns (blit in render.c). Pixel value a (0 = transparent) shows as palette a + 103
+@ (SPR_PAL_BASE); both physical pixels of a framebuffer halfword are written with halfword stores only.
+@ Row i reads source row (v + i*inv) >> 16, exactly like the C loops.
+@
+@ sprcol1(u16 *dst, int rows, const u8 *src, u32 v, u32 inv): both pixels of the pair from one column.
+    .arm
+    .align 2
+    .global sprcol1
+sprcol1:
+    push    {r4-r6, lr}
+    ldr     r12, [sp, #16]              @ inv
+    mov     r6, #0x6700
+    orr     r6, r6, #0x67               @ 103 * 0x0101
+    cmp     r12, #0x10000
+    bhs     5f
+    @ magnified (inv < 1): the source pixel only changes when the fraction carries
+    add     r2, r2, r3, lsr #16
+    mov     r3, r3, lsl #16
+    mov     r12, r12, lsl #16
+    ldrb    r4, [r2]
+    orr     r5, r4, r4, lsl #8
+    add     r5, r5, r6
+    tst     r1, #1
+    beq     2f
+1:  cmp     r4, #0                      @ odd row count: one row first
+    strhne  r5, [r0]
+    add     r0, r0, #240
+    adds    r3, r3, r12
+    ldrbcs  r4, [r2, #1]!
+    orrcs   r5, r4, r4, lsl #8
+    addcs   r5, r5, r6
+    subs    r1, r1, #1
+    beq     9f
+2:  cmp     r4, #0
+    strhne  r5, [r0]
+    add     r0, r0, #240
+    adds    r3, r3, r12
+    ldrbcs  r4, [r2, #1]!
+    orrcs   r5, r4, r4, lsl #8
+    addcs   r5, r5, r6
+    cmp     r4, #0
+    strhne  r5, [r0]
+    add     r0, r0, #240
+    adds    r3, r3, r12
+    ldrbcs  r4, [r2, #1]!
+    orrcs   r5, r4, r4, lsl #8
+    addcs   r5, r5, r6
+    subs    r1, r1, #2
+    bgt     2b
+    b       9f
+    @ minified: a read every row
+5:  ldrb    r4, [r2, r3, lsr #16]
+    add     r3, r3, r12
+    cmp     r4, #0
+    orrne   r4, r4, r4, lsl #8
+    addne   r4, r4, r6
+    strhne  r4, [r0]
+    add     r0, r0, #240
+    subs    r1, r1, #1
+    bgt     5b
+9:  pop     {r4-r6, lr}
+    bx      lr
+
+@ sprcol2(u16 *dst, int rows, const u8 *sa, const u8 *sb, u32 v, u32 inv): left pixel from column sa,
+@ right pixel from column sb (both inside the image). A row with one transparent pixel keeps the other
+@ framebuffer byte (halfword read-modify-write).
+    .arm
+    .align 2
+    .global sprcol2
+sprcol2:
+    push    {r4-r8, lr}
+    ldr     r12, [sp, #24]              @ v
+    ldr     lr, [sp, #28]               @ inv
+1:  mov     r7, r12, lsr #16
+    ldrb    r4, [r2, r7]
+    ldrb    r5, [r3, r7]
+    add     r12, r12, lr
+    cmp     r4, #0
+    cmpne   r5, #0
+    beq     3f
+    add     r4, r4, #103                @ both opaque
+    add     r5, r5, #103
+    orr     r4, r4, r5, lsl #8
+    strh    r4, [r0], #240
+    subs    r1, r1, #1
+    bgt     1b
+    pop     {r4-r8, lr}
+    bx      lr
+3:  orrs    r8, r4, r5
+    beq     4f                          @ both transparent
+    ldrh    r8, [r0]
+    cmp     r4, #0
+    bicne   r8, r8, #0xFF
+    addne   r8, r8, r4
+    addne   r8, r8, #103
+    cmp     r5, #0
+    bicne   r8, r8, #0xFF00
+    addne   r8, r8, r5, lsl #8
+    addne   r8, r8, #0x6700
+    strh    r8, [r0]
+4:  add     r0, r0, #240
+    subs    r1, r1, #1
+    bgt     1b
+    pop     {r4-r8, lr}
+    bx      lr
