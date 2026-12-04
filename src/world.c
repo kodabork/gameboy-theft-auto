@@ -5,6 +5,7 @@
 
 EWRAM_BSS World g_world;  /* EWRAM: frees 3.6 KB of IWRAM for stack; costs well under 1% of frame time */
 EWRAM_BSS u16 blk_start[NBLK + 1], tree_start[NBLK + 1];
+EWRAM_BSS s16 blk_box[NBLK][4];          /* bounding box (x0, y0, x1, y1) of each block's buildings; x0 > x1 if none */
 EWRAM_BSS Tree g_trees[MAX_TREES]; int g_ntrees;
 
 static u32 rng_state = 0x1234567;
@@ -118,6 +119,16 @@ void world_generate(void)
         }
     }
     blk_start[NBLK] = (u16)w->nb; tree_start[NBLK] = (u16)g_ntrees;
+    for (int bi = 0; bi < NBLK; bi++) {
+        s16 *bb = blk_box[bi]; bb[0] = bb[1] = 32767; bb[2] = bb[3] = -32768;
+        for (int i = blk_start[bi]; i < blk_start[bi + 1]; i++) {
+            const Building *b = &w->b[i];
+            if (b->x0 < bb[0]) bb[0] = b->x0;
+            if (b->y0 < bb[1]) bb[1] = b->y0;
+            if (b->x1 > bb[2]) bb[2] = b->x1;
+            if (b->y1 > bb[3]) bb[3] = b->y1;
+        }
+    }
 }
 
 /* ------------------------------------------------------------ palette */

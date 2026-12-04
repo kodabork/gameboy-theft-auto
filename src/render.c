@@ -307,7 +307,24 @@ static void draw_buildings(void)
     int bx0 = (cx - FARZ) >> 10, bx1 = (cx + FARZ) >> 10, by0 = (cy - FARZ) >> 10, by1 = (cy + FARZ) >> 10;
     if (bx0 < 0) bx0 = 0; if (by0 < 0) by0 = 0; if (bx1 > NB - 1) bx1 = NB - 1; if (by1 > NB - 1) by1 = NB - 1;
     for (int bj = by0; bj <= by1; bj++)
-    for (int i = blk_start[bj * NB + bx0], ie = blk_start[bj * NB + bx1 + 1]; i < ie; i++) {
+    for (int bk = bj * NB + bx0, bke = bj * NB + bx1; bk <= bke; bk++) {
+        int i = blk_start[bk], ie = blk_start[bk + 1];
+        if (i == ie) continue;
+        {   /* the whole block behind, right or left of the view: every building in it fails the same
+               test below. The side tests keep a margin of FX + 62 for the >> 14 rounding of to_cam. */
+            const s16 *bb = blk_box[bk];
+            int xs[4], zs[4];
+            to_cam(bb[0], bb[1], &xs[0], &zs[0]); to_cam(bb[2], bb[1], &xs[1], &zs[1]);
+            to_cam(bb[2], bb[3], &xs[2], &zs[2]); to_cam(bb[0], bb[3], &xs[3], &zs[3]);
+            int behind = 0, right = 0, left = 0;
+            for (int k = 0; k < 4; k++) {
+                if (zs[k] < NEARZ) behind++;
+                if (xs[k] * FX > zs[k] * 62 + FX + 62) right++;
+                if (-xs[k] * FX > zs[k] * 62 + FX + 62) left++;
+            }
+            if (behind == 4 || right == 4 || left == 4) continue;
+        }
+    for (; i < ie; i++) {
         const Building *b = &w->b[i];
         int qx = cx < b->x0 ? b->x0 : (cx > b->x1 ? b->x1 : cx);
         int qy = cy < b->y0 ? b->y0 : (cy > b->y1 ? b->y1 : cy);
@@ -329,6 +346,7 @@ static void draw_buildings(void)
         int j = nv++;
         while (j > 0 && vis[j - 1].key > d) { vis[j] = vis[j - 1]; j--; }
         vis[j].idx = i; vis[j].key = d;
+    }
     }
     for (int k = 0; k < nv && cols_left > 0; k++) {
         int bi = vis[k].idx;

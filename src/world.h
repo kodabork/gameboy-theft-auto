@@ -13,7 +13,8 @@
 typedef struct { s16 x, y; } Tree;
 extern Tree g_trees[MAX_TREES];
 extern int g_ntrees;
-extern u16 blk_start[NBLK + 1], tree_start[NBLK + 1];   /* buildings / park trees of block b: [start[b], start[b+1]) */
+extern u16 blk_start[NBLK + 1], tree_start[NBLK + 1];
+extern s16 blk_box[NBLK][4];   /* bounding box of each block's buildings (draw_buildings culls whole blocks) */   /* buildings / park trees of block b: [start[b], start[b+1]) */
 
 u32 rnd(void);
 int rndr(int lo, int hi);
