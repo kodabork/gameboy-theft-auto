@@ -548,24 +548,44 @@ sprcol1:
 sprcol2:
     push    {r4-r8, lr}
     ldr     r12, [sp, #24]              @ v
-    ldr     lr, [sp, #28]               @ inv
-1:  mov     r7, r12, lsr #16
-    ldrb    r4, [r2, r7]
-    ldrb    r5, [r3, r7]
-    add     r12, r12, lr
+    ldr     r7, [sp, #28]               @ inv (lr is used by the partial-row call)
+    mov     r6, #0x6700
+    orr     r6, r6, #0x67               @ 103 * 0x0101
+    tst     r1, #1
+    bne     1f
+0:  ldrb    r4, [r2, r12, lsr #16]      @ two rows per pass (row count even here)
+    ldrb    r5, [r3, r12, lsr #16]
+    add     r12, r12, r7
+    cmp     r4, #0
+    cmpne   r5, #0
+    beq     5f
+    orr     r4, r4, r5, lsl #8          @ both opaque
+    add     r4, r4, r6
+    strh    r4, [r0], #240
+6:  sub     r1, r1, #1
+1:  ldrb    r4, [r2, r12, lsr #16]      @ (odd count: start here)
+    ldrb    r5, [r3, r12, lsr #16]
+    add     r12, r12, r7
     cmp     r4, #0
     cmpne   r5, #0
     beq     3f
-    add     r4, r4, #103                @ both opaque
-    add     r5, r5, #103
     orr     r4, r4, r5, lsl #8
+    add     r4, r4, r6
     strh    r4, [r0], #240
     subs    r1, r1, #1
-    bgt     1b
+    bgt     0b
     pop     {r4-r8, lr}
     bx      lr
-3:  orrs    r8, r4, r5
-    beq     4f                          @ both transparent
+3:  bl      7f                          @ partial row (second of the pair)
+    subs    r1, r1, #1
+    bgt     0b
+    pop     {r4-r8, lr}
+    bx      lr
+5:  bl      7f                          @ partial row (first of the pair)
+    b       6b
+    @ one row with at least one transparent pixel: keep the other framebuffer byte
+7:  orrs    r8, r4, r5
+    beq     8f                          @ both transparent
     ldrh    r8, [r0]
     cmp     r4, #0
     bicne   r8, r8, #0xFF
@@ -576,8 +596,5 @@ sprcol2:
     addne   r8, r8, r5, lsl #8
     addne   r8, r8, #0x6700
     strh    r8, [r0]
-4:  add     r0, r0, #240
-    subs    r1, r1, #1
-    bgt     1b
-    pop     {r4-r8, lr}
+8:  add     r0, r0, #240
     bx      lr
