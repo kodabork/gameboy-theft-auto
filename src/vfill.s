@@ -445,9 +445,18 @@ texcol1:
     mov     r12, r12, lsl #16           @ step in the top half
     ldrb    r4, [r2]
     orr     r4, r4, r4, lsl #8
-    subs    r1, r1, #4
+    subs    r1, r1, #8
     blt     2f
-1:  strh    r4, [r0], #240
+1:
+    strh    r4, [r0], #240
+    adds    r3, r3, r12
+    ldrbcs  r4, [r2, #1]!
+    orrcs   r4, r4, r4, lsl #8
+    strh    r4, [r0], #240
+    adds    r3, r3, r12
+    ldrbcs  r4, [r2, #1]!
+    orrcs   r4, r4, r4, lsl #8
+    strh    r4, [r0], #240
     adds    r3, r3, r12
     ldrbcs  r4, [r2, #1]!
     orrcs   r4, r4, r4, lsl #8
@@ -463,16 +472,53 @@ texcol1:
     adds    r3, r3, r12
     ldrbcs  r4, [r2, #1]!
     orrcs   r4, r4, r4, lsl #8
-    subs    r1, r1, #4
+    strh    r4, [r0], #240
+    adds    r3, r3, r12
+    ldrbcs  r4, [r2, #1]!
+    orrcs   r4, r4, r4, lsl #8
+    strh    r4, [r0], #240
+    adds    r3, r3, r12
+    ldrbcs  r4, [r2, #1]!
+    orrcs   r4, r4, r4, lsl #8
+    subs    r1, r1, #8
     bge     1b
-2:  adds    r1, r1, #4
+2:  adds    r1, r1, #8              @ 1..7 rows left: jump into the block, skipping 8 - n rows
     beq     4f
-3:  strh    r4, [r0], #240
+    rsb     r1, r1, #8
+    add     pc, pc, r1, lsl #4          @ 4 instructions (16 bytes) per row
+    nop
+    strh    r4, [r0], #240
     adds    r3, r3, r12
     ldrbcs  r4, [r2, #1]!
     orrcs   r4, r4, r4, lsl #8
-    subs    r1, r1, #1
-    bne     3b
+    strh    r4, [r0], #240
+    adds    r3, r3, r12
+    ldrbcs  r4, [r2, #1]!
+    orrcs   r4, r4, r4, lsl #8
+    strh    r4, [r0], #240
+    adds    r3, r3, r12
+    ldrbcs  r4, [r2, #1]!
+    orrcs   r4, r4, r4, lsl #8
+    strh    r4, [r0], #240
+    adds    r3, r3, r12
+    ldrbcs  r4, [r2, #1]!
+    orrcs   r4, r4, r4, lsl #8
+    strh    r4, [r0], #240
+    adds    r3, r3, r12
+    ldrbcs  r4, [r2, #1]!
+    orrcs   r4, r4, r4, lsl #8
+    strh    r4, [r0], #240
+    adds    r3, r3, r12
+    ldrbcs  r4, [r2, #1]!
+    orrcs   r4, r4, r4, lsl #8
+    strh    r4, [r0], #240
+    adds    r3, r3, r12
+    ldrbcs  r4, [r2, #1]!
+    orrcs   r4, r4, r4, lsl #8
+    strh    r4, [r0], #240
+    adds    r3, r3, r12
+    ldrbcs  r4, [r2, #1]!
+    orrcs   r4, r4, r4, lsl #8
 4:  pop     {r4, r5, lr}
     bx      lr
 
