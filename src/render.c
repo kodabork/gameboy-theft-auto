@@ -733,12 +733,15 @@ static void draw_sky(void)
        scroll with the camera heading. Filled column-pair by column-pair, only down to each
        column's first covered row, so hidden sky costs nothing. */
     static u32 grad[HORIZON + 1];             /* gradient colour pair per row (IWRAM: read for every sky pixel) */
+    static u8 grad_ok;
+    if (!grad_ok) { grad_ok = 1;                     /* fixed palette entries: built once */
     for (int y = 0; y <= HORIZON; y++) {
         int g = (y * 5 * 16) / HORIZON;
         int l = g >> 4, fr = g & 15;
         int le = l + (fr > bayer[(y & 1) << 1] && l < 5);
         int lo = l + (fr > bayer[1 | ((y & 1) << 1)] && l < 5);
         grad[y] = PIX2(le) | ((u32)PIX2(lo) << 16);
+    }
     }
     int hang = iatan2(C->s, C->c) >> 4;                    /* 0..255 */
     for (int x = 0; x < SCR_W; x += 2) {
