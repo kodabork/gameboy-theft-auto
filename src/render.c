@@ -846,10 +846,13 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, const u8 *occ, int 
 #else
     const u8 *span = spr_span + ((const u32 *)spr_span)[f - spr_frames];
 #endif
-    for (int c = cs; c < ce; c++) {
+    /* source columns of the pair: ((((px << 8) + 128 - xl) * i4) >> 4) >> 16, stepped by an exact add */
+    const int xst = 512 * i4, xhalf = 256 * i4;
+    int xa = (((cs << 9) + 128 - xl) * i4);
+    for (int c = cs; c < ce; c++, xa += xst) {
         int pa = c << 1, pb = pa + 1;
-        int ua = ((((pa << 8) + 128 - xl) * i4) >> 4) >> 16;
-        int ub = ((((pb << 8) + 128 - xl) * i4) >> 4) >> 16;
+        int ua = xa >> 20;
+        int ub = (xa + xhalf) >> 20;
         int va = (pa >= p0 && pa < p1 && (unsigned)ua < (unsigned)w);
         int vb = (pb >= p0 && pb < p1 && (unsigned)ub < (unsigned)w);
         if (!va && !vb) continue;
