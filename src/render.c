@@ -104,6 +104,12 @@ static inline u16 *texcol_c(u16 *p, int n, const u8 *ca, const u8 *cb, u32 t, u3
     for (int i = 0; i < n; i++, p += SCR_W, t += dt) *p = PIX2((i & 1 ? cb : ca)[t >> 16]);
     return p;
 }
+u16 *texcol1(u16 *p, int n, const u8 *c, u32 t, u32 dt);              /* vfill.s: one variant, dt < 1 texel */
+static inline u16 *texcol1_c(u16 *p, int n, const u8 *c, u32 t, u32 dt)
+{
+    for (int i = 0; i < n; i++, p += SCR_W, t += dt) *p = PIX2(c[t >> 16]);
+    return p;
+}
 /* magnified texture column (3+ rows per texel): fill each texel's run of rows at once.
    rpt = rows per texel (16.16), t = texel position of row 0 (16.16), rows alternate variants ca/cb */
 static u16 *texrun(u16 *p, int n, const u8 *ca, const u8 *cb, u32 t, u32 rpt, int tmax)
@@ -209,8 +215,10 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
         if (u > L) u = L;                 /* past the wall's end (edge of screen, near plane): stay on the wall */
         #ifdef HOST
         #define TEXCOL texcol_c
+        #define TEXCOL1 texcol1_c
 #else
         #define TEXCOL texcol
+        #define TEXCOL1 texcol1
 #endif
         /* photo-textured facade (make_photo_textures.py): one texel lookup per row pair-pixel */
         const TexStyle *TS = &tex_styles[style];
@@ -242,6 +250,7 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
                 int n_ = r1_ - cr; \
                 if (t_ + (u32)(n_ - 1) * dvt > tmax_) { n_--; } \
                 if (dvt <= 0 && n_ > 6) { p = texrun(p, r1_ - cr, (cr & 1) ? co_ : ce_, (cr & 1) ? ce_ : co_, t_, rpt, hm_ - 1); n_ = r1_ - cr; } \
+                else if (n_ > 0 && ce_ == co_ && dvt < 0x10000) p = TEXCOL1(p, n_, ce_, t_, dvt); \
                 else if (n_ > 0) p = TEXCOL(p, n_, (cr & 1) ? co_ : ce_, (cr & 1) ? ce_ : co_, t_, dvt); \
                 if (n_ < r1_ - cr) { int r_ = r1_ - 1; *p = PIX2(((r_ & 1) ? co_ : ce_)[hm_ - 1]); p += SCR_W; } \
                 cr = r1_; } } while (0)
@@ -761,6 +770,11 @@ static u32 skey[MAX_SPRITES]; EWRAM_BSS static s16 sprx[MAX_SPRITES];   /* depth
 
 /* Sprites are stored at full horizontal resolution (240 px). Each logical column
    covers two physical pixels, which are merged into one halfword write. */
+#ifdef HOST
+unsigned char spr_span[1 << 21] __attribute__((aligned(4))); int spr_span_on;
+#else
+extern const unsigned char spr_span[];
+#endif
 static void blit(const SprFrame *f, int sx8, int sb8, int z, const u8 *occ, int flip)
 {
     int izs = recip_z[z > 4095 ? 4095 : z];
@@ -792,6 +806,12 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, const u8 *occ, int 
         int rows = (left + inv - 1) / inv;
         if (rs + rows < re) re = rs + rows;
     }
+#ifdef HOST
+    const u8 *span = spr_span_on ? spr_span + ((const u32 *)spr_span)[f - spr_frames] : 0;
+#else
+    const u8 *span = spr_span + ((const u32 *)spr_span)[f - spr_frames];
+#endif
+    const u32 rinv = 0xFFFFFFFFu / (u32)inv;           /* (x * rinv) >> 32 <= x / inv */
     for (int c = cs; c < ce; c++) {
         int pa = c << 1, pb = pa + 1;
         int ua = ((((pa << 8) + 128 - xl) * i4) >> 4) >> 16;
@@ -804,18 +824,31 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, const u8 *occ, int 
         if (izs < col_wiz[c] && col_wtop[c] < rend) rend = col_wtop[c];
         if (occ && occ[c] < rend) rend = occ[c];
         if (rs >= rend) continue;
-        const u8 *sa = pix + (va ? ua : ub) * h;
-        const u8 *sb = pix + (vb ? ub : ua) * h;
-        u16 *p = FB + rs * SCR_W + c;
-        int v = v0;
+        int ia = va ? ua : ub, ib = vb ? ub : ua;
+        int rc = rs, v = v0;
+        if (span) {                                    /* skip the transparent rows above and below the figure */
+            int top = span[2 * ia], end = span[2 * ia + 1], t2 = span[2 * ib], e2 = span[2 * ib + 1];
+            if (t2 < top) top = t2;
+            if (e2 > end) end = e2;
+            s32 de = (end << 16) - v0;
+            if (top >= end || de <= 0) continue;
+            int r1 = rs + (int)(((unsigned long long)(u32)de * rinv) >> 32) + 2;    /* >= the first row past `end` */
+            if (r1 < rend) rend = r1;
+            s32 dt = (top << 16) - v0;
+            if (dt > 0) { int k = (int)(((unsigned long long)(u32)dt * rinv) >> 32); rc += k; v += k * inv; }   /* <= the first row at `top` */
+            if (rc >= rend) continue;
+        }
+        const u8 *sa = pix + ia * h;
+        const u8 *sb = pix + ib * h;
+        u16 *p = FB + rc * SCR_W + c;
         if (va && vb && sa == sb) {                    /* magnified: both pixels of the pair share a source column */
-            for (int r = rs; r < rend; r++) {
+            for (int r = rc; r < rend; r++) {
                 int a = sa[v >> 16];
                 if (a) *p = (u16)((a + SPR_PAL_BASE) * 0x0101);
                 p += SCR_W; v += inv;
             }
         } else if (va && vb) {
-            for (int r = rs; r < rend; r++) {
+            for (int r = rc; r < rend; r++) {
                 int vi = v >> 16;
                 int a = sa[vi], b = sb[vi];
                 if (a && b) *p = (u16)((a + SPR_PAL_BASE) | ((b + SPR_PAL_BASE) << 8));
@@ -824,13 +857,13 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, const u8 *occ, int 
                 p += SCR_W; v += inv;
             }
         } else if (va) {
-            for (int r = rs; r < rend; r++) {
+            for (int r = rc; r < rend; r++) {
                 int vi = v >> 16;
                 int a = sa[vi]; if (a) { volatile u16 *q = p; *q = (u16)((*q & 0xFF00) | (a + SPR_PAL_BASE)); }
                 p += SCR_W; v += inv;
             }
         } else {
-            for (int r = rs; r < rend; r++) {
+            for (int r = rc; r < rend; r++) {
                 int vi = v >> 16;
                 int b = sb[vi]; if (b) { volatile u16 *q = p; *q = (u16)((*q & 0x00FF) | ((b + SPR_PAL_BASE) << 8)); }
                 p += SCR_W; v += inv;

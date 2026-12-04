@@ -429,3 +429,49 @@ texcol:
     bne     3b
 4:  pop     {r4-r7, lr}
     bx      lr
+
+@ texcol1(u16 *dst, int rows, const u8 *col, u32 t, u32 dt): one texture variant for every row
+@ (both fog dithers equal), dt < 0x10000 (at most one new texel per row). The texel only changes when
+@ the fraction carries, so most magnified rows skip the ROM read. Row i uses texel (t + i*dt) >> 16,
+@ exactly like texcol.
+    .arm
+    .align 2
+    .global texcol1
+texcol1:
+    push    {r4, r5, lr}
+    ldr     r12, [sp, #12]              @ dt
+    add     r2, r2, r3, lsr #16         @ texel pointer
+    mov     r3, r3, lsl #16             @ fraction in the top half
+    mov     r12, r12, lsl #16           @ step in the top half
+    ldrb    r4, [r2]
+    orr     r4, r4, r4, lsl #8
+    subs    r1, r1, #4
+    blt     2f
+1:  strh    r4, [r0], #240
+    adds    r3, r3, r12
+    ldrbcs  r4, [r2, #1]!
+    orrcs   r4, r4, r4, lsl #8
+    strh    r4, [r0], #240
+    adds    r3, r3, r12
+    ldrbcs  r4, [r2, #1]!
+    orrcs   r4, r4, r4, lsl #8
+    strh    r4, [r0], #240
+    adds    r3, r3, r12
+    ldrbcs  r4, [r2, #1]!
+    orrcs   r4, r4, r4, lsl #8
+    strh    r4, [r0], #240
+    adds    r3, r3, r12
+    ldrbcs  r4, [r2, #1]!
+    orrcs   r4, r4, r4, lsl #8
+    subs    r1, r1, #4
+    bge     1b
+2:  adds    r1, r1, #4
+    beq     4f
+3:  strh    r4, [r0], #240
+    adds    r3, r3, r12
+    ldrbcs  r4, [r2, #1]!
+    orrcs   r4, r4, r4, lsl #8
+    subs    r1, r1, #1
+    bne     3b
+4:  pop     {r4, r5, lr}
+    bx      lr

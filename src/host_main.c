@@ -34,6 +34,7 @@ void game_debug_set(int w, int guns);
 int main(int argc, char **argv)
 {
     FILE *af = fopen("../build/assets.bin", "rb"); fread(spr_pixels, 1, sizeof spr_pixels, af); fclose(af);
+    { extern unsigned char spr_span[]; extern int spr_span_on; FILE *sf = fopen("../build/sprspan.bin", "rb"); if (sf) { fread(spr_span, 1, 1 << 21, sf); fclose(sf); spr_span_on = 1; } }
     { FILE *xf = fopen("../build/textures.bin", "rb"); fread(tex_pixels, 1, sizeof tex_pixels, xf); fclose(xf); }
     FILE *tf = fopen("../build/terrain.bin", "rb"); fread(terrain_m, 1, sizeof terrain_m, tf); fread(terrain_r, 1, sizeof terrain_r, tf); fread(radar_map, 1, sizeof radar_map, tf); fclose(tf);
     palette_build(pal);
