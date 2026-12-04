@@ -139,8 +139,8 @@ static inline __attribute__((always_inline)) u16 *tex_run(u16 *p, int cr, int r1
     return TEXCOL(p, n, (cr & 1) ? co : ce, (cr & 1) ? ce : co, t, dvt);
 }
 /* the textured part of one wall column: parapet, storeys and ground floor (rows rs..re) */
-typedef struct { const TexStyle *TS; int H, camh, seed; } WallK;
-static __attribute__((noinline)) void tex_column(const WallK *K, u16 *p, int rs, int re, int izc, u32 dvt, u32 dvt0, int mv, int tu)
+typedef struct { const TexStyle *TS; int H, camh, seed; int bay, shu, kmax; const TexTile *Tst; } WallK;   /* bay..Tst: storey tile of the last bay */
+static __attribute__((noinline)) void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt, u32 dvt0, int mv, int tu)
 {
     const TexStyle *TS = K->TS;
     const int H = K->H, camh = K->camh, seed = K->seed;
@@ -159,10 +159,15 @@ static __attribute__((noinline)) void tex_column(const WallK *K, u16 *p, int rs,
         }
         if (cr <= re) {
             int bay = (tu * 26215) >> 20;                             /* tu / 40 */
-            const TexTile *T = &tex_tiles[TS->st[((u32)(bay + seed) * 2654435761u) >> 30]];
-            int shu = (T->h * 8) / 5;                                 /* storey height in units */
-            /* storeys from 4 m up; the topmost one is cut by the parapet */
-            int k = shu == 56 ? ((H - 80) * 1171) >> 16 : (((H - 80) >> 1) * 1171) >> 16;   /* (H - 16 - 64) / shu */
+            if (bay != K->bay) {
+                K->bay = bay;
+                const TexTile *T_ = &tex_tiles[TS->st[((u32)(bay + seed) * 2654435761u) >> 30]];
+                K->Tst = T_; K->shu = (T_->h * 8) / 5;                /* storey height in units */
+                /* storeys from 4 m up; the topmost one is cut by the parapet: (H - 16 - 64) / shu */
+                K->kmax = K->shu == 56 ? ((H - 80) * 1171) >> 16 : (((H - 80) >> 1) * 1171) >> 16;
+            }
+            const TexTile *T = K->Tst;
+            int shu = K->shu, k = K->kmax;
             {   /* skip storeys wholly above row cr: height at row cr from units per row (= dvt0 * 1.6) */
                 int hcr = camh + (int)(((s64)(HORIZON - cr) * (s64)dvt0 * 26215) >> 30);
                 int k1 = shu == 56 ? ((hcr - 64) * 1171) >> 16 : (((hcr - 64) >> 1) * 1171) >> 16;
@@ -239,7 +244,7 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
     int ua = 0, ub = 0, blk = -1, cstart = 0;
     u32 dva = 0, dvb = 0; int izb_last = -1;             /* dvb = K / izb_last: reused when the next block starts there */
 
-    const WallK K = { &tex_styles[style], H, camh, seed };
+    WallK K = { &tex_styles[style], H, camh, seed, -1, 0, 0, 0 };
     for (int c = c0; c < c1; c++, iz += izstep, uz += uzstep) {
         int ym = col_ymax[c];
         if (ym < 0) continue;
