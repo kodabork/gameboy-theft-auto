@@ -768,12 +768,35 @@ unsigned char spr_span[1 << 21] __attribute__((aligned(4))); int spr_span_on;
 #else
 extern const unsigned char spr_span[];
 #endif
+/* n / d for the sprite scale divisors (15 distinct f->upx values): an exact multiply by a cached
+   reciprocal (Granlund-Montgomery: for n < 2^31 and 2^(l-1) < d <= 2^l, m = ceil(2^(31+l) / d) gives
+   floor(n * m / 2^(31+l)) == floor(n / d) for every n). Reciprocals are built with shifts and subtracts. */
+typedef struct { u16 d; u8 sh; u32 m; } UpxRecip;
+EWRAM_BSS static UpxRecip upx_rc[32];
+static int upx_n;
+__attribute__((noinline, section(".romcode"))) u32 upx_recip(u32 d, int *sh)   /* ROM: runs once per divisor */
+{
+    int l = 0; while ((1u << l) < d) l++;
+    int e = 31 + l;                                    /* m = ceil(2^e / d) by long division */
+    unsigned long long q = 0; u32 r = 0;
+    for (int b = e; b >= 0; b--) { r = (r << 1) | (b == e); if (r >= d) { r -= d; q |= 1ull << b; } }
+    if (r) q++;
+    *sh = e;
+    return (u32)q;
+}
+static inline u32 upx_div(u32 n, u32 d)
+{
+    const UpxRecip *c = upx_rc;
+    for (int i = 0; i < upx_n; i++, c++) if (c->d == d) return (u32)(((unsigned long long)n * c->m) >> c->sh);
+    if (upx_n < 32) { int sh; UpxRecip *e = &upx_rc[upx_n++]; e->d = (u16)d; e->m = upx_recip(d, &sh); e->sh = (u8)sh; return (u32)(((unsigned long long)n * e->m) >> sh); }
+    return n / d;
+}
 void sprcol1(u16 *p, int n, const u8 *s, u32 v, u32 inv);              /* vfill.s */
 void sprcol2(u16 *p, int n, const u8 *sa, const u8 *sb, u32 v, u32 inv);
 static void blit(const SprFrame *f, int sx8, int sb8, int z, const u8 *occ, int flip)
 {
     int izs = recip_z[z > 4095 ? 4095 : z];
-    int inv = ((z << 16) / f->upx) * 64 / 43;          /* source px per screen px, 16.16 */
+    int inv = (z >= 0 ? (int)upx_div((u32)z << 16, f->upx) : (z << 16) / f->upx) * 64 / 43;   /* source px per screen px, 16.16 */
     if (inv < 4096) inv = 4096;
     int i4 = inv >> 4;
     int ox = flip ? -(f->ox + f->w) : f->ox;
@@ -795,10 +818,12 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, const u8 *occ, int 
     int h = f->h, w = f->w;
     int v0 = (((rs << 8) + 128 - yt) * i4) >> 4;
     while (v0 < 0 && rs < re) { v0 += inv; rs++; }              /* rows above the image */
+    const u32 rinv = 0xFFFFFFFFu / (u32)inv;           /* (x * rinv) >> 32 <= x / inv */
     {   /* last row still inside the image, worked out once instead of testing every pixel */
         int left = (h << 16) - v0;
         if (left <= 0) return;
-        int rows = (left + inv - 1) / inv;
+        int rows = (int)(((unsigned long long)(u32)left * rinv) >> 32);   /* <= left / inv, then up to ceil(left / inv) */
+        while (rows * inv < left) rows++;
         if (rs + rows < re) re = rs + rows;
     }
 #ifdef HOST
@@ -806,7 +831,6 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, const u8 *occ, int 
 #else
     const u8 *span = spr_span + ((const u32 *)spr_span)[f - spr_frames];
 #endif
-    const u32 rinv = 0xFFFFFFFFu / (u32)inv;           /* (x * rinv) >> 32 <= x / inv */
     for (int c = cs; c < ce; c++) {
         int pa = c << 1, pb = pa + 1;
         int ua = ((((pa << 8) + 128 - xl) * i4) >> 4) >> 16;
