@@ -402,26 +402,21 @@ texcol:
     add     r4, r4, r5
     ldrb    r7, [r3, r4, lsr #16]
     add     r4, r4, r5
-    orr     r6, r6, r6, lsl #8
-    orr     r7, r7, r7, lsl #8
-    strh    r6, [r0], #240
-    strh    r7, [r0], #240
+    strb    r6, [r0], #240
+    strb    r7, [r0], #240
     ldrb    r6, [r2, r4, lsr #16]
     add     r4, r4, r5
     ldrb    r7, [r3, r4, lsr #16]
     add     r4, r4, r5
-    orr     r6, r6, r6, lsl #8
-    orr     r7, r7, r7, lsl #8
-    strh    r6, [r0], #240
-    strh    r7, [r0], #240
+    strb    r6, [r0], #240
+    strb    r7, [r0], #240
     subs    r1, r1, #4
     bge     1b
 2:  adds    r1, r1, #4
     beq     4f
 3:  ldrb    r6, [r2, r4, lsr #16]
     add     r4, r4, r5
-    orr     r6, r6, r6, lsl #8
-    strh    r6, [r0], #240
+    strb    r6, [r0], #240
     mov     r7, r2                      @ swap variants for the next row
     mov     r2, r3
     mov     r3, r7
@@ -430,6 +425,8 @@ texcol:
 4:  pop     {r4-r7, lr}
     bx      lr
 
+@ Wall texels are written with STRB: in bitmap modes a byte write to BG VRAM (up to 0x6013FFF, both
+@ pages) stores the byte in BOTH halves of the halfword (GBATEK), which is exactly the doubled wall pixel.
 @ texcol1(u16 *dst, int rows, const u8 *col, u32 t, u32 dt): one texture variant for every row
 @ (both fog dithers equal), dt < 0x10000 (at most one new texel per row). The texel only changes when
 @ the fraction carries, so most magnified rows skip the ROM read. Row i uses texel (t + i*dt) >> 16,
@@ -444,81 +441,65 @@ texcol1:
     mov     r3, r3, lsl #16             @ fraction in the top half
     mov     r12, r12, lsl #16           @ step in the top half
     ldrb    r4, [r2]
-    orr     r4, r4, r4, lsl #8
     subs    r1, r1, #8
     blt     2f
 1:
-    strh    r4, [r0], #240
+    strb    r4, [r0], #240
     adds    r3, r3, r12
     ldrbcs  r4, [r2, #1]!
-    orrcs   r4, r4, r4, lsl #8
-    strh    r4, [r0], #240
+    strb    r4, [r0], #240
     adds    r3, r3, r12
     ldrbcs  r4, [r2, #1]!
-    orrcs   r4, r4, r4, lsl #8
-    strh    r4, [r0], #240
+    strb    r4, [r0], #240
     adds    r3, r3, r12
     ldrbcs  r4, [r2, #1]!
-    orrcs   r4, r4, r4, lsl #8
-    strh    r4, [r0], #240
+    strb    r4, [r0], #240
     adds    r3, r3, r12
     ldrbcs  r4, [r2, #1]!
-    orrcs   r4, r4, r4, lsl #8
-    strh    r4, [r0], #240
+    strb    r4, [r0], #240
     adds    r3, r3, r12
     ldrbcs  r4, [r2, #1]!
-    orrcs   r4, r4, r4, lsl #8
-    strh    r4, [r0], #240
+    strb    r4, [r0], #240
     adds    r3, r3, r12
     ldrbcs  r4, [r2, #1]!
-    orrcs   r4, r4, r4, lsl #8
-    strh    r4, [r0], #240
+    strb    r4, [r0], #240
     adds    r3, r3, r12
     ldrbcs  r4, [r2, #1]!
-    orrcs   r4, r4, r4, lsl #8
-    strh    r4, [r0], #240
+    strb    r4, [r0], #240
     adds    r3, r3, r12
     ldrbcs  r4, [r2, #1]!
-    orrcs   r4, r4, r4, lsl #8
     subs    r1, r1, #8
     bge     1b
 2:  adds    r1, r1, #8              @ 1..7 rows left: jump into the block, skipping 8 - n rows
     beq     4f
     rsb     r1, r1, #8
-    add     pc, pc, r1, lsl #4          @ 4 instructions (16 bytes) per row
+    add     r1, r1, r1, lsl #1
+    add     pc, pc, r1, lsl #2          @ 3 instructions (12 bytes) per row
     nop
-    strh    r4, [r0], #240
+    strb    r4, [r0], #240
     adds    r3, r3, r12
     ldrbcs  r4, [r2, #1]!
-    orrcs   r4, r4, r4, lsl #8
-    strh    r4, [r0], #240
+    strb    r4, [r0], #240
     adds    r3, r3, r12
     ldrbcs  r4, [r2, #1]!
-    orrcs   r4, r4, r4, lsl #8
-    strh    r4, [r0], #240
+    strb    r4, [r0], #240
     adds    r3, r3, r12
     ldrbcs  r4, [r2, #1]!
-    orrcs   r4, r4, r4, lsl #8
-    strh    r4, [r0], #240
+    strb    r4, [r0], #240
     adds    r3, r3, r12
     ldrbcs  r4, [r2, #1]!
-    orrcs   r4, r4, r4, lsl #8
-    strh    r4, [r0], #240
+    strb    r4, [r0], #240
     adds    r3, r3, r12
     ldrbcs  r4, [r2, #1]!
-    orrcs   r4, r4, r4, lsl #8
-    strh    r4, [r0], #240
+    strb    r4, [r0], #240
     adds    r3, r3, r12
     ldrbcs  r4, [r2, #1]!
-    orrcs   r4, r4, r4, lsl #8
-    strh    r4, [r0], #240
+    strb    r4, [r0], #240
     adds    r3, r3, r12
     ldrbcs  r4, [r2, #1]!
-    orrcs   r4, r4, r4, lsl #8
-    strh    r4, [r0], #240
+    strb    r4, [r0], #240
     adds    r3, r3, r12
     ldrbcs  r4, [r2, #1]!
-    orrcs   r4, r4, r4, lsl #8
 4:  pop     {r4, r5, lr}
     bx      lr
 
