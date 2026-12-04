@@ -138,101 +138,14 @@ static inline __attribute__((always_inline)) u16 *tex_run(u16 *p, int cr, int r1
     if (ce == co && dvt < 0x10000) return TEXCOL1(p, n, ce, t, dvt);
     return TEXCOL(p, n, (cr & 1) ? co : ce, (cr & 1) ? ce : co, t, dvt);
 }
-static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
-                      int L, int H, int B, int mat, int wmat, int light, int seed, int style)
+/* the textured part of one wall column: parapet, storeys and ground floor (rows rs..re) */
+typedef struct { const TexStyle *TS; int H, camh, seed; } WallK;
+static __attribute__((noinline)) void tex_column(const WallK *K, u16 *p, int rs, int re, int izc, u32 dvt, u32 dvt0, int mv, int tu)
 {
-    if (z0 < NEARZ && z1 < NEARZ) return;
-    if (z0 < NEARZ) {
-        int t = ((NEARZ - z0) << 12) / (z1 - z0);
-        x0 += ((x1 - x0) * t) >> 12; u0 += ((u1 - u0) * t) >> 12; z0 = NEARZ;
-    } else if (z1 < NEARZ) {
-        int t = ((NEARZ - z1) << 12) / (z0 - z1);
-        x1 += ((x0 - x1) * t) >> 12; u1 += ((u0 - u1) * t) >> 12; z1 = NEARZ;
-    }
-    if (z0 > 4095) z0 = 4095;
-    if (z1 > 4095) z1 = 4095;
-    /* x*FX*256/z == x*recip_z[z]/512 (FY = 2*FX): a multiply instead of two divisions */
-    int sx0 = (60 << 8) + (int)(((s64)x0 * recip_z[z0]) >> 9);
-    int sx1 = (60 << 8) + (int)(((s64)x1 * recip_z[z1]) >> 9);
-    if (sx0 > sx1) {
-        int t;
-        t = sx0; sx0 = sx1; sx1 = t; t = x0; x0 = x1; x1 = t;
-        t = z0; z0 = z1; z1 = t;     t = u0; u0 = u1; u1 = t;
-    }
-    int c0 = (sx0 + 127) >> 8, c1 = (sx1 + 127) >> 8;
-    if (c0 < 0) c0 = 0;
-    if (c1 > SCR_W) c1 = SCR_W;
-    if (c0 >= c1) return;
-
-    int camh = C->h; (void)B;            /* flat ground: every building stands at height 0 */
-    int hc = H - camh;
-    int iz0 = recip_z[z0], iz1 = recip_z[z1];
-    /* fully hidden behind nearer walls? */
-    int yt0 = HORIZON - ((hc * iz0) >> 16), yt1 = HORIZON - ((hc * iz1) >> 16);
-    int ytmin = yt0 < yt1 ? yt0 : yt1;
-    int vis = 0;
-    for (int c = c0; c < c1; c++) if (col_ymax[c] >= ytmin) { vis = 1; break; }
-    if (!vis) return;
-
-    int dx16 = (sx1 - sx0) >> 4; if (dx16 < 1) dx16 = 1;
-    int izstep = ((iz1 - iz0) << 4) / dx16;                    /* per column */
-    int uz0 = u0 * (iz0 >> 4), uz1 = u1 * (iz1 >> 4);           /* u/z, scaled */
-    int uzstep = ((uz1 - uz0) / dx16) << 4;
-    int frac = (c0 << 8) + 128 - sx0;
-    int iz = iz0 + (int)(((s64)izstep * frac) >> 8);
-    int uz = uz0 + (int)(((s64)uzstep * frac) >> 8);
-    int ua = 0, ub = 0, blk = -1, cstart = 0;
-    u32 dva = 0, dvb = 0; int izb_last = -1;             /* dvb = K / izb_last: reused when the next block starts there */
-
-    for (int c = c0; c < c1; c++, iz += izstep, uz += uzstep) {
-        int ym = col_ymax[c];
-        if (ym < 0) continue;
-        int izc = iz < 64 ? 64 : iz;
-        int yt = HORIZON - ((hc * izc) >> 16);
-        if (yt > ym) continue;                                  /* hidden in this column */
-        int yb = HORIZON + ((camh * izc) >> 16);
-        if (col_wiz[c] == 0) { col_wiz[c] = izc; col_wtop[c] = yt; col_gfl[c] = (s16)(yb < 0 ? 0 : yb); }
-        int rs = yt < 0 ? 0 : yt;
-        int re = yb - 1 < ym ? yb - 1 : ym;
-        int nym = yt - 1;
-        col_ymax[c] = nym;
-        if (nym < 0) cols_left--;
-        if (rs > re) continue;
-
-        int f16 = fog_from_iz(izc);
-        int fe = fog_pick(f16, bayer[(c & 1)]), fo = fog_pick(f16, bayer[(c & 1) | 2]);
-        u16 *col = FB + c;
-        int detail = f16 < 40;
-        u16 cw0 = PIX2(WPAL(mat, fe, light)), cw1 = PIX2(WPAL(mat, fo, light));
-        if (!detail) { vspan(col, rs, re, cw0, cw1); continue; }
-        /* texture u: exact every 4 columns, linear in between */
-        int b = c >> 2;
-        if (b != blk) {
-            int izb = iz + izstep * 4; if (izb < 64) izb = 64;
-            if (b == blk + 1 && c == cstart + 4) ua = ub;
-            else ua = uz / (izc >> 4 > 0 ? izc >> 4 : 1);
-            ub = (uz + uzstep * 4) / (izb >> 4 > 0 ? izb >> 4 : 1);
-            blk = b; cstart = c;
-        }
-        int u = ua + (((ub - ua) * (c - cstart)) >> 2);
-        if (u < 0) u = 0;
-        if (u > L) u = L;                 /* past the wall's end (edge of screen, near plane): stay on the wall */
-        /* photo-textured facade (make_photo_textures.py): one texel lookup per row pair-pixel */
-        const TexStyle *TS = &tex_styles[style];
-        /* texels per screen row (16.16) = units per row * 10/16; units per row = 65536 / izc */
-        if (c == cstart) {                                            /* texels per row: exact every 4 columns, linear between */
-            int izb = iz + izstep * 4; if (izb < (izc >> 1)) izb = izc >> 1; if (izb < 64) izb = 64;   /* never extrapolate wildly past the wall */
-            dva = izc == izb_last ? dvb : 2684354560u / (u32)izc;
-            dvb = izb == izc ? dva : 2684354560u / (u32)izb; izb_last = izb;
-        }
-        u32 dvt = dva + (u32)(((s32)(dvb - dva) * (c - cstart)) >> 2);
-        const u32 dvt0 = dvt;
-        int mip = 0;
-        while (dvt > 0x10000 && mip < 3) { dvt >>= 1; mip++; }
-        const int ve = (light * 4 + fe) * 4 + mip, vo = (light * 4 + fo) * 4 + mip;
-        int tu = (u * 5) >> 3;                                       /* texels along the wall */
-        int cr = rs;
-        u16 *p = col + rs * SCR_W;
+    const TexStyle *TS = K->TS;
+    const int H = K->H, camh = K->camh, seed = K->seed;
+    const int mip = mv & 15, ve = (mv >> 4) & 255, vo = mv >> 12;
+    int cr = rs;
         const s32 hz16 = HORIZON << 16;
         #define MODW(x, T) ((x) - (int)(((u32)(x) * (T)->rw) >> 20) * (T)->w)
         {   /* parapet: top metre */
@@ -279,6 +192,100 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
             }
         }
         #undef MODW
+}
+static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
+                      int L, int H, int B, int mat, int wmat, int light, int seed, int style)
+{
+    if (z0 < NEARZ && z1 < NEARZ) return;
+    if (z0 < NEARZ) {
+        int t = ((NEARZ - z0) << 12) / (z1 - z0);
+        x0 += ((x1 - x0) * t) >> 12; u0 += ((u1 - u0) * t) >> 12; z0 = NEARZ;
+    } else if (z1 < NEARZ) {
+        int t = ((NEARZ - z1) << 12) / (z0 - z1);
+        x1 += ((x0 - x1) * t) >> 12; u1 += ((u0 - u1) * t) >> 12; z1 = NEARZ;
+    }
+    if (z0 > 4095) z0 = 4095;
+    if (z1 > 4095) z1 = 4095;
+    /* x*FX*256/z == x*recip_z[z]/512 (FY = 2*FX): a multiply instead of two divisions */
+    int sx0 = (60 << 8) + (int)(((s64)x0 * recip_z[z0]) >> 9);
+    int sx1 = (60 << 8) + (int)(((s64)x1 * recip_z[z1]) >> 9);
+    if (sx0 > sx1) {
+        int t;
+        t = sx0; sx0 = sx1; sx1 = t; t = x0; x0 = x1; x1 = t;
+        t = z0; z0 = z1; z1 = t;     t = u0; u0 = u1; u1 = t;
+    }
+    int c0 = (sx0 + 127) >> 8, c1 = (sx1 + 127) >> 8;
+    if (c0 < 0) c0 = 0;
+    if (c1 > SCR_W) c1 = SCR_W;
+    if (c0 >= c1) return;
+
+    int camh = C->h; (void)B;            /* flat ground: every building stands at height 0 */
+    int hc = H - camh;
+    int iz0 = recip_z[z0], iz1 = recip_z[z1];
+    /* fully hidden behind nearer walls? */
+    int yt0 = HORIZON - ((hc * iz0) >> 16), yt1 = HORIZON - ((hc * iz1) >> 16);
+    int ytmin = yt0 < yt1 ? yt0 : yt1;
+    int vis = 0;
+    for (int c = c0; c < c1; c++) if (col_ymax[c] >= ytmin) { vis = 1; break; }
+    if (!vis) return;
+
+    int dx16 = (sx1 - sx0) >> 4; if (dx16 < 1) dx16 = 1;
+    int izstep = ((iz1 - iz0) << 4) / dx16;                    /* per column */
+    int uz0 = u0 * (iz0 >> 4), uz1 = u1 * (iz1 >> 4);           /* u/z, scaled */
+    int uzstep = ((uz1 - uz0) / dx16) << 4;
+    int frac = (c0 << 8) + 128 - sx0;
+    int iz = iz0 + (int)(((s64)izstep * frac) >> 8);
+    int uz = uz0 + (int)(((s64)uzstep * frac) >> 8);
+    int ua = 0, ub = 0, blk = -1, cstart = 0;
+    u32 dva = 0, dvb = 0; int izb_last = -1;             /* dvb = K / izb_last: reused when the next block starts there */
+
+    const WallK K = { &tex_styles[style], H, camh, seed };
+    for (int c = c0; c < c1; c++, iz += izstep, uz += uzstep) {
+        int ym = col_ymax[c];
+        if (ym < 0) continue;
+        int izc = iz < 64 ? 64 : iz;
+        int yt = HORIZON - ((hc * izc) >> 16);
+        if (yt > ym) continue;                                  /* hidden in this column */
+        int yb = HORIZON + ((camh * izc) >> 16);
+        if (col_wiz[c] == 0) { col_wiz[c] = izc; col_wtop[c] = yt; col_gfl[c] = (s16)(yb < 0 ? 0 : yb); }
+        int rs = yt < 0 ? 0 : yt;
+        int re = yb - 1 < ym ? yb - 1 : ym;
+        int nym = yt - 1;
+        col_ymax[c] = nym;
+        if (nym < 0) cols_left--;
+        if (rs > re) continue;
+
+        int f16 = fog_from_iz(izc);
+        int fe = fog_pick(f16, bayer[(c & 1)]), fo = fog_pick(f16, bayer[(c & 1) | 2]);
+        u16 *col = FB + c;
+        int detail = f16 < 40;
+        u16 cw0 = PIX2(WPAL(mat, fe, light)), cw1 = PIX2(WPAL(mat, fo, light));
+        if (!detail) { vspan(col, rs, re, cw0, cw1); continue; }
+        /* texture u: exact every 4 columns, linear in between */
+        int b = c >> 2;
+        if (b != blk) {
+            int izb = iz + izstep * 4; if (izb < 64) izb = 64;
+            if (b == blk + 1 && c == cstart + 4) ua = ub;
+            else ua = uz / (izc >> 4 > 0 ? izc >> 4 : 1);
+            ub = (uz + uzstep * 4) / (izb >> 4 > 0 ? izb >> 4 : 1);
+            blk = b; cstart = c;
+        }
+        int u = ua + (((ub - ua) * (c - cstart)) >> 2);
+        if (u < 0) u = 0;
+        if (u > L) u = L;                 /* past the wall's end (edge of screen, near plane): stay on the wall */
+        /* photo-textured facade (make_photo_textures.py): one texel lookup per row pair-pixel */
+        /* texels per screen row (16.16) = units per row * 10/16; units per row = 65536 / izc */
+        if (c == cstart) {                                            /* texels per row: exact every 4 columns, linear between */
+            int izb = iz + izstep * 4; if (izb < (izc >> 1)) izb = izc >> 1; if (izb < 64) izb = 64;   /* never extrapolate wildly past the wall */
+            dva = izc == izb_last ? dvb : 2684354560u / (u32)izc;
+            dvb = izb == izc ? dva : 2684354560u / (u32)izb; izb_last = izb;
+        }
+        u32 dvt = dva + (u32)(((s32)(dvb - dva) * (c - cstart)) >> 2);
+        const u32 dvt0 = dvt;
+        int mip = 0;
+        while (dvt > 0x10000 && mip < 3) { dvt >>= 1; mip++; }
+        const int ve = (light * 4 + fe) * 4 + mip, vo = (light * 4 + fo) * 4 + mip;
+        tex_column(&K, col + rs * SCR_W, rs, re, izc, dvt, dvt0, mip | (ve << 4) | (vo << 12), (u * 5) >> 3);
     }
 }
 
