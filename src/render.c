@@ -123,23 +123,18 @@ static inline __attribute__((always_inline)) int tile_col(const TexTile *T, int 
     int hm = T->h >> mip, xm = x >> mip, wm = T->w >> mip;
     if (xm >= wm) xm = wm - 1;
     if (xm < 0) xm = 0;
-    *ce = tex_pixels + T->off[ve] + xm * hm; *co = tex_pixels + T->off[vo] + xm * hm;
+    *ce = tex_pixels + T->off[ve] + xm * (hm + TEX_PAD); *co = tex_pixels + T->off[vo] + xm * (hm + TEX_PAD);   /* + padding texels */
     return hm;
 }
 /* rows cr..r1-1 of one facade section whose top edge is at screen y16 (16.16): texel (y - y16) * dvt */
-static inline __attribute__((always_inline)) u16 *tex_run(u16 *p, int cr, int r1, const u8 *ce, const u8 *co, int hm, s32 y16, u32 dvt)
+static inline __attribute__((always_inline)) u16 *tex_run(u16 *p, int cr, int r1, const u8 *ce, const u8 *co, s32 y16, u32 dvt)
 {
     u32 t = (u32)(((s64)((cr << 16) + 32768 - y16) * dvt) >> 16);
-    u32 tmax = ((u32)hm << 16) - 1;
     if ((s32)t < 0) t = 0;
-    int n0 = r1 - cr, n = n0;
-    if (t + (u32)(n - 1) * dvt > tmax) n--;                  /* the last row would run past the tile */
-    if (n > 0) {
-        if (ce == co && dvt < 0x10000) p = TEXCOL1(p, n, ce, t, dvt);
-        else p = TEXCOL(p, n, (cr & 1) ? co : ce, (cr & 1) ? ce : co, t, dvt);
-    }
-    if (n < n0) { int r = r1 - 1; *p = PIX2(((r & 1) ? co : ce)[hm - 1]); p += SCR_W; }
-    return p;
+    int n = r1 - cr;
+    /* rows that run past the tile (up to TEX_PAD texels) read the padding copies of texel hm - 1 */
+    if (ce == co && dvt < 0x10000) return TEXCOL1(p, n, ce, t, dvt);
+    return TEXCOL(p, n, (cr & 1) ? co : ce, (cr & 1) ? ce : co, t, dvt);
 }
 static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
                       int L, int H, int B, int mat, int wmat, int light, int seed, int style)
@@ -242,8 +237,8 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
             const TexTile *T = &tex_tiles[TS->co];
             int r1 = HORIZON - ((((H - 16) - camh) * izc) >> 16); if (r1 > re + 1) r1 = re + 1;
             if (r1 > cr) {
-                const u8 *ce, *co; int hm = tile_col(T, MODW(tu, T), mip, ve, vo, &ce, &co);
-                p = tex_run(p, cr, r1, ce, co, hm, hz16 - (H - camh) * izc, dvt);
+                const u8 *ce, *co; tile_col(T, MODW(tu, T), mip, ve, vo, &ce, &co);
+                p = tex_run(p, cr, r1, ce, co, hz16 - (H - camh) * izc, dvt);
                 cr = r1;
             }
         }
@@ -259,14 +254,14 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
                 if (hcr >= 64 && k1 + 1 < k) k = k1 + 1;
             }
             if (k >= 0) {
-                const u8 *ce, *co; int hm = tile_col(T, MODW(tu, T), mip, ve, vo, &ce, &co);
+                const u8 *ce, *co; tile_col(T, MODW(tu, T), mip, ve, vo, &ce, &co);
                 const s32 step = shu * izc;
                 s32 pb = (64 + k * shu - camh) * izc;                 /* (bottom of storey k - camh) * izc */
                 for (; k >= 0 && cr <= re; k--, pb -= step) {
                     int r1 = HORIZON - (pb >> 16);
                     if (r1 <= cr) continue;
                     if (r1 > re + 1) r1 = re + 1;
-                    p = tex_run(p, cr, r1, ce, co, hm, hz16 - (pb + step), dvt);
+                    p = tex_run(p, cr, r1, ce, co, hz16 - (pb + step), dvt);
                     cr = r1;
                 }
             }
@@ -275,8 +270,8 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
                 const TexTile *G = &tex_tiles[TS->gr[(((u32)gb * 2654435761u + (u32)seed * 40503u) >> 29)]];
                 int r1 = HORIZON - (((0 - camh) * izc) >> 16); if (r1 > re + 1) r1 = re + 1;
                 if (r1 > cr) {
-                    const u8 *ce, *co; int hm = tile_col(G, tu - gb * 60, mip, ve, vo, &ce, &co);
-                    p = tex_run(p, cr, r1, ce, co, hm, hz16 - (64 - camh) * izc, dvt);
+                    const u8 *ce, *co; tile_col(G, tu - gb * 60, mip, ve, vo, &ce, &co);
+                    p = tex_run(p, cr, r1, ce, co, hz16 - (64 - camh) * izc, dvt);
                     cr = r1;
                 }
             }
