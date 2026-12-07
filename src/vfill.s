@@ -503,8 +503,9 @@ texcol1:
 4:  pop     {r4, r5, lr}
     bx      lr
 
-@ Sprite columns (blit in render.c). Pixel value a (0 = transparent) shows as palette a + 103
-@ (SPR_PAL_BASE); both physical pixels of a framebuffer halfword are written with halfword stores only.
+@ Sprite columns (blit in render.c). Packed pixel values are palette indices (make_pack.py adds
+@ SPR_PAL_BASE), 0 = transparent; a single pixel of a framebuffer halfword is written by halfword
+@ read-modify-write.
 @ Row i reads source row (v + i*inv) >> 16, exactly like the C loops.
 @
 @ sprcol1(u16 *dst, int rows, const u8 *src, u32 v, u32 inv): both pixels of the pair from one column,
@@ -522,29 +523,25 @@ sprcol1:
     mov     r3, r3, lsl #16
     mov     r12, r12, lsl #16
     ldrb    r4, [r2]
-    add     r5, r4, #103
     tst     r1, #1
     beq     2f
 1:  cmp     r4, #0                      @ odd row count: one row first
-    strbne  r5, [r0]
+    strbne  r4, [r0]
     add     r0, r0, #240
     adds    r3, r3, r12
     ldrbcs  r4, [r2, #1]!
-    addcs   r5, r4, #103
     subs    r1, r1, #1
     beq     9f
 2:  cmp     r4, #0
-    strbne  r5, [r0]
+    strbne  r4, [r0]
     add     r0, r0, #240
     adds    r3, r3, r12
     ldrbcs  r4, [r2, #1]!
-    addcs   r5, r4, #103
     cmp     r4, #0
-    strbne  r5, [r0]
+    strbne  r4, [r0]
     add     r0, r0, #240
     adds    r3, r3, r12
     ldrbcs  r4, [r2, #1]!
-    addcs   r5, r4, #103
     subs    r1, r1, #2
     bgt     2b
     b       9f
@@ -552,7 +549,6 @@ sprcol1:
 5:  ldrb    r4, [r2, r3, lsr #16]
     add     r3, r3, r12
     cmp     r4, #0
-    addne   r4, r4, #103
     strbne  r4, [r0]
     add     r0, r0, #240
     subs    r1, r1, #1
@@ -570,8 +566,6 @@ sprcol2:
     push    {r4-r8, lr}
     ldr     r12, [sp, #24]              @ v
     ldr     r7, [sp, #28]               @ inv (lr is used by the partial-row call)
-    mov     r6, #0x6700
-    orr     r6, r6, #0x67               @ 103 * 0x0101
     tst     r1, #1
     bne     1f
 0:  ldrb    r4, [r2, r12, lsr #16]      @ two rows per pass (row count even here)
@@ -581,7 +575,6 @@ sprcol2:
     cmpne   r5, #0
     beq     5f
     orr     r4, r4, r5, lsl #8          @ both opaque
-    add     r4, r4, r6
     strh    r4, [r0], #240
 6:  sub     r1, r1, #1
 1:  ldrb    r4, [r2, r12, lsr #16]      @ (odd count: start here)
@@ -591,7 +584,6 @@ sprcol2:
     cmpne   r5, #0
     beq     3f
     orr     r4, r4, r5, lsl #8
-    add     r4, r4, r6
     strh    r4, [r0], #240
     subs    r1, r1, #1
     bgt     0b
@@ -611,11 +603,64 @@ sprcol2:
     cmp     r4, #0
     bicne   r8, r8, #0xFF
     addne   r8, r8, r4
-    addne   r8, r8, #103
     cmp     r5, #0
     bicne   r8, r8, #0xFF00
     addne   r8, r8, r5, lsl #8
-    addne   r8, r8, #0x6700
     strh    r8, [r0]
 8:  add     r0, r0, #240
+    bx      lr
+
+@ sprcol2c(u16 *dst, int rows, const u8 *sa, const u8 *sb, u32 v, u32 inv, u32 rng): like sprcol2 for two
+@ source columns that are not neighbours (far, shrunken sprites): sa / sb point at row 0 of each column,
+@ which stores only rows ta..ea-1 / tb..eb-1 (rng = ta | ea << 8 | tb << 16 | eb << 24); a row outside a
+@ column's stored rows reads as transparent.
+    .arm
+    .align 2
+    .global sprcol2c
+sprcol2c:
+    push    {r4-r11, lr}
+    ldr     r6, [sp, #36]               @ v
+    ldr     r7, [sp, #40]               @ inv
+    ldr     lr, [sp, #44]               @ rng
+    and     r9, lr, #255                @ ta
+    mov     r10, lr, lsr #8
+    and     r10, r10, #255
+    sub     r10, r10, r9                @ la = ea - ta
+    mov     r11, lr, lsr #16
+    and     r11, r11, #255              @ tb
+    mov     r12, lr, lsr #24
+    sub     r12, r12, r11               @ lb = eb - tb
+1:  mov     r8, r6, lsr #16             @ source row
+    add     r6, r6, r7
+    sub     lr, r8, r9
+    cmp     lr, r10
+    ldrblo  r4, [r2, r8]
+    movhs   r4, #0
+    sub     lr, r8, r11
+    cmp     lr, r12
+    ldrblo  r5, [r3, r8]
+    movhs   r5, #0
+    cmp     r4, #0
+    cmpne   r5, #0
+    beq     3f
+    orr     r4, r4, r5, lsl #8          @ both opaque
+    strh    r4, [r0], #240
+    subs    r1, r1, #1
+    bgt     1b
+    pop     {r4-r11, lr}
+    bx      lr
+3:  orrs    lr, r4, r5
+    beq     4f                          @ both transparent
+    ldrh    lr, [r0]                    @ keep the other framebuffer byte
+    cmp     r4, #0
+    bicne   lr, lr, #0xFF
+    addne   lr, lr, r4
+    cmp     r5, #0
+    bicne   lr, lr, #0xFF00
+    addne   lr, lr, r5, lsl #8
+    strh    lr, [r0]
+4:  add     r0, r0, #240
+    subs    r1, r1, #1
+    bgt     1b
+    pop     {r4-r11, lr}
     bx      lr

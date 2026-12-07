@@ -6,6 +6,11 @@
    - Fog: 4 palette levels blended with a 2x2 ordered dither (looks like 16).
    - Cars, people, trees, lamps: pre-rendered sprites, scaled, occluded by walls. */
 #include "engine.h"
+#ifdef __arm__
+#define THUMB_FN target("thumb")          /* compact Thumb code for rarely run functions */
+#else
+#define THUMB_FN unused                   /* PC builds */
+#endif
 #include "assets.h"
 #include "textures.h"
 #include "terrain.h"
@@ -443,7 +448,7 @@ static inline __attribute__((always_inline)) int lane_px(u32 u, u32 v, int m)
 #ifdef HOST
 #define ROM_THUMB
 #else
-#define ROM_THUMB __attribute__((section(".romcode"), target("thumb")))   /* rare: ROM */
+#define ROM_THUMB __attribute__((section(".romcode"), THUMB_FN))   /* rare: ROM */
 #endif
 static __attribute__((noinline)) ROM_THUMB int gen_slow(u32 u, u32 v, int lanes)
 {
@@ -782,9 +787,9 @@ static u32 skey[MAX_SPRITES]; EWRAM_BSS static s16 sprx[MAX_SPRITES];   /* depth
 /* Sprites are stored at full horizontal resolution (240 px). Each logical column
    covers two physical pixels, which are merged into one halfword write. */
 #ifdef HOST
-unsigned char spr_span[1 << 21] __attribute__((aligned(4))); int spr_span_on;
+unsigned char spr_pack[1 << 25] __attribute__((aligned(4)));   /* build/sprpack.bin, loaded by host_main */
 #else
-extern const unsigned char spr_span[];
+extern const unsigned char spr_pack[];                         /* src/sprpack.s */
 #endif
 /* n / d for the sprite scale divisors (15 distinct f->upx values): an exact multiply by a cached
    reciprocal (Granlund-Montgomery: for n < 2^31 and 2^(l-1) < d <= 2^l, m = ceil(2^(31+l) / d) gives
@@ -810,6 +815,55 @@ static inline u32 upx_div(u32 n, u32 d)
 }
 void sprcol1(u16 *p, int n, const u8 *s, u32 v, u32 inv);              /* vfill.s */
 void sprcol2(u16 *p, int n, const u8 *sa, const u8 *sb, u32 v, u32 inv);
+_Static_assert(SPR_PAL_BASE == 103, "tools/make_pack.py PAL_BASE");
+#define SPR_PAD_R 1                                /* tools/make_pack.py PAD_R */
+/* first row k >= 0 (from the sprite's first row, source row v0) whose source row (v0 + k * inv) >> 16
+   reaches t: exact (rinv gives an estimate at most a little low, the loop finishes it) */
+static inline int spr_row(int t, int v0, int inv, u32 rinv)
+{
+    s32 d = (t << 16) - v0;
+    if (d <= 0) return 0;
+    int k = (int)(((unsigned long long)(u32)d * rinv) >> 32);   /* >= ceil(d / inv) - 2 (d < 2^24) */
+    if (k * inv < d) k++;                              /* two steps, written out: as a loop the compiler */
+    if (k * inv < d) k++;                              /* turns it back into a division */
+    return k;
+}
+/* one pixel of the pair (halfword read-modify-write: VRAM takes no single-byte writes); sh 0 = left, 8 = right */
+static __attribute__((noinline)) void spr_one(u16 *p, int n, const u8 *s, int v, int inv, int sh)
+{
+    const u32 keep = 0xFF00u >> sh;
+    for (; n > 0; n--, p += SCR_W, v += inv) { int a = s[v >> 16]; if (a) { volatile u16 *q = p; *q = (u16)((*q & keep) | (a << sh)); } }
+}
+#ifdef HOST
+static void spr_both1(u16 *p, int n, const u8 *s, u32 v, u32 inv)
+{
+    for (; n > 0; n--, p += SCR_W, v += inv) { int a = s[v >> 16]; if (a) *p = (u16)(a * 0x0101); }
+}
+static void spr_both2(u16 *p, int n, const u8 *sa, const u8 *sb, u32 v, u32 inv)
+{
+    for (; n > 0; n--, p += SCR_W, v += inv) {
+        int vi = v >> 16, a = sa[vi], b = sb[vi];
+        if (a && b) *p = (u16)(a | (b << 8));
+        else if (a) { volatile u16 *q = p; *q = (u16)((*q & 0xFF00) | a); }
+        else if (b) { volatile u16 *q = p; *q = (u16)((*q & 0x00FF) | (b << 8)); }
+    }
+}
+static void spr_far2(u16 *p, int n, const u8 *sa, const u8 *sb, u32 v, u32 inv, u32 rng)
+{
+    const u32 ta = rng & 255, la = ((rng >> 8) & 255) - ta, tb = (rng >> 16) & 255, lb = (rng >> 24) - tb;
+    for (; n > 0; n--, p += SCR_W, v += inv) {
+        u32 vi = v >> 16; int a = vi - ta < la ? sa[vi] : 0, b = vi - tb < lb ? sb[vi] : 0;
+        if (a && b) *p = (u16)(a | (b << 8));
+        else if (a) { volatile u16 *q = p; *q = (u16)((*q & 0xFF00) | a); }
+        else if (b) { volatile u16 *q = p; *q = (u16)((*q & 0x00FF) | (b << 8)); }
+    }
+}
+#else
+#define spr_both1 sprcol1
+#define spr_both2 sprcol2
+void sprcol2c(u16 *p, int n, const u8 *sa, const u8 *sb, u32 v, u32 inv, u32 rng);   /* vfill.s */
+#define spr_far2 sprcol2c
+#endif
 static void blit(const SprFrame *f, int sx8, int sb8, int z, const u8 *occ, int flip)
 {
     int izs = recip_z[z > 4095 ? 4095 : z];
@@ -831,7 +885,6 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, const u8 *occ, int 
     if (ce > SCR_W) ce = SCR_W;
     int rs = r0 < 0 ? 0 : r0, re = r1 > SCR_H ? SCR_H : r1;
     if (cs >= ce || rs >= re) return;
-    const u8 *pix = spr_pixels + f->off;
     int h = f->h, w = f->w;
     int v0 = (((rs << 8) + 128 - yt) * i4) >> 4;
     while (v0 < 0 && rs < re) { v0 += inv; rs++; }              /* rows above the image */
@@ -840,17 +893,18 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, const u8 *occ, int 
         int left = (h << 16) - v0;
         if (left <= 0) return;
         int rows = (int)(((unsigned long long)(u32)left * rinv) >> 32);   /* <= left / inv, then up to ceil(left / inv) */
-        while (rows * inv < left) rows++;
+        if (rows * inv < left) rows++;                 /* at most two below (see spr_row) */
+        if (rows * inv < left) rows++;
         if (rs + rows < re) re = rs + rows;
     }
-#ifdef HOST
-    const u8 *span = spr_span_on ? spr_span + ((const u32 *)spr_span)[f - spr_frames] : 0;
-#else
-    const u8 *span = spr_span + ((const u32 *)spr_span)[f - spr_frames];
-#endif
+    /* packed pixels (tools/make_pack.py): column x holds rows top..end-1 at pix + rel */
+    const u32 *cent = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[f - spr_frames]);
+    const u8 *pix = spr_pack + cent[0];
+    cent++;
     /* source columns of the pair: ((((px << 8) + 128 - xl) * i4) >> 4) >> 16, stepped by an exact add */
     const int xst = 512 * i4, xhalf = 256 * i4;
     int xa = (((cs << 9) + 128 - xl) * i4);
+    int mt = -1, me = -1, mr0 = 0, mr1 = 0;            /* last row bounds worked out (pair path) */
     for (int c = cs; c < ce; c++, xa += xst) {
         int pa = c << 1, pb = pa + 1;
         int ua = xa >> 20;
@@ -863,62 +917,53 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, const u8 *occ, int 
         if (izs < col_wiz[c] && col_wtop[c] < rend) rend = col_wtop[c];
         if (occ && occ[c] < rend) rend = occ[c];
         if (rs >= rend) continue;
-        int ia = va ? ua : ub, ib = vb ? ub : ua;
-        int rc = rs, v = v0;
-        if (span) {                                    /* skip the transparent rows above and below the figure */
-            int top = span[2 * ia], end = span[2 * ia + 1], t2 = span[2 * ib], e2 = span[2 * ib + 1];
-            if (t2 < top) top = t2;
-            if (e2 > end) end = e2;
-            s32 de = (end << 16) - v0;
-            if (top >= end || de <= 0) continue;
-            int r1 = rs + (int)(((unsigned long long)(u32)de * rinv) >> 32) + 2;    /* >= the first row past `end` */
-            if (r1 < rend) rend = r1;
-            s32 dt = (top << 16) - v0;
-            if (dt > 0) { int k = (int)(((unsigned long long)(u32)dt * rinv) >> 32); rc += k; v += k * inv; }   /* <= the first row at `top` */
-            if (rc >= rend) continue;
+        /* stored rows top..end-1 of each source column (they cover the opaque rows of the column and its
+           neighbours, tools/make_pack.py), drawn over rows worked out exactly from them */
+        u32 ea = va ? cent[ua] : 0xFF0000u, eb = vb ? cent[ub] : 0xFF0000u;
+        int ta = (ea >> 16) & 255, enda = ea >> 24, tb = (eb >> 16) & 255, endb = eb >> 24;
+        const u8 *sa = pix + (ea & 0xFFFF) - ta, *sb = pix + (eb & 0xFFFF) - tb;
+        int d = ub - ua;
+        if (va && vb && d >= -SPR_PAD_R && d <= SPR_PAD_R) {   /* one column, or neighbours: one pass */
+            int t = ta > tb ? ta : tb, e = enda < endb ? enda : endb;
+            if (t >= e) continue;
+            if (t != mt) { mt = t; mr0 = rs + spr_row(t, v0, inv, rinv); }   /* neighbouring columns often repeat them */
+            if (e != me) { me = e; mr1 = rs + spr_row(e, v0, inv, rinv); }
+            int r0 = mr0, r1 = mr1;
+            if (r1 > rend) r1 = rend;
+            if (r0 >= r1) continue;
+            u16 *p = FB + r0 * SCR_W + c;
+            const u32 v = (u32)(v0 + (r0 - rs) * inv);
+            if (d == 0) spr_both1(p, r1 - r0, sa, v, (u32)inv);
+            else spr_both2(p, r1 - r0, sa, sb, v, (u32)inv);
+            continue;
         }
-        const u8 *sa = pix + ia * h;
-        const u8 *sb = pix + ib * h;
-        u16 *p = FB + rc * SCR_W + c;
-#ifndef HOST
-        if (va && vb && sa == sb) sprcol1(p, rend - rc, sa, (u32)v, (u32)inv);   /* vfill.s */
-        else if (va && vb) sprcol2(p, rend - rc, sa, sb, (u32)v, (u32)inv);
-#else
-        if (va && vb && sa == sb) {                    /* magnified: both pixels of the pair share a source column */
-            for (int r = rc; r < rend; r++) {
-                int a = sa[v >> 16];
-                if (a) *p = (u16)((a + SPR_PAL_BASE) * 0x0101);
-                p += SCR_W; v += inv;
-            }
-        } else if (va && vb) {
-            for (int r = rc; r < rend; r++) {
-                int vi = v >> 16;
-                int a = sa[vi], b = sb[vi];
-                if (a && b) *p = (u16)((a + SPR_PAL_BASE) | ((b + SPR_PAL_BASE) << 8));
-                else if (a) { volatile u16 *q = p; *q = (u16)((*q & 0xFF00) | (a + SPR_PAL_BASE)); }   /* halfword stores only (VRAM) */
-                else if (b) { volatile u16 *q = p; *q = (u16)((*q & 0x00FF) | ((b + SPR_PAL_BASE) << 8)); }
-                p += SCR_W; v += inv;
-            }
+        if (va && vb) {                                /* far apart: one pass, each read checked against its rows */
+            if (ta >= enda) ta = enda = 0;
+            if (tb >= endb) tb = endb = 0;
+            int t = ta < tb ? (ta < enda ? ta : tb) : (tb < endb ? tb : ta), e = enda > endb ? enda : endb;
+            if (t >= e) continue;
+            int r0 = rs + spr_row(t, v0, inv, rinv), r1 = rs + spr_row(e, v0, inv, rinv);
+            if (r1 > rend) r1 = rend;
+            if (r0 >= r1) continue;
+            if (ta <= t && enda >= e && tb <= t && endb >= e)   /* both store every row of the stretch */
+                spr_both2(FB + r0 * SCR_W + c, r1 - r0, sa, sb, (u32)(v0 + (r0 - rs) * inv), (u32)inv);
+            else spr_far2(FB + r0 * SCR_W + c, r1 - r0, sa, sb, (u32)(v0 + (r0 - rs) * inv), (u32)inv,
+                          (u32)ta | ((u32)enda << 8) | ((u32)tb << 16) | ((u32)endb << 24));
+            continue;
         }
-#endif
-        else if (va) {
-            for (int r = rc; r < rend; r++) {
-                int vi = v >> 16;
-                int a = sa[vi]; if (a) { volatile u16 *q = p; *q = (u16)((*q & 0xFF00) | (a + SPR_PAL_BASE)); }
-                p += SCR_W; v += inv;
-            }
-        } else {
-            for (int r = rc; r < rend; r++) {
-                int vi = v >> 16;
-                int b = sb[vi]; if (b) { volatile u16 *q = p; *q = (u16)((*q & 0x00FF) | ((b + SPR_PAL_BASE) << 8)); }
-                p += SCR_W; v += inv;
-            }
+        {                                              /* one pixel of the pair (the sprite's edge) */
+            int t = vb ? tb : ta, e = vb ? endb : enda;
+            if (t >= e) continue;
+            int r0 = rs + spr_row(t, v0, inv, rinv), r1 = rs + spr_row(e, v0, inv, rinv);
+            if (r1 > rend) r1 = rend;
+            if (r0 >= r1) continue;
+            spr_one(FB + r0 * SCR_W + c, r1 - r0, vb ? sb : sa, v0 + (r0 - rs) * inv, inv, vb << 3);
         }
     }
 }
 
 /* a lamp after dark: a small glowing dot, sized by distance, hidden behind nearer walls */
-static void lamp_dot(int sx8, int sb8, int z, int tail)
+__attribute__((noinline, section(".romcode"), THUMB_FN)) static void lamp_dot(int sx8, int sb8, int z, int tail)   /* ROM (Thumb): night only, a few dots */
 {
     int izs = recip_z[z];
     int d = ((tail ? M(0.20) : M(0.28)) * izs) >> 16;
