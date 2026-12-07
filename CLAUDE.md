@@ -105,8 +105,8 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
   after frame b; `-DDEBUG_SWEEP` (with BENCH_N/K for the intro) visits every grid crossing in 4
   directions and every 6th coast waypoint, 8 frames each, and stores ticks/4 per sample in SRAM (u16;
   read with `SRAM_FILE`); `-DSWEEP_ONLY=s` parks at sample s (for `PROF`); `-DDIV_TEST` checks the
-  division helpers (result in SRAM); `-DWAITCNT_VAL=..`; `-DEWRAM_FAST` (EWRAM 1 wait state, GBA/SP
-  only, only ~2%: not enabled). `ROMOPT=-O1 ./build.sh` changes the Thumb files' optimisation.
+  division helpers (result in SRAM); `-DWAITCNT_VAL=..`; `-DEWRAM_SLOW` keeps EWRAM at 2 wait states
+  (since v1.1 the default is 1 wait state: `ewram_fast` in gba_main.c, with a boot pattern test that falls back). `ROMOPT=-O1 ./build.sh` changes the Thumb files' optimisation.
 - gbaprof extras: `WAITPC=addr` (busy time per frame), `STACK=1` also prints where the stack was
   deepest and writes `stackdump.bin` (return addresses on the stack at that moment).
 - Assembly in `src/vfill.s` (IWRAM): `vfill`/`vfill2` (wall bands; remainder by computed jump),
@@ -159,6 +159,7 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
 - Texture padding: each texel column of each mip is followed by `TEX_PAD` (6) copies of its last texel, so rows that sample a little past a section (storey-edge rounding, up to 5 texels seen) get the edge colour without a per-section fix-up.
 - Radar: rows are built into a nibble buffer and packed 8 pixels per word, with the map bounds checked once per row (old and new compared on 20,000 random cases).
 - Tried and dropped (slower or IWRAM-hungry): hand-written assembly for the storey loop and for the whole `tex_column` (the compiler's code was faster), carry reload in `sprcol2`, texel-pointer caches across columns, whole-block culling of buildings (+0.05 fps for 544 bytes of IWRAM) and of roof props, an engine-sound clip skip (the compiler duplicated the loop), a shared reciprocal for the two per-wall step divisions.
+- EWRAM 1 wait state (`ewram_fast`, gba_main.c, ROM): the owner plays on GBAs. It writes 0x0E000020 to 0x4000800, checks 512 words of `ewram_probe` with 4 patterns and restores 0x0D000020 on a mismatch (a GBA Micro does not run 1 wait state). Bench 20.61 -> 21.41 fps (v1.0: 21.07).
 - IWRAM: `__bss_end` 0x74E4, lowest stack 0x7850.
 
 ## Memory budget
