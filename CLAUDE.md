@@ -280,6 +280,13 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
    - trees, lamps and props;
    - the height field and the radar map.
    It also writes the 1 m terrain cells (`terrain_m` / `terrain_r` codes: road, edge and centre lines, sidewalk, grass, sand, water), packed by tile dedupe, so the existing off-grid ground path (`gen_run`, the coast-ring code) draws the whole city.
+   - **Ground format (decided after measuring):** 1 m terrain cells for 3x the land came to about 9 MB, so the ground is vector based. Each 64 m chunk has 32 x 32 cells of 2 m.
+     - A cell byte is a background material (bit 7: lot 0x80, water 0x81, park 0x82, sand 0x83, grass 0x84, sidewalk 0x85), or the index of a road segment in the chunk's list, or 127 = junction asphalt.
+     - The renderer works out the kerb, sidewalk, lane lines and the surface beyond the sidewalk (per-segment side materials) from the segment's exact centre line. Lateral and longitudinal positions change linearly along a screen row, so this is incremental.
+     - About 1.7 MB for the whole map (1505 unique chunks, 6343 segments, up to 54 segments per chunk).
+     - `gen_map.py` writes `build/newmap/dec_*.png`, decoded exactly as the game will draw them.
+     - Map frame: 3072 m with its origin at the north-west corner. World units are positive, up to 49152, so static tables use u16, not s16.
+     - Cars, peds and junction rules come later from the same road list.
 2. **Renderer:**
    - ground: the `gen_run` path everywhere (measure the frame rate first; a per-district rotated-grid fast path can come later);
    - buildings: quads instead of axis-aligned boxes. A face is visible when the camera is on its outer side; light comes from the face normal; `L` = face length. `draw_wall` is already general;
