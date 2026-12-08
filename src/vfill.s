@@ -63,6 +63,7 @@ vfill:
     add     r2, r2, r4
     add     r3, r3, r5
 .endm
+.ifndef NEWMAP                         @ the old map's ground (the new map draws its own: nmrun.s)
     .global grid_span, grid_span2
 grid_span2:
     stmfd   sp!, {r4-r11, lr}
@@ -383,6 +384,7 @@ gmiss:
     ldmfd   sp!, {pc}
     .pool
 
+.endif
 @ Photo-textured wall column: one texel per row, rows alternating between two fog variants.
 @ u16 *texcol(u16 *dst, int rows, const u8 *ca, const u8 *cb, u32 t, u32 dt)   rows >= 1
 @ row i reads (i even ? ca : cb)[t >> 16] then t += dt; each texel is written to both pixels.
