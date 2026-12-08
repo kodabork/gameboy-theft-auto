@@ -419,8 +419,7 @@ static void drive(Car *c, u16 keys, int dt)
     }
     if (boosting) { nitro -= 260 * dt / TICKS + 1; if (nitro < 0) nitro = 0; }
     {   /* hills: gravity along the slope */
-        int x = c->x >> 8, y = c->y >> 8, ox = (ca * M(1.5)) >> 14, oy = (sa * M(1.5)) >> 14;
-        int dh = ground_h(x + ox, y + oy) - ground_h(x - ox, y - oy);        /* rise over 3 m */
+        int dh = ground_rise3(c->x >> 8, c->y >> 8, ca, sa);              /* rise over 3 m */
         int ga = -Q8(M(9.8)) / M(3) * dh;
         if ((keys & (KEY_A | KEY_B)) || iabs(fwd) > Q8(M(1.5)))      /* parked: brake holds it */
             fwd += ga / 64 * dt / (TICKS / 64);
@@ -3565,7 +3564,7 @@ __attribute__((section(".romcode"))) int game_beam(u32 *tab, u16 *lv, const Came
     /* polygon on the ground: left lamp, a fan of far points, right lamp */
     static const s16 fan[5] = { -200, -100, 0, 100, 200 };       /* about +-17 degrees */
     enum { NP = 7 };
-    int px[NP], pz[NP];
+    int px[NP], pz[NP], pe[NP];                                 /* pe: eye height over the ground at the point */
     for (int k = 0; k < NP; k++) {
         int lat = k == 0 ? hw : k == NP - 1 ? -hw : 0;
         int wx = gx + ((fx * hl - fy * lat) >> 14), wy = gy + ((fy * hl + fx * lat) >> 14);
@@ -3575,6 +3574,7 @@ __attribute__((section(".romcode"))) int game_beam(u32 *tab, u16 *lv, const Came
             wx += ((icos(b) * L - fy * -side) >> 14); wy += ((isin(b) * L + fx * -side) >> 14);
         }
         int dx = wx - cm->x, dy = wy - cm->y;
+        pe[k] = cm->h - ground_h(wx, wy);
         pz[k] = (dx * cm->c + dy * cm->s) >> 14;
         px[k] = (dx * cm->s - dy * cm->c) >> 14;
     }
@@ -3583,10 +3583,11 @@ __attribute__((section(".romcode"))) int game_beam(u32 *tab, u16 *lv, const Came
     for (int k = 0; k < NP; k++) {
         int k2 = k + 1 == NP ? 0 : k + 1;
         int x0 = px[k], z0 = pz[k], x1 = px[k2], z1 = pz[k2];
-        if (z0 >= ZN) { qx[n] = 120 + x0 * 2 * FX / z0; qy[n] = HORIZON * 16 + eye * FY * 16 / z0; n++; }
+        if (z0 >= ZN) { qx[n] = 120 + x0 * 2 * FX / z0; qy[n] = HORIZON * 16 + pe[k] * FY * 16 / z0; n++; }
         if ((z0 >= ZN) != (z1 >= ZN)) {
             int xi = x0 + (x1 - x0) * (ZN - z0) / (z1 - z0);
-            qx[n] = 120 + xi * 2 * FX / ZN; qy[n] = HORIZON * 16 + eye * FY * 16 / ZN; n++;
+            int ei = pe[k] + (pe[k2] - pe[k]) * (ZN - z0) / (z1 - z0);
+            qx[n] = 120 + xi * 2 * FX / ZN; qy[n] = HORIZON * 16 + ei * FY * 16 / ZN; n++;
         }
     }
     if (n >= 3) {
@@ -3594,7 +3595,7 @@ __attribute__((section(".romcode"))) int game_beam(u32 *tab, u16 *lv, const Came
         int qa = qy[0], qb = qy[0];
         for (int k = 1; k < n; k++) { if (qy[k] < qa) qa = qy[k]; if (qy[k] > qb) qb = qy[k]; }
         int ylo = (qa + 15) >> 4, yhi = (qb >> 4) + 1;
-        if (ylo < HORIZON + 1) ylo = HORIZON + 1;
+        if (ylo < HORIZON - 40) ylo = HORIZON - 40;              /* uphill, the lit road can reach above the horizon */
         if (yhi > SCR_H) yhi = SCR_H;
         for (int y = ylo; y < yhi; y++) { xl[y] = 240; xr[y] = 0; }
         for (int k = 0; k < n; k++) {
@@ -3639,7 +3640,8 @@ __attribute__((section(".romcode"))) int game_beam(u32 *tab, u16 *lv, const Came
         int dx = wx0 - cm->x, dy = wy0 - cm->y;
         int zw = (dx * cm->c + dy * cm->s) >> 14, xw = (dx * cm->s - dy * cm->c) >> 14;
         if (zw > M(2)) {
-            int yg = HORIZON + eye * FY / zw + 2, yt = HORIZON + (eye - M(1.9)) * FY / zw;
+            const int ew = cm->h - ground_h(wx0, wy0);           /* eye over the ground at the wall */
+            int yg = HORIZON + ew * FY / zw + 2, yt = HORIZON + (ew - M(1.9)) * FY / zw;
             int half = hw + M(0.5) + (reach * 5 >> 4);
             int l = 120 + (xw - half) * 2 * FX / zw, r = 120 + (xw + half) * 2 * FX / zw;
             if (yt < HORIZON - 40) yt = HORIZON - 40;
@@ -3735,14 +3737,14 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
             }
         }
         cam->x = cx; cam->y = cy;
-        cam->h = M(0.85); cam->gh = 0; cam_rel_h = cam->h;     /* low, so both stand above the subtitles */
+        cam->gh = ground_h(cx, cy); cam->h = cam->gh + M(0.85); cam_rel_h = M(0.85);   /* low, so both stand above the subtitles */
     }
     if (gstate == GS_TITLE) {               /* slow orbit over the city */
         int a = (title_t >> 7) & 4095;
         int cx = 4 * 1024 + M(6), cy = 4 * 1024 + M(6);
         cam->c = icos(a + 2048 + 300); cam->s = isin(a + 2048 + 300);
         cam->x = cx + ((icos(a) * M(70)) >> 14); cam->y = cy + ((isin(a) * M(70)) >> 14);
-        cam->h = M(14); cam->gh = 0; cam_rel_h = M(14);
+        cam->gh = ground_h(cam->x, cam->y); cam->h = cam->gh + M(14); cam_rel_h = M(14);
     }
 
     sp = out; nsp = 0; cm = cam;

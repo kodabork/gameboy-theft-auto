@@ -115,7 +115,7 @@ static s16 col_gfl[SCR_W];               /* first row of ground below the neares
 #define TH_INL static inline __attribute__((always_inline))
 #endif
 static int hills_frame, href, ytop = HORIZON + 1;   /* ytop: first row with ground (rows above are sky) */
-EWRAM_BSS static s16 hp_tab[34];                     /* ground height straight ahead at depth 128 * i (one height-map cell) */
+EWRAM_BSS static s16 hp_tab[18];                     /* ground height straight ahead at depth 256 * i (two height-map cells) */
 EWRAM_BSS static s16 row_z[SCR_H];                   /* depth of the ground in each row >= ytop */
 EWRAM_BSS static u8 occl_z[256] __attribute__((aligned(4)));                     /* first row of ground nearer than depth 16 * i (SCR_H: none on screen) */
 EWRAM_BSS static u32 rcp24[512];                     /* 2^24 / d */
@@ -126,8 +126,8 @@ EWRAM_BSS static u8 gap_x[NGAP], gap_a[NGAP], gap_b[NGAP];
 static int ngap, ngap_lim;                           /* ngap_lim: NGAP on hilly frames, else 0 */
 static inline int hp_at(int z)                       /* profile height at depth z (0..4095) */
 {
-    int i = z >> 7, f = z & 127;
-    return hp_tab[i] + (((hp_tab[i + 1] - hp_tab[i]) * f) >> 7);
+    int i = z >> 8, f = z & 255;
+    return hp_tab[i] + (((hp_tab[i + 1] - hp_tab[i]) * f) >> 8);
 }
 TH_INL int th_ground_h(int x, int y)                 /* ground_h (ground.h), compiled as Thumb */
 {
@@ -153,8 +153,8 @@ TH_INL int th_ground_h(int x, int y)                 /* ground_h (ground.h), com
 }
 TH_INL int th_hp_at(int z)
 {
-    int i = z >> 7, f = z & 127;
-    return hp_tab[i] + (((hp_tab[i + 1] - hp_tab[i]) * f) >> 7);
+    int i = z >> 8, f = z & 255;
+    return hp_tab[i] + (((hp_tab[i + 1] - hp_tab[i]) * f) >> 8);
 }
 TH_INL int th_fill8(int b, int e, int v)            /* occl_z[b..e] = v, a word at a time; returns e + 1 */
 {
@@ -196,9 +196,9 @@ static HILL_FN void hill_prep(void)
         return;
     }
     hills_frame = 1; href = 0; ngap_lim = NGAP;
-    {   const int dx = c >> 3, dy = s >> 3;          /* 128 units ahead, in 1/16 units */
+    {   const int dx = c >> 2, dy = s >> 2;          /* 256 units ahead, in 1/16 units */
         int x = C->x << 4, y = C->y << 4;
-        for (int i = 0; i < 34; i++, x += dx, y += dy) hp_tab[i] = (s16)th_ground_h(x >> 4, y >> 4);
+        for (int i = 0; i < 18; i++, x += dx, y += dy) hp_tab[i] = (s16)th_ground_h(x >> 4, y >> 4);
     }
     /* march out along the profile; a sample that shows above every row so far owns the rows it passes */
     int ycur = SCR_H - 1, zp = NEARZ, bf = 0;        /* bf: next occl_z bucket */

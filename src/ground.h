@@ -28,8 +28,31 @@ static inline int ground_h(int x, int y)
     return (((a << 7) + (b - a) * fy) >> 12) - 16;
 #endif
 }
+/* rise of the ground (units) over 3 m along the unit heading (c, s) (Q14) at x, y: the bilinear
+   map's slope from one cell lookup */
+static inline int ground_rise3(int x, int y, int c, int s)
+{
+#if defined(HILL_FLATT) || defined(HILL_RENDERONLY)
+    return 0;
+#endif
+    int u = x - TMAP_ORIGIN, v = y - TMAP_ORIGIN;
+    const int hi = (HMAP_W - 1) * 128 - 1;
+    if (u < 0) u = 0; else if (u > hi) u = hi;
+    if (v < 0) v = 0; else if (v > hi) v = hi;
+    int fx = u & 127, fy = v & 127;
+    const unsigned char *p = terrain_hc + (v >> 7) * HMAP_W + (u >> 7);
+    int p0 = p[0], p1 = p[1], p2 = p[HMAP_W], p3 = p[HMAP_W + 1];
+    int gx = (p1 - p0) * (128 - fy) + (p3 - p2) * fy;          /* map steps per cell, x 128 */
+    int gy = (p2 - p0) * (128 - fx) + (p3 - p1) * fx;
+    int r = (((gx * c + gy * s) >> 14) * 3) >> 8;              /* units over 3 m: (gx / 128) map steps per cell * 4 units * 48 / 128 */
+#ifdef HILL_SCALE
+    r *= HILL_SCALE;
+#endif
+    return r;
+}
 #else
 static inline int ground_h(int x, int y) { (void)x; (void)y; return 0; }   /* flat ground */
+static inline int ground_rise3(int x, int y, int c, int s) { (void)x; (void)y; (void)c; (void)s; return 0; }
 #endif
 
 /* terrain_m / terrain_r of map cell (u, v), 0 <= u, v < TMAP_W. In the ROM they are packed
