@@ -163,6 +163,8 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
 - Tried and dropped (slower or IWRAM-hungry): hand-written assembly for the storey loop and for the whole `tex_column` (the compiler's code was faster), carry reload in `sprcol2`, texel-pointer caches across columns, whole-block culling of buildings (+0.05 fps for 544 bytes of IWRAM) and of roof props, an engine-sound clip skip (the compiler duplicated the loop), a shared reciprocal for the two per-wall step divisions.
 - EWRAM 1 wait state (`ewram_fast`, gba_main.c, ROM): the owner plays on GBAs. It writes 0x0E000020 to 0x4000800, checks 512 words of `ewram_probe` with 4 patterns and restores 0x0D000020 on a mismatch (a GBA Micro does not run 1 wait state). Bench 20.61 -> 21.41 fps (v1.0: 21.07).
 - IWRAM room: rarely heard sound loops (horn, nitro, door) run from ROM as Thumb (`THUMB_FN`, `.romcode`); crash, body hit and the effect voices stay in IWRAM (moving those to ROM cost frame rate in the bench). `lamp_dot` (night dots) is ROM Thumb.
+- v1.2: the starter car (game_init and the new game in game.c) is `CAR_COUPE_BLUE`, the lime 2000s tuner (model names don't match colours). The muscle fastback was tried: its bigger sprite, always on screen, costs about 3% in the bench. The on-foot ammo count sits left of the money (hud.c); v1.1 drew it under the money digits.
+- Bench v1.2 (lime tuner start): day 21.55 fps, night 20.37 (v1.0 21.07 / 20.34).
 - Bench after compression: day 21.36 fps (v1.0 21.07), night drive (`-DDEBUG_HOUR=23`) 20.11 (v1.0 20.34, v1.1 before compression 20.22). IWRAM `__bss_end` 0x7548, lowest stack 0x7850.
 
 ## Memory budget

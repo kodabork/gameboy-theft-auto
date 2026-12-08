@@ -483,10 +483,10 @@ void hud_draw(u16 *fb)
         }
         if (g_hud.wanted > 0)                            /* stars spread across the column, right-aligned */
             for (int i = 0; i < 5; i++) spr(XR - 8 - (4 - i) * 11, y + 1, i < g_hud.wanted ? HA_STAR_ON : HA_STAR_OFF, 0);
-        if (g_hud.weapon >= 0 && g_hud.car_hp < 0) {    /* on foot: the weapon, left of the clock, ammo under it */
+        if (g_hud.weapon >= 0 && g_hud.car_hp < 0) {    /* on foot: the weapon, left of the clock; its ammo left of the money */
             int ix = XR - 7 * 5 - 4 - 32;                /* just left of the clock */
             spr(ix, 1, HA_ICON + g_hud.weapon * 8, 2);
-            if (g_hud.weapon > 0) { fmt_int(buf, g_hud.ammo); text(ix + 32 - text_width(buf, 1), 18, buf, COL_WHITE, 1); }
+            if (g_hud.weapon > 0) { fmt_int(buf, g_hud.ammo); text(XL - 3 - text_width(buf, 1), 20, buf, COL_WHITE, 1); }   /* left of the money */
         }
     }
     /* race progress / countdown */
