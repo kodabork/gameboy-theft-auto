@@ -660,9 +660,62 @@ def place_buildings(M):
                     h = r.uniform(*th) if r.random() < tc else r.uniform(*hr)
                     if d == 'downtown':                       # tallest toward the middle of downtown
                         k = math.exp(-((A[0] - 1150 - OFS) ** 2 + (A[1] - 1250 - OFS) ** 2) / (2 * 350.0 ** 2)); h = h * (0.7 + 0.5 * k)
-                    out.append(dict(c=cs, h=round(h, 1), d=d))
+                    out.append(dict(c=cs, h=round(h, 1), d=d, row=row, cls=cls, fw=cl, fn=(-nx * sg, -ny * sg)))
                     lon += f + gap
     return out, occ
+
+# ------------------------------------------------------------------ shops: doors on a street frontage
+SHOP_GUN, SHOP_STORE, SHOP_PAWN, SHOP_CARS, SHOP_BOWL, SHOP_POOL, SHOP_CLUB = range(7)
+# (district, type), in the game's shop order: shop 0 is a pool hall and shop 1 a bowling alley (host keys
+# 0xF10 + i), the four strip clubs are shops 32-35 (DEBUG_SHOP=33)
+SHOP_TAB = [('oldtown', SHOP_POOL), ('oldtown', SHOP_BOWL),
+            ('downtown', SHOP_POOL), ('downtown', SHOP_BOWL), ('heights', SHOP_POOL), ('industrial', SHOP_BOWL),
+            ('brookside', SHOP_POOL), ('brookside', SHOP_BOWL), ('seaside', SHOP_POOL),
+            ('oldtown', SHOP_GUN), ('oldtown', SHOP_STORE), ('oldtown', SHOP_STORE), ('oldtown', SHOP_PAWN), ('oldtown', SHOP_CARS),
+            ('downtown', SHOP_STORE), ('downtown', SHOP_STORE), ('downtown', SHOP_GUN), ('downtown', SHOP_PAWN), ('downtown', SHOP_CARS),
+            ('industrial', SHOP_GUN), ('industrial', SHOP_STORE), ('industrial', SHOP_CARS),
+            ('heights', SHOP_STORE), ('heights', SHOP_STORE), ('heights', SHOP_GUN), ('heights', SHOP_PAWN),
+            ('brookside', SHOP_STORE), ('brookside', SHOP_PAWN), ('seaside', SHOP_STORE),
+            ('cliffside', SHOP_STORE), ('gull', SHOP_STORE), ('gull', SHOP_GUN),
+            ('oldtown', SHOP_CLUB), ('downtown', SHOP_CLUB), ('industrial', SHOP_CLUB), ('brookside', SHOP_CLUB)]
+
+def place_shops(M, blds, trees, lamps):
+    """one door per SHOP_TAB entry: the middle of a front-row building's street face, 0.8 m out on the
+    sidewalk, spread out (at least 140 m from other shops where the district allows), clear of trees and lamps.
+    Returns (x, y, ex, ey, type): ex, ey = the step out of the door toward the street (m)."""
+    r = random.Random(61)
+    props = [(x, y) for x, y, k in trees] + [(x, y) for x, y, h in lamps]
+    PG = {}
+    for x, y in props: PG.setdefault((int(x) // 16, int(y) // 16), []).append((x, y))
+    def clear(x, y):
+        for i in range(int(x) // 16 - 1, int(x) // 16 + 2):
+            for j in range(int(y) // 16 - 1, int(y) // 16 + 2):
+                for px, py in PG.get((i, j), ()):
+                    if math.hypot(px - x, py - y) < 3.0: return False
+        return True
+    cand = {}
+    for b in blds:
+        if b.get('rail') or b['row'] != 0 or b['fw'] < 10 or b['cls'] == 'highway': continue
+        c = b['c']; nx, ny = b['fn']
+        mx, my = (c[0][0] + c[1][0]) / 2 + nx * 0.8, (c[0][1] + c[1][1]) / 2 + ny * 0.8
+        xi, yi = int(mx), int(my)
+        if not (0 <= xi < MW and 0 <= yi < MW) or M[yi, xi] != SIDEWALK: continue
+        # the step out lands on sidewalk too
+        if M[int(my + ny * 1.8), int(mx + nx * 1.8)] != SIDEWALK or not clear(mx, my): continue
+        cand.setdefault(b['d'], []).append((mx, my, nx, ny))
+    for d in cand: r.shuffle(cand[d])
+    out = []
+    for d, t in SHOP_TAB:
+        best = None
+        for sep in (140, 90, 50, 20):
+            for mx, my, nx, ny in cand.get(d, ()):
+                if all(math.hypot(mx - o[0], my - o[1]) >= sep for o in out):
+                    best = (mx, my, nx, ny); break
+            if best: break
+        if best is None: raise SystemExit('no shop spot in ' + d)
+        mx, my, nx, ny = best
+        out.append((mx, my, nx * 1.8, ny * 1.8, t))
+    return out
 
 # ------------------------------------------------------------------ trees, lamps
 def place_trees(M, occ):
@@ -1025,7 +1078,7 @@ def nav_pack(nodes, edges, adj, segref):
     return [('nav_nodes', bytes(nb)), ('nav_nedges', bytes(ne)), ('nav_edges', bytes(eb)), ('nav_pts', bytes(pb)), ('nav_segref', sr)], \
            dict(nav_nodes=len(nodes), nav_edges=len(edges), nav_pts=npts)
 
-def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs=(), navcounts=None):
+def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs=(), navcounts=None, shops=()):
     import struct
     r = random.Random(5)
     parts = []                                            # (name, bytes)
@@ -1107,9 +1160,10 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
             if pk not in rindex: rindex[pk] = len(rchunks) // 512; rchunks += pk
             rtab.append(rindex[pk])
     rt = struct.pack('<%dH' % len(rtab), *rtab)
+    shb = b''.join(struct.pack('<HHbbBB', int(round(x * U)), int(round(y * U)), int(round(ex * U)), int(round(ey * U)), t, 0) for x, y, ex, ey, t in shops)
     secs = [('chunk_tab', ct), ('chunk_rec', bytes(cb)), ('chunk_cells', bytes(cells)), ('seg_refs', bytes(refs)), ('segs', bytes(sb)),
             ('bld_start', bstart), ('blds', bytes(bb)), ('tree_start', tstart), ('trees', tb), ('tree_kind', tk),
-            ('lamp_start', lstart), ('lamps', lb), ('hmap', HC.tobytes()), ('radar_tab', rt), ('radar_chunks', bytes(rchunks))] + list(navsecs)
+            ('lamp_start', lstart), ('lamps', lb), ('hmap', HC.tobytes()), ('radar_tab', rt), ('radar_chunks', bytes(rchunks)), ('shops', shb)] + list(navsecs)
     HDR = 8 + 8 * len(secs)
     out = bytearray(); offs = []
     pos = HDR
@@ -1120,7 +1174,7 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
     for (name, data), (o, n) in zip(secs, offs):
         out += b'\0' * (o - len(out)); out += data
     open(path, 'wb').write(out)
-    counts = dict(segs=len(segs), chunks=len(chunks), blds=len(bflat), trees=len(tflat), lamps=len(lflat), radar_chunks=len(rchunks) // 512)
+    counts = dict(segs=len(segs), chunks=len(chunks), blds=len(bflat), trees=len(tflat), lamps=len(lflat), radar_chunks=len(rchunks) // 512, shops=len(shops))
     if navcounts: counts.update(navcounts)
     print('blob', path, len(out), 'bytes', counts)
     # the header the game reads: section order and counts
@@ -1177,8 +1231,10 @@ if __name__ == '__main__':
     navsecs, navcounts = nav_pack(*build_nav())
     rails = place_rails(M) if not os.environ.get('NO_RAILS') else []
     print('guard rails', len(rails), 'pieces', round(sum(math.hypot(r_['c'][1][0] - r_['c'][0][0], r_['c'][1][1] - r_['c'][0][1]) for r_ in rails) / 1000, 2), 'km')
+    shops = place_shops(M, blds, trees, lamps)
+    print('shops', len(shops))
     blds = blds + rails
-    write_blob(os.path.join(out, 'newmap.bin'), sys.argv[2] if len(sys.argv) > 2 else os.path.join(out, 'newmap_gen.h'), chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs, navcounts)
+    write_blob(os.path.join(out, 'newmap.bin'), sys.argv[2] if len(sys.argv) > 2 else os.path.join(out, 'newmap_gen.h'), chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs, navcounts, shops)
     Image.fromarray((HC.astype(np.float32) * 2).clip(0, 255).astype(np.uint8)).save(os.path.join(out, 'heights.png'))
     for name, (x0, y0) in (('oldtown', (1000, 1950)), ('downtown', (1050, 1150)), ('brook', (1900, 1500)), ('hills', (1150, 380)), ('shore', (850, 1300))):
         decode_preview(chunks, table, segs, side, x0 + OFS - 64, y0 + OFS - 64, 128, 4).save(os.path.join(out, 'dec_%s.png' % name))

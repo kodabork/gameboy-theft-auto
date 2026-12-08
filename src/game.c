@@ -2290,7 +2290,7 @@ enum { GS_TITLE, GS_PLAY, GS_PAUSE, GS_DIALOG, GS_SHOP, GS_MINI };
    with a buy menu. Any shop can be held up at gunpoint in free roam (never during a job). */
 enum { SHOP_GUN, SHOP_STORE, SHOP_PAWN, SHOP_CARS, SHOP_BOWL, SHOP_POOL, SHOP_CLUB };
 #define NSHOP_TYPES 7
-typedef struct { s16 x, y; u8 type, bx, by; int cd; } Shop;        /* cd: ticks until it can be robbed again */
+typedef struct { wpos16 x, y; u8 type, bx, by; int cd; s8 ex, ey; } Shop;   /* ex, ey: the step out of the door (1/16 m) */        /* cd: ticks until it can be robbed again */
 #define MAX_SHOPS 40
 EWRAM_BSS static Shop shops[MAX_SHOPS];
 static int nshops, shop_cur = -1, shop_away = 1, shop_rob, shop_take, shop_goal, shop_loose;
@@ -2343,14 +2343,21 @@ static void setup_shops(void)
         {5,2,SHOP_CLUB}, {12,4,SHOP_CLUB}, {15,12,SHOP_CLUB}, {6,11,SHOP_CLUB} };                                /* clubs: Docks, Downtown, Industrial, the Heights */
     nshops = 0;
 #ifdef NEWMAP
-    (void)tab; return;                         /* new map, first test: shops come with the road graph */
+    (void)tab;                                 /* new map: doors placed by gen_map.py on front-row building faces */
+    for (int i = 0; i < NM_N_SHOPS && nshops < MAX_SHOPS; i++) {
+        const NmShop *d = &nm_shops[i];
+        Shop *h = &shops[nshops++];
+        h->x = d->x; h->y = d->y; h->ex = d->ex; h->ey = d->ey; h->type = d->type; h->cd = 0;
+        h->bx = (u8)(d->x >> 10); h->by = (u8)(d->y >> 10);
+    }
+    return;
 #endif
     for (unsigned i = 0; i < sizeof tab / sizeof tab[0] && nshops < MAX_SHOPS; i++) {
         int bx = tab[i][0], by = tab[i][1];
         if (BLK_KIND(bx, by) != BK_BUILT) continue;
         Shop *h = &shops[nshops++];
         h->bx = (u8)bx; h->by = (u8)by; h->type = tab[i][2]; h->cd = 0;
-        h->x = (s16)(bx * 1024 + M(62.5)); h->y = (s16)(by * 1024 + M(30));
+        h->x = (s16)(bx * 1024 + M(62.5)); h->y = (s16)(by * 1024 + M(30)); h->ex = (s8)M(1.8); h->ey = 0;
     }
 }
 
@@ -2381,7 +2388,7 @@ static void shop_leave(void)
         g_snd.sfx |= SFX_CASH;
     }
     if (h->type == SHOP_CLUB) { g_snd.radio_on = (u8)club_radio_on; g_snd.station = (u8)club_station; club_booth = 0; g_hud.club_booth = 0; }
-    pl.x = Q8(h->x + M(1.8)); pl.y = Q8(h->y); pl.head = 0; pl.moving = 0;
+    pl.x = Q8(h->x + h->ex); pl.y = Q8(h->y + h->ey); pl.head = Q8(iatan2(h->ey, h->ex)); pl.moving = 0;
     gstate = GS_PLAY; shop_cur = -1; shop_rob = 0; g_hud.shop = 0;
 }
 
@@ -2391,8 +2398,23 @@ static void buy_car(int model)
     int slot = SLOT_PARKED0;
     for (int k = SLOT_PARKED0; k < SLOT_PARKED_END; k++) if (!cars[k].active) { slot = k; break; }
     Car *c = &cars[slot];
+#ifdef NEWMAP
+    {   /* the kerb lane of the street in front of the door, facing the way traffic goes in that lane */
+        int si = nav_nearest_seg(h->x + h->ex * 3, h->y + h->ey * 3, 1);
+        if (si < 0) return;
+        const NmSeg *sg = &nm_segs[si];
+        int dx = h->x - sg->mx, dy = h->y - sg->my;
+        int t = (dx * sg->tx + dy * sg->ty) >> 14, l = (-dx * sg->ty + dy * sg->tx) >> 14;
+        t = clampi(t, -sg->hl, sg->hl);
+        int lat = l > 0 ? sg->w8 : -sg->w8, a = iatan2(sg->ty, sg->tx);
+        c->x = Q8(sg->mx + ((t * sg->tx - lat * sg->ty) >> 14)); c->y = Q8(sg->my + ((t * sg->ty + lat * sg->tx) >> 14));
+        c->head = Q8(l > 0 ? a : (a + 2048) & 4095);
+    }
+#else
     c->x = Q8(ROAD_C(h->bx + 1) - M(4.9)); c->y = Q8(h->y);
-    c->head = Q8(3072); c->model = (u16)model; c->ai = AI_NONE; c->speed = 0; c->vx = c->vy = 0; c->active = 1; c->police = 0;
+    c->head = Q8(3072);
+#endif
+    c->model = (u16)model; c->ai = AI_NONE; c->speed = 0; c->vx = c->vy = 0; c->active = 1; c->police = 0;
     c->kx = c->ky = c->spin = 0; c->dmg = 0; c->burn = 0;
 }
 
@@ -3631,7 +3653,7 @@ static void meta_update(u16 keys, u16 pressed, int dt)
         if (map_page) {                           /* the whole city: every shop and the next job marker */
             int n = 0;
             for (int i = 0; i < nshops && n < MAX_MAP_ICONS; i++) { g_hud.map_x[n] = shops[i].x; g_hud.map_y[n] = shops[i].y; g_hud.map_t[n++] = (u8)(10 + shops[i].type); }
-            for (int i = 0; i < nmb && n < MAX_MAP_ICONS; i++) { g_hud.map_x[n] = (s16)mb_x[i]; g_hud.map_y[n] = (s16)mb_y[i]; g_hud.map_t[n++] = (u8)mb_c[i]; }
+            for (int i = 0; i < nmb && n < MAX_MAP_ICONS; i++) { g_hud.map_x[n] = (wpos16)mb_x[i]; g_hud.map_y[n] = (wpos16)mb_y[i]; g_hud.map_t[n++] = (u8)mb_c[i]; }
             g_hud.map_n = n; g_hud.map = 1; g_hud.menu_n = 0;
             g_hud.px = plx(); g_hud.py = ply(); g_hud.pang = cam_ang >> 8;
             if (pressed & (KEY_A | KEY_B | KEY_START)) { map_page = 0; g_hud.map = 0; g_snd.door = 1; }
@@ -3960,7 +3982,7 @@ void game_update(u16 keys, int dt)
         if (!pickups[i].avail) continue;
         int dx = pickups[i].x - g_hud.px, dy = pickups[i].y - g_hud.py;
         if (iabs(dx) > M(72) || iabs(dy) > M(72)) continue;
-        g_hud.pk_x[np] = (s16)pickups[i].x; g_hud.pk_y[np] = (s16)pickups[i].y; g_hud.pk_t[np++] = pickups[i].type;
+        g_hud.pk_x[np] = (wpos16)pickups[i].x; g_hud.pk_y[np] = (wpos16)pickups[i].y; g_hud.pk_t[np++] = pickups[i].type;
     }
     for (int i = 0; i < nshops && np < MAX_PK_BLIPS; i++) {   /* shops: storefront icons */
         int dx = shops[i].x - g_hud.px, dy = shops[i].y - g_hud.py;
@@ -4535,7 +4557,8 @@ void game_debug_shop(int i)            /* stand 3 m in front of shop i's door, f
 {
     if (pl.in_car >= 0) { cars[pl.in_car].ai = AI_NONE; pl.in_car = -1; }
     i %= nshops;
-    pl.x = Q8(shops[i].x + M(3)); pl.y = Q8(shops[i].y); pl.head = Q8(2048); cam_ang = pl.head; wanted = 0; pl.money += 5000;
+    pl.x = Q8(shops[i].x + shops[i].ex * 5 / 3); pl.y = Q8(shops[i].y + shops[i].ey * 5 / 3); pl.head = Q8(iatan2(-shops[i].ey, -shops[i].ex));
+    cam_ang = pl.head; wanted = 0; pl.money += 5000;
 #ifdef DEBUG_GUNS
     pl.owned = 31; pl.ammo[1] = 50; pl.ammo[2] = 200; pl.ammo[3] = 20; pl.ammo[4] = 40; pl.ammo[5] = 10; pl.weapon = DEBUG_GUNS;
 #endif
