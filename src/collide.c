@@ -53,30 +53,10 @@ int isqrt(u32 v)
 #else
 #define ROM_THUMB __attribute__((section(".romcode"), target("thumb")))   /* compact Thumb code in ROM: frees IWRAM */
 #endif
+int water_out(int x, int y, int *nx, int *ny);   /* world.c (Thumb, ROM): rare, in the water or off the map */
 static int water_push(int x, int y, int *nx, int *ny)
 {
-    if (x < MAP_LO || x > MAP_HI || y < MAP_LO || y > MAP_HI || ground_mat(x, y) == TM_WATER) {
-        int gx = ground_h(x + M(2), y) - ground_h(x - M(2), y);
-        int gy = ground_h(x, y + M(2)) - ground_h(x, y - M(2));
-        if (x < MAP_LO) gx += 64; else if (x > MAP_HI) gx -= 64;
-        if (y < MAP_LO) gy += 64; else if (y > MAP_HI) gy -= 64;
-        if (gx == 0 && gy == 0) {
-            if ((unsigned)x < NB * 1024 && (unsigned)y < NB * 1024) {   /* river / channel block: nearest quay */
-                int lx = x & 1023, ly = y & 1023;
-                int dl = lx - M(15), dr = M(61) - lx, dd = ly - M(15), du = M(61) - ly, m = dl;
-                gx = -1; gy = 0;
-                if (dr < m) { m = dr; gx = 1; gy = 0; }
-                if (dd < m) { m = dd; gx = 0; gy = -1; }
-                if (du < m) { gx = 0; gy = 1; }
-                *nx = gx * 1024; *ny = gy * 1024;
-                return M(0.5);
-            }
-            gx = (GRID_U >> 1) - x; gy = (GRID_U >> 1) - y;     /* flat: head for the city */
-        }
-        int l = isqrt((u32)(gx * gx + gy * gy)); if (l == 0) l = 1;
-        *nx = gx * 1024 / l; *ny = gy * 1024 / l;
-        return M(0.5);
-    }
+    if (x < MAP_LO || x > MAP_HI || y < MAP_LO || y > MAP_HI || ground_mat(x, y) == TM_WATER) return water_out(x, y, nx, ny);
     return 0;
 }
 

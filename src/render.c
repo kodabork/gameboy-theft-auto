@@ -5,6 +5,11 @@
      uses the street tile texture; outside, the island material map (coast road, beach, sea).
    - Fog: 4 palette levels blended with a 2x2 ordered dither (looks like 16).
    - Cars, people, trees, lamps: pre-rendered sprites, scaled, occluded by walls. */
+#include <stddef.h>
+#ifdef HOST
+#include <stdio.h>
+#include <stdlib.h>
+#endif
 #include "engine.h"
 #ifdef __arm__
 #define THUMB_FN target("thumb")          /* compact Thumb code for rarely run functions */
@@ -114,11 +119,28 @@ static s16 col_gfl[SCR_W];               /* first row of ground below the neares
 #else
 #define TH_INL static inline __attribute__((always_inline))
 #endif
-static int hills_frame, href, ytop = HORIZON + 1;   /* ytop: first row with ground (rows above are sky) */
-EWRAM_BSS static s16 hp_tab[18];                     /* ground height straight ahead at depth 256 * i (two height-map cells) */
+static int hills_frame, href, ytop = HORIZON + 1, last_camh = -0x7fffffff;   /* ytop: first row with ground (rows above are sky) */
 EWRAM_BSS static s16 row_z[SCR_H];                   /* depth of the ground in each row >= ytop */
-EWRAM_BSS static u8 occl_z[256] __attribute__((aligned(4)));                     /* first row of ground nearer than depth 16 * i (SCR_H: none on screen) */
-EWRAM_BSS static u32 rcp24[512];                     /* 2^24 / d */
+/* The march out along the profile visits a fixed list of depths (hz_z: z += 16 + z / 8 from NEARZ). hz_y[k] is the
+   first row of ground nearer than step k's depth (SCR_H: none on screen), and hz_of[z >> 4] the first step at or
+   beyond depth z (rounded to 16), so "first row of ground nearer than z" is hz_y[hz_of[z >> 4]]. */
+#define NHZ 30                                       /* steps from NEARZ to 4095 (checked in render_init) */
+typedef struct {                                     /* one block, so the assembly (vfill.s hill_march) reaches it from one base */
+    s16 hp[18];                                      /* ground height straight ahead at depth 256 * i (two height-map cells) */
+    u16 z[NHZ];
+    s32 r[NHZ];                                      /* recip_z[z[k]] */
+    u8 y[NHZ + 1];
+} HillT;
+_Static_assert(offsetof(HillT, z) == 36 && offsetof(HillT, r) == 96 && offsetof(HillT, y) == 216 && NHZ == 30 && HORIZON == 80 && NEARZ == 8 && HMAP_W == 180 && TMAP_ORIGIN == -1024 && SCR_H == 160, "vfill.s hill_sample / hill_march");
+EWRAM_BSS HillT hill_t;
+#define hp_tab hill_t.hp
+#define hz_z hill_t.z
+#define hz_r hill_t.r
+#define hz_y hill_t.y
+#define nhz NHZ
+EWRAM_BSS static u8 hz_of[256];
+#define OCCL(z) hz_y[hz_of[(z) >> 4]]
+EWRAM_BSS u32 rcp24[512];                            /* 2^24 / d */
 #define CFW 24                                       /* 64 m cells over the height map: flat height or 0xFFFF */
 EWRAM_BSS static u16 cflat[CFW * CFW];
 #define NGAP 96                                      /* ground seen between two walls of a column */
@@ -156,15 +178,8 @@ TH_INL int th_hp_at(int z)
     int i = z >> 8, f = z & 255;
     return hp_tab[i] + (((hp_tab[i + 1] - hp_tab[i]) * f) >> 8);
 }
-TH_INL int th_fill8(int b, int e, int v)            /* occl_z[b..e] = v, a word at a time; returns e + 1 */
-{
-    u8 *p = occl_z;
-    while (b <= e && (b & 3)) p[b++] = (u8)v;
-    const u32 w = (u32)v * 0x01010101u;
-    while (b + 3 <= e) { *(u32 *)(p + b) = w; b += 4; }
-    while (b <= e) p[b++] = (u8)v;
-    return b > e + 1 ? b : e + 1;
-}
+void hill_sample(s16 *out, int x16, int y16, int dx, int dy);   /* vfill.s: 18 x ground_h(x16 >> 4, y16 >> 4), stepping */
+u32 hill_march(int camh, s32 yp16, s16 *row_z);                 /* vfill.s: the march in hill_prep; ycur | k << 16 */
 TH_INL u32 th_recip24(u32 d) { int sh = 0; while (d > 511) { d >>= 1; sh++; } return rcp24[d] >> sh; }
 /* is anything but flat ground in view? Then build the profile and the depth of every ground row. */
 static HILL_FN void hill_prep(void)
@@ -192,23 +207,34 @@ static HILL_FN void hill_prep(void)
         href *= HILL_SCALE;
 #endif
         const int camh = C->h - href;
-        for (int r = HORIZON + 1; r < SCR_H; r++) { int z = (camh * row_k[r]) >> 16; row_z[r] = (s16)(z > 4095 ? 4095 : z); }
+        if (camh != last_camh) {                     /* row depths of the last flat view (a hilly view clears it) */
+            last_camh = camh;
+            for (int r = HORIZON + 1; r < SCR_H; r++) { int z = (camh * row_k[r]) >> 16; row_z[r] = (s16)(z > 4095 ? 4095 : z); }
+        }
         return;
     }
+    last_camh = -0x7fffffff;
     hills_frame = 1; href = 0; ngap_lim = NGAP;
     {   const int dx = c >> 2, dy = s >> 2;          /* 256 units ahead, in 1/16 units */
         int x = C->x << 4, y = C->y << 4;
+#if defined(HOST) || defined(HILL_FLATT) || defined(HILL_SCALE)
         for (int i = 0; i < 18; i++, x += dx, y += dy) hp_tab[i] = (s16)th_ground_h(x >> 4, y >> 4);
+#else
+        hill_sample(hp_tab, x, y, dx, dy);
+#endif
     }
     /* march out along the profile; a sample that shows above every row so far owns the rows it passes */
-    int ycur = SCR_H - 1, zp = NEARZ, bf = 0;        /* bf: next occl_z bucket */
-    int dh = C->h - th_hp_at(NEARZ); if (dh > 1400) dh = 1400; if (dh < -1400) dh = -1400;
+    const int camh = C->h;
+    int dh = camh - th_hp_at(NEARZ); if (dh > 1400) dh = 1400; if (dh < -1400) dh = -1400;
     s32 yp16 = (HORIZON << 16) + dh * recip_z[NEARZ];
-    for (int z = NEARZ; z < 4095 && ycur >= 0; ) {
-        z += 16 + (z >> 3); if (z > 4095) z = 4095;
-        bf = th_fill8(bf, z >> 4, ycur + 1);         /* depths up to z: hidden below the rows so far */
-        dh = C->h - th_hp_at(z); if (dh > 1400) dh = 1400; if (dh < -1400) dh = -1400;
-        const s32 y16 = (HORIZON << 16) + dh * recip_z[z];
+#ifdef HOST
+    int ycur = SCR_H - 1, zp = NEARZ, k = 0;
+    do {
+        hz_y[k] = (u8)(ycur + 1);                    /* depths up to this step: hidden below the rows so far */
+        const int z = hz_z[k];
+        dh = camh - th_hp_at(z); if (dh > 1400) dh = 1400; if (dh < -1400) dh = -1400;
+        const s32 y16 = (HORIZON << 16) + dh * hz_r[k];
+        k++;
         int ynew = (y16 + 32767) >> 16;              /* first row whose centre lies below the sample */
         if (ynew < 0) ynew = 0;
         if (ynew <= ycur && yp16 > y16) {
@@ -218,40 +244,32 @@ static HILL_FN void hill_prep(void)
             u32 t = (u32)((((ycur << 16) + 32768) - y16) >> 8) * inv >> 8;   /* 16.16 from this sample */
             if (t > 65536) t = 65536;
             s32 zz = (z << 16) + ez * (int)t, dz = ez * (int)inv;           /* depth 16.16, per row up */
-            s16 *rz = row_z + ycur;
-            for (int n = ycur - ynew; n >= 0; n--, zz -= dz) *rz-- = (s16)(zz >> 16);
+            for (s16 *rz = row_z + ycur, *e = row_z + ynew; rz >= e; rz--, zz -= dz) *rz = (s16)(zz >> 16);
             ycur = ynew - 1;
         }
         yp16 = y16; zp = z;
-    }
+    } while (k < nhz && ycur >= 0);
+#else
+    const u32 km = hill_march(camh, yp16, row_z);    /* vfill.s: the loop above */
+    int ycur = (s16)km, k = (int)(km >> 16);
+#endif
     for (; ycur > HORIZON; ycur--) row_z[ycur] = 4095;   /* past the far plane: haze, as on flat ground */
     ytop = ycur + 1;
-    th_fill8(bf, 255, ytop);
+    for (; k <= nhz; k++) hz_y[k] = (u8)ytop;
 }
 #ifdef HILL_RENDERONLY
 static HILL_FN int cam_ground(int x, int y) { return th_ground_h(x, y); }
 #endif
-static HILL_FN int bld_base(const Building *b)        /* lowest drawn ground under the building's corners */
-{
-    int m = 0x7fff;
-    for (int k = 0; k < 4; k++) {
-        int dx = ((k & 1) ? b->x1 : b->x0) - C->x, dy = ((k & 2) ? b->y1 : b->y0) - C->y;
-        int z = (dx * C->c + dy * C->s) >> 14;
-        int h = th_hp_at(z < 0 ? 0 : z > 4095 ? 4095 : z);
-        if (h < m) m = h;
-    }
-    return m;
-}
 /* first row of ground nearer than the wall, exact at its two ends and linear between (16.16 at column c0) */
 TH_INL int th_wall_oc(int z, int iz)                /* first row of nearer ground; below the screen: where the ground at z would be */
 {
-    int o = occl_z[z >> 4];
+    int o = OCCL(z);
     if (o >= SCR_H) { int y = HORIZON + (((C->h - th_hp_at(z)) * iz) >> 16); if (y > 16000) y = 16000; if (y > o) o = y; }
     return o;
 }
-static HILL_FN s32 wall_occl(int sx0, int sx1, int z0, int z1, int c0, s32 *doc)
+static HILL_FN s32 wall_occl(int sx0, int sx1, int z0, int z1, int iz0, int iz1, int c0, s32 *doc)   /* once per wall */
 {
-    int o0 = th_wall_oc(z0, recip_z[z0]), o1 = th_wall_oc(z1, recip_z[z1]);
+    int o0 = th_wall_oc(z0, iz0), o1 = th_wall_oc(z1, iz1);
     int den = sx1 - sx0, num = (c0 << 8) + 128 - sx0;           /* screen x, 8.8 */
     if (den < 256) { *doc = 0; return (o0 < o1 ? o0 : o1) << 16; }
     if (num < 0) num = 0; if (num > den) num = den;
@@ -412,7 +430,7 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
     int uz = uz0 + (int)(((s64)uzstep * frac) >> 8);
 #ifdef HILLS
     s32 oc16 = SCR_H << 16, doc = 0;     /* hills: first row of nearer ground, per column (16.16, linear across the wall) */
-    if (hills_frame) oc16 = wall_occl(sx0, sx1, z0, z1, c0, &doc);
+    if (hills_frame) oc16 = wall_occl(sx0, sx1, z0, z1, iz0, iz1, c0, &doc);
 #define OC_STEP , oc16 += doc
 #else
 #define OC_STEP
@@ -521,7 +539,20 @@ static void draw_buildings(void)
         const Building *b = &w->b[bi];
         int H = b->h;
 #ifdef HILLS
-        int BB = hills_frame ? bld_base(b) : href;       /* on the ground drawn under its middle */
+        int BB = href;                                   /* hills: the lowest profile height under its corners */
+        if (hills_frame) {                               /* (bld_base, written out here in ARM: once per building) */
+            const int c = C->c, sn = C->s;
+            const int a0 = (b->x0 - C->x) * c, a1 = (b->x1 - C->x) * c, e0 = (b->y0 - C->y) * sn, e1 = (b->y1 - C->y) * sn;
+            int zc[4] = { (a0 + e0) >> 14, (a1 + e0) >> 14, (a0 + e1) >> 14, (a1 + e1) >> 14 };
+            BB = 0x7fff;
+#pragma clang loop unroll(disable)
+            for (int q = 0; q < 4; q++) {
+                int zz = zc[q]; if (zz < 0) zz = 0; if (zz > 4095) zz = 4095;
+                const s16 *hp = hp_tab + (zz >> 8);
+                int h = hp[0] + (((hp[1] - hp[0]) * (zz & 255)) >> 8);
+                if (h < BB) BB = h;
+            }
+        }
 #define BASE_ BB
 #else
 #define BASE_ b->base
@@ -564,7 +595,8 @@ static const u8 tile_base[11] = {
     8 + MAT_TRIM * 8 + 1, 8 + MAT_GRASS * 8
 };
 EWRAM_BSS u8 lot_base[LOTW * LOTW];      /* palette base (no light) of each block's lot (EWRAM: read only for lot texels) */
-EWRAM_BSS u8 tile_pal[128 * 128];            /* tile_base[ground_tile[i]], resolved once at start-up */
+EWRAM_BSS u8 tile_pal[128 * 128 + 32 * LOTW];   /* tile_base[ground_tile[i]], resolved once at start-up; then lot_base in rows of 32 (vfill.s glot) */
+_Static_assert(LOTW <= 32, "glot in vfill.s: lot rows of 32");
 #define GRID_TX (GRID_LIM >> 3)
 
 /* on-grid ground texel -> palette base (lots resolved per block) */
@@ -767,6 +799,13 @@ static HILL_FN void hill_gaps(int gu0, int gv0, int du0, int dv0, int ddu, int d
     }
 }
 #endif
+__attribute__((noinline, section(".romcode"))) static void lots_init(void)
+{
+    for (int i = 0; i < LOTW * LOTW; i++) {
+        lot_base[i] = (u8)(8 + g_world.lotmat[i] * 8);
+        tile_pal[128 * 128 + (i / LOTW) * 32 + i % LOTW] = lot_base[i];
+    }
+}
 /* flat ground, floor-cast row by row into every pixel that is not covered by a wall */
 static void draw_ground(void)
 {
@@ -775,7 +814,7 @@ static void draw_ground(void)
 #else
     const int c = C->c, s = C->s, camh = C->h, gy0 = HORIZON + 1;
 #endif
-    if (!lot_base[0]) for (int i = 0; i < LOTW * LOTW; i++) lot_base[i] = (u8)(8 + g_world.lotmat[i] * 8);   /* the lots never change: build once */
+    if (!lot_base[0]) lots_init();                           /* the lots never change: build once */
     const int gu0 = C->x << 13, gv0 = C->y << 13;            /* texel 16.16 */
     const int du0 = (c << 2) + ((s * col_k[0]) >> 14), dv0 = (s << 2) - ((c * col_k[0]) >> 14);   /* units 16.16 per z */
     const int kst = col_k[1] - col_k[0];
@@ -1087,12 +1126,12 @@ void sprcol2c(u16 *p, int n, const u8 *sa, const u8 *sb, u32 v, u32 inv, u32 rng
 #endif
 #ifdef HILLS
 static int spr_ylim = SCR_H;                     /* rows from here down are nearer ground (hills) */
-static HILL_FN int spr_ground(int z)              /* hills: ground height at depth z; spr_ylim: where nearer ground starts */
+static inline int spr_ground(int z)               /* hills: ground height at depth z; spr_ylim: where nearer ground starts */
 {
     if (z > 4095) z = 4095;
     int zc = z - M(4) < NEARZ ? NEARZ : z - M(4);       /* the sprite reaches a few metres nearer than its centre */
-    spr_ylim = occl_z[zc >> 4];
-    return th_hp_at(z);
+    spr_ylim = OCCL(zc);
+    return hp_at(z);
 }
 #endif
 static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip)
@@ -1267,6 +1306,13 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
     for (int t = 0; t < 128 * 8; t++) zone_of_t[t] = (u8)lane_zone(t);
 #ifdef HILLS
     for (int d = 1; d < 512; d++) rcp24[d] = (1u << 24) / (u32)d;
+    {   int n = 0;
+        for (int z = NEARZ; z < 4095 && n < NHZ; ) { z += 16 + (z >> 3); if (z > 4095) z = 4095; hz_z[n] = (u16)z; hz_r[n] = recip_z[z]; n++; }
+#ifdef HOST
+        if (n != NHZ || hz_z[NHZ - 1] != 4095) { fprintf(stderr, "NHZ\n"); exit(1); }
+#endif
+    }
+    for (int b = 0, k = 0; b < 256; b++) { while ((hz_z[k] >> 4) < b) k++; hz_of[b] = (u8)k; }
     for (int cy = 0; cy < CFW; cy++) for (int cx = 0; cx < CFW; cx++) {
         int v = -1;
         for (int j = cy * 8; j <= cy * 8 + 8; j++) for (int i = cx * 8; i <= cx * 8 + 8; i++) {

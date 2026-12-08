@@ -100,19 +100,17 @@ grid_span:
     blo     1b
     ldmfd   sp!, {r4-r11, lr}
     bx      lr
-@ lot surfaces (rare): rd = lot_base[(gv >> 23) * 21 + (gu >> 23)] + (rd & 1)
+@ lot surfaces: rd = lot32[(gv >> 23) * 32 + (gu >> 23)] + (rd & 1); lot32 is lot_base with rows of 32, stored
+@ right after tile_pal (render.c: tile_pal[16384 + ...]), so r8 reaches it
 .macro GLOT rd
 glot_\rd:
-    and     \rd, \rd, #1
-    stmfd   sp!, {r0}
-    mov     r0, r3, asr #23
-    add     r12, r0, r0, lsl #2
-    add     r12, r0, r12, lsl #2
+    mov     r12, r3, asr #18
+    bic     r12, r12, #31
     add     r12, r12, r2, asr #23
-    ldr     r0, =lot_base
-    ldrb    r12, [r0, r12]
+    add     r12, r12, #0x4000
+    and     \rd, \rd, #1
+    ldrb    r12, [r8, r12]
     add     \rd, \rd, r12
-    ldmfd   sp!, {r0}
     bx      lr
 .endm
     GLOT r10
@@ -664,3 +662,4 @@ sprcol2c:
     bgt     1b
     pop     {r4-r11, lr}
     bx      lr
+

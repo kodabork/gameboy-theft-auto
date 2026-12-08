@@ -51,7 +51,7 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
 - Block kinds: built, park, water. Water blocks are solid (terrain_m is WATER there; `water_push` pushes to the nearest quay).
 - Everything per-frame is bucketed per block: `blk_start`/`tree_start` (world.c), lamps, props, roof props (game.c). Never loop over every building or prop.
 - Parked cars: a pool of slots that follows the player (`park_spot`, `recycle_parked`, `PARKED_NEAR`).
-- Host debug key `0x10000 + ((dir+1) << 16) + (bx << 8) + by`: drop the car on road `by` at cross street `bx`.
+- Host debug key `((dir+1) << 16) + (bx << 8) + by`: drop the car on road `by` at cross street `bx` (dir 0..3).
 
 ## Shops (v0.31)
 - `setup_shops` in game.c: a table of (block, type); the door is on the block's east sidewalk (`x = bx*1024 + M(62.5)`, `y = by*1024 + M(30)`), skipped if the block is not built. Types: NY Guns, Corner Mart, Pawn & Loan, Motor Sales.
@@ -171,6 +171,15 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
 - `handling[CAR_NSETS]` in game.c (just above `drive`), indexed by sprite set (`handling_of(model)` via `car_set_of`): top speed (m/s), accel (1/10 m/s^2, tuned so 0-60 mph runs 2.4 s supercar to 9.7 s box truck, tops 79-153 mph), brake (m/s^2), grip below/above 70% of top speed (old all-car value 10/7), turning circle `r0` (1/10 m) and its widening with speed `rk`, `mass` (16 = average; `collide_pair` splits impulse, spin and damage by mass) and engine `note` (pitch x/16; gears are spread over each car's top speed). Nitro adds 18 m/s to the car's own top.
 - `tools/handling_test.c` (build from `src/` like mission_test, run from `build/`) prints 0-60, top speed, braking distance and turning circle for every model.
 
+## Hills (v1.3)
+- On by default (`HILLS` in engine.h); `EXTRA_CF="-DNO_HILLS"` builds the flat city (build.sh then skips `src/hills.s`). Host builds and the test tools get hills too.
+- Terrain: `tools/gen_terrain.py` "city hills": `HILL_DEF` bumps (the Heights, centre (3.3, 14.6) 24 m, plus two small ones; Old Town (3.6, 3.2) 13 m), flattened to `QUAY` (1.5 m) toward the sea and every water block. Downtown, Industrial, Gull Island and the park are exactly flat, and water inside the grid stays at quay level, so views there use the fast flat path. Inner streets reach about 20% grade. The coast ring keeps its own rolling heights. `terrain_hc` (8 m cells) is what physics and rendering read.
+- Renderer (render.c, "Hills, the way racing games draw them"): the height profile straight ahead (`hill_t.hp`, 18 samples 16 m apart) is taken to hold across the view, so each screen row is still one depth (`row_z`). `hill_prep` (ROM Thumb, run in `render_prep`) checks the 64 m flat cells (`cflat`) in view; a flat view just fills `row_z` (cached while the eye height is unchanged). A hilly view samples the profile (`hill_sample`) and marches the fixed list of 30 depths (`hill_march`): both are ARM in IWRAM, in `src/hills.s`, and `hill_t`'s layout is pinned by a `_Static_assert`. `hz_y[k]` is the first row of ground nearer than step k, looked up as `OCCL(z)` = `hz_y[hz_of[z >> 4]]`. Buildings stand on the lowest profile height under their corners (written out in `draw_buildings`); walls are clipped where nearer ground rises (`wall_occl`, ROM Thumb, once per wall); sprites stand on the profile (`spr_ground`).
+- Lot texels: `tile_pal` is followed by `lot_base` in rows of 32 (`lots_init`), so `glot` in vfill.s needs no stack.
+- Speed (bench.sh, Old Town start, which has a hill): flat 22.56 fps, hills 22.01 by day; night 21.48 / 20.93. North edge road: 18.33 / 18.13. Every speed change kept the 3D view pixel-identical (`cmpdump.sh` in the scratchpad compares frame dumps of two ROMs).
+- Game side: `ground_h` / `ground_rise3` (ground.h); the camera boom skips its ground checks when no height sample near it is high enough (`boom_bank`, exact); `water_out` (world.c, Thumb) is the rare push out of the water.
+- IWRAM: `__bss_end` 0x7714 with hills (0x722C without); deepest stack seen 0x7A30 (bench drive, minigames, shops).
+
 ## Memory budget
 - **IWRAM:** the stack sits at 0x7E00. v0.48: `__bss_end` 0x739C, deepest stack about 0x77F0 (check both with `STACK=1` after any IWRAM change). Keep `__bss_end` (`llvm-nm build/steelharbor.elf | grep __bss_end`) at or below about 0x7400 (v0.20: 0x6A5C, after `g_world` moved to EWRAM; v0.31: 0x6CDC, after the radar icons moved to ROM). render.o, collide.o and sound.o code lives in IWRAM; code that runs once or rarely goes in ROM with `__attribute__((section(".romcode")))`.
 - Put big arrays in EWRAM with `EWRAM_BSS`.
@@ -217,6 +226,7 @@ See `STORY.md`. 40 missions: Act One is the nine hand-written jobs in `start_mis
 
 ## Ideas not done yet
 - Boats (the yacht model exists; needs water driving).
+- Golf course and an 18-hole golf minigame, part of the new, less grid-like map (owner's request): a course on the map with a clubhouse door, and a full minigame with driving (power/accuracy swing), fairway and rough play with club choice and wind, and putting on sloped greens.
 - Car jumps on hills (owner asked to list it, not build yet): vertical speed, leave the ground when a crest drops faster than gravity, no steering in the air, bounce and capped damage on landing, a ground shadow under the car (`Sprite.h` is already height over the sprite's own ground). Player car first; maybe a few steeper crests on purpose.
 - More performance work: walls (`band`/`vspan`) and sprite blits are now the largest costs.
 - A finer ground texture (0.5 m texels look stair-stepped close up).

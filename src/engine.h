@@ -5,6 +5,10 @@
 #include "tables.h"
 #include "terrain.h"
 
+#ifndef NO_HILLS
+#define HILLS            /* rolling hills (render.c hill_prep, ground.h); -DNO_HILLS builds the flat city */
+#endif
+
 #ifdef HOST
 #define EWRAM_BSS
 #else

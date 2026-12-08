@@ -3727,6 +3727,27 @@ __attribute__((section(".romcode"))) int game_beam(u32 *tab, u16 *lv, const Came
     return 1;
 }
 
+/* can the ground anywhere between (x0, y0) and (x1, y1) rise above lim? Bilinear heights never exceed the
+   highest height-map sample of their cell, so if no sample around the segment does, no point on it does. */
+static int boom_bank(int x0, int y0, int x1, int y1, int lim)
+{
+#if defined(HILL_SCALE)
+    (void)x0; (void)y0; (void)x1; (void)y1; (void)lim; return 1;
+#elif defined(HILLS)
+    const int hi = (HMAP_W - 1) * 128 - 1;
+    int ua = (x0 < x1 ? x0 : x1) - TMAP_ORIGIN, ub = (x0 < x1 ? x1 : x0) - TMAP_ORIGIN;
+    int va = (y0 < y1 ? y0 : y1) - TMAP_ORIGIN, vb = (y0 < y1 ? y1 : y0) - TMAP_ORIGIN;
+    if (ua < 0) ua = 0; if (va < 0) va = 0; if (ub > hi) ub = hi; if (vb > hi) vb = hi;
+    if (ua > hi) ua = hi; if (va > hi) va = hi; if (ub < 0) ub = 0; if (vb < 0) vb = 0;
+    int m = 0;
+    for (int v = va >> 7; v <= (vb >> 7) + 1; v++)
+        for (int u = ua >> 7; u <= (ub >> 7) + 1; u++) { int h = terrain_hc[v * HMAP_W + u]; if (h > m) m = h; }
+    return m * 4 - 16 > lim;
+#else
+    (void)x0; (void)y0; (void)x1; (void)y1; (void)lim; return 0;
+#endif
+}
+
 void game_build_scene(Camera *cam, Sprite *out, int *nout)
 {
     int tx, ty, camh, want;
@@ -3739,9 +3760,10 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     int c = icos(a), s = isin(a);
     int d = want;
     int glim = ground_h(tx, ty) + camh - M(0.7);       /* a bank behind pulls the camera in too */
+    const int bank = boom_bank(tx, ty, tx - ((c * want) >> 14), ty - ((s * want) >> 14), glim);
     for (int t = M(1); t <= want; t += M(0.5)) {
         int px = tx - ((c * t) >> 14), py = ty - ((s * t) >> 14);
-        if (world_point_blocked(px, py, M(0.6)) || ground_h(px, py) > glim) { d = t - M(0.5); break; }
+        if (world_point_blocked(px, py, M(0.6)) || (bank && ground_h(px, py) > glim)) { d = t - M(0.5); break; }
     }
     if (d < M(1.5)) d = M(1.5);
     cam_dist += (d - cam_dist) / 3;
