@@ -395,51 +395,51 @@ static void radio_step(int d)
 }
 
 /* ------------------------------------------------------------ handling */
-/* Every model drives differently. top: top speed m/s; acc, brk: m/s^2; glo/ghi: tyre grip at low and
-   high speed (10/7 was the old all-car value; lower slides more); r0: turning circle at walking pace,
+/* Every model drives differently. top: top speed m/s; acc: 1/10 m/s^2; brk: m/s^2; glo/ghi: tyre grip
+   below and above 70% of top speed (10/7 was the old all-car value; lower slides more); r0: turning circle at walking pace,
    1/10 m; rk: how much it widens with speed (16 = 0.5 m per m/s); mass: 16 = an average car (crashes);
    note: engine pitch, 16 = normal. Indexed by sprite set (car_set_of). */
 typedef struct { u8 top, acc, brk, glo, ghi, r0, rk, mass, note; } Handling;
 static const Handling handling[CAR_NSETS] = {
-    /*  0 tuner 00s (starter)  */ { 60, 13, 28, 11, 8, 42, 15, 15, 19 },
-    /*  1 modern pony car      */ { 66, 15, 28,  9, 6, 48, 16, 19, 14 },
-    /*  2 muscle coupe         */ { 64, 16, 22,  8, 5, 52, 18, 21, 12 },
-    /*  3 muscle fastback      */ { 65, 15, 22,  8, 5, 52, 18, 21, 12 },
-    /*  4 modern hatch         */ { 54, 11, 30, 11, 8, 40, 14, 14, 19 },
-    /*  5 90s hatch            */ { 48,  9, 24, 10, 7, 40, 14, 13, 20 },
-    /*  6 supercar             */ { 78, 20, 34, 12, 9, 46, 15, 18, 18 },
-    /*  7 90s tuner            */ { 62, 14, 28, 11, 8, 43, 15, 15, 20 },
-    /*  8 mid sedan            */ { 56, 11, 28, 10, 7, 48, 16, 17, 16 },
-    /*  9 90s sedan            */ { 52, 10, 26,  9, 6, 50, 17, 17, 15 },
-    /* 10 taxi                 */ { 54, 10, 26,  9, 6, 50, 17, 19, 15 },
-    /* 11 large SUV            */ { 52, 10, 24,  8, 5, 56, 19, 26, 13 },
-    /* 12 crossover            */ { 54, 11, 26,  9, 6, 52, 17, 21, 15 },
-    /* 13 police cruiser       */ { 64, 14, 30, 10, 7, 48, 16, 21, 14 },
-    /* 14 compact sedan        */ { 54, 11, 30, 11, 8, 42, 14, 14, 18 },
-    /* 15 00s hatch            */ { 52, 10, 28, 10, 7, 41, 14, 14, 19 },
-    /* 16 crew-cab pickup      */ { 52, 11, 22,  7, 5, 60, 20, 29, 12 },
-    /* 17 80s pickup           */ { 46,  9, 20,  7, 5, 58, 20, 26, 12 },
-    /* 18 cargo van            */ { 44,  8, 20,  7, 5, 62, 21, 30, 13 },
-    /* 19 90s wagon            */ { 48,  9, 22,  8, 6, 56, 18, 21, 14 },
-    /* 20 electric fastback    */ { 68, 22, 32, 11, 8, 46, 15, 21, 26 },
-    /* 21 luxury sedan         */ { 64, 13, 30, 10, 7, 50, 16, 24, 14 },
-    /* 22 minivan              */ { 48,  9, 24,  8, 6, 56, 18, 24, 15 },
-    /* 23 box truck            */ { 38,  6, 16,  6, 4, 70, 24, 48, 10 },
-    /* 24 land yacht           */ { 54, 10, 18,  6, 4, 64, 22, 29, 11 },
-    /* 25 ambulance            */ { 50,  9, 22,  7, 5, 62, 21, 32, 12 },
-    /* 26 00s sedan            */ { 52, 10, 26,  9, 7, 49, 16, 17, 15 },
-    /* 27 00s SUV              */ { 50, 10, 24,  8, 5, 56, 19, 26, 13 },
-    /* 28 00s pickup           */ { 50, 10, 22,  7, 5, 59, 20, 27, 12 },
-    /* 29 00s wagon            */ { 52, 10, 26,  9, 7, 50, 17, 19, 15 },
-    /* 30 90s taxi             */ { 52, 10, 24,  8, 6, 52, 17, 21, 14 },
-    /* 31 90s SUV              */ { 46,  9, 20,  7, 5, 58, 20, 26, 12 },
-    /* 32 90s minivan          */ { 46,  8, 22,  8, 6, 56, 18, 22, 15 },
-    /* 33 80s sedan            */ { 48,  9, 22,  8, 6, 54, 18, 19, 13 },
-    /* 34 80s wedge coupe      */ { 58, 12, 24,  9, 6, 46, 16, 16, 17 },
-    /* 35 80s van              */ { 42,  7, 18,  7, 5, 62, 21, 27, 12 },
-    /* 36 classic pickup       */ { 44,  8, 16,  6, 4, 62, 21, 24, 11 },
-    /* 37 limousine            */ { 50,  8, 20,  7, 5, 74, 24, 35, 12 },
-    /* 38 police SUV           */ { 60, 13, 28,  9, 6, 54, 18, 27, 13 },
+    /*  0 tuner 00s (starter)  */ { 50,  87, 28, 11, 8, 42, 15, 15, 19 },
+    /*  1 modern pony car      */ { 55,  97, 28,  9, 6, 48, 16, 19, 14 },
+    /*  2 muscle coupe         */ { 53,  96, 22,  8, 5, 52, 18, 21, 12 },
+    /*  3 muscle fastback      */ { 54,  95, 22,  8, 5, 52, 18, 21, 12 },
+    /*  4 modern hatch         */ { 45,  75, 30, 11, 8, 40, 14, 14, 19 },
+    /*  5 90s hatch            */ { 41,  63, 24, 10, 7, 40, 14, 13, 20 },
+    /*  6 supercar             */ { 63, 117, 34, 12, 9, 46, 15, 18, 18 },
+    /*  7 90s tuner            */ { 52,  88, 28, 11, 8, 43, 15, 15, 20 },
+    /*  8 mid sedan            */ { 46,  70, 28, 10, 7, 48, 16, 17, 16 },
+    /*  9 90s sedan            */ { 43,  66, 26,  9, 6, 50, 17, 17, 15 },
+    /* 10 taxi                 */ { 44,  65, 26,  9, 6, 50, 17, 19, 15 },
+    /* 11 large SUV            */ { 43,  63, 24,  8, 5, 56, 19, 26, 13 },
+    /* 12 crossover            */ { 44,  67, 26,  9, 6, 52, 17, 21, 15 },
+    /* 13 police cruiser       */ { 53,  81, 30, 10, 7, 48, 16, 21, 14 },
+    /* 14 compact sedan        */ { 44,  72, 30, 11, 8, 42, 14, 14, 18 },
+    /* 15 00s hatch            */ { 42,  69, 28, 10, 7, 41, 14, 14, 19 },
+    /* 16 crew-cab pickup      */ { 42,  64, 22,  7, 5, 60, 20, 29, 12 },
+    /* 17 80s pickup           */ { 38,  56, 20,  7, 5, 58, 20, 26, 12 },
+    /* 18 cargo van            */ { 36,  53, 20,  7, 5, 62, 21, 30, 13 },
+    /* 19 90s wagon            */ { 40,  60, 22,  8, 6, 56, 18, 21, 14 },
+    /* 20 electric fastback    */ { 56, 114, 32, 11, 8, 46, 15, 21, 26 },
+    /* 21 luxury sedan         */ { 53,  78, 30, 10, 7, 50, 16, 24, 14 },
+    /* 22 minivan              */ { 40,  56, 24,  8, 6, 56, 18, 24, 15 },
+    /* 23 box truck            */ { 33,  47, 16,  6, 4, 70, 24, 48, 10 },
+    /* 24 land yacht           */ { 43,  61, 18,  6, 4, 64, 22, 29, 11 },
+    /* 25 ambulance            */ { 40,  53, 22,  7, 5, 62, 21, 32, 12 },
+    /* 26 00s sedan            */ { 43,  66, 26,  9, 7, 49, 16, 17, 15 },
+    /* 27 00s SUV              */ { 41,  63, 24,  8, 5, 56, 19, 26, 13 },
+    /* 28 00s pickup           */ { 41,  61, 22,  7, 5, 59, 20, 27, 12 },
+    /* 29 00s wagon            */ { 43,  66, 26,  9, 7, 50, 17, 19, 15 },
+    /* 30 90s taxi             */ { 42,  62, 24,  8, 6, 52, 17, 21, 14 },
+    /* 31 90s SUV              */ { 38,  56, 20,  7, 5, 58, 20, 26, 12 },
+    /* 32 90s minivan          */ { 38,  53, 22,  8, 6, 56, 18, 22, 15 },
+    /* 33 80s sedan            */ { 40,  56, 22,  8, 6, 54, 18, 19, 13 },
+    /* 34 80s wedge coupe      */ { 47,  73, 24,  9, 6, 46, 16, 16, 17 },
+    /* 35 80s van              */ { 36,  48, 18,  7, 5, 62, 21, 27, 12 },
+    /* 36 classic pickup       */ { 36,  50, 16,  6, 4, 62, 21, 24, 11 },
+    /* 37 limousine            */ { 41,  49, 20,  7, 5, 74, 24, 35, 12 },
+    /* 38 police SUV           */ { 50,  78, 28,  9, 6, 54, 18, 27, 13 },
 };
 static int car_set_of(int model);
 static const Handling *handling_of(int model)
@@ -460,7 +460,7 @@ static void drive(Car *c, u16 keys, int dt)
     boosting = (keys & KEY_L) && nitro > 0 && fwd > 0;
     int vmax = Q8(M(1)) * (hd->top + (boosting ? 18 : 0));
     if (keys & KEY_A) {
-        int acc = Q8(M(1)) * hd->acc;
+        int acc = Q8(M(1)) * hd->acc / 10;
         if (fwd > 0) { int ratio = ((vmax - fwd) >> 8) * 256 / (vmax >> 8); if (ratio < 0) ratio = 0; acc = acc * ratio >> 8; }
         if (boosting) acc += Q8(M(14));
         fwd += acc / 64 * dt / (TICKS / 64);
@@ -479,7 +479,7 @@ static void drive(Car *c, u16 keys, int dt)
             fwd += ga / 64 * dt / (TICKS / 64);
     }
     if (fwd > vmax) fwd -= (fwd - vmax) / 8;
-    int grip = handbrake ? 2 : (fwd > Q8(M(40)) ? hd->ghi : hd->glo);
+    int grip = handbrake ? 2 : (fwd > Q8(M(1)) * hd->top * 7 / 10 ? hd->ghi : hd->glo);
     int g = grip * dt * 256 / TICKS; if (g > 256) g = 256;
     lat -= (lat * g) >> 8;
     drifting = lat > Q8(M(3)) || lat < -Q8(M(3));

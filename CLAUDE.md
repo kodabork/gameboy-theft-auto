@@ -168,7 +168,7 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
 - Bench after compression: day 21.36 fps (v1.0 21.07), night drive (`-DDEBUG_HOUR=23`) 20.11 (v1.0 20.34, v1.1 before compression 20.22). IWRAM `__bss_end` 0x7548, lowest stack 0x7850.
 
 ## Car handling (after v1.2)
-- `handling[CAR_NSETS]` in game.c (just above `drive`), indexed by sprite set (`handling_of(model)` via `car_set_of`): top speed and accel/brake (m/s, m/s^2), grip at low/high speed (old all-car value 10/7), turning circle `r0` (1/10 m) and its widening with speed `rk`, `mass` (16 = average; `collide_pair` splits impulse, spin and damage by mass) and engine `note` (pitch x/16; gears are spread over each car's top speed). Nitro adds 18 m/s to the car's own top.
+- `handling[CAR_NSETS]` in game.c (just above `drive`), indexed by sprite set (`handling_of(model)` via `car_set_of`): top speed (m/s), accel (1/10 m/s^2, tuned so 0-60 mph runs 3 s supercar to 12 s box truck, tops 72-139 mph), brake (m/s^2), grip below/above 70% of top speed (old all-car value 10/7), turning circle `r0` (1/10 m) and its widening with speed `rk`, `mass` (16 = average; `collide_pair` splits impulse, spin and damage by mass) and engine `note` (pitch x/16; gears are spread over each car's top speed). Nitro adds 18 m/s to the car's own top.
 - `tools/handling_test.c` (build from `src/` like mission_test, run from `build/`) prints 0-60, top speed, braking distance and turning circle for every model.
 
 ## Memory budget
