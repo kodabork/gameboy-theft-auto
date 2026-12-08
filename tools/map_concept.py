@@ -162,6 +162,14 @@ def organic_fn(x0, y0, x1, y1, sp, jit, drop, w, seed, m=None):
             E2 = [e for e in E if not ((deg[e[0]] == 1 and inner(e[0])) or (deg[e[1]] == 1 and inner(e[1])))]
             if len(E2) == len(E): break
             E = E2
+        deg = {}
+        for a, b, *_ in E: deg[a] = deg.get(a, 0) + 1; deg[b] = deg.get(b, 0) + 1
+        for a, b, *_ in E:                            # a lane ending near the district edge runs on to the edge street
+            for leaf, other in ((a, b), (b, a)):
+                if deg[leaf] == 1:
+                    p, q = Pn[leaf], Pn[other]; L = math.hypot(p[0] - q[0], p[1] - q[1])
+                    e = (p[0] + (p[0] - q[0]) / L * 90, p[1] + (p[1] - q[1]) / L * 90)
+                    ld.line([P(p), P(e)], fill=255, width=max(1, int(w * S)))
         for a, b, ox_, oy_ in E:
             p, q = Pn[a], Pn[b]
             mid = ((p[0] + q[0]) / 2 + ox_, (p[1] + q[1]) / 2 + oy_)
@@ -232,7 +240,9 @@ coast = [p for p in LANDS['east'] if p[1] > 2440 and 1800 < p[0] < 2860]
 coast.sort()
 beach = [(x, y - 4) for x, y in coast] + [(x, y - 70) for x, y in coast[::-1]]
 poly_fill(beach, (238, 222, 170, 255))
-d.line([P((x, y - 74)) for x, y in coast], fill=(150, 110, 70, 255), width=int(6 * S))
+front = [coast[0]] + [(x, y - 76) for x, y in coast] + [coast[-1]]          # beachfront street, joining the shore road at both ends
+d.line([P(q) for q in front], fill=ROAD, width=int(9 * S), joint='curve')
+d.line([P((x, y - 62)) for x, y in coast[1:-1]], fill=(150, 110, 70, 255), width=int(5 * S))   # boardwalk on the sand
 poly_fill(rot_rect(2350, 2700, 26, 160, 0), (150, 110, 70, 255))                              # pier
 d.ellipse([P((2470, 2560))[0] - 14 * S, P((2470, 2560))[1] - 14 * S, P((2470, 2560))[0] + 14 * S, P((2470, 2560))[1] + 14 * S], outline=(200, 60, 60, 255), width=int(4 * S))   # wheel
 # rail yard
@@ -303,7 +313,7 @@ def bridge(a, b, w=20, kind='suspension'):
             d.rectangle([P(q)[0] - 6 * S, P(q)[1] - 6 * S, P(q)[0] + 6 * S, P(q)[1] + 6 * S], fill=(150, 60, 50, 255))
 
 AVE = (88, 88, 96, 255)
-d.line([P(p) for p in spline([(1320, 640), (1255, 950), (1135, 1300), (1010, 1640), (975, 1800), (1000, 2000), (1060, 2240)])], fill=AVE, width=int(14 * S), joint='curve')   # Broadway
+d.line([P(p) for p in spline([(1320, 640), (1255, 950), (1135, 1300), (1010, 1640), (975, 1800), (1000, 2000), (1050, 2200), (1045, 2335)])], fill=AVE, width=int(14 * S), joint='curve')   # Broadway
 d.line([P(p) for p in spline([(1712, 2010), (1950, 2150), (2250, 2300), (2650, 2420), (2845, 2440)])], fill=AVE, width=int(14 * S), joint='curve')                            # diagonal avenue in Brookside
 highway([(912, 380), (915, 560), (873, 850), (856, 1150), (866, 1450), (887, 1750), (917, 2050), (968, 2285), (1030, 2340)])                                      # west side highway
 highway([(1330, 200), (1375, 380), (1400, 600), (1437, 900), (1468, 1200), (1438, 1500), (1370, 1800), (1268, 2050), (1125, 2290), (1030, 2340)])                              # east side drive

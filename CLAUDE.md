@@ -258,10 +258,11 @@ See `STORY.md`. 40 missions: Act One is the nine hand-written jobs in `start_mis
     - Seaside: beach, boardwalk, pier;
     - Gull Island Golf Links: 18 holes, clubhouse, ferry.
   - Roads: shoreline highways, an expressway, five river bridges and a long bridge to Gull Island.
-- **Owner's rule: no street may just end at a border.** In the concept:
+- **Owner's rule: streets only end at other streets: never at a border, never at the water.** In the concept:
   - all land lies inside the frame with water all round;
   - each district is closed off by an edge street (`erode` ring), which includes the shore roads;
-  - old-town lanes that dead-end inside a district are pruned;
+  - old-town lanes that dead-end inside a district are pruned, and lanes near the edge run on to the edge street;
+  - the beach has a beachfront street, and Broadway ends on the shore road;
   - hill spokes run to the district edge;
   - parks and the airfield have streets round them;
   - the highways form loops (round Cliffside and round the east borough) or end on bridges.
