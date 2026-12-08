@@ -224,6 +224,44 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
 ## Story and missions
 See `STORY.md`. 40 missions: Act One is the nine hand-written jobs in `start_mission` / `update_mission` (`NACT1`); missions 10-40 are step lists in `src/story_acts.h` run by the engine just above `respawn_player` in game.c (`story_update`, ops `OP_*`, flags `F_*`; `NOWHERE` coordinates mean "where the last car stopped or target fell"). To add a mission, add a `Page` intro, a `Step` list and an `MDEF` line, bump `NMISSIONS`, and run `tools/mission_test.c` (it solves every step type). Story choices are bits in `story_flags`, saved in the high byte of `SaveData.mission`. Hunter cars use `AI_RIVAL` (the police chase code without a crew). Host debug key `0xE00 + n` jumps to mission n. Cutscenes run in-engine: the giver actor stands in ped slot `PED_ACTOR`, the camera logic is in `game_build_scene`. The dialogue box is in `hud.c`. **Portraits are switched off (`SHOW_PORTRAITS 0`) at the owner's request:** five code-drawn styles (flat pixel, 3D-rendered, painted, anime, SNES) were all rejected. Don't try to generate faces in code again; if the owner supplies art, convert it. The plumbing still works: an 8bpp 64x64 OBJ at tiles 896.., colours in OBJ palette entries 96..255, OAM 127, uploaded when the speaker changes (`src/portraits.c`).
 
+## Asset sources (researched after v1.3)
+- **Reachable from the cloud container and free to use (CC0):**
+  - **Poly Haven** (`api.polyhaven.com`, files on `dl.polyhaven.org`): 500+ photo-scanned models. Street dressing in the "hidden alley" set: fire hydrant, trash cans, concrete barriers, utility boxes, AC units, fire escapes, power poles, chain-link fence, roller shutters, manhole covers, trash bags, tyres; plus trees, barrels, crates and containers.
+    - `tools/ph_props.py` loads a glTF and colours each triangle from its texture, then renders it with `carmesh.render_pr`.
+  - **MakeHuman** (`raw.githubusercontent.com/makehumancommunity/makehuman`, all assets CC0 since 2020): a realistic base body (`base.obj`, keep only group `body`), body-shape targets (`macrodetails/<race>-<gender>-young`, `universal-<gender>-young-<muscle>-<weight>`), the default skeleton (`default.mhskel`; joint positions are the means of the listed vertices) and skin weights (`default_weights.mhw`).
+    - `tools/mh_body.py` renders it, with the clothing regions taken from the dominant bone.
+    - **Still to do:** posing by skinning from the `sprites_people` skeleton, garment shells with volume, and hair.
+    - The clothes repo (makehuman-assets) was not found on raw GitHub.
+  - **Kenney Car Kit** and **Quaternius / rgsdev low-poly cars** (OpenGameArt zips): toy-like. Useful only as layout references for vehicles we lack (fire truck, bus, semi, garbage truck, limo).
+  - **ambientCG** (already used for building textures).
+- `tools/fetch_cc0.py` downloads the MakeHuman files and the five test props into `build/dl`.
+- **Blocked or unusable:**
+  - Wikimedia Commons answers, but rate-limits the shared proxy IP ("too many requests").
+  - Openverse is slow (429/504).
+  - The proxy blocks download.blender.org (Blender Studio's CC0 human base meshes), quaternius.com, itch.io, loc.gov, si.edu and nasa.gov.
+  - Sketchfab needs an API token.
+  - Realistic free car models are nearly all real licensed designs: use them for proportions only, never copy them.
+
+## New map concept (after v1.3, waiting for the owner)
+- The owner rejected the grid-with-curves sketch and wants the layout "in line with how the Driv3r map is set up, just bigger in scope".
+- Driv3r's GBA cities (VD-dev) are real-city geography (Miami, Nice): coastlines, causeways and bridges, curving coastal roads, mixed street patterns, hillside districts.
+- `tools/map_concept.py` draws a NYC version, 3 x 3 km with about 5.9 km^2 of land (about 3x today):
+  - The island:
+    - the Heights: hill streets;
+    - Downtown: long Manhattan-style blocks with a Broadway diagonal;
+    - Harbor Park: a lake and a loop drive;
+    - Old Town & Docks: organic lanes, Act One.
+  - Around it:
+    - Cliffside on the west mainland: winding cliff-top roads;
+    - an east borough, split by a creek: Industrial (rail yard, airfield) and Brookside (its own grid, Prospect Park);
+    - Seaside: beach, boardwalk, pier;
+    - Gull Island Golf Links: 18 holes, clubhouse, ferry.
+  - Roads: shoreline highways, an expressway, five river bridges and a long bridge to Gull Island.
+- **Building it needs engine work:**
+  - angled grids and curved roads (buildings that are not axis-aligned);
+  - terrain storage for a much bigger area;
+  - all per-block systems (traffic, peds, shops, missions) moved to the new road graph.
+
 ## Ideas not done yet
 - Boats (the yacht model exists; needs water driving).
 - Golf course and an 18-hole golf minigame, part of the new, less grid-like map (owner's request): a course on the map with a clubhouse door, and a full minigame with driving (power/accuracy swing), fairway and rough play with club choice and wind, and putting on sloped greens.
