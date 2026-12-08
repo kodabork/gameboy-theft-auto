@@ -595,6 +595,25 @@ def district_at(x, y):
     if not (0 <= xi < MW and 0 <= yi < MW): return None
     return _DLAB[1][_DLAB[0][yi, xi]]
 
+DIST_IDS = list(DIST)          # the game's district numbers (newmap_gen.h NM_D_*)
+def district_chunks(M):
+    """per 64 m chunk: the district holding most of its land, or 255 (all water); and per district
+    the bounding box of its outline (m)"""
+    district_at(0, 0)
+    lab = _DLAB[0].astype(np.int32) - 1
+    lab[M == WATER] = -1
+    out = bytearray()
+    for j in range(NC):
+        for i in range(NC):
+            t = lab[j * 64:(j + 1) * 64, i * 64:(i + 1) * 64]
+            v = t[t >= 0]
+            out.append(int(np.bincount(v).argmax()) if v.size else 255)
+    boxes = []
+    for n in DIST_IDS:
+        xs = [p[0] for p in DIST[n]]; ys = [p[1] for p in DIST[n]]
+        boxes.append((min(xs), min(ys), max(xs), max(ys)))
+    return bytes(out), boxes
+
 def place_buildings(M):
     """Rows of buildings along every street, walked by arc length so curved lanes get them too.
     Each building is a rectangle whose front edge is the chord between two points on the centre
@@ -1078,7 +1097,7 @@ def nav_pack(nodes, edges, adj, segref):
     return [('nav_nodes', bytes(nb)), ('nav_nedges', bytes(ne)), ('nav_edges', bytes(eb)), ('nav_pts', bytes(pb)), ('nav_segref', sr)], \
            dict(nav_nodes=len(nodes), nav_edges=len(edges), nav_pts=npts)
 
-def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs=(), navcounts=None, shops=()):
+def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs=(), navcounts=None, shops=(), dist=(b'', [])):
     import struct
     r = random.Random(5)
     parts = []                                            # (name, bytes)
@@ -1163,7 +1182,7 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
     shb = b''.join(struct.pack('<HHbbBB', int(round(x * U)), int(round(y * U)), int(round(ex * U)), int(round(ey * U)), t, 0) for x, y, ex, ey, t in shops)
     secs = [('chunk_tab', ct), ('chunk_rec', bytes(cb)), ('chunk_cells', bytes(cells)), ('seg_refs', bytes(refs)), ('segs', bytes(sb)),
             ('bld_start', bstart), ('blds', bytes(bb)), ('tree_start', tstart), ('trees', tb), ('tree_kind', tk),
-            ('lamp_start', lstart), ('lamps', lb), ('hmap', HC.tobytes()), ('radar_tab', rt), ('radar_chunks', bytes(rchunks)), ('shops', shb)] + list(navsecs)
+            ('lamp_start', lstart), ('lamps', lb), ('hmap', HC.tobytes()), ('radar_tab', rt), ('radar_chunks', bytes(rchunks)), ('shops', shb), ('dist_chunk', dist[0])] + list(navsecs)
     HDR = 8 + 8 * len(secs)
     out = bytearray(); offs = []
     pos = HDR
@@ -1189,6 +1208,9 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
         f.write('#define NM_RADAR_W %d    /* radar: 2 m texels, chunks of 32 x 32 (4 bits) */\n' % radar.shape[0])
         f.write('#define NM_CLS_W8 { %s }   /* half width of each road class, 1/8 m: lane street edge avenue highway */\n' %
                 ', '.join(str(int(W[c] / 2 * 8)) for c in ('lane', 'street', 'edge', 'avenue', 'highway')))
+        f.write('enum { %s, NM_NDIST };\n' % ', '.join('NM_D_' + n.upper() for n in DIST_IDS))
+        f.write('#define NM_DBOX { %s }   /* district outline bounding boxes (units): x0, y0, x1, y1 */\n' %
+                ', '.join('{ %d, %d, %d, %d }' % tuple(int(round(v * U)) for v in b) for b in dist[1]))
         x0, y0 = START
         f.write('#define NM_START_X %d\n#define NM_START_Y %d\n#define NM_START_HEAD %d\n' % (int(x0 * U), int(y0 * U), START_HEAD))
         f.write('#endif\n')
@@ -1234,7 +1256,7 @@ if __name__ == '__main__':
     shops = place_shops(M, blds, trees, lamps)
     print('shops', len(shops))
     blds = blds + rails
-    write_blob(os.path.join(out, 'newmap.bin'), sys.argv[2] if len(sys.argv) > 2 else os.path.join(out, 'newmap_gen.h'), chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs, navcounts, shops)
+    write_blob(os.path.join(out, 'newmap.bin'), sys.argv[2] if len(sys.argv) > 2 else os.path.join(out, 'newmap_gen.h'), chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs, navcounts, shops, district_chunks(M))
     Image.fromarray((HC.astype(np.float32) * 2).clip(0, 255).astype(np.uint8)).save(os.path.join(out, 'heights.png'))
     for name, (x0, y0) in (('oldtown', (1000, 1950)), ('downtown', (1050, 1150)), ('brook', (1900, 1500)), ('hills', (1150, 380)), ('shore', (850, 1300))):
         decode_preview(chunks, table, segs, side, x0 + OFS - 64, y0 + OFS - 64, 128, 4).save(os.path.join(out, 'dec_%s.png' % name))

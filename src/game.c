@@ -2589,11 +2589,115 @@ static int garage_x, garage_y, drop_x, drop_y, safe_x, safe_y, pier_x, pier_y;
 static int dock_x, dock_y, club_x, club_y, corner_x, corner_y, mill_x, mill_y;
 static int time_left, pressure, chase_phase;
 static const int hosp_bx = 2, hosp_by = 3, station_bx = 6, station_by = 6;
+EWRAM_BSS static int hosp_x, hosp_y, station_x, station_y, hit_x, hit_y;   /* respawn spots, the Bookkeeper's corner */
 /* what the current job wants shown: one ground marker and up to 6 radar targets */
 static int mk_x, mk_y, mk_col = -1;
 static int nmb; EWRAM_BSS static int mb_x[6], mb_y[6], mb_c[6];
 static void mblip(int x, int y, int c) { if (nmb < 6) { mb_x[nmb] = x; mb_y[nmb] = y; mb_c[nmb++] = c; } }
 static const int gang_slot[3] = { SLOT_RIVAL0, SLOT_RIVAL0 + 1, SLOT_MISSION };
+
+/* Where a job's spot goes on a map. The jobs were written for the old grid map (metres, 64 m blocks).
+   On the new map each old district is stretched over its new district's outline box, and the point
+   is snapped to the nearest street of that district: onto the sidewalk (people, markers on foot),
+   the kerb (parked cars, facing the way that side's traffic goes) or the kerb lane (drive-to markers,
+   cars that drive off). The old map keeps the point as it is. */
+enum { MP_WALK, MP_KERB, MP_LANE };
+EWRAM_BSS static int mp_head, mp_seg;                    /* the heading at the spot (kerb and lane) and its segment */
+#ifdef NEWMAP
+static const s32 nm_dbox[NM_NDIST][4] = NM_DBOX;
+#define nm_dist_chunk NM_T(u8, DIST_CHUNK)
+static void mpos(int ox, int oy, int kind, int *outx, int *outy)
+{
+    /* old district (blocks of 1024 units): Docks x < 8, y < 9; the Heights x < 8 below; Downtown x >= 8,
+       y < 10; Gull Island x >= 15, y >= 15; Industrial the rest. The coast ring is clamped in. */
+    ox = clampi(ox, 0, 20479); oy = clampi(oy, 0, 20479);
+    int bx = ox >> 10, by = oy >> 10, d, x0, y0, x1, y1;
+    if (bx < 8 && by < 9) { d = NM_D_OLDTOWN; x0 = 0; y0 = 0; x1 = 8192; y1 = 9216; }
+    else if (bx < 8) { d = NM_D_HEIGHTS; x0 = 0; y0 = 9216; x1 = 8192; y1 = 20480; }
+    else if (by < 10) { d = NM_D_DOWNTOWN; x0 = 8192; y0 = 0; x1 = 20480; y1 = 10240; }
+    else if (bx >= 15 && by >= 15) { d = NM_D_GULL; x0 = 15360; y0 = 15360; x1 = 20480; y1 = 20480; }
+    else { d = NM_D_INDUSTRIAL; x0 = 8192; y0 = 10240; x1 = 20480; y1 = 20480; }
+    const s32 *b = nm_dbox[d];
+    int iw = (b[2] - b[0]) / 16, ih = (b[3] - b[1]) / 16;          /* a 1/16 margin inside the outline box */
+    int x = b[0] + iw + (ox - x0) * (b[2] - b[0] - 2 * iw) / (x1 - x0);
+    int y = b[1] + ih + (oy - y0) * (b[3] - b[1] - 2 * ih) / (y1 - y0);
+    /* the nearest street pieces in that district (the 6 best), searched in growing rings of chunks */
+    int cand[6], cd[6], nc = 0, cx0 = x >> 10, cy0 = y >> 10;
+    for (int r = 0; r < 12; r++) {
+        if (nc == 6 && cd[5] < (r - 1) * 1024) break;
+        for (int cy = cy0 - r; cy <= cy0 + r; cy++) for (int cx = cx0 - r; cx <= cx0 + r; cx++) {
+            if (iabs(cx - cx0) != r && iabs(cy - cy0) != r) continue;
+            if ((unsigned)cx >= NM_NC || (unsigned)cy >= NM_NC || nm_dist_chunk[cy * NM_NC + cx] != d) continue;
+            const NmChunk *ch = &nm_crec[nm_ctab[cy * NM_NC + cx]];
+            for (int i = 0; i < ch->n; i++) {
+                int si = nm_refs[ch->list + i];
+                const NmSeg *sg = &nm_segs[si];
+                if (sg->cls == NM_C_HIGHWAY || sg->hl < M(5) || nm_segref[si].e == 0xFFFF) continue;
+                int dx = x - sg->mx, dy = y - sg->my;
+                int t = (dx * sg->tx + dy * sg->ty) >> 14, l = (-dx * sg->ty + dy * sg->tx) >> 14;
+                if (t > sg->hl) t -= sg->hl; else if (t < -sg->hl) t = -sg->hl - t; else t = 0;
+                int dd = dist_approx(t, l), j = nc < 6 ? nc++ : 6;
+                for (int q = 0; q < nc; q++) if (cand[q] == si) { j = -1; break; }   /* a piece listed by two chunks */
+                if (j < 0) continue;
+                while (j > 0 && cd[j - 1] > dd) { if (j < 6) { cand[j] = cand[j - 1]; cd[j] = cd[j - 1]; } j--; }
+                if (j < 6) { cand[j] = si; cd[j] = dd; }
+            }
+        }
+    }
+    *outx = x; *outy = y; mp_head = 0; mp_seg = -1;
+    /* the first of them with a clear spot: on the sidewalk (people) or in that piece's own lane, sliding
+       toward the middle of the piece away from junctions, walls and trees */
+    for (int q = 0; q < nc; q++) {
+        const NmSeg *sg = &nm_segs[cand[q]];
+        int dx = x - sg->mx, dy = y - sg->my;
+        int t = (dx * sg->tx + dy * sg->ty) >> 14, l = (-dx * sg->ty + dy * sg->tx) >> 14;
+        for (int pass = 0; pass < 2; pass++) {               /* the near side first, then the far side */
+            int side = (l >= 0) ^ pass ? 1 : -1, lim = sg->hl - M(4), tt = clampi(t, -lim, lim);
+            int lat = side * (kind == MP_WALK ? sg->w8 * 2 + M(1.6) : kind == MP_KERB ? sg->w8 * 2 - M(1.2) : sg->w8);
+            for (int k = 0; k < 8; k++) {
+                int px = sg->mx + ((tt * sg->tx - lat * sg->ty) >> 14), py = sg->my + ((tt * sg->ty + lat * sg->tx) >> 14);
+                int cell = nm_cell(px, py), ok = !world_point_blocked(px, py, M(0.8));
+                if (kind == MP_WALK) ok = ok && nm_surface(px, py) == NM_SIDEWALK;
+                else ok = ok && cell < NM_JUNCTION && nm_seg_of(px, py, cell) == sg;
+                if (ok) {
+                    int a = iatan2(sg->ty, sg->tx);
+                    *outx = px; *outy = py; mp_head = side > 0 ? a : (a + 2048) & 4095; mp_seg = cand[q];
+                    return;
+                }
+                tt = tt > M(3) ? tt - M(3) : tt < -M(3) ? tt + M(3) : (k & 1 ? M(3) : -M(3));
+            }
+        }
+    }
+}
+#else
+static void mpos(int ox, int oy, int kind, int *outx, int *outy) { (void)kind; *outx = ox; *outy = oy; mp_seg = -1; }
+#endif
+static void car_on_road(Car *c, int x, int y);
+/* a parked car for a job at an old-map spot (on the new map: at the kerb there, facing the traffic) */
+static void park_car(int slot, int model, int x, int y, int head, int police);
+static void park_at(int slot, int model, int ox, int oy, int head, int police)
+{
+#ifdef NEWMAP
+    mpos(ox, oy, MP_KERB, &ox, &oy); head = mp_head;
+#endif
+    park_car(slot, model, ox, oy, head, police);
+}
+/* n cars parked nose to tail at the kerb from an old-map road spot (old map: the kerb lane east of a
+   north-south road, 'gap' apart, facing north), and where gunmen stand beside them on the sidewalk:
+   rx, ry per car (k - 1 gaps along), gx, gy beside the middle car out on the sidewalk */
+static void kerb_row(int ox, int oy, int n, int gap, int *rx, int *ry, int *gx, int *gy)
+{
+#ifdef NEWMAP
+    int x, y; mpos(ox, oy, MP_KERB, &x, &y);
+    int h = mp_head, fx = icos(h), fy = isin(h);                 /* forward; the kerb is on the right (-fy, fx) */
+    for (int k = 0; k < n; k++) { int a = (k - 1) * gap; rx[k] = x + ((fx * a) >> 14); ry[k] = y + ((fy * a) >> 14); }
+    *gx = x - ((fy * M(3.6)) >> 14); *gy = y + ((fx * M(3.6)) >> 14);
+    mp_head = h;
+#else
+    for (int k = 0; k < n; k++) { rx[k] = ox + M(4.9); ry[k] = oy + (k - 1) * gap; }
+    *gx = ox + M(8.5); *gy = oy; mp_head = 1024;
+#endif
+}
 
 static void setup_missions(void)
 {
@@ -2615,8 +2719,21 @@ static void setup_missions(void)
     for (int k = 0; k < NCOAST_WP; k++) { int v = coast_wp[k][0] + coast_wp[k][1]; if (v < best) { best = v; bi = k; } }
     pier_x = coast_wp[bi][0]; pier_y = coast_wp[bi][1];
     mission = 0; mstate = 0; time_left = -1; phase = 0;
+    hit_x = 6 * 1024 + M(30); hit_y = 5 * 1024 + M(13.5);
+    hosp_x = hosp_bx * 1024 + M(13.5); hosp_y = hosp_by * 1024 + M(36);
+    station_x = station_bx * 1024 + M(13.5); station_y = station_by * 1024 + M(36);
 #ifdef NEWMAP
-    for (int i = 0; i < NACT1; i++) mission_start_x[i] = mission_start_y[i] = -M(4000);   /* first test: no jobs on the new map */
+    for (int i = 0; i < NACT1; i++) mpos(mission_start_x[i], mission_start_y[i], MP_WALK, &mission_start_x[i], &mission_start_y[i]);
+    mpos(garage_x, garage_y, MP_LANE, &garage_x, &garage_y);
+    mpos(drop_x, drop_y, MP_LANE, &drop_x, &drop_y);
+    mpos(safe_x, safe_y, MP_WALK, &safe_x, &safe_y);
+    mpos(dock_x, dock_y, MP_WALK, &dock_x, &dock_y);
+    mpos(club_x, club_y, MP_WALK, &club_x, &club_y);
+    mpos(pier_x, pier_y, MP_WALK, &pier_x, &pier_y);
+    mpos(hit_x, hit_y, MP_WALK, &hit_x, &hit_y);
+    mpos(hosp_x, hosp_y, MP_WALK, &hosp_x, &hosp_y);
+    mpos(station_x, station_y, MP_WALK, &station_x, &station_y);
+    /* corner_x/y and mill_x/y stay old-map road spots: kerb_row and park_at place cars from them */
 #endif
 }
 
@@ -2651,9 +2768,13 @@ static void mission_fail(const char *why)
     for (int i = PED_MISSION0; i < PED_ACTOR; i++) peds[i].active = 0;
 }
 
+static void free_spot(int *x, int *y, int r);
 static void mission_ped(int k, int type, int model, int x, int y, int hp)
 {
     Ped *p = &peds[PED_MISSION0 + k];
+#ifdef NEWMAP
+    if (world_point_blocked(x, y, M(0.5))) { free_spot(&x, &y, M(2)); if (world_point_blocked(x, y, M(0.5))) free_spot(&x, &y, M(4)); }
+#endif
     p->active = 1; p->down = 0; p->hp = hp; p->cd = 160; p->rag = 0; p->crim = 0; p->tgt = -1;
     p->type = type; p->model = model; p->state = S_IDLE;
     p->x = Q8(x); p->y = Q8(y); p->head = Q8(rnd() & 4095); p->speed = Q8(M(1.4));
@@ -2679,7 +2800,7 @@ static void start_mission(void)
     Car *mc = &cars[SLOT_MISSION];
     switch (mission) {
     case 0:
-        park_car(SLOT_MISSION, CAR_SUPER_YELLOW, ROAD_C(6) + M(4.9), 2 * 1024 + M(36), 1024, 0);
+        park_at(SLOT_MISSION, CAR_SUPER_YELLOW, ROAD_C(6) + M(4.9), 2 * 1024 + M(36), 1024, 0);
         msg("STEAL THE YELLOW SUPERCAR", "AND BRING IT TO THE GARAGE", 5);
         break;
     case 1:                                   /* candy run: collect at the docks, deliver to the club */
@@ -2688,7 +2809,7 @@ static void start_mission(void)
         break;
     case 2: {
         pl.owned |= 1; if (pl.ammo[1] < 48) pl.ammo[1] = 48; pl.weapon = 1;
-        int tx = 6 * 1024 + M(30), ty = 5 * 1024 + M(13.5);
+        int tx = hit_x, ty = hit_y;
         mission_ped(0, P_TARGET, PED_SUIT, tx, ty, 60);
         mission_ped(1, P_GUARD, PED_GREY, tx - M(2), ty + M(1.5), 100);
         mission_ped(2, P_GUARD, PED_GREY, tx + M(2), ty + M(1.5), 100);
@@ -2698,21 +2819,27 @@ static void start_mission(void)
     case 3:                                   /* wrong corner: burn the Kings' three cars */
         pl.owned |= 1; if (pl.ammo[1] < 90) pl.ammo[1] = 90;
         /* parked nose to tail: one blast can set the next one burning */
-        park_car(gang_slot[0], CAR_MUSCLE_ORANGE, corner_x + M(4.9), corner_y - M(6.5), 1024, 0);
-        park_car(gang_slot[1], CAR_TUNER_GREEN, corner_x + M(4.9), corner_y, 1024, 0);
-        park_car(gang_slot[2], CAR_HATCH5_GREEN, corner_x + M(4.9), corner_y + M(6.5), 1024, 0);
-        for (int k = 0; k < 3; k++) mission_ped(k, P_GUARD, PED_GREEN, corner_x + M(8.5), corner_y + (k - 1) * M(7), 90);
+    {   int rx[3], ry[3], gx, gy;
+        kerb_row(corner_x, corner_y, 3, M(6.5), rx, ry, &gx, &gy);
+        int fx = icos(mp_head), fy = isin(mp_head);
+        park_car(gang_slot[0], CAR_MUSCLE_ORANGE, rx[0], ry[0], mp_head, 0);
+        park_car(gang_slot[1], CAR_TUNER_GREEN, rx[1], ry[1], mp_head, 0);
+        park_car(gang_slot[2], CAR_HATCH5_GREEN, rx[2], ry[2], mp_head, 0);
+        for (int k = 0; k < 3; k++) mission_ped(k, P_GUARD, PED_GREEN, gx + ((fx * (k - 1) * M(7)) >> 14), gy + ((fy * (k - 1) * M(7)) >> 14), 90); }
         msg("DESTROY THE KINGS' THREE CARS", "SHOOT THEM OR RAM THEM", 5);
         break;
     case 4:                                   /* dirty blue: two honest cops at the old mill */
         pl.owned |= 1; if (pl.ammo[1] < 60) pl.ammo[1] = 60;
-        park_car(SLOT_RIVAL0, CAR_POLICE, mill_x + M(4.9), mill_y, 1024, 1);
-        mission_ped(0, P_GUARD, PED_COP, mill_x + M(8.5), mill_y - M(2), 110);
-        mission_ped(1, P_GUARD, PED_COP, mill_x + M(8.5), mill_y + M(3), 110);
+    {   int rx[1], ry[1], gx, gy;
+        kerb_row(mill_x, mill_y, 1, 0, rx, ry, &gx, &gy);
+        int fx = icos(mp_head), fy = isin(mp_head);
+        park_car(SLOT_RIVAL0, CAR_POLICE, rx[0], ry[0], mp_head, 1);
+        mission_ped(0, P_GUARD, PED_COP, gx - ((fx * M(2)) >> 14), gy - ((fy * M(2)) >> 14), 110);
+        mission_ped(1, P_GUARD, PED_COP, gx + ((fx * M(3)) >> 14), gy + ((fy * M(3)) >> 14), 110); }
         msg("KILL THE TWO OFFICERS", "AT THE OLD MILL", 5);
         break;
     case 5:
-        park_car(SLOT_MISSION, CAR_VAN_WHITE, ROAD_C(3) + M(4.9), 1 * 1024 + M(30), 1024, 0);
+        park_at(SLOT_MISSION, CAR_VAN_WHITE, ROAD_C(3) + M(4.9), 1 * 1024 + M(30), 1024, 0);
         time_left = 90 * TICKS;
         msg("GET IN THE VAN AND TAKE IT", "TO THE WEST COAST ROAD", 5);
         break;
@@ -2730,7 +2857,11 @@ static void start_mission(void)
         break; }
     case 7:
         park_car(SLOT_MISSION, CAR_SUV_BLACK, 0, 0, 0, 0);
+#ifdef NEWMAP
+        { int x, y; mpos(4 * 1024 + M(30), ROAD_C(2), MP_LANE, &x, &y); car_on_road(mc, x, y); }
+#else
         place_on_lane(mc, 0, 2, 4, 30);
+#endif
         mc->ai = AI_TRAFFIC; mc->speed = Q8(M(10)); mc->wait = 1;
         pressure = 0; chase_phase = 0;
         msg("CATCH SHAW'S SUV AND STAY", "ON HIS BUMPER UNTIL HE BAILS", 5);
@@ -2792,7 +2923,7 @@ static void update_mission(int dt)
     case 2:
         mblip(t->x >> 8, t->y >> 8, 3);
         if (t->down) { crime(2); reward(1500, "HIT DONE  $1500"); }
-        else if (dist_approx((t->x >> 8) - (6 * 1024 + M(30)), (t->y >> 8) - (5 * 1024 + M(13.5))) > M(160)) mission_fail("THE TARGET GOT AWAY");
+        else if (dist_approx((t->x >> 8) - hit_x, (t->y >> 8) - hit_y) > M(160)) mission_fail("THE TARGET GOT AWAY");
         break;
     case 3: {
         int left = 0;
@@ -2871,6 +3002,7 @@ typedef struct { u8 op, n, flags, arg; u16 model; s16 x, y, t; const char *m1, *
 typedef struct { const char *title; u16 giver; s16 sx, sy; const Page *intro; u8 nintro, nsteps; const Step *steps; u16 pay; const Page *after; u8 nafter; } MissionDef;
 #define NOWHERE (-32000)
 static int ssub, stimer, scount, swave, sx_dyn, sy_dyn, spress;
+EWRAM_BSS static int step_x, step_y, step_h;
 static const Step *cur_step(void);
 
 static void story_clear(void)
@@ -2907,8 +3039,18 @@ static void spawn_gunmen(int k0, int n, int model, int x, int y, int hp, int cha
 }
 static void car_on_road(Car *c, int x, int y)       /* a moving car on the nearest east-west road */
 {
+#ifdef NEWMAP
+    /* new map: on the street nearest (x, y), in the right-hand lane, whichever way along it */
+    int si = nav_nearest_seg(x, y, 1);
+    if (si < 0) { c->x = Q8(x); c->y = Q8(y); return; }
+    const NmSeg *sg = &nm_segs[si];
+    int t = ((x - sg->mx) * sg->tx + (y - sg->my) * sg->ty) >> 14;
+    int nd = rnd() & 1;
+    nav_place_seg(c, si, nd, clampi(nd ? -t : t, -sg->hl, sg->hl));
+#else
     int road = clampi((y + M(32)) >> 10, 0, NB), at = clampi(x >> 10, 0, NB - 1);
     place_on_lane(c, 0, road, at, 10);
+#endif
 }
 static void blip_car(Car *c, int col) { if (c->active) mblip(c->x >> 8, c->y >> 8, col); }
 static int near_pt(int x, int y, int r) { return dist_approx(x - plx(), y - ply()) < r; }
@@ -2917,6 +3059,18 @@ static int near_pt(int x, int y, int r) { return dist_approx(x - plx(), y - ply(
 
 static const MissionDef *story_def(void) { return mission >= NACT1 && mission < NMISSIONS ? &story_defs[mission - NACT1] : 0; }
 static const Step *cur_step(void) { const MissionDef *d = story_def(); return d && phase < d->nsteps ? &d->steps[phase] : 0; }
+/* the start marker of job m (Act One or the story jobs), on whichever map */
+static void story_marker(int m, int *x, int *y)
+{
+    if (m < NACT1) { *x = mission_start_x[m]; *y = mission_start_y[m]; return; }
+#ifdef NEWMAP
+    EWRAM_BSS static int cm1, cx, cy;            /* worked out once per job (cm1 = job + 1) */
+    if (cm1 != m + 1) { cm1 = m + 1; mpos(M(1) * story_defs[m - NACT1].sx, M(1) * story_defs[m - NACT1].sy, MP_WALK, &cx, &cy); }
+    *x = cx; *y = cy;
+#else
+    *x = M(1) * story_defs[m - NACT1].sx; *y = M(1) * story_defs[m - NACT1].sy;
+#endif
+}
 static const char *mission_name(int m) { return m < NACT1 ? mission_title[m] : story_defs[m - NACT1].title; }
 
 static void story_start(void)
@@ -2945,7 +3099,7 @@ static void story_update(int dt)
 {
     const MissionDef *d = story_def();
     if (mstate == 0) {
-        mk_x = M(1) * d->sx; mk_y = M(1) * d->sy; mk_col = 0; mblip(mk_x, mk_y, 1);
+        story_marker(mission, &mk_x, &mk_y); mk_col = 0; mblip(mk_x, mk_y, 1);
         if (near_pt(mk_x, mk_y, M(3.5)) && wanted == 0) cutscene(d->intro, d->nintro, 1, d->giver);
         return;
     }
@@ -2954,8 +3108,18 @@ static void story_update(int dt)
     const Step *st = cur_step();
     if (!st) return;
     Car *mc = &cars[SLOT_MISSION];
-    int X = st->x == NOWHERE ? sx_dyn : M(1) * st->x, Y = st->x == NOWHERE ? sy_dyn : M(1) * st->y;
     int first = ssub == 0;
+    if (first) {                                   /* where this step happens, worked out once */
+        static const u8 kind_of[] = { [OP_CAR] = MP_KERB, [OP_DROP] = MP_LANE, [OP_WRECK] = MP_KERB, [OP_CHASE] = MP_LANE, [OP_TAIL] = MP_LANE, [OP_PICKUP] = MP_WALK };
+        int kind = st->op < (int)sizeof kind_of ? kind_of[st->op] : MP_WALK;
+        if (st->op == OP_GO && (st->flags & (F_CAR | F_MCAR))) kind = MP_LANE;
+        if (st->x == NOWHERE) { step_x = sx_dyn; step_y = sy_dyn; step_h = st->arg * 1024; }
+        else {
+            mp_head = st->arg * 1024;
+            mpos(M(1) * st->x, M(1) * st->y, kind, &step_x, &step_y); step_h = mp_head;
+        }
+    }
+    int X = step_x, Y = step_y;
     if (first) {
         ssub = 1; stimer = 0; scount = 0; swave = 0;
         if (st->m1) msg(st->m1, st->m2, 5);
@@ -2975,7 +3139,7 @@ static void story_update(int dt)
         if (ok) step_done();
         break; }
     case OP_CAR:                                   /* get in the job's car */
-        if (first && !(st->flags & F_KEEP)) park_car(SLOT_MISSION, st->model, X, Y, st->arg * 1024, 0);
+        if (first && !(st->flags & F_KEEP)) park_car(SLOT_MISSION, st->model, X, Y, step_h, 0);
         if (!mc->active || IS_WRECK(mc)) { mission_fail("THE CAR IS WRECKED"); break; }
         if (pl.in_car == SLOT_MISSION) { mc->ai = AI_NONE; step_done(); break; }
         blip_car(mc, 2);
@@ -3005,9 +3169,10 @@ static void story_update(int dt)
         break; }
     case OP_WRECK: {
         if (first) {
-            for (int k = 0; k < st->n && k < 3; k++)
-                park_car(gang_slot[k], st->model, X + M(4.9), Y + (k - 1) * M(7), 1024, 0);
-            if (st->arg) spawn_gunmen(0, st->arg, st->t ? PED_COP : PED_GREEN, X + M(8.5), Y, 100, 0, P_GUARD);
+            int rx[3], ry[3], gx, gy;
+            kerb_row(M(1) * st->x, M(1) * st->y, 3, M(7), rx, ry, &gx, &gy);
+            for (int k = 0; k < st->n && k < 3; k++) park_car(gang_slot[k], st->model, rx[k], ry[k], mp_head, 0);
+            if (st->arg) spawn_gunmen(0, st->arg, st->t ? PED_COP : PED_GREEN, gx, gy, 100, 0, P_GUARD);
         }
         int left = 0;
         for (int k = 0; k < st->n && k < 3; k++) { Car *g = &cars[gang_slot[k]]; if (g->active && !IS_WRECK(g)) { left++; blip_car(g, 3); } }
@@ -3151,8 +3316,7 @@ static void respawn_player(void)
     int arrested = pl.dead_kind == 1;
     if (arrested) st.busted++; else st.wasted++;
     if (pl.in_car >= 0) { cars[pl.in_car].ai = AI_NONE; pl.in_car = -1; }
-    int bx = arrested ? station_bx : hosp_bx, by = arrested ? station_by : hosp_by;
-    pl.x = Q8(bx * 1024 + M(13.5)); pl.y = Q8(by * 1024 + M(36)); pl.head = Q8(0);
+    pl.x = Q8(arrested ? station_x : hosp_x); pl.y = Q8(arrested ? station_y : hosp_y); pl.head = Q8(0);
     cam_ang = pl.head;
     pl.hp = 100;
     if (arrested) { pl.owned = 0; pl.weapon = 0; pl.ammo[1] = pl.ammo[2] = pl.ammo[3] = pl.ammo[4] = pl.ammo[5] = 0; pl.money -= pl.money / 10; }
@@ -4719,8 +4883,13 @@ void game_debug_mission(int m)         /* jump to mission m, standing next to it
 {
     mission = m; mstate = 0; phase = 0; wanted = 0;
     if (pl.in_car >= 0) { cars[pl.in_car].ai = AI_NONE; pl.in_car = -1; }
-    int x = m < NACT1 ? mission_start_x[m] : M(1) * story_defs[m - NACT1].sx, y = m < NACT1 ? mission_start_y[m] : M(1) * story_defs[m - NACT1].sy;
+    int x, y; story_marker(m, &x, &y);
+#ifdef NEWMAP
+    pl.x = Q8(x); pl.y = Q8(y + M(4)); pl.head = Q8(3072); cam_ang = pl.head;   /* new map: 4 m south of the marker (it is on a sidewalk) */
+    if (world_point_blocked(x, y + M(4), M(0.5))) { pl.y = Q8(y); }
+#else
     pl.x = Q8(x - M(5)); pl.y = Q8(y); pl.head = 0; cam_ang = 0;
+#endif
 }
 void game_debug_time(int hour)          /* set the clock to hour:00 */
 {

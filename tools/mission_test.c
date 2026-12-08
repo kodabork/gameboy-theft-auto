@@ -1,5 +1,6 @@
 #include "game.c"
 const unsigned char spr_pixels[1 << 25];
+unsigned char tex_pixels[1 << 24];
 unsigned char terrain_m[TMAP_W * TMAP_W], terrain_r[TMAP_W * TMAP_W], radar_map[RADAR_MAP_W * RADAR_MAP_W];
 static void tick(int n, u16 keys) { for (int i = 0; i < n; i++) game_update(keys, TICKS / 20); }
 static void go(int x, int y) { if (pl.in_car >= 0) { Car *c = &cars[pl.in_car]; c->x = Q8(x); c->y = Q8(y); c->vx = c->vy = 0; c->speed = 0; } pl.x = Q8(x); pl.y = Q8(y); }
@@ -8,6 +9,9 @@ static void kill_all(int k0, int k1) { for (int k = k0; k < k1; k++) { Ped *p = 
 int main(void)
 {
     FILE *tf = fopen("../build/terrain.bin", "rb"); fread(terrain_m, 1, sizeof terrain_m, tf); fread(terrain_r, 1, sizeof terrain_r, tf); fread(radar_map, 1, sizeof radar_map, tf); fclose(tf);
+#ifdef NEWMAP
+    { void nm_init(void); nm_init(); }         /* new map: load build/newmap/newmap.bin */
+#endif
     game_init(); new_game_state(); gstate = GS_PLAY;
     int fails = 0;
     for (int m = 0; m < NACT1; m++) {
@@ -43,7 +47,7 @@ int main(void)
         const MissionDef *d = story_def();
         wanted = 0; pl.hp = 100; pl.dead_t = 0;
         if (pl.in_car >= 0) { cars[pl.in_car].ai = AI_NONE; pl.in_car = -1; }
-        go(M(1) * d->sx - M(2), M(1) * d->sy);
+        { int x, y; story_marker(m, &x, &y); go(x - M(2), y); }
         tick(2, 0);
         if (gstate != GS_DIALOG || !cut_on) { printf("m%d: no cutscene\n", m); fails++; }
         skip_dialog();
@@ -56,7 +60,7 @@ int main(void)
             int before = phase;
             if (ssub == 0) tick(1, 0);                        /* let the step set itself up */
             if (mstate != 1 || phase != before) continue;
-            int X = st->x == NOWHERE ? sx_dyn : M(1) * st->x, Y = st->x == NOWHERE ? sy_dyn : M(1) * st->y;
+            int X = step_x, Y = step_y;          /* where the step put itself (set up on its first frame) */
             Car *mc = &cars[SLOT_MISSION];
             wanted = 0; pl.hp = 100;
             switch (st->op) {
