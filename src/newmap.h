@@ -32,7 +32,8 @@ typedef struct { u16 a, b; u32 p0; u16 n, len; u8 cls, w8; u16 pad; } NmEdge;   
 typedef struct { u16 x, y; } NmPt;
 typedef struct { u16 e, k; } NmSegRef;                         /* a ground segment's edge and the first edge point at or past its midpoint */
 typedef struct { u16 x, y; s16 head; u16 pad; } NmLamp;
-typedef struct { u16 x, y; s8 ex, ey; u8 type, pad; } NmShop;    /* door on the sidewalk, step out toward the street (units), SHOP_* */
+typedef struct { u16 x, y; s8 ex, ey; u8 type, pad; } NmShop;
+typedef struct { u16 x, y; s16 h; u16 pad; } NmTower;          /* a roof water tower: roof centre, roof height (h + base) */    /* door on the sidewalk, step out toward the street (units), SHOP_* */
 _Static_assert(sizeof(NmNode) == 8 && sizeof(NmEdge) == 16 && sizeof(NmSegRef) == 4, "gen_map.py nav records");
 _Static_assert(sizeof(NmSeg) == 16 && sizeof(NmChunk) == 8 && sizeof(NmBld) == 56 && sizeof(NmLamp) == 8 && sizeof(NmShop) == 8, "gen_map.py record layouts");
 
@@ -65,6 +66,8 @@ extern const u8 nm_blob[];             /* newmap.s */
 #define nm_npts   NM_T(NmPt, NAV_PTS)
 #define nm_segref NM_T(NmSegRef, NAV_SEGREF)
 #define nm_shops  NM_T(NmShop, SHOPS)
+#define nm_wstart NM_T(u16, TOWER_START)
+#define nm_towers NM_T(NmTower, TOWERS)
 
 void nm_init(void);
 

@@ -1126,7 +1126,11 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
         return flat, struct.pack('<%dH' % len(start), *start)
     bflat, bstart = bucket(blds, lambda b: (sum(c[0] for c in b['c']) / 4, sum(c[1] for c in b['c']) / 4))
     bb = bytearray()
-    for b in bflat:
+    towers = [[] for _ in range(NC * NC)]                 # roof water towers, bucketed like the buildings
+    bstart_l = struct.unpack('<%dH' % (NC * NC + 1), bstart)
+    bk = 0
+    for bi_, b in enumerate(bflat):
+        while bstart_l[bk + 1] <= bi_: bk += 1
         c = b['c']
         # corners anticlockwise on screen (y down): signed area < 0 means clockwise in maths terms
         a = sum(c[i][0] * c[(i + 1) % 4][1] - c[(i + 1) % 4][0] * c[i][1] for i in range(4))
@@ -1164,6 +1168,12 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
         flags = int(mat != MATN['GLASS'] and 12 <= h <= 36 and min(lens) >= 9 * U and b['d'] in ('oldtown', 'heights', 'brookside', 'downtown') and r.random() < 0.3)
         bb += struct.pack('<8H4H8h4HHhBBBB', *[v for p in ci for v in p][0::2], *[v for p in ci for v in p][1::2], min(xs), min(ys), max(xs), max(ys),
                           *[n[0] for n in nrm], *[n[1] for n in nrm], *lens, int(round(h * U)), int(round(base * U)) - 4, mat, wmat, style, flags)
+        if flags & 1: towers[bk].append((sum(p[0] for p in ci) >> 2, sum(p[1] for p in ci) >> 2, int(round(h * U)) + int(round(base * U)) - 4))
+    wst = [0]; wb = bytearray()
+    for l in towers:
+        for x, y, hh in l: wb += struct.pack('<HHhH', x, y, hh, 0)
+        wst.append(wst[-1] + len(l))
+    wstart = struct.pack('<%dH' % len(wst), *wst)
     tflat, tstart = bucket(trees, lambda t: (t[0], t[1]))
     tb = b''.join(struct.pack('<HH', int(round(x * U)), int(round(y * U)) | 0) + b'' for x, y, k in tflat)
     tk = bytes(k for x, y, k in tflat) + b'\0' * ((-len(tflat)) % 4)
@@ -1182,7 +1192,7 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
     shb = b''.join(struct.pack('<HHbbBB', int(round(x * U)), int(round(y * U)), int(round(ex * U)), int(round(ey * U)), t, 0) for x, y, ex, ey, t in shops)
     secs = [('chunk_tab', ct), ('chunk_rec', bytes(cb)), ('chunk_cells', bytes(cells)), ('seg_refs', bytes(refs)), ('segs', bytes(sb)),
             ('bld_start', bstart), ('blds', bytes(bb)), ('tree_start', tstart), ('trees', tb), ('tree_kind', tk),
-            ('lamp_start', lstart), ('lamps', lb), ('hmap', HC.tobytes()), ('radar_tab', rt), ('radar_chunks', bytes(rchunks)), ('shops', shb), ('dist_chunk', dist[0])] + list(navsecs)
+            ('lamp_start', lstart), ('lamps', lb), ('hmap', HC.tobytes()), ('radar_tab', rt), ('radar_chunks', bytes(rchunks)), ('shops', shb), ('dist_chunk', dist[0]), ('tower_start', wstart), ('towers', bytes(wb))] + list(navsecs)
     HDR = 8 + 8 * len(secs)
     out = bytearray(); offs = []
     pos = HDR

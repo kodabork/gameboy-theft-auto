@@ -136,6 +136,43 @@ ROM_THUMB int world_point_blocked(int x, int y, int margin)
     return 0;
 }
 
+/* the first of n points that world_point_blocked would call blocked (n if none): the buildings near the
+   points are gathered once (camera boom: up to 17 points a frame along one line) */
+ROM_THUMB int world_first_blocked(const int *px, const int *py, int n, int margin)
+{
+    int x0 = px[0], x1 = px[0], y0 = py[0], y1 = py[0];
+    for (int k = 1; k < n; k++) {
+        if (px[k] < x0) x0 = px[k]; if (px[k] > x1) x1 = px[k];
+        if (py[k] < y0) y0 = py[k]; if (py[k] > y1) y1 = py[k];
+    }
+    x0 -= margin; x1 += margin; y0 -= margin; y1 += margin;
+    const NmBld *cand[24]; int nc = 0;
+    int cx0 = (x0 >> 10) - 1, cx1 = (x1 >> 10) + 1, cy0 = (y0 >> 10) - 1, cy1 = (y1 >> 10) + 1;
+    if (cx0 < 0) cx0 = 0; if (cy0 < 0) cy0 = 0; if (cx1 >= NM_NC) cx1 = NM_NC - 1; if (cy1 >= NM_NC) cy1 = NM_NC - 1;
+    for (int j = cy0; j <= cy1; j++)
+        for (int k = nm_bstart[j * NM_NC + cx0], e = nm_bstart[j * NM_NC + cx1 + 1]; k < e; k++) {
+            const NmBld *b = &nm_blds[k];
+            if (b->x1 <= x0 || b->x0 >= x1 || b->y1 <= y0 || b->y0 >= y1) continue;
+            if (nc == 24) {                            /* too many: test point by point */
+                for (int q = 0; q < n; q++) if (world_point_blocked(px[q], py[q], margin)) return q;
+                return n;
+            }
+            cand[nc++] = b;
+        }
+    for (int q = 0; q < n; q++) {
+        int x = px[q], y = py[q];
+        if (nm_is_water(x, y)) return q;
+        for (int i = 0; i < nc; i++) {
+            const NmBld *b = cand[i];
+            if (x <= b->x0 - margin || x >= b->x1 + margin || y <= b->y0 - margin || y >= b->y1 + margin) continue;
+            int e = 0;
+            for (; e < 4; e++) if ((((x - b->x[e]) * b->nx[e] + (y - b->y[e]) * b->ny[e]) >> 14) >= margin) break;
+            if (e == 4) return q;
+        }
+    }
+    return n;
+}
+
 int car_vs_world(int cx, int cy, int c, int s, int hl, int hw,
                  int *nx, int *ny, int *qx, int *qy)
 {

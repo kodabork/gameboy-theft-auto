@@ -1299,7 +1299,7 @@ static void ped_move(Ped *p, int head_target, int speed, int dt, int collide)
     p->x += (dist * icos(a)) >> 14;
     p->y += (dist * isin(a)) >> 14;
     p->run = speed > Q8(M(3));
-    p->phase += dist * 512 / (p->run ? Q8(M(2.6)) : Q8(M(1.4)));
+    p->phase += p->run ? dist * 512 / Q8(M(2.6)) : dist * 512 / Q8(M(1.4));   /* two constant divisors: no division call */
     if (collide) {
         int x = p->x >> 8, y = p->y >> 8;
         if (world_collide(&x, &y, M(0.35))) { p->x = Q8(x); p->y = Q8(y); }
@@ -4404,10 +4404,20 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     int d = want;
     int glim = ground_h(tx, ty) + camh - M(0.7);       /* a bank behind pulls the camera in too */
     const int bank = boom_bank(tx, ty, tx - ((c * want) >> 14), ty - ((s * want) >> 14), glim);
+#ifdef NEWMAP
+    {   /* the same test, with the buildings near the boom gathered once */
+        int bx_[24], by_[24], n = 0;
+        for (int t = M(1); t <= want && n < 24; t += M(0.5), n++) { bx_[n] = tx - ((c * t) >> 14); by_[n] = ty - ((s * t) >> 14); }
+        int fb = world_first_blocked(bx_, by_, n, M(0.6));
+        for (int k = 0; k < n; k++)
+            if (k == fb || (bank && ground_h(bx_[k], by_[k]) > glim)) { d = M(1) + k * M(0.5) - M(0.5); break; }
+    }
+#else
     for (int t = M(1); t <= want; t += M(0.5)) {
         int px = tx - ((c * t) >> 14), py = ty - ((s * t) >> 14);
         if (world_point_blocked(px, py, M(0.6)) || (bank && ground_h(px, py) > glim)) { d = t - M(0.5); break; }
     }
+#endif
     if (d < M(1.5)) d = M(1.5);
     cam_dist += (d - cam_dist) / 3;
     if (cam_dist > d) cam_dist = d;
@@ -4634,13 +4644,12 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         }
         view_lim = M(170);
         for (int j = clampi(ccy - 3, 0, NM_NC - 1); j <= clampi(ccy + 3, 0, NM_NC - 1); j++)
-        for (int i = nm_bstart[j * NM_NC + clampi(ccx - 3, 0, NM_NC - 1)], ie = nm_bstart[j * NM_NC + clampi(ccx + 3, 0, NM_NC - 1) + 1]; i < ie; i++) {
-            const NmBld *b = &nm_blds[i];
-            if (!(b->flags & 1)) continue;
-            int rx = (b->x[0] + b->x[1] + b->x[2] + b->x[3]) >> 2, ry = (b->y[0] + b->y[1] + b->y[2] + b->y[3]) >> 2;
+        for (int i = nm_wstart[j * NM_NC + clampi(ccx - 3, 0, NM_NC - 1)], ie = nm_wstart[j * NM_NC + clampi(ccx + 3, 0, NM_NC - 1) + 1]; i < ie; i++) {
+            const NmTower *w = &nm_towers[i];          /* roof water towers (their own table, bucketed like the buildings) */
+            int rx = w->x, ry = w->y;
             if (iabs(rx - cm->x) > M(170) || iabs(ry - cm->y) > M(170)) continue;
             if (view_dist(rx, ry, 0) < 0) continue;
-            push_h(rx, ry, PROP_WATERTOWER, b->h + b->base);
+            push_h(rx, ry, PROP_WATERTOWER, w->h);
         }
     }
     *nout = nsp;
