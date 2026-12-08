@@ -53,10 +53,10 @@ def ellipse_pts(cx, cy, rx, ry, rot=0, n=48, seed=0, amp=0.0):
     return out
 
 # ------------------------------------------------------------------ land
-MAINLAND = [(-50, -50), (560, -50), (600, 250), (585, 520), (615, 820), (565, 1100), (525, 1380), (430, 1630), (260, 1760), (-50, 1820)]
+MAINLAND = [(110, 110), (330, 70), (560, 80), (600, 250), (585, 520), (615, 820), (565, 1100), (525, 1380), (430, 1630), (260, 1760), (110, 1740), (70, 1350), (110, 950), (70, 520)]
 ISLAND = [(1060, 60), (1300, 95), (1385, 300), (1425, 600), (1475, 900), (1505, 1200), (1475, 1500), (1405, 1800), (1300, 2060), (1150, 2300),
           (1025, 2385), (935, 2305), (885, 2055), (852, 1750), (832, 1450), (822, 1150), (842, 850), (882, 550), (952, 250)]
-EAST = [(1650, -50), (3050, -50), (3050, 2660), (2700, 2690), (2400, 2650), (2100, 2670), (1860, 2590), (1715, 2460), (1665, 2260), (1712, 2000),
+EAST = [(1680, 90), (2300, 60), (2860, 80), (2930, 420), (2895, 900), (2940, 1500), (2900, 2100), (2925, 2560), (2700, 2690), (2400, 2650), (2100, 2670), (1860, 2590), (1715, 2460), (1665, 2260), (1712, 2000),
         (1662, 1750), (1712, 1450), (1650, 1150), (1690, 850), (1632, 550), (1672, 250)]
 GULL = ellipse_pts(470, 2430, 350, 255, rot=-0.15, n=40, seed=3, amp=0.07)
 CREEK = [(1640, 1105), (1800, 1090), (1950, 1130), (2100, 1110), (2260, 1150), (2330, 1185), (2320, 1215), (2250, 1185), (2100, 1145), (1950, 1165), (1800, 1125), (1640, 1145)]
@@ -69,6 +69,12 @@ land &= ~creek
 
 # district masks (land ∩ region)
 def region(pts): return mask_poly(pts) & land
+def erode(m, metres):
+    k = int(metres * S) | 1
+    im = Image.fromarray((m * 255).astype(np.uint8))
+    while k > 1:                                     # MinFilter sizes are limited: erode in steps
+        st = min(k, 25) | 1; im = im.filter(ImageFilter.MinFilter(st)); k -= st - 1
+    return np.asarray(im) > 127
 isl = mask_poly(LANDS['island']) & land
 east = mask_poly(LANDS['east']) & land
 main = mask_poly(LANDS['main']) & land
@@ -135,17 +141,31 @@ def grid_fn(ox, oy, ang, sx, sy, wa, ws, extent=3500, broken=0.0, seed=0):
                 ld.line([W(-extent, v), W(extent, v)], fill=255, width=max(1, int(ws * S)))
     return f
 
-def organic_fn(x0, y0, x1, y1, sp, jit, drop, w, seed):
+def organic_fn(x0, y0, x1, y1, sp, jit, drop, w, seed, m=None):
     r = random.Random(seed)
+    deep = erode(m, 30) if m is not None else np.ones((N, N), bool)
     def f(ld):
         nx, ny = int((x1 - x0) / sp) + 1, int((y1 - y0) / sp) + 1
         Pn = {(i, j): (x0 + i * sp + r.uniform(-jit, jit), y0 + j * sp + r.uniform(-jit, jit)) for i in range(nx) for j in range(ny)}
+        E = []
         for (i, j), p in Pn.items():
             for di, dj in ((1, 0), (0, 1), (1, 1) if r.random() < 0.18 else (0, 0)):
                 q = Pn.get((i + di, j + dj))
                 if q is None or (di, dj) == (0, 0) or r.random() < drop: continue
-                mid = ((p[0] + q[0]) / 2 + r.uniform(-jit, jit) * 0.5, (p[1] + q[1]) / 2 + r.uniform(-jit, jit) * 0.5)
-                ld.line([P(p), P(mid), P(q)], fill=255, width=max(1, int(w * S)), joint='curve')
+                E.append(((i, j), (i + di, j + dj), r.uniform(-jit, jit) * 0.5, r.uniform(-jit, jit) * 0.5))
+        def inner(k):                                 # well inside the district: a lane ending here would be a dead end
+            x, y = Pn[k]; ix, iy = int(x * S), int(y * S)
+            return 0 <= ix < N and 0 <= iy < N and deep[iy, ix]
+        while True:                                   # drop lanes that end inside the district, until none are left
+            deg = {}
+            for a, b, *_ in E: deg[a] = deg.get(a, 0) + 1; deg[b] = deg.get(b, 0) + 1
+            E2 = [e for e in E if not ((deg[e[0]] == 1 and inner(e[0])) or (deg[e[1]] == 1 and inner(e[1])))]
+            if len(E2) == len(E): break
+            E = E2
+        for a, b, ox_, oy_ in E:
+            p, q = Pn[a], Pn[b]
+            mid = ((p[0] + q[0]) / 2 + ox_, (p[1] + q[1]) / 2 + oy_)
+            ld.line([P(p), P(mid), P(q)], fill=255, width=max(1, int(w * S)), joint='curve')
     return f
 
 def hill_fn(cx, cy, radii, spokes, w, seed, sq=1.0):
@@ -161,7 +181,7 @@ def hill_fn(cx, cy, radii, spokes, w, seed, sq=1.0):
         for a in spokes:                               # roads climbing the hill, bending as they go
             pts = []
             for i in range(30):
-                t = i / 29; R = radii[0] * 0.15 + (radii[-1] * 1.25) * t
+                t = i / 29; R = radii[0] * 0.15 + (radii[-1] * 3.0) * t
                 aa = a + 0.5 * math.sin(t * 6 + a)
                 pts.append(P((cx + R * math.cos(aa), cy + R * math.sin(aa) * sq)))
             ld.line(pts, fill=255, width=max(1, int(w * S)), joint='curve')
@@ -173,17 +193,20 @@ dt_mask = isl & ~heights & ~oldtown
 img = road_layer(grid_fn(1160, 1200, AX, 150, 62, 13, 9), dt_mask)       # long Manhattan-style blocks
 img = road_layer(hill_fn(1150, 380, [80, 150, 230, 320], [0.3, 1.9, 3.4, 4.6], 9, 11), heights)
 img = road_layer(grid_fn(1160, 1200, AX, 150, 62, 11, 8, broken=0.5, seed=4), heights & (yy > 520))
-img = road_layer(organic_fn(860, 1700, 1500, 2420, 52, 17, 0.22, 8, 5), oldtown)
+img = road_layer(organic_fn(860, 1700, 1500, 2420, 52, 17, 0.22, 8, 5, oldtown), oldtown)
 # east borough: two grids meeting at different angles, broken by the creek and the rail yard
 img = road_layer(grid_fn(2200, 600, math.radians(12), 120, 92, 12, 10, broken=0.25, seed=8), industrial)
 img = road_layer(grid_fn(2200, 1800, math.radians(-9), 78, 78, 11, 8, broken=0.15, seed=9), brook)
 img = road_layer(grid_fn(2300, 2560, math.radians(-2), 140, 60, 11, 8), seaside)
 # mainland cliffs: winding residential streets on the slope
 img = road_layer(hill_fn(260, 700, [110, 200, 300, 400, 500], [0.2, 1.3, 2.6, 3.9, 5.2], 8, 21, sq=1.4), main)
-img = road_layer(organic_fn(0, 1150, 560, 1800, 70, 22, 0.35, 8, 23), main & (yy > 1250))
+img = road_layer(organic_fn(0, 1150, 560, 1800, 70, 22, 0.35, 8, 23, main & (yy > 1250)), main & (yy > 1250))
 # Gull Island: a ring road and the village by the ferry
 img = road_layer(hill_fn(470, 2430, [255], [], 9, 31, sq=0.72), gull)
-img = road_layer(organic_fn(650, 2300, 830, 2560, 45, 12, 0.3, 7, 33), gull & (xx > 700))
+img = road_layer(organic_fn(650, 2300, 830, 2560, 45, 12, 0.3, 7, 33, gull & (xx > 700)), gull & (xx > 700))
+for dm in (heights, dt_mask, oldtown, industrial, brook, seaside, main, gull):
+    ring = dm & ~erode(dm, 9)
+    arr = np.asarray(img).copy(); arr[ring] = ROAD[:3]; img = Image.fromarray(arr)
 d = ImageDraw.Draw(img, 'RGBA')
 
 # ------------------------------------------------------------------ parks, beach, special areas
@@ -193,7 +216,7 @@ def rot_rect(cx, cy, w, h, ang):
     return [(cx + u * c - v * s, cy + u * s + v * c) for u, v in ((-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2))]
 GREEN = (118, 170, 92, 255); GREEN2 = (96, 150, 76, 255)
 park = rot_rect(1155, 925, 300, 460, AX)
-poly_fill(park, GREEN)
+d.polygon([P(p) for p in park], fill=GREEN, outline=ROAD, width=int(9 * S))
 poly_fill(ellipse_pts(1170, 1040, 70, 45, AX, seed=2, amp=0.15), (84, 140, 196, 255))       # lake
 d.line([P(p) for p in chaikin(ellipse_pts(1155, 925, 115, 200, AX, n=10, seed=5, amp=0.12), 3)] + [P(chaikin(ellipse_pts(1155, 925, 115, 200, AX, n=10, seed=5, amp=0.12), 3)[0])], fill=ROAD, width=int(9 * S), joint='curve')
 for p in ((1080, 760), (1230, 820), (1100, 1080), (1230, 1080)):                            # trees
@@ -201,11 +224,11 @@ for p in ((1080, 760), (1230, 820), (1100, 1080), (1230, 1080)):                
         q = (p[0] + rng.uniform(-40, 40), p[1] + rng.uniform(-40, 40)); r_ = rng.uniform(6, 11) * S
         d.ellipse([P(q)[0] - r_, P(q)[1] - r_, P(q)[0] + r_, P(q)[1] + r_], fill=GREEN2)
 prospect = ellipse_pts(2300, 1750, 170, 150, 0.3, n=14, seed=8, amp=0.1)
-poly_fill(chaikin(prospect, 3), GREEN)
+d.polygon([P(p) for p in chaikin(prospect, 3)], fill=GREEN, outline=ROAD, width=int(9 * S))
 d.line([P(p) for p in chaikin(ellipse_pts(2300, 1750, 110, 95, 0.3, n=9, seed=4, amp=0.15), 3)] + [P(chaikin(ellipse_pts(2300, 1750, 110, 95, 0.3, n=9, seed=4, amp=0.15), 3)[0])], fill=ROAD, width=int(8 * S), joint='curve')
-poly_fill(chaikin(ellipse_pts(260, 700, 70, 90, 0, n=10, seed=6, amp=0.2), 3), GREEN)      # hilltop park on the cliffs
+d.polygon([P(p) for p in chaikin(ellipse_pts(260, 700, 70, 90, 0, n=10, seed=6, amp=0.2), 3)], fill=GREEN, outline=ROAD, width=int(8 * S))      # hilltop park on the cliffs
 # beach + boardwalk along the south shore
-coast = [p for p in LANDS['east'] if p[1] > 2440 and p[0] > 1800]
+coast = [p for p in LANDS['east'] if p[1] > 2440 and 1800 < p[0] < 2860]
 coast.sort()
 beach = [(x, y - 4) for x, y in coast] + [(x, y - 70) for x, y in coast[::-1]]
 poly_fill(beach, (238, 222, 170, 255))
@@ -280,14 +303,14 @@ def bridge(a, b, w=20, kind='suspension'):
             d.rectangle([P(q)[0] - 6 * S, P(q)[1] - 6 * S, P(q)[0] + 6 * S, P(q)[1] + 6 * S], fill=(150, 60, 50, 255))
 
 AVE = (88, 88, 96, 255)
-d.line([P(p) for p in spline([(1320, 640), (1255, 950), (1135, 1300), (1010, 1640), (975, 1800), (1010, 1950)])], fill=AVE, width=int(14 * S), joint='curve')   # Broadway
-d.line([P(p) for p in spline([(1712, 2010), (1950, 2150), (2250, 2300), (2650, 2420)])], fill=AVE, width=int(14 * S), joint='curve')                            # diagonal avenue in Brookside
-highway([(985, 255), (915, 560), (873, 850), (856, 1150), (866, 1450), (887, 1750), (917, 2050), (968, 2285), (1030, 2340)])                                      # west side highway
-highway([(1350, 300), (1388, 600), (1437, 900), (1468, 1200), (1438, 1500), (1370, 1800), (1268, 2050), (1125, 2290), (1030, 2340)])                              # east side drive
-highway([(1742, 2010), (1900, 1900), (2050, 1600), (2010, 1300), (1900, 1000), (1850, 700), (1800, 420), (1760, 160), (1740, -60)])                               # expressway
-highway([(1760, 2500), (2000, 2565), (2400, 2545), (2700, 2575), (3060, 2570)])                                                                                  # shore parkway
-highway([(420, -60), (470, 250), (455, 560), (505, 880), (470, 1150), (380, 1420), (250, 1600), (60, 1720), (-60, 1760)], w=16)                                   # cliff road
-bridge((598, 380), (912, 380))                                    # river bridge to the Heights
+d.line([P(p) for p in spline([(1320, 640), (1255, 950), (1135, 1300), (1010, 1640), (975, 1800), (1000, 2000), (1060, 2240)])], fill=AVE, width=int(14 * S), joint='curve')   # Broadway
+d.line([P(p) for p in spline([(1712, 2010), (1950, 2150), (2250, 2300), (2650, 2420), (2845, 2440)])], fill=AVE, width=int(14 * S), joint='curve')                            # diagonal avenue in Brookside
+highway([(912, 380), (915, 560), (873, 850), (856, 1150), (866, 1450), (887, 1750), (917, 2050), (968, 2285), (1030, 2340)])                                      # west side highway
+highway([(1330, 200), (1375, 380), (1400, 600), (1437, 900), (1468, 1200), (1438, 1500), (1370, 1800), (1268, 2050), (1125, 2290), (1030, 2340)])                              # east side drive
+highway([(1742, 2010), (1900, 1900), (2050, 1600), (2010, 1300), (1900, 1000), (1850, 700), (1800, 420), (1760, 200), (1700, 185)])                               # expressway
+highway([(1760, 2500), (2000, 2565), (2400, 2545), (2700, 2560), (2840, 2420), (2850, 1900), (2810, 1300), (2830, 700), (2790, 230), (2500, 150), (2100, 150), (1760, 200)])   # loop round the east borough                                                                                  # shore parkway
+highway([(470, 160), (455, 560), (505, 880), (470, 1150), (380, 1420), (250, 1620), (150, 1610), (130, 1200), (165, 800), (140, 420), (250, 175), (470, 160), (455, 560)], w=16)   # loop round Cliffside                                   # cliff road
+bridge((560, 380), (912, 380))                                    # river bridge to the Heights
 bridge((1440, 520), (1640, 520), kind='girder')
 bridge((1495, 1300), (1680, 1300))
 bridge((1365, 1980), (1690, 1990))                                # old bridge into Old Town
@@ -305,9 +328,9 @@ for k in range(0, 1300, 18):
     p = min(LANDS['main'], key=lambda q: abs(q[1] - k) + (0 if q[0] > 300 else 9999))
     d.line([P((p[0] - 4, p[1])), P((p[0] - 26, p[1] + 6))], fill=(120, 96, 70, 200), width=int(2 * S))
 # airfield (open ground for stunts)
-poly_fill(rot_rect(2690, 300, 520, 240, math.radians(12)), (196, 200, 180, 255))
-poly_fill(rot_rect(2690, 300, 460, 34, math.radians(12)), (80, 80, 86, 255))
-poly_fill(rot_rect(2620, 360, 30, 260, math.radians(12) + 1.1), (80, 80, 86, 255))
+d.polygon([P(p) for p in rot_rect(2620, 330, 480, 230, math.radians(12))], fill=(196, 200, 180, 255), outline=ROAD, width=int(10 * S))
+poly_fill(rot_rect(2620, 330, 420, 34, math.radians(12)), (80, 80, 86, 255))
+poly_fill(rot_rect(2560, 380, 30, 210, math.radians(12) + 1.1), (80, 80, 86, 255))
 
 # ------------------------------------------------------------------ labels and legend
 img = img.resize((int(MW * PX), int(MW * PX)), Image.LANCZOS)
@@ -326,7 +349,7 @@ label('PROSPECT PARK', 2300, 1750, Fs, (20, 60, 20))
 label('SEASIDE', 2150, 2470); label('beach, boardwalk, pier', 2150, 2505, Fs)
 label('CLIFFSIDE', 270, 980); label('winding cliff-top roads', 270, 1020, Fs)
 label('GULL ISLAND GOLF LINKS', 440, 2140); label('18 holes + clubhouse', 440, 2180, Fs)
-label('AIRFIELD', 2690, 470, Fs)
+label('AIRFIELD', 2620, 490, Fs)
 for k, (a, m, b) in enumerate(GOLF_HOLES):
     d.text((a[0] * PX - 3, a[1] * PX - 12), str(k + 1), fill=(20, 50, 15), font=Fn)
 label('North River', 715, 1200, Fi, (240, 248, 255), (40, 80, 130, 160)); label('East River', 1570, 760, Fi, (240, 248, 255), (40, 80, 130, 160))

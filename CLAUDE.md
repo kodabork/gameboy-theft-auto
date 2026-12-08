@@ -232,7 +232,8 @@ See `STORY.md`. 40 missions: Act One is the nine hand-written jobs in `start_mis
     - `tools/mh_body.py` renders it, with the clothing regions taken from the dominant bone.
     - **Still to do:** posing by skinning from the `sprites_people` skeleton, garment shells with volume, and hair.
     - The clothes repo (makehuman-assets) was not found on raw GitHub.
-  - **Kenney Car Kit** and **Quaternius / rgsdev low-poly cars** (OpenGameArt zips): toy-like. Useful only as layout references for vehicles we lack (fire truck, bus, semi, garbage truck, limo).
+  - **Kenney Car Kit** and **Quaternius / rgsdev low-poly cars** (OpenGameArt zips): toy-like. **The owner rejected them: never add or use them.**
+  - The owner likes the MakeHuman people and the Poly Haven props as the direction.
   - **ambientCG** (already used for building textures).
 - `tools/fetch_cc0.py` downloads the MakeHuman files and the five test props into `build/dl`.
 - **Blocked or unusable:**
@@ -257,6 +258,13 @@ See `STORY.md`. 40 missions: Act One is the nine hand-written jobs in `start_mis
     - Seaside: beach, boardwalk, pier;
     - Gull Island Golf Links: 18 holes, clubhouse, ferry.
   - Roads: shoreline highways, an expressway, five river bridges and a long bridge to Gull Island.
+- **Owner's rule: no street may just end at a border.** In the concept:
+  - all land lies inside the frame with water all round;
+  - each district is closed off by an edge street (`erode` ring), which includes the shore roads;
+  - old-town lanes that dead-end inside a district are pruned;
+  - hill spokes run to the district edge;
+  - parks and the airfield have streets round them;
+  - the highways form loops (round Cliffside and round the east borough) or end on bridges.
 - **Building it needs engine work:**
   - angled grids and curved roads (buildings that are not axis-aligned);
   - terrain storage for a much bigger area;
