@@ -22,7 +22,21 @@ read and learn from the code, change it and share it for free. You may **not** s
 cartridges or ROMs of it, or use it in anything commercial without written permission from the
 copyright holder (kodabork).
 
-## What's new in v1.1 (the next version, work in progress)
+## What's new in v1.2
+- **Faster than v1.0 again.** The photo textures made v1.1 about 11% slower. v1.2 draws exactly the
+  same picture, but faster: 21.6 fps in the city test drive by day (v1.0: 21.1, v1.1: 18.7) and
+  20.4 at night (v1.0: 20.3).
+  - Walls, sprites, the radar and the sky all draw faster.
+  - Work RAM runs in its faster mode on Game Boy Advance and SP models. A quick test at start-up
+    falls back to normal speed on machines that can't do it, such as the GBA Micro.
+- **Smaller ROM.** Sprites are stored packed: the ROM went from 30.3 MB to 24.6 MB, which leaves
+  room for the new map. The picture and sounds are unchanged.
+- **Ammo counter is back.** On foot, your ammo shows next to the money again (it was hidden behind
+  the money in v1.1).
+- **Better starter car.** You now start the game in the lime 2000s tuner with the rear wing,
+  instead of the red hatchback.
+
+## What's new in v1.1
 - **New look.**
   - Buildings use free CC0 photo textures (brick, plaster, concrete) with our own windows, shop fronts, awnings and signs.
   - The texture stays steady at the screen edges.
@@ -40,8 +54,6 @@ copyright holder (kodabork).
 - **Wanted level is harder to get.**
   - Crimes build up "heat"; a single bump or punch rarely brings the police.
   - Fewer witnesses call it in, and the heat cools down while you hide.
-- **Known:** the city runs about 11% slower than v1.0 because of the photo textures. Speeding it back up is next, along with
-  compressing the ROM to make room for a new map and better gun mechanics.
 
 ## What's new in v1.0
 - **Version 1.0: the finished first game.** Same game as v0.49, marked as the final release of

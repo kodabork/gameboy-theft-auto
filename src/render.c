@@ -6,6 +6,11 @@
    - Fog: 4 palette levels blended with a 2x2 ordered dither (looks like 16).
    - Cars, people, trees, lamps: pre-rendered sprites, scaled, occluded by walls. */
 #include "engine.h"
+#ifdef __arm__
+#define THUMB_FN target("thumb")          /* compact Thumb code for rarely run functions */
+#else
+#define THUMB_FN unused                   /* PC builds */
+#endif
 #include "assets.h"
 #include "textures.h"
 #include "terrain.h"
@@ -104,25 +109,100 @@ static inline u16 *texcol_c(u16 *p, int n, const u8 *ca, const u8 *cb, u32 t, u3
     for (int i = 0; i < n; i++, p += SCR_W, t += dt) *p = PIX2((i & 1 ? cb : ca)[t >> 16]);
     return p;
 }
-/* magnified texture column (3+ rows per texel): fill each texel's run of rows at once.
-   rpt = rows per texel (16.16), t = texel position of row 0 (16.16), rows alternate variants ca/cb */
-static u16 *texrun(u16 *p, int n, const u8 *ca, const u8 *cb, u32 t, u32 rpt, int tmax)
+u16 *texcol1(u16 *p, int n, const u8 *c, u32 t, u32 dt);              /* vfill.s: one variant, dt < 1 texel */
+static inline u16 *texcol1_c(u16 *p, int n, const u8 *c, u32 t, u32 dt)
 {
-    int ti = t >> 16;
-    u32 y = (u32)(((unsigned long long)(0x10000 - (t & 0xFFFF)) * rpt) >> 16);   /* rows (16.16) until the next texel */
-    int cur = 0, par = 0;
-    while (cur < n) {
-        int e = (int)((y + 0xFFFF) >> 16); if (e > n) e = n;
-        int k = e - cur;
-        if (k > 0) {
-            int tt = ti > tmax ? tmax : ti;
-            u32 pc = (u32)PIX2(ca[tt]) | ((u32)PIX2(cb[tt]) << 16);
-            p = vfill2(p, k, par ? ROR16(pc) : pc);
-            par ^= k & 1; cur = e;
-        }
-        ti++; y += rpt;
-    }
+    for (int i = 0; i < n; i++, p += SCR_W, t += dt) *p = PIX2(c[t >> 16]);
     return p;
+}
+#ifdef HOST
+#define TEXCOL texcol_c
+#define TEXCOL1 texcol1_c
+#else
+#define TEXCOL texcol
+#define TEXCOL1 texcol1
+#endif
+/* texel column x of tile T at this mip, both fog variants; returns the column height in texels */
+static inline __attribute__((always_inline)) int tile_col(const TexTile *T, int x, int mip, int ve, int vo, const u8 **ce, const u8 **co)
+{
+    int hm = T->h >> mip, xm = x >> mip, wm = T->w >> mip;
+    if (xm >= wm) xm = wm - 1;
+    if (xm < 0) xm = 0;
+    const int xo = xm * (hm + TEX_PAD);                                     /* + padding texels */
+    *ce = tex_pixels + T->off[ve] + xo;
+    *co = ve == vo ? *ce : tex_pixels + T->off[vo] + xo;
+    return hm;
+}
+/* rows cr..r1-1 of one facade section whose top edge is at screen y16 (16.16): texel (y - y16) * dvt */
+static inline __attribute__((always_inline)) u16 *tex_run(u16 *p, int cr, int r1, const u8 *ce, const u8 *co, s32 y16, u32 dvt)
+{
+    u32 t = (u32)(((s64)((cr << 16) + 32768 - y16) * dvt) >> 16);
+    if ((s32)t < 0) t = 0;
+    int n = r1 - cr;
+    /* rows that run past the tile (up to TEX_PAD texels) read the padding copies of texel hm - 1 */
+    if (ce == co && dvt < 0x10000) return TEXCOL1(p, n, ce, t, dvt);
+    return TEXCOL(p, n, (cr & 1) ? co : ce, (cr & 1) ? ce : co, t, dvt);
+}
+/* the textured part of one wall column: parapet, storeys and ground floor (rows rs..re) */
+typedef struct { const TexStyle *TS; int H, camh, seed; int bay, shu, kmax; const TexTile *Tst; int gb; const TexTile *Tgr; } WallK;   /* bay..Tst: storey tile of the last bay */
+static __attribute__((noinline)) void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt, u32 dvt0, int mv, int tu)
+{
+    const TexStyle *TS = K->TS;
+    const int H = K->H, camh = K->camh, seed = K->seed;
+    const int mip = mv & 15, ve = (mv >> 4) & 255, vo = mv >> 12;
+    int cr = rs;
+        const s32 hz16 = HORIZON << 16;
+        #define MODW(x, T) ((x) - (int)(((u32)(x) * (T)->rw) >> 20) * (T)->w)
+        {   /* parapet: top metre */
+            const TexTile *T = &tex_tiles[TS->co];
+            int r1 = HORIZON - ((((H - 16) - camh) * izc) >> 16); if (r1 > re + 1) r1 = re + 1;
+            if (r1 > cr) {
+                const u8 *ce, *co; tile_col(T, MODW(tu, T), mip, ve, vo, &ce, &co);
+                p = tex_run(p, cr, r1, ce, co, hz16 - (H - camh) * izc, dvt);
+                cr = r1;
+            }
+        }
+        if (cr <= re) {
+            int bay = (tu * 26215) >> 20;                             /* tu / 40 */
+            if (bay != K->bay) {
+                K->bay = bay;
+                const TexTile *T_ = &tex_tiles[TS->st[((u32)(bay + seed) * 2654435761u) >> 30]];
+                K->Tst = T_; K->shu = (T_->h * 8) / 5;                /* storey height in units */
+                /* storeys from 4 m up; the topmost one is cut by the parapet: (H - 16 - 64) / shu */
+                K->kmax = K->shu == 56 ? ((H - 80) * 1171) >> 16 : (((H - 80) >> 1) * 1171) >> 16;
+            }
+            const TexTile *T = K->Tst;
+            int shu = K->shu, k = K->kmax;
+            {   /* skip storeys wholly above row cr: height at row cr from units per row (= dvt0 * 1.6) */
+                int hcr = camh + (int)(((s64)(HORIZON - cr) * (s64)dvt0 * 26215) >> 30);
+                int k1 = shu == 56 ? ((hcr - 64) * 1171) >> 16 : (((hcr - 64) >> 1) * 1171) >> 16;
+                if (hcr >= 64 && k1 + 1 < k) k = k1 + 1;
+            }
+            if (k >= 0) {
+                const u8 *ce, *co; tile_col(T, MODW(tu, T), mip, ve, vo, &ce, &co);
+                const s32 step = shu * izc;
+                s32 pb = (64 + k * shu - camh) * izc;                 /* (bottom of storey k - camh) * izc */
+                for (; k >= 0 && cr <= re; k--, pb -= step) {
+                    int r1 = HORIZON - (pb >> 16);
+                    if (r1 <= cr) continue;
+                    if (r1 > re + 1) r1 = re + 1;
+                    p = tex_run(p, cr, r1, ce, co, hz16 - (pb + step), dvt);
+                    cr = r1;
+                }
+            }
+            if (cr <= re) {
+                int gb = (tu * 17477) >> 20;                          /* tu / 60 */
+                if (gb != K->gb) { K->gb = gb; K->Tgr = &tex_tiles[TS->gr[(((u32)gb * 2654435761u + (u32)seed * 40503u) >> 29)]]; }
+                const TexTile *G = K->Tgr;
+                int r1 = HORIZON - (((0 - camh) * izc) >> 16); if (r1 > re + 1) r1 = re + 1;
+                if (r1 > cr) {
+                    const u8 *ce, *co; tile_col(G, tu - gb * 60, mip, ve, vo, &ce, &co);
+                    p = tex_run(p, cr, r1, ce, co, hz16 - (64 - camh) * izc, dvt);
+                    cr = r1;
+                }
+            }
+        }
+        #undef MODW
 }
 static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
                       int L, int H, int B, int mat, int wmat, int light, int seed, int style)
@@ -168,12 +248,9 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
     int iz = iz0 + (int)(((s64)izstep * frac) >> 8);
     int uz = uz0 + (int)(((s64)uzstep * frac) >> 8);
     int ua = 0, ub = 0, blk = -1, cstart = 0;
-    u32 dva = 0, dvb = 0;
-    /* storeys above the shop level: the same for every column of this wall */
-    int nfl = (H - 16 - 64) / 56;
-    if (nfl < 0) nfl = 0;
-    const int hb = 64 + nfl * 56;
+    u32 dva = 0, dvb = 0; int izb_last = -1;             /* dvb = K / izb_last: reused when the next block starts there */
 
+    WallK K = { &tex_styles[style], H, camh, seed, -1, 0, 0, 0, -1, 0 };
     for (int c = c0; c < c1; c++, iz += izstep, uz += uzstep) {
         int ym = col_ymax[c];
         if (ym < 0) continue;
@@ -207,74 +284,19 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
         int u = ua + (((ub - ua) * (c - cstart)) >> 2);
         if (u < 0) u = 0;
         if (u > L) u = L;                 /* past the wall's end (edge of screen, near plane): stay on the wall */
-        #ifdef HOST
-        #define TEXCOL texcol_c
-#else
-        #define TEXCOL texcol
-#endif
         /* photo-textured facade (make_photo_textures.py): one texel lookup per row pair-pixel */
-        const TexStyle *TS = &tex_styles[style];
         /* texels per screen row (16.16) = units per row * 10/16; units per row = 65536 / izc */
         if (c == cstart) {                                            /* texels per row: exact every 4 columns, linear between */
             int izb = iz + izstep * 4; if (izb < (izc >> 1)) izb = izc >> 1; if (izb < 64) izb = 64;   /* never extrapolate wildly past the wall */
-            dva = 2684354560u / (u32)izc; dvb = 2684354560u / (u32)izb;
+            dva = izc == izb_last ? dvb : 2684354560u / (u32)izc;
+            dvb = izb == izc ? dva : 2684354560u / (u32)izb; izb_last = izb;
         }
         u32 dvt = dva + (u32)(((s32)(dvb - dva) * (c - cstart)) >> 2);
-        const u32 rpt = (u32)(((unsigned long long)izc * 26215) >> 14);              /* rows per texel at mip 0 (16.16) = izc * 1.6 */
         const u32 dvt0 = dvt;
         int mip = 0;
         while (dvt > 0x10000 && mip < 3) { dvt >>= 1; mip++; }
         const int ve = (light * 4 + fe) * 4 + mip, vo = (light * 4 + fo) * 4 + mip;
-        int tu = (u * 5) >> 3;                                       /* texels along the wall */
-        int cr = rs;
-        u16 *p = col + rs * SCR_W;
-        /* one section of the facade: tile ti, texel column x, from world height top down to bot */
-        #define SECTION(ti, x, top, bot) do { \
-            const TexTile *T_ = &tex_tiles[ti]; \
-            int r1_ = HORIZON - ((((bot) - camh) * izc) >> 16); if (r1_ > re + 1) r1_ = re + 1; \
-            if (r1_ > cr) { \
-                int hm_ = T_->h >> mip, xm_ = ((x) >> mip); if (xm_ >= (T_->w >> mip)) xm_ = (T_->w >> mip) - 1; if (xm_ < 0) xm_ = 0; \
-                const u8 *ce_ = tex_pixels + T_->off[ve] + xm_ * hm_, *co_ = tex_pixels + T_->off[vo] + xm_ * hm_; \
-                s32 y16_ = (HORIZON << 16) - ((top) - camh) * izc; \
-                u32 t_ = (u32)(((s64)((cr << 16) + 32768 - y16_) * dvt) >> 16); \
-                u32 tmax_ = ((u32)hm_ << 16) - 1; \
-                if ((s32)t_ < 0) t_ = 0; \
-                int n_ = r1_ - cr; \
-                if (t_ + (u32)(n_ - 1) * dvt > tmax_) { n_--; } \
-                if (dvt <= 0 && n_ > 6) { p = texrun(p, r1_ - cr, (cr & 1) ? co_ : ce_, (cr & 1) ? ce_ : co_, t_, rpt, hm_ - 1); n_ = r1_ - cr; } \
-                else if (n_ > 0) p = TEXCOL(p, n_, (cr & 1) ? co_ : ce_, (cr & 1) ? ce_ : co_, t_, dvt); \
-                if (n_ < r1_ - cr) { int r_ = r1_ - 1; *p = PIX2(((r_ & 1) ? co_ : ce_)[hm_ - 1]); p += SCR_W; } \
-                cr = r1_; } } while (0)
-        {
-            int cti = TS->co;                                         /* parapet: top metre */
-            #define MODW(x, T) ((x) - (int)(((u32)(x) * (T)->rw) >> 20) * (T)->w)
-            SECTION(cti, MODW(tu, &tex_tiles[cti]), H, H - 16);
-            if (cr <= re) {
-                int bay = (tu * 26215) >> 20;                             /* tu / 40 */
-                int sti = TS->st[((u32)(bay + seed) * 2654435761u) >> 30];
-                int sw = tex_tiles[sti].w, sh = tex_tiles[sti].h;        /* storey tile: sw x sh texels */
-                int shu = (sh * 8) / 5;                                   /* storey height in units */
-                int sx = MODW(tu, &tex_tiles[sti]);
-                /* storeys from 4 m up; the topmost one is cut by the parapet */
-                int k = shu == 56 ? ((H - 80) * 1171) >> 16 : (((H - 80) >> 1) * 1171) >> 16;   /* (H - 16 - 64) / shu */
-                {   /* skip storeys wholly above row cr: height at row cr from units per row (= dvt0 * 1.6) */
-                    int hcr = camh + (int)(((s64)(HORIZON - cr) * (s64)dvt0 * 26215) >> 30);
-                    int k1 = shu == 56 ? ((hcr - 64) * 1171) >> 16 : (((hcr - 64) >> 1) * 1171) >> 16;
-                    if (hcr >= 64 && k1 + 1 < k) k = k1 + 1;
-                }
-                for (; k >= 0 && cr <= re; k--) {
-                    int bot = 64 + k * shu;
-                    if (HORIZON - (((bot - camh) * izc) >> 16) <= cr) continue;
-                    SECTION(sti, sx, 64 + (k + 1) * shu, bot);
-                }
-                if (cr <= re) {
-                    int gb = (tu * 17477) >> 20;                          /* tu / 60 */
-                    int gti = TS->gr[(((u32)gb * 2654435761u + (u32)seed * 40503u) >> 29)];
-                    SECTION(gti, tu - gb * 60, 64, 0);
-                }
-            }
-        }
-        #undef SECTION
+        tex_column(&K, col + rs * SCR_W, rs, re, izc, dvt, dvt0, mip | (ve << 4) | (vo << 12), (u * 5) >> 3);
     }
 }
 
@@ -426,7 +448,7 @@ static inline __attribute__((always_inline)) int lane_px(u32 u, u32 v, int m)
 #ifdef HOST
 #define ROM_THUMB
 #else
-#define ROM_THUMB __attribute__((section(".romcode"), target("thumb")))   /* rare: ROM */
+#define ROM_THUMB __attribute__((section(".romcode"), THUMB_FN))   /* rare: ROM */
 #endif
 static __attribute__((noinline)) ROM_THUMB int gen_slow(u32 u, u32 v, int lanes)
 {
@@ -716,12 +738,15 @@ static void draw_sky(void)
        scroll with the camera heading. Filled column-pair by column-pair, only down to each
        column's first covered row, so hidden sky costs nothing. */
     static u32 grad[HORIZON + 1];             /* gradient colour pair per row (IWRAM: read for every sky pixel) */
+    static u8 grad_ok;
+    if (!grad_ok) { grad_ok = 1;                     /* fixed palette entries: built once */
     for (int y = 0; y <= HORIZON; y++) {
         int g = (y * 5 * 16) / HORIZON;
         int l = g >> 4, fr = g & 15;
         int le = l + (fr > bayer[(y & 1) << 1] && l < 5);
         int lo = l + (fr > bayer[1 | ((y & 1) << 1)] && l < 5);
         grad[y] = PIX2(le) | ((u32)PIX2(lo) << 16);
+    }
     }
     int hang = iatan2(C->s, C->c) >> 4;                    /* 0..255 */
     for (int x = 0; x < SCR_W; x += 2) {
@@ -761,10 +786,88 @@ static u32 skey[MAX_SPRITES]; EWRAM_BSS static s16 sprx[MAX_SPRITES];   /* depth
 
 /* Sprites are stored at full horizontal resolution (240 px). Each logical column
    covers two physical pixels, which are merged into one halfword write. */
+#ifdef HOST
+unsigned char spr_pack[1 << 25] __attribute__((aligned(4)));   /* build/sprpack.bin, loaded by host_main */
+#else
+extern const unsigned char spr_pack[];                         /* src/sprpack.s */
+#endif
+/* n / d for the sprite scale divisors (15 distinct f->upx values): an exact multiply by a cached
+   reciprocal (Granlund-Montgomery: for n < 2^31 and 2^(l-1) < d <= 2^l, m = ceil(2^(31+l) / d) gives
+   floor(n * m / 2^(31+l)) == floor(n / d) for every n). Reciprocals are built with shifts and subtracts. */
+typedef struct { u32 m; u32 sh; } UpxRecip;
+EWRAM_BSS static UpxRecip upx_rc[512];                /* by divisor (every f->upx is below 512); m == 0: not built yet */
+__attribute__((noinline, section(".romcode"))) u32 upx_recip(u32 d, int *sh)   /* ROM: runs once per divisor */
+{
+    int l = 0; while ((1u << l) < d) l++;
+    int e = 31 + l;                                    /* m = ceil(2^e / d) by long division */
+    unsigned long long q = 0; u32 r = 0;
+    for (int b = e; b >= 0; b--) { r = (r << 1) | (b == e); if (r >= d) { r -= d; q |= 1ull << b; } }
+    if (r) q++;
+    *sh = e;
+    return (u32)q;
+}
+static inline u32 upx_div(u32 n, u32 d)
+{
+    if (d >= 512) return n / d;
+    UpxRecip *c = &upx_rc[d];
+    if (!c->m) { int sh; c->m = upx_recip(d, &sh); c->sh = (u32)sh; }
+    return (u32)(((unsigned long long)n * c->m) >> c->sh);
+}
+void sprcol1(u16 *p, int n, const u8 *s, u32 v, u32 inv);              /* vfill.s */
+void sprcol2(u16 *p, int n, const u8 *sa, const u8 *sb, u32 v, u32 inv);
+_Static_assert(SPR_PAL_BASE == 103, "tools/make_pack.py PAL_BASE");
+#define SPR_PAD_R 1                                /* tools/make_pack.py PAD_R */
+/* first row k >= 0 (from the sprite's first row, source row v0) whose source row (v0 + k * inv) >> 16
+   reaches t: exact (rinv gives an estimate at most a little low, the loop finishes it) */
+static inline int spr_row(int t, int v0, int inv, u32 rinv)
+{
+    s32 d = (t << 16) - v0;
+    if (d <= 0) return 0;
+    int k = (int)(((unsigned long long)(u32)d * rinv) >> 32);   /* >= ceil(d / inv) - 2 (d < 2^24) */
+    if (k * inv < d) k++;                              /* two steps, written out: as a loop the compiler */
+    if (k * inv < d) k++;                              /* turns it back into a division */
+    return k;
+}
+/* one pixel of the pair (halfword read-modify-write: VRAM takes no single-byte writes); sh 0 = left, 8 = right */
+static __attribute__((noinline)) void spr_one(u16 *p, int n, const u8 *s, int v, int inv, int sh)
+{
+    const u32 keep = 0xFF00u >> sh;
+    for (; n > 0; n--, p += SCR_W, v += inv) { int a = s[v >> 16]; if (a) { volatile u16 *q = p; *q = (u16)((*q & keep) | (a << sh)); } }
+}
+#ifdef HOST
+static void spr_both1(u16 *p, int n, const u8 *s, u32 v, u32 inv)
+{
+    for (; n > 0; n--, p += SCR_W, v += inv) { int a = s[v >> 16]; if (a) *p = (u16)(a * 0x0101); }
+}
+static void spr_both2(u16 *p, int n, const u8 *sa, const u8 *sb, u32 v, u32 inv)
+{
+    for (; n > 0; n--, p += SCR_W, v += inv) {
+        int vi = v >> 16, a = sa[vi], b = sb[vi];
+        if (a && b) *p = (u16)(a | (b << 8));
+        else if (a) { volatile u16 *q = p; *q = (u16)((*q & 0xFF00) | a); }
+        else if (b) { volatile u16 *q = p; *q = (u16)((*q & 0x00FF) | (b << 8)); }
+    }
+}
+static void spr_far2(u16 *p, int n, const u8 *sa, const u8 *sb, u32 v, u32 inv, u32 rng)
+{
+    const u32 ta = rng & 255, la = ((rng >> 8) & 255) - ta, tb = (rng >> 16) & 255, lb = (rng >> 24) - tb;
+    for (; n > 0; n--, p += SCR_W, v += inv) {
+        u32 vi = v >> 16; int a = vi - ta < la ? sa[vi] : 0, b = vi - tb < lb ? sb[vi] : 0;
+        if (a && b) *p = (u16)(a | (b << 8));
+        else if (a) { volatile u16 *q = p; *q = (u16)((*q & 0xFF00) | a); }
+        else if (b) { volatile u16 *q = p; *q = (u16)((*q & 0x00FF) | (b << 8)); }
+    }
+}
+#else
+#define spr_both1 sprcol1
+#define spr_both2 sprcol2
+void sprcol2c(u16 *p, int n, const u8 *sa, const u8 *sb, u32 v, u32 inv, u32 rng);   /* vfill.s */
+#define spr_far2 sprcol2c
+#endif
 static void blit(const SprFrame *f, int sx8, int sb8, int z, const u8 *occ, int flip)
 {
     int izs = recip_z[z > 4095 ? 4095 : z];
-    int inv = ((z << 16) / f->upx) * 64 / 43;          /* source px per screen px, 16.16 */
+    int inv = (z >= 0 ? (int)upx_div((u32)z << 16, f->upx) : (z << 16) / f->upx) * 64 / 43;   /* source px per screen px, 16.16 */
     if (inv < 4096) inv = 4096;
     int i4 = inv >> 4;
     int ox = flip ? -(f->ox + f->w) : f->ox;
@@ -782,20 +885,30 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, const u8 *occ, int 
     if (ce > SCR_W) ce = SCR_W;
     int rs = r0 < 0 ? 0 : r0, re = r1 > SCR_H ? SCR_H : r1;
     if (cs >= ce || rs >= re) return;
-    const u8 *pix = spr_pixels + f->off;
     int h = f->h, w = f->w;
     int v0 = (((rs << 8) + 128 - yt) * i4) >> 4;
     while (v0 < 0 && rs < re) { v0 += inv; rs++; }              /* rows above the image */
+    const u32 rinv = 0xFFFFFFFFu / (u32)inv;           /* (x * rinv) >> 32 <= x / inv */
     {   /* last row still inside the image, worked out once instead of testing every pixel */
         int left = (h << 16) - v0;
         if (left <= 0) return;
-        int rows = (left + inv - 1) / inv;
+        int rows = (int)(((unsigned long long)(u32)left * rinv) >> 32);   /* <= left / inv, then up to ceil(left / inv) */
+        if (rows * inv < left) rows++;                 /* at most two below (see spr_row) */
+        if (rows * inv < left) rows++;
         if (rs + rows < re) re = rs + rows;
     }
-    for (int c = cs; c < ce; c++) {
+    /* packed pixels (tools/make_pack.py): column x holds rows top..end-1 at pix + rel */
+    const u32 *cent = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[f - spr_frames]);
+    const u8 *pix = spr_pack + cent[0];
+    cent++;
+    /* source columns of the pair: ((((px << 8) + 128 - xl) * i4) >> 4) >> 16, stepped by an exact add */
+    const int xst = 512 * i4, xhalf = 256 * i4;
+    int xa = (((cs << 9) + 128 - xl) * i4);
+    int mt = -1, me = -1, mr0 = 0, mr1 = 0;            /* last row bounds worked out (pair path) */
+    for (int c = cs; c < ce; c++, xa += xst) {
         int pa = c << 1, pb = pa + 1;
-        int ua = ((((pa << 8) + 128 - xl) * i4) >> 4) >> 16;
-        int ub = ((((pb << 8) + 128 - xl) * i4) >> 4) >> 16;
+        int ua = xa >> 20;
+        int ub = (xa + xhalf) >> 20;
         int va = (pa >= p0 && pa < p1 && (unsigned)ua < (unsigned)w);
         int vb = (pb >= p0 && pb < p1 && (unsigned)ub < (unsigned)w);
         if (!va && !vb) continue;
@@ -804,43 +917,53 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, const u8 *occ, int 
         if (izs < col_wiz[c] && col_wtop[c] < rend) rend = col_wtop[c];
         if (occ && occ[c] < rend) rend = occ[c];
         if (rs >= rend) continue;
-        const u8 *sa = pix + (va ? ua : ub) * h;
-        const u8 *sb = pix + (vb ? ub : ua) * h;
-        u16 *p = FB + rs * SCR_W + c;
-        int v = v0;
-        if (va && vb && sa == sb) {                    /* magnified: both pixels of the pair share a source column */
-            for (int r = rs; r < rend; r++) {
-                int a = sa[v >> 16];
-                if (a) *p = (u16)((a + SPR_PAL_BASE) * 0x0101);
-                p += SCR_W; v += inv;
-            }
-        } else if (va && vb) {
-            for (int r = rs; r < rend; r++) {
-                int vi = v >> 16;
-                int a = sa[vi], b = sb[vi];
-                if (a && b) *p = (u16)((a + SPR_PAL_BASE) | ((b + SPR_PAL_BASE) << 8));
-                else if (a) { volatile u16 *q = p; *q = (u16)((*q & 0xFF00) | (a + SPR_PAL_BASE)); }   /* halfword stores only (VRAM) */
-                else if (b) { volatile u16 *q = p; *q = (u16)((*q & 0x00FF) | ((b + SPR_PAL_BASE) << 8)); }
-                p += SCR_W; v += inv;
-            }
-        } else if (va) {
-            for (int r = rs; r < rend; r++) {
-                int vi = v >> 16;
-                int a = sa[vi]; if (a) { volatile u16 *q = p; *q = (u16)((*q & 0xFF00) | (a + SPR_PAL_BASE)); }
-                p += SCR_W; v += inv;
-            }
-        } else {
-            for (int r = rs; r < rend; r++) {
-                int vi = v >> 16;
-                int b = sb[vi]; if (b) { volatile u16 *q = p; *q = (u16)((*q & 0x00FF) | ((b + SPR_PAL_BASE) << 8)); }
-                p += SCR_W; v += inv;
-            }
+        /* stored rows top..end-1 of each source column (they cover the opaque rows of the column and its
+           neighbours, tools/make_pack.py), drawn over rows worked out exactly from them */
+        u32 ea = va ? cent[ua] : 0xFF0000u, eb = vb ? cent[ub] : 0xFF0000u;
+        int ta = (ea >> 16) & 255, enda = ea >> 24, tb = (eb >> 16) & 255, endb = eb >> 24;
+        const u8 *sa = pix + (ea & 0xFFFF) - ta, *sb = pix + (eb & 0xFFFF) - tb;
+        int d = ub - ua;
+        if (va && vb && d >= -SPR_PAD_R && d <= SPR_PAD_R) {   /* one column, or neighbours: one pass */
+            int t = ta > tb ? ta : tb, e = enda < endb ? enda : endb;
+            if (t >= e) continue;
+            if (t != mt) { mt = t; mr0 = rs + spr_row(t, v0, inv, rinv); }   /* neighbouring columns often repeat them */
+            if (e != me) { me = e; mr1 = rs + spr_row(e, v0, inv, rinv); }
+            int r0 = mr0, r1 = mr1;
+            if (r1 > rend) r1 = rend;
+            if (r0 >= r1) continue;
+            u16 *p = FB + r0 * SCR_W + c;
+            const u32 v = (u32)(v0 + (r0 - rs) * inv);
+            if (d == 0) spr_both1(p, r1 - r0, sa, v, (u32)inv);
+            else spr_both2(p, r1 - r0, sa, sb, v, (u32)inv);
+            continue;
+        }
+        if (va && vb) {                                /* far apart: one pass, each read checked against its rows */
+            if (ta >= enda) ta = enda = 0;
+            if (tb >= endb) tb = endb = 0;
+            int t = ta < tb ? (ta < enda ? ta : tb) : (tb < endb ? tb : ta), e = enda > endb ? enda : endb;
+            if (t >= e) continue;
+            int r0 = rs + spr_row(t, v0, inv, rinv), r1 = rs + spr_row(e, v0, inv, rinv);
+            if (r1 > rend) r1 = rend;
+            if (r0 >= r1) continue;
+            if (ta <= t && enda >= e && tb <= t && endb >= e)   /* both store every row of the stretch */
+                spr_both2(FB + r0 * SCR_W + c, r1 - r0, sa, sb, (u32)(v0 + (r0 - rs) * inv), (u32)inv);
+            else spr_far2(FB + r0 * SCR_W + c, r1 - r0, sa, sb, (u32)(v0 + (r0 - rs) * inv), (u32)inv,
+                          (u32)ta | ((u32)enda << 8) | ((u32)tb << 16) | ((u32)endb << 24));
+            continue;
+        }
+        {                                              /* one pixel of the pair (the sprite's edge) */
+            int t = vb ? tb : ta, e = vb ? endb : enda;
+            if (t >= e) continue;
+            int r0 = rs + spr_row(t, v0, inv, rinv), r1 = rs + spr_row(e, v0, inv, rinv);
+            if (r1 > rend) r1 = rend;
+            if (r0 >= r1) continue;
+            spr_one(FB + r0 * SCR_W + c, r1 - r0, vb ? sb : sa, v0 + (r0 - rs) * inv, inv, vb << 3);
         }
     }
 }
 
 /* a lamp after dark: a small glowing dot, sized by distance, hidden behind nearer walls */
-static void lamp_dot(int sx8, int sb8, int z, int tail)
+__attribute__((noinline, section(".romcode"), THUMB_FN)) static void lamp_dot(int sx8, int sb8, int z, int tail)   /* ROM (Thumb): night only, a few dots */
 {
     int izs = recip_z[z];
     int d = ((tail ? M(0.20) : M(0.28)) * izs) >> 16;

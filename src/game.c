@@ -2860,7 +2860,7 @@ void game_init(void)
     ncars = MAX_CARS;
     pl.x = Q8(ROAD_C(3) + M(18)); pl.y = Q8(ROAD_C(4) - LANE_OFS);
     Car *p = &cars[0];
-    p->model = CAR_HATCH_LIME; p->ai = AI_NONE; p->speed = 0; p->vx = p->vy = 0; p->active = 1;
+    p->model = CAR_COUPE_BLUE; p->ai = AI_NONE; p->speed = 0; p->vx = p->vy = 0; p->active = 1;
     p->x = pl.x; p->y = pl.y; p->head = 0;
     static const u16 tm[32] = { CAR_TAXI, CAR_HATCH_WHITE, CAR_PICKUP_WHITE, CAR_SUV_BLACK, CAR_SEDAN_BLUE, CAR_VAN_WHITE, CAR_TAXI, CAR_HATCH5_GREEN,
                                 CAR_WAGON_BROWN, CAR_MINIVAN_SILVER, CAR_BOXTRUCK_WHITE, CAR_LUXURY_BLACK, CAR_TUNER_GREEN, CAR_YACHT_MAROON, CAR_AMBULANCE, CAR_SEDAN_SILVER,
@@ -2985,7 +2985,7 @@ static void new_game_state(void)
     for (int i = 0; i < 6; i++) pl.ammo[i] = 0;
     for (int i = 0; i < MAX_ROCKETS; i++) rockets[i].active = 0;
     Car *p = &cars[0];
-    p->model = CAR_HATCH_LIME; p->ai = AI_NONE; p->speed = 0; p->vx = p->vy = 0; p->active = 1; p->kx = p->ky = p->spin = 0; p->dmg = 0; p->burn = 0;
+    p->model = CAR_COUPE_BLUE; p->ai = AI_NONE; p->speed = 0; p->vx = p->vy = 0; p->active = 1; p->kx = p->ky = p->spin = 0; p->dmg = 0; p->burn = 0;   /* starter car: the lime 2000s tuner */
 #ifdef DEBUG_RX                                /* test builds: start the car on road DEBUG_RY at cross street DEBUG_RX */
     p->x = Q8(ROAD_C(DEBUG_RX) + M(18)); p->y = Q8(ROAD_C(DEBUG_RY) - LANE_OFS); p->head = 0;
 #else

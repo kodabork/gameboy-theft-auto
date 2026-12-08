@@ -172,6 +172,22 @@ static void div_test(void)
     for (;;) ;
 }
 #endif
+/* EWRAM with 1 wait state instead of 2 (about 2% faster). The original GBA and the GBA SP run it; a
+   GBA Micro does not. Switch it on, then write and read back patterns in a test buffer; on any mismatch
+   go back to the standard setting (0x0D000020). */
+EWRAM_BSS static volatile u32 ewram_probe[512];
+__attribute__((section(".romcode"), noinline)) static void ewram_fast(void)
+{
+    volatile u32 *mc = (volatile u32 *)0x04000800;
+    *mc = 0x0E000020;
+    int ok = 1;
+    for (int pass = 0; pass < 4 && ok; pass++) {
+        u32 seed = pass == 0 ? 0xAAAAAAAAu : pass == 1 ? 0x55555555u : 0x9E3779B9u * (u32)pass;
+        for (int i = 0; i < 512; i++) ewram_probe[i] = seed ^ ((u32)i * 0x01000193u) ^ (pass & 1 ? ~0u : 0u);
+        for (int i = 0; i < 512; i++) if (ewram_probe[i] != (seed ^ ((u32)i * 0x01000193u) ^ (pass & 1 ? ~0u : 0u))) { ok = 0; break; }
+    }
+    if (!ok) *mc = 0x0D000020;
+}
 int main(void)
 {
 #ifdef DIV_TEST
@@ -181,8 +197,8 @@ int main(void)
 #define WAITCNT_VAL 0x431B                    /* ROM wait states 2/1 (first/sequential access), prefetch on; the owner's EZ-Flash Omega handles it */
 #endif
     REG_WAITCNT = WAITCNT_VAL;
-#ifdef EWRAM_FAST                             /* test builds: EWRAM 1 wait state (GBA / GBA SP only) */
-    *(volatile u32 *)0x04000800 = 0x0E000020;
+#ifndef EWRAM_SLOW
+    ewram_fast();                             /* EWRAM 1 wait state where the hardware takes it */
 #endif
     REG_DISPCNT = 0x0080;                     /* forced blank during setup */
     u16 pal[256];

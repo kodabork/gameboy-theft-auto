@@ -3,6 +3,11 @@
    horn, tyre squeal, crashes, doors, footsteps - all synthesised.
    PSG channels 1-4: an original 4-bar radio loop (lead, chords, bass, drums). */
 #include "engine.h"
+#ifdef __arm__
+#define THUMB_FN target("thumb")          /* compact Thumb code for rarely run functions */
+#else
+#define THUMB_FN unused                   /* PC builds */
+#endif
 #include "sound.h"
 
 SoundState g_snd;
@@ -433,6 +438,48 @@ static __attribute__((noinline)) void mix_engine_only(s8 *out, u32 estep)
     }
     if (ve) eng_phase = ph;
 }
+/* separate effect loops: horn, nitro and door are rare and run from ROM (Thumb) to keep IWRAM free;
+   crash and body hit (frequent while driving) stay in IWRAM */
+static __attribute__((noinline, section(".romcode"), THUMB_FN)) void mix_horn(void)
+{
+    int i;
+    for (i = 0; i < SAMPLES; i++) {
+        horn_phase1 += 167500000u; horn_phase2 += 212450000u;
+        acc[i] += ((horn_phase1 >> 31) ? 22 : -22) + ((horn_phase2 >> 31) ? 18 : -18);
+    }
+}
+static __attribute__((noinline)) void mix_crash(void)
+{
+    int i;
+    for (i = 0; i < SAMPLES && crash_env > 0; i++) {
+        crash_lp += (noise() - crash_lp) >> 1;
+        acc[i] += (crash_lp * (crash_env >> 8)) >> 6;
+        crash_env -= 5;
+    }
+}
+static __attribute__((noinline, section(".romcode"), THUMB_FN)) void mix_nitro(void)
+{
+    int i;
+    for (i = 0; i < SAMPLES; i++) { nitro_lp += (noise() - nitro_lp) >> 1; acc[i] += (nitro_lp * 22) >> 6; }
+}
+static __attribute__((noinline)) void mix_hit(void)
+{
+    int i;
+    for (i = 0; i < SAMPLES && hit_env > 0; i++) {
+        hit_ph += 1 + (hit_env >> 12);
+        acc[i] += (sin_tab[(hit_ph * 40) & 4095] * (hit_env >> 8)) >> 15;
+        hit_env -= 14;
+    }
+}
+static __attribute__((noinline, section(".romcode"), THUMB_FN)) void mix_door(void)
+{
+    int i;
+    for (i = 0; i < SAMPLES && door_env > 0; i++) {
+        int t = 60 - (door_env >> 8);
+        acc[i] += ((t < 6 ? noise() : (noise() >> 3)) * (door_env >> 8)) >> 6;
+        door_env -= 40;
+    }
+}
 static void mix(s8 *out)
 {
     int ev = g_snd.engine_vol;
@@ -461,25 +508,14 @@ static void mix(s8 *out)
         eng_phase = ph;
     } else for (i = 0; i < SAMPLES; i++) acc[i] = 0;
 
-    if (horn) {                                            /* two-tone horn ~ 410 / 520 Hz */
-        for (i = 0; i < SAMPLES; i++) {
-            horn_phase1 += 167500000u; horn_phase2 += 212450000u;
-            acc[i] += ((horn_phase1 >> 31) ? 22 : -22) + ((horn_phase2 >> 31) ? 18 : -18);
-        }
-    }
+    if (horn) mix_horn();
     if (skid) {
         for (i = 0; i < SAMPLES; i++) {
             skid_phase += 520000000u + (u32)(noise() << 18);
             acc[i] += (sin_tab[skid_phase >> 20] * skid) >> 15;
         }
     }
-    if (crash_env > 0) {
-        for (i = 0; i < SAMPLES && crash_env > 0; i++) {
-            crash_lp += (noise() - crash_lp) >> 1;
-            acc[i] += (crash_lp * (crash_env >> 8)) >> 6;
-            crash_env -= 5;
-        }
-    }
+    if (crash_env > 0) mix_crash();
     if (step_env > 0) {
         for (i = 0; i < SAMPLES && step_env > 0; i++) {
             step_lp += (noise() - step_lp) >> 2;
@@ -511,23 +547,9 @@ static void mix(s8 *out)
             acc[i] += (sin_tab[siren_ph >> 20] * siren_vol) >> 15;
         }
     }
-    if (nit) {                                             /* nitro: rushing hiss */
-        for (i = 0; i < SAMPLES; i++) { nitro_lp += (noise() - nitro_lp) >> 1; acc[i] += (nitro_lp * 22) >> 6; }
-    }
-    if (hit_env > 0) {                                     /* body hit: low thump */
-        for (i = 0; i < SAMPLES && hit_env > 0; i++) {
-            hit_ph += 1 + (hit_env >> 12);
-            acc[i] += (sin_tab[(hit_ph * 40) & 4095] * (hit_env >> 8)) >> 15;
-            hit_env -= 14;
-        }
-    }
-    if (door_env > 0) {
-        for (i = 0; i < SAMPLES && door_env > 0; i++) {
-            int t = 60 - (door_env >> 8);
-            acc[i] += ((t < 6 ? noise() : (noise() >> 3)) * (door_env >> 8)) >> 6;
-            door_env -= 40;
-        }
-    }
+    if (nit) mix_nitro();
+    if (hit_env > 0) mix_hit();
+    if (door_env > 0) mix_door();
     for (int k = 0; k < NSV; k++) {                        /* effect voices */
         SfxVoice *v = &sv[k];
         if (v->env < 256) continue;

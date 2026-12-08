@@ -7,7 +7,6 @@
 
 static u16 fb[SCR_W * SCR_H], pal[256];
 static Sprite objs[MAX_SPRITES];
-unsigned char spr_pixels[1 << 25];
 unsigned char tex_pixels[1 << 24];
 unsigned char terrain_m[TMAP_W * TMAP_W], terrain_r[TMAP_W * TMAP_W], radar_map[RADAR_MAP_W * RADAR_MAP_W];
 
@@ -33,7 +32,7 @@ void game_debug_knock(int ahead_m, int age);
 void game_debug_set(int w, int guns);
 int main(int argc, char **argv)
 {
-    FILE *af = fopen("../build/assets.bin", "rb"); fread(spr_pixels, 1, sizeof spr_pixels, af); fclose(af);
+    { extern unsigned char spr_pack[]; FILE *sf = fopen("../build/sprpack.bin", "rb"); fread(spr_pack, 1, 1 << 25, sf); fclose(sf); }
     { FILE *xf = fopen("../build/textures.bin", "rb"); fread(tex_pixels, 1, sizeof tex_pixels, xf); fclose(xf); }
     FILE *tf = fopen("../build/terrain.bin", "rb"); fread(terrain_m, 1, sizeof terrain_m, tf); fread(terrain_r, 1, sizeof terrain_r, tf); fread(radar_map, 1, sizeof radar_map, tf); fclose(tf);
     palette_build(pal);
