@@ -298,6 +298,16 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
    - shops (doors on a frontage), missions (coordinates remapped by district), the radar and pause map, save positions.
 5. Measure speed (bench + sweep), run all the tests (missions, street, crash, fuzz), and test on hardware before release.
 
+## New map engine (NEWMAP, in progress)
+- `NEWMAP=1 ./build.sh` builds the new map; without it the old grid map builds exactly as before (pixel-identical, same bench). `tools/gen_map.py build/newmap src/newmap_gen.h` (about 21 s; build.sh re-runs it when the script is newer than `build/newmap/newmap.bin`) writes one blob (`src/newmap.s` includes it; the PC build loads it in `nm_init`). Layout and accessors: `src/newmap.h`.
+- Frame: 1/16 m units, origin at the north-west corner, 0..49152 (3072 m), 48 x 48 chunks of 64 m.
+- Ground: per chunk 32 x 32 cells of 2 m (a background code 0x80-0x85, a road segment index, or 127 = junction), drawn by `nm_run` in render.c from each segment's exact centre line (zone tables `nm_zone`). `nm_run` is about 41% of a frame: an ARM rewrite is the next speed step.
+- Buildings: convex quads (`NmBld`, 56 bytes) bucketed by chunk; `draw_buildings` (NEWMAP) draws the faces the camera sees. Collision in collide.c (NEWMAP block). Trees, lamps and roof water towers come from ROM tables in `game_build_scene`.
+- Hills: `build_heights` in gen_map.py (the Heights, Cliffside, Gull Island; 18% grade limit). The renderer and physics read the height map through `HM_DATA` / `HM_W` / `HM_ORG` (ground.h); hills.s gets `-Wa,-defsym,NEWMAP=1` (clang spells it with one dash).
+- Not ported yet (switched off under NEWMAP): traffic, peds, police, street crime, shops, missions, pickups. Parked cars use kerb spots on random segments.
+- Test keys (PC build and `EXTRA_CF="-DDEBUG_NMTP=0x3421A"`): `(dir+1) << 16 | x << 8 | y` with x, y in 16 m steps puts the car in the nearest road's right lane (0x3421A: top of the Heights looking down to the harbour). The PC build now calls `game_build_scene` every frame, as the GBA does (camera smoothing).
+- Speed: 16.6 fps in the bench (old map 22.0). IWRAM `__bss_end` 0x7634 with hills, lowest stack 0x7A40.
+
 ## Ideas not done yet
 - Boats (the yacht model exists; needs water driving).
 - Golf course and an 18-hole golf minigame, part of the new, less grid-like map (owner's request): a course on the map with a clubhouse door, and a full minigame with driving (power/accuracy swing), fairway and rough play with club choice and wind, and putting on sloped greens.

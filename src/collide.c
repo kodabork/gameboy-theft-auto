@@ -2,6 +2,9 @@
 #include "engine.h"
 #include "world.h"
 #include "ground.h"
+#ifdef NEWMAP
+#include "newmap.h"
+#endif
 
 #ifndef HOST
 int tm_cell(int u, int v)                         /* packed terrain_m (ground.h) */
@@ -60,6 +63,113 @@ static int water_push(int x, int y, int *nx, int *ny)
     return 0;
 }
 
+#ifdef NEWMAP
+/* ---------------------------------------------------------------------------
+   New map: buildings are convex quads (any angle), bucketed by the 64 m chunk of their centre; a
+   building reaches less than 64 m from its centre, so the 3 x 3 chunks round a point hold every
+   building that can touch it. The sea comes from the ground cells. */
+static int nm_water_push(int x, int y, int *nx, int *ny)
+{
+    if (x < M(6) || y < M(6) || x > NM_UNITS - M(6) || y > NM_UNITS - M(6) || nm_surface(x, y) == NM_WATER) return water_out(x, y, nx, ny);
+    return 0;
+}
+/* signed distance from (x, y) to quad b (units; negative inside) and the outward normal (Q14) of the
+   nearest face; outside, the distance is to the nearest point of the nearest face's edge */
+static int quad_dist(const NmBld *b, int x, int y, int *nx, int *ny)
+{
+    int best = -0x7fffffff, k = 0;
+    for (int e = 0; e < 4; e++) {
+        int d = ((x - b->x[e]) * b->nx[e] + (y - b->y[e]) * b->ny[e]) >> 14;
+        if (d > best) { best = d; k = e; }
+    }
+    if (best <= 0) { *nx = b->nx[k]; *ny = b->ny[k]; return best; }
+    /* outside: clamp to the face's ends (corner regions) */
+    int k1 = (k + 1) & 3, ex = b->x[k1] - b->x[k], ey = b->y[k1] - b->y[k], L = b->len[k];
+    int t = ((x - b->x[k]) * ex + (y - b->y[k]) * ey) / (L ? L : 1);    /* along the face, units */
+    if (t >= 0 && t <= L) { *nx = b->nx[k]; *ny = b->ny[k]; return best; }
+    int cx = t < 0 ? b->x[k] : b->x[k1], cy = t < 0 ? b->y[k] : b->y[k1];
+    int dx = x - cx, dy = y - cy, d = isqrt((u32)(dx * dx + dy * dy));
+    if (d == 0) d = 1;
+    *nx = (dx << 14) / d; *ny = (dy << 14) / d;
+    return d;
+}
+#define NM_NEAR_BLDS(px, py, ...) do { int cx_ = (px) >> 10, cy_ = (py) >> 10; \
+    for (int j_ = cy_ - 1; j_ <= cy_ + 1; j_++) { if ((unsigned)j_ >= NM_NC) continue; \
+        int i0_ = cx_ - 1 < 0 ? 0 : cx_ - 1, i1_ = cx_ + 1 >= NM_NC ? NM_NC - 1 : cx_ + 1; \
+        for (int k_ = nm_bstart[j_ * NM_NC + i0_], e_ = nm_bstart[j_ * NM_NC + i1_ + 1]; k_ < e_; k_++) { const NmBld *b = &nm_blds[k_]; __VA_ARGS__ } } } while (0)
+
+ROM_THUMB int world_collide(int *px, int *py, int rad)
+{
+    int x = *px, y = *py, hit = 0;
+    NM_NEAR_BLDS(x, y, {
+        if (x < b->x0 - rad || x > b->x1 + rad || y < b->y0 - rad || y > b->y1 + rad) continue;
+        int nx, ny, d = quad_dist(b, x, y, &nx, &ny);
+        if (d < rad) { x += ((rad - d) * nx) >> 14; y += ((rad - d) * ny) >> 14; hit = 1; }
+    });
+    for (int it = 0; it < 4; it++) {
+        int nx, ny;
+        if (!nm_water_push(x, y, &nx, &ny)) break;
+        x += (nx * M(0.5)) >> 10; y += (ny * M(0.5)) >> 10; hit = 1;
+    }
+    *px = x; *py = y;
+    return hit;
+}
+
+ROM_THUMB int world_point_blocked(int x, int y, int margin)
+{
+    if (nm_surface(x, y) == NM_WATER) return 1;
+    NM_NEAR_BLDS(x, y, {
+        if (x <= b->x0 - margin || x >= b->x1 + margin || y <= b->y0 - margin || y >= b->y1 + margin) continue;
+        int e = 0;
+        for (; e < 4; e++) if ((((x - b->x[e]) * b->nx[e] + (y - b->y[e]) * b->ny[e]) >> 14) >= margin) break;
+        if (e == 4) return 1;
+    });
+    return 0;
+}
+
+static int point_in_buildings(int x, int y, int *nx, int *ny)
+{
+    int best = nm_water_push(x, y, nx, ny);
+    NM_NEAR_BLDS(x, y, {
+        if (x <= b->x0 || x >= b->x1 || y <= b->y0 || y >= b->y1) continue;
+        int qx, qy, d = quad_dist(b, x, y, &qx, &qy);
+        if (d < 0 && -d > best) { best = -d; *nx = qx >> 4; *ny = qy >> 4; }
+    });
+    return best;
+}
+
+int car_vs_world(int cx, int cy, int c, int s, int hl, int hw,
+                 int *nx, int *ny, int *qx, int *qy)
+{
+    int best = 0;
+    static const s8 pts[8][2] = { {1,1},{1,-1},{-1,1},{-1,-1},{0,1},{0,-1},{1,0},{-1,0} };
+    for (int i = 0; i < 8; i++) {
+        int f = pts[i][0] * hl, r = pts[i][1] * hw;
+        int px = cx + ((f * c + r * s) >> 14);
+        int py = cy + ((f * s - r * c) >> 14);
+        int tnx, tny;
+        int d = point_in_buildings(px, py, &tnx, &tny);
+        if (d > best) { best = d; *nx = tnx; *ny = tny; *qx = px; *qy = py; }
+    }
+    /* building corners inside the car */
+    const int reach = hl + hw;
+    NM_NEAR_BLDS(cx, cy, {
+        if (b->x1 < cx - reach || b->x0 > cx + reach || b->y1 < cy - reach || b->y0 > cy + reach) continue;
+        for (int q = 0; q < 4; q++) {
+            int wx = b->x[q], wy = b->y[q];
+            int dx = wx - cx, dy = wy - cy;
+            int lf = (dx * c + dy * s) >> 14, lr = (dx * s - dy * c) >> 14;
+            int pf = hl - (lf < 0 ? -lf : lf), pr = hw - (lr < 0 ? -lr : lr);
+            if (pf <= 0 || pr <= 0) continue;
+            int d, fx, fy;
+            if (pf < pr) { d = pf; int sg = lf > 0 ? -1 : 1; fx = sg * c >> 4; fy = sg * s >> 4; }
+            else { d = pr; int sg = lr > 0 ? -1 : 1; fx = sg * s >> 4; fy = -sg * c >> 4; }
+            if (d > best) { best = d; *nx = fx; *ny = fy; *qx = wx; *qy = wy; }
+        }
+    });
+    return best;
+}
+#else
 /* Push a circle (x,y,radius; units) out of buildings and the sea.
    Returns 1 if a collision happened. */
 ROM_THUMB int world_collide(int *px, int *py, int rad)
@@ -187,3 +297,4 @@ int car_vs_world(int cx, int cy, int c, int s, int hl, int hw,
     }
     return best;
 }
+#endif /* NEWMAP */

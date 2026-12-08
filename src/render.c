@@ -131,7 +131,15 @@ typedef struct {                                     /* one block, so the assemb
     s32 r[NHZ];                                      /* recip_z[z[k]] */
     u8 y[NHZ + 1];
 } HillT;
-_Static_assert(offsetof(HillT, z) == 36 && offsetof(HillT, r) == 96 && offsetof(HillT, y) == 216 && NHZ == 30 && HORIZON == 80 && NEARZ == 8 && HMAP_W == 180 && TMAP_ORIGIN == -1024 && SCR_H == 160, "vfill.s hill_sample / hill_march");
+_Static_assert(offsetof(HillT, z) == 36 && offsetof(HillT, r) == 96 && offsetof(HillT, y) == 216 && NHZ == 30 && HORIZON == 80 && NEARZ == 8 && SCR_H == 160, "hills.s hill_march");
+#ifdef NEWMAP
+_Static_assert(HM_W == 384 && HM_ORG == 0, "hills.s hill_sample (NEWMAP)");
+#else
+_Static_assert(HM_W == 180 && HM_ORG == -1024, "hills.s hill_sample");
+#endif
+#ifndef HOST
+const unsigned char *const hill_map = HM_DATA;       /* hills.s hill_sample reads the height map through this */
+#endif
 EWRAM_BSS HillT hill_t;
 #define hp_tab hill_t.hp
 #define hz_z hill_t.z
@@ -141,7 +149,7 @@ EWRAM_BSS HillT hill_t;
 EWRAM_BSS static u8 hz_of[256];
 #define OCCL(z) hz_y[hz_of[(z) >> 4]]
 EWRAM_BSS u32 rcp24[512];                            /* 2^24 / d */
-#define CFW 24                                       /* 64 m cells over the height map: flat height or 0xFFFF */
+#define CFW ((HM_W + 7) / 8)                         /* 64 m cells over the height map: flat height or 0xFFFF */
 EWRAM_BSS static u16 cflat[CFW * CFW];
 #define NGAP 96                                      /* ground seen between two walls of a column */
 EWRAM_BSS static u8 gap_x[NGAP], gap_a[NGAP], gap_b[NGAP];
@@ -159,14 +167,14 @@ TH_INL int th_ground_h(int x, int y)                 /* ground_h (ground.h), com
 #ifdef HOST
     return ground_h(x, y);
 #endif
-    int u = x - TMAP_ORIGIN, v = y - TMAP_ORIGIN;
-    const int hi = (HMAP_W - 1) * 128 - 1;
+    int u = x - HM_ORG, v = y - HM_ORG;
+    const int hi = (HM_W - 1) * 128 - 1;
     if (u < 0) u = 0; else if (u > hi) u = hi;
     if (v < 0) v = 0; else if (v > hi) v = hi;
     int fx = u & 127, fy = v & 127;
-    const unsigned char *p = terrain_hc + (v >> 7) * HMAP_W + (u >> 7);
+    const unsigned char *p = HM_DATA + (v >> 7) * HM_W + (u >> 7);
     int a = (p[0] << 7) + (p[1] - p[0]) * fx;
-    int b = (p[HMAP_W] << 7) + (p[HMAP_W + 1] - p[HMAP_W]) * fx;
+    int b = (p[HM_W] << 7) + (p[HM_W + 1] - p[HM_W]) * fx;
 #ifdef HILL_SCALE
     return ((((a << 7) + (b - a) * fy) >> 12) - 16) * HILL_SCALE;
 #else
@@ -189,7 +197,7 @@ static HILL_FN void hill_prep(void)
     int ys[3] = { C->y, C->y + ((s * far - c * side) >> 14), C->y + ((s * far + c * side) >> 14) };
     int x0 = xs[0], x1 = xs[0], y0 = ys[0], y1 = ys[0];
     for (int i = 1; i < 3; i++) { if (xs[i] < x0) x0 = xs[i]; if (xs[i] > x1) x1 = xs[i]; if (ys[i] < y0) y0 = ys[i]; if (ys[i] > y1) y1 = ys[i]; }
-    int cx0 = (x0 - TMAP_ORIGIN) >> 10, cx1 = (x1 - TMAP_ORIGIN) >> 10, cy0 = (y0 - TMAP_ORIGIN) >> 10, cy1 = (y1 - TMAP_ORIGIN) >> 10;
+    int cx0 = (x0 - HM_ORG) >> 10, cx1 = (x1 - HM_ORG) >> 10, cy0 = (y0 - HM_ORG) >> 10, cy1 = (y1 - HM_ORG) >> 10;
     if (cx0 < 0) cx0 = 0; if (cy0 < 0) cy0 = 0; if (cx1 > CFW - 1) cx1 = CFW - 1; if (cy1 > CFW - 1) cy1 = CFW - 1;
     if (cx0 > CFW - 1) cx0 = CFW - 1; if (cy0 > CFW - 1) cy0 = CFW - 1; if (cx1 < 0) cx1 = 0; if (cy1 < 0) cy1 = 0;
     int v = cflat[cy0 * CFW + cx0];
@@ -502,6 +510,66 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
 typedef struct { s16 idx; s16 key; } SortEnt;
 EWRAM_BSS static SortEnt vis[MAX_BUILDINGS];
 
+#ifdef NEWMAP
+/* new map: convex quads from ROM, near to far; a face is drawn when the camera is on its outer side */
+static void draw_buildings(void)
+{
+    int nv = 0;
+    const int cx = C->x, cy = C->y;
+    int bx0 = (cx - FARZ) >> 10, bx1 = (cx + FARZ) >> 10, by0 = (cy - FARZ) >> 10, by1 = (cy + FARZ) >> 10;
+    if (bx0 < 0) bx0 = 0; if (by0 < 0) by0 = 0; if (bx1 > NM_NC - 1) bx1 = NM_NC - 1; if (by1 > NM_NC - 1) by1 = NM_NC - 1;
+    for (int bj = by0; bj <= by1; bj++)
+    for (int i = nm_bstart[bj * NM_NC + bx0], ie = nm_bstart[bj * NM_NC + bx1 + 1]; i < ie; i++) {
+        const NmBld *b = &nm_blds[i];
+        int qx = cx < b->x0 ? b->x0 : (cx > b->x1 ? b->x1 : cx);
+        int qy = cy < b->y0 ? b->y0 : (cy > b->y1 ? b->y1 : cy);
+        int ax = cx - qx, ay = cy - qy;
+        if (ax < 0) ax = -ax;
+        if (ay < 0) ay = -ay;
+        int d = ax > ay ? ax + (ay >> 1) : ay + (ax >> 1);
+        if (d > FARZ) continue;
+        int behind = 0, right = 0, left = 0;
+        for (int k = 0; k < 4; k++) {
+            int xs, zs; to_cam(b->x[k], b->y[k], &xs, &zs);
+            if (zs < NEARZ) behind++;
+            if (xs * FX > zs * 62) right++;
+            if (-xs * FX > zs * 62) left++;
+        }
+        if (behind == 4 || right == 4 || left == 4) continue;
+        if (nv >= MAX_BUILDINGS) break;
+        int j = nv++;
+        while (j > 0 && vis[j - 1].key > d) { vis[j] = vis[j - 1]; j--; }
+        vis[j].idx = (s16)i; vis[j].key = (s16)d;
+    }
+    for (int k = 0; k < nv && cols_left > 0; k++) {
+        int bi = vis[k].idx;
+        const NmBld *b = &nm_blds[bi];
+#ifdef HILLS
+        int BB = href;                                   /* hills: the lowest profile height under its corners */
+        if (hills_frame) {
+            BB = 0x7fff;
+#pragma clang loop unroll(disable)
+            for (int q = 0; q < 4; q++) {
+                int zz = ((b->x[q] - cx) * C->c + (b->y[q] - cy) * C->s) >> 14;
+                if (zz < 0) zz = 0; if (zz > 4095) zz = 4095;
+                const s16 *hp = hp_tab + (zz >> 8);
+                int h = hp[0] + (((hp[1] - hp[0]) * (zz & 255)) >> 8);
+                if (h < BB) BB = h;
+            }
+        }
+#else
+        const int BB = b->base;
+#endif
+        for (int e = 0; e < 4; e++) {
+            if ((cx - b->x[e]) * b->nx[e] + (cy - b->y[e]) * b->ny[e] <= 0) continue;   /* camera behind this face */
+            int e1 = (e + 1) & 3, xa, za, xb, zb, L = b->len[e];
+            to_cam(b->x[e], b->y[e], &xa, &za); to_cam(b->x[e1], b->y[e1], &xb, &zb);
+            int nx = b->nx[e] < 0 ? -b->nx[e] : b->nx[e], ny = b->ny[e] < 0 ? -b->ny[e] : b->ny[e];
+            draw_wall(xa, za, 0, xb, zb, L, L, b->h, BB, b->mat, b->wmat, ny > nx, bi * (3 + 2 * e), b->style);
+        }
+    }
+}
+#else
 static void draw_buildings(void)
 {
     const World *w = &g_world;
@@ -577,6 +645,7 @@ static void draw_buildings(void)
     }
 }
 
+#endif
 /* ------------------------------------------------------ streets and sky */
 /* ---------------------------------------------------------------- ground */
 EWRAM_BSS static s32 col_k[SCR_W];                     /* column slope (2x-119)/(2FX), 16.16 */
@@ -727,6 +796,121 @@ static __attribute__((noinline)) void gen_run2(u16 *p, u16 *e, u32 u, u32 v, u32
 void gen_run(u16 *p, u16 *e, u32 u, u32 v, u32 su8, u32 sv8, u32 pp);               /* vfill.s */
 void gen_run2(u16 *p, u16 *e, u32 u, u32 v, u32 su8, u32 sv8, u32 pp0, u32 pp1);
 #endif
+#ifdef NEWMAP
+/* ------------------------------------------------ new map ground (newmap.h)
+   Per pixel: the 2 m cell under it (reused while the pixel stays in the same cell). Background cells
+   are one colour. In a road segment's cells the lateral and along-road positions (lat, lon) of the
+   pixel are kept incrementally (two adds per pixel; recomputed only when the segment changes), and
+   |lat| in 1/8 m picks the colour from the class's zone table: asphalt, lane lines, kerb, sidewalk,
+   or the surface beyond the sidewalk. */
+#include "newmap.h"
+enum { NZ_SIDE = 0xF0, NZ_DASHY, NZ_DASHW };
+EWRAM_BSS u8 nm_zone[2][5][128];                   /* [lane lines on][class][|lat| in 1/8 m] -> palette base or NZ_* */
+static const u8 nm_bg8[6] = { 8 + MAT_CONCRETE * 8, 8 + MAT_WATER * 8, 8 + MAT_GRASS * 8, 8 + MAT_SAND * 8, 8 + MAT_GRASS * 8, 8 + MAT_SIDEWALK * 8 };
+#define NB_ASPH (8 + MAT_ASPHALT * 8 + 1)
+#define NB_YEL (8 + MAT_YELLOW * 8 + 1)
+#define NB_WHITE (8 + MAT_SILVER * 8 + 1)
+__attribute__((section(".romcode"))) static void nm_zones_init(void)
+{
+    static const u8 w8s[5] = NM_CLS_W8;
+    for (int ln = 0; ln < 2; ln++)
+    for (int c = 0; c < 5; c++) {
+        int w = w8s[c];
+        for (int a = 0; a < 128; a++) {
+            int z;
+            if (a < w) {
+                z = NB_ASPH;
+                if (ln) {
+                    if (c == NM_C_AVENUE || c == NM_C_HIGHWAY) {
+                        if (a == 0) z = NB_YEL;                       /* double yellow centre line */
+                        else if (a == w / 2) z = NZ_DASHW;            /* lane divider */
+                        else if (c == NM_C_HIGHWAY && a == w - 3) z = NB_WHITE;   /* edge line */
+                    } else if (a == 0) z = NZ_DASHY;                  /* two-lane street: dashed centre line */
+                }
+            } else if (c == NM_C_HIGHWAY) z = NZ_SIDE;
+            else if (a == w) z = 8 + MAT_SIDEWALK * 8;                /* kerb */
+            else if (a < w + 24) z = 8 + MAT_SIDEWALK * 8 + 1;        /* 3 m sidewalk */
+            else z = NZ_SIDE;
+            nm_zone[ln][c][a] = (u8)z;
+        }
+    }
+}
+static inline u32 nm_shade(u32 u, u32 v) { return ((u >> 21) * 0x9E3779B1u ^ (v >> 21) * 0x85EBCA77u) >> 31; }
+/* the palette base of a background or junction cell code */
+static inline u32 nm_bg(int c, u32 u, u32 v) { return c == NM_JUNCTION ? NB_ASPH : nm_bg8[c & 7] + nm_shade(u, v); }
+typedef struct { const NmSeg *s; s32 lat, lon, dlat, dlon; const u8 *zt; u8 sb[2]; } NmSegRun;
+/* set up a segment at map point (u, v) for steps (su, sv) */
+static __attribute__((noinline)) void nm_seg_setup(NmSegRun *R, const NmSeg *s, u32 u, u32 v, u32 su, u32 sv, int lanes)
+{
+    s32 dx = (s32)(u - ((u32)s->mx << 16)), dy = (s32)(v - ((u32)s->my << 16));
+    int tx = s->tx, ty = s->ty;
+    R->s = s;
+    R->lat = (s32)(((s64)dx * -ty + (s64)dy * tx) >> 14);
+    R->lon = (s32)(((s64)dx * tx + (s64)dy * ty) >> 14) + ((s32)s->s0 << 16);
+    R->dlat = (s32)(((s64)(s32)su * -ty + (s64)(s32)sv * tx) >> 14);
+    R->dlon = (s32)(((s64)(s32)su * tx + (s64)(s32)sv * ty) >> 14);
+    R->zt = nm_zone[lanes][s->cls];
+    R->sb[0] = (u8)nm_bg(s->side0, u, v); R->sb[1] = (u8)nm_bg(s->side1, u, v);
+}
+static inline __attribute__((always_inline)) u32 nm_seg_px(const NmSegRun *R)
+{
+    s32 lat = R->lat;
+    u32 a = (u32)(lat < 0 ? -lat : lat) >> 17;
+    if (a > 127) a = 127;
+    u32 z = R->zt[a];
+    if (z < NZ_SIDE) return z;
+    if (z == NZ_SIDE) return R->sb[lat < 0];
+    if ((R->lon >> 22) & 1) return NB_ASPH;
+    return z == NZ_DASHY ? NB_YEL : NB_WHITE;
+}
+/* the cell code at map point (u, v) and, for a segment cell, its segment */
+static inline __attribute__((always_inline)) int nm_cell_uv(u32 u, u32 v, const NmSeg **sp)
+{
+    if (u >= ((u32)NM_UNITS << 16) || v >= ((u32)NM_UNITS << 16)) return NM_WATER;
+    const NmChunk *ch = &nm_crec[nm_ctab[(v >> 26) * NM_NC + (u >> 26)]];
+    int c = nm_cells[ch->cells + (((v >> 21) & 31) << 5) + ((u >> 21) & 31)];
+    if (c < NM_JUNCTION) *sp = &nm_segs[nm_refs[ch->list + c]];
+    return c;
+}
+/* pixels p..e-1 of one row (two rows when p2: rows p and p + SCR_W with fog offsets pp, pp2) */
+static __attribute__((noinline)) void nm_run(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, u32 pp2, int two, int lanes)
+{
+    u32 cu = ~u, cv = v, cb = 0;
+    int mode = 0;                                       /* 0: background colour cb, 1: segment */
+    NmSegRun R; R.s = 0; R.lat = R.lon = R.dlat = R.dlon = 0;
+    for (; p < e; p++, u += su, v += sv, R.lat += R.dlat, R.lon += R.dlon, pp = ROR16(pp), pp2 = ROR16(pp2)) {
+        if (((u ^ cu) | (v ^ cv)) >= (1u << 21)) {
+            cu = u; cv = v;
+            const NmSeg *s = 0;
+            int c = nm_cell_uv(u, v, &s);
+            if (c >= NM_JUNCTION) { mode = 0; cb = nm_bg(c, u, v) * 0x0101; }
+            else { mode = 1; if (s != R.s) nm_seg_setup(&R, s, u, v, su, sv, lanes); }
+        }
+        if (mode) cb = nm_seg_px(&R) * 0x0101;
+        if (two) p[SCR_W] = (u16)(cb + pp2);
+        p[0] = (u16)(cb + pp);
+    }
+}
+static __attribute__((noinline)) ROM_THUMB int nm_px(u32 u, u32 v, int lanes)
+{
+    const NmSeg *s = 0;
+    int c = nm_cell_uv(u, v, &s);
+    if (c >= NM_JUNCTION) return (int)nm_bg(c, u, v);
+    NmSegRun R; nm_seg_setup(&R, s, u, v, 0, 0, lanes);
+    return (int)nm_seg_px(&R);
+}
+static void gen_span(u16 *row, int x, int x1, int gu, int gv, int su, int sv, int fe, int fo, int lanes)
+{
+    u32 pe = (u32)fe * 0x0101, po = (u32)fo * 0x0101;
+    u32 pp = (x & 1) ? po | (pe << 16) : pe | (po << 16);
+    nm_run(row + x, row + x1, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, pp, 0, 0, lanes);
+}
+static void gen_span2(u32 *dst, int n, int gu, int gv, int su, int sv, u32 pp0, u32 pp1, int lanes)
+{
+    nm_run((u16 *)dst, (u16 *)dst + 2 * n, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, pp0, pp1, 1, lanes);
+}
+static __attribute__((noinline)) ROM_THUMB int ground_base(int gu, int gv, int lanes) { return nm_px((u32)gu << 3, (u32)gv << 3, lanes); }
+#else
 /* off-grid ground, columns x..x1-1 of one row */
 static void gen_span(u16 *row, int x, int x1, int gu, int gv, int su, int sv, int fe, int fo, int lanes)
 {
@@ -747,6 +931,7 @@ static __attribute__((noinline)) ROM_THUMB int ground_base(int gu, int gv, int l
     if ((unsigned)(gu >> 16) < GRID_TX && (unsigned)(gv >> 16) < GRID_TX) return grid_px(gu, gv, tile_pal, lot_base);
     return gen_slow((u32)(gu << 3) + GRID_U0, (u32)(gv << 3) + GRID_U0, lanes);
 }
+#endif
 /* Tight span loops, kept out of draw_ground so every variable stays in a register:
    n column pairs of on-grid ground, one texture sample per column. */
 #ifdef HOST
@@ -859,7 +1044,11 @@ static void draw_ground(void)
         /* is this whole row on the street grid? (it is a straight line in texel space) */
         const unsigned lim = GRID_TX;
         const int gue = gu + su * (SCR_W - 1), gve = gv + sv * (SCR_W - 1);
+#ifdef NEWMAP
+        const int ingrid = 0; (void)lim; (void)gue; (void)gve;
+#else
         const int ingrid = (unsigned)(gu >> 16) < lim && (unsigned)(gv >> 16) < lim && (unsigned)(gue >> 16) < lim && (unsigned)(gve >> 16) < lim;
+#endif
         #define PAIR_BASE(b) do { if (ingrid) { int tx_ = gu >> 16, ty_ = gv >> 16; b = tile_pal[((ty_ & 127) << 7) | (tx_ & 127)]; \
             if (b >= 0xFE) b = lot_base[(ty_ >> 7) * LOTW + (tx_ >> 7)] + (b & 1); } else b = ground_base(gu, gv, lanes); } while (0)
         if (z < 256 && y + 1 < SCR_H) {        /* near rows: one sample per column, shared by two rows */
@@ -1304,6 +1493,10 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
 {
 
     for (int t = 0; t < 128 * 8; t++) zone_of_t[t] = (u8)lane_zone(t);
+#ifdef NEWMAP
+    nm_init();
+    nm_zones_init();
+#endif
 #ifdef HILLS
     for (int d = 1; d < 512; d++) rcp24[d] = (1u << 24) / (u32)d;
     {   int n = 0;
@@ -1316,8 +1509,8 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
     for (int cy = 0; cy < CFW; cy++) for (int cx = 0; cx < CFW; cx++) {
         int v = -1;
         for (int j = cy * 8; j <= cy * 8 + 8; j++) for (int i = cx * 8; i <= cx * 8 + 8; i++) {
-            int jj = j < HMAP_W ? j : HMAP_W - 1, ii = i < HMAP_W ? i : HMAP_W - 1;
-            int h = terrain_hc[jj * HMAP_W + ii];
+            int jj = j < HM_W ? j : HM_W - 1, ii = i < HM_W ? i : HM_W - 1;
+            int h = HM_DATA[jj * HM_W + ii];
 #ifdef HILL_FLATT
             h = 4;
 #endif

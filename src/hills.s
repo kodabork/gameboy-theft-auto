@@ -2,6 +2,13 @@
 @ Hills (render.c hill_prep; the C versions there are used by the PC build, and _Static_asserts pin the constants).
 @ void hill_sample(s16 *out, int x16, int y16, int dx, int dy): out[i] = ground_h(x16 >> 4, y16 >> 4) for 18 steps
 @ (bilinear on terrain_hc: 8 m cells of 180 x 180 from TMAP_ORIGIN -1024, (height + 1 m) * 4 -> units)
+.ifdef NEWMAP
+    .equ HMW, 384                       @ new map: 384 x 384 cells from 0 (render.c checks)
+    .equ HMORG, 0
+.else
+    .equ HMW, 180
+    .equ HMORG, 1024                    @ -TMAP_ORIGIN
+.endif
     .section .iwram, "ax", %progbits
     .arm
     .align 2
@@ -9,17 +16,18 @@
 hill_sample:
     stmfd   sp!, {r4-r11, lr}
     ldr     r12, [sp, #36]              @ dy
-    ldr     r4, =terrain_hc
-    ldr     r7, =22911                  @ (HMAP_W - 1) * 128 - 1
+    ldr     r4, =hill_map               @ render.c: the height map (terrain_hc, or the new map's)
+    ldr     r4, [r4]
+    ldr     r7, =(HMW - 1) * 128 - 1
     mov     r6, #18
 1:  mov     r8, r1, asr #4
-    add     r8, r8, #1024               @ u = x - TMAP_ORIGIN, clamped to 0..hi
+    add     r8, r8, #HMORG              @ u = x - origin, clamped to 0..hi
     cmp     r8, #0
     movlt   r8, #0
     cmp     r8, r7
     movgt   r8, r7
     mov     r9, r2, asr #4
-    add     r9, r9, #1024
+    add     r9, r9, #HMORG
     cmp     r9, #0
     movlt   r9, #0
     cmp     r9, r7
@@ -28,7 +36,7 @@ hill_sample:
     and     r11, r9, #127               @ fy
     mov     r8, r8, lsr #7
     mov     r9, r9, lsr #7
-    mov     lr, #180
+    mov     lr, #HMW
     mla     r8, r9, lr, r8
     add     r8, r4, r8                  @ p
     ldrb    r9, [r8]
@@ -36,8 +44,8 @@ hill_sample:
     sub     lr, lr, r9
     mul     lr, r10, lr
     add     r9, lr, r9, lsl #7          @ a = (p[0] << 7) + (p[1] - p[0]) * fx
-    ldrb    lr, [r8, #180]
-    ldrb    r8, [r8, #181]
+    ldrb    lr, [r8, #HMW]
+    ldrb    r8, [r8, #HMW + 1]
     sub     r8, r8, lr
     mul     r8, r10, r8
     add     lr, r8, lr, lsl #7          @ b

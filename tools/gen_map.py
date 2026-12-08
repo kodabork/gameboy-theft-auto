@@ -714,7 +714,7 @@ def build_heights(landm):
         H = Hn
     Hs = H.copy(); Hs[1:-1, 1:-1] = (H[1:-1, 1:-1] * 4 + H[:-2, 1:-1] + H[2:, 1:-1] + H[1:-1, :-2] + H[1:-1, 2:]) / 8
     H = np.where(hilly & lw, Hs, 0)
-    H = H + 1.5 * lw                                      # quay level on land, sea level in the water
+    H = H + 1.5                                           # quay level on land and water alike: views of flat districts and the sea stay flat (fast path)
     return np.clip(np.round((H + 1.0) * 4), 0, 255).astype(np.uint8)   # same code as terrain_hc: (height + 1 m) * 4
 
 def h_at(HC, x, y):
@@ -751,7 +751,7 @@ CLS_ID = {'lane': 0, 'street': 1, 'edge': 2, 'avenue': 3, 'highway': 4}
 NC = MW // 64                                             # 48 chunks of 64 m per side
 U = 16                                                    # world units per metre
 
-def write_blob(path, chunks, table, segs, side, blds, trees, lamps, HC, radar):
+def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC, radar):
     import struct
     r = random.Random(5)
     parts = []                                            # (name, bytes)
@@ -790,7 +790,19 @@ def write_blob(path, chunks, table, segs, side, blds, trees, lamps, HC, radar):
         mat = MATN[r.choice(mats)]; wmat = MATN[wm]
         if b['d'] == 'downtown' and h > 40 and r.random() < 0.5: mat, wmat = MATN['GLASS'], MATN['SILVER']
         base = min(h_at(HC, x, y) for x, y in c)
-        bb += struct.pack('<8HHhBBBB', *[int(round(v * U)) for p in c for v in p], int(round(h * U)), int(round(base * U)) - 4, mat, wmat, 0, 0)
+        ci = [(int(round(x * U)), int(round(y * U))) for x, y in c]
+        nrm, lens = [], []
+        for k in range(4):                                # outward unit normals (Q14) and edge lengths (units)
+            (px, py), (qx, qy) = ci[k], ci[(k + 1) % 4]
+            L = math.hypot(qx - px, qy - py); lens.append(int(round(L)))
+            nrm.append((int(round((qy - py) / L * 16384)), int(round(-(qx - px) / L * 16384))))
+        xs = [p[0] for p in ci]; ys = [p[1] for p in ci]
+        style = {'BROWN': 1, 'GLASS': 2, 'TRIM': 5, 'SAND': 4, 'SIDEWALK': 4}.get([k for k, v in MATN.items() if v == mat][0], -1)
+        if style < 0: style = (3 if r.random() < 0.5 else 2) if mat == MATN['CONCRETE'] else (4 if r.random() < 0.33 else 0)
+        # a wooden water tower on some older, mid-height roofs (old town, the Heights, Brookside, downtown walk-ups)
+        flags = int(mat != MATN['GLASS'] and 12 <= h <= 36 and min(lens) >= 9 * U and b['d'] in ('oldtown', 'heights', 'brookside', 'downtown') and r.random() < 0.3)
+        bb += struct.pack('<8H4H8h4HHhBBBB', *[v for p in ci for v in p][0::2], *[v for p in ci for v in p][1::2], min(xs), min(ys), max(xs), max(ys),
+                          *[n[0] for n in nrm], *[n[1] for n in nrm], *lens, int(round(h * U)), int(round(base * U)) - 4, mat, wmat, style, flags)
     tflat, tstart = bucket(trees, lambda t: (t[0], t[1]))
     tb = b''.join(struct.pack('<HH', int(round(x * U)), int(round(y * U)) | 0) + b'' for x, y, k in tflat)
     tk = bytes(k for x, y, k in tflat) + b'\0' * ((-len(tflat)) % 4)
@@ -822,11 +834,20 @@ def write_blob(path, chunks, table, segs, side, blds, trees, lamps, HC, radar):
     counts = dict(segs=len(segs), chunks=len(chunks), blds=len(bflat), trees=len(tflat), lamps=len(lflat), radar_chunks=len(rchunks) // 512)
     print('blob', path, len(out), 'bytes', counts)
     # the header the game reads: section order and counts
-    with open(os.path.join(os.path.dirname(path), 'newmap_gen.h'), 'w') as f:
-        f.write('/* written by tools/gen_map.py */\n')
-        for i, (name, data) in enumerate(secs): f.write('#define NM_SEC_%s %d\n' % (name.upper(), i))
-        f.write('#define NM_NSEC %d\n' % len(secs))
+    with open(hdr_path, 'w') as f:
+        f.write('/* written by tools/gen_map.py: where each table sits in build/newmap/newmap.bin */\n')
+        f.write('#ifndef NEWMAP_GEN_H\n#define NEWMAP_GEN_H\n')
+        for (name, data), (o, n) in zip(secs, offs): f.write('#define NM_OFF_%s %d\n#define NM_LEN_%s %d\n' % (name.upper(), o, name.upper(), n))
         for k, v in counts.items(): f.write('#define NM_N_%s %d\n' % (k.upper(), v))
+        f.write('#define NM_BLOB_SIZE %d\n' % len(out))
+        f.write('#define NM_NC %d          /* 64 m chunks per side */\n' % NC)
+        f.write('#define NM_HMAP_W %d     /* height map: %d m cells, (height + 1 m) * 4 */\n' % (HC.shape[0], HCELL))
+        f.write('#define NM_RADAR_W %d    /* radar: 2 m texels, chunks of 32 x 32 (4 bits) */\n' % radar.shape[0])
+        f.write('#define NM_CLS_W8 { %s }   /* half width of each road class, 1/8 m: lane street edge avenue highway */\n' %
+                ', '.join(str(int(W[c] / 2 * 8)) for c in ('lane', 'street', 'edge', 'avenue', 'highway')))
+        x0, y0 = START
+        f.write('#define NM_START_X %d\n#define NM_START_Y %d\n#define NM_START_HEAD %d\n' % (int(x0 * U), int(y0 * U), START_HEAD))
+        f.write('#endif\n')
     return counts
 
 def stats(M):
@@ -852,9 +873,18 @@ if __name__ == '__main__':
     print('segments', len(segs), 'unique chunks', len(chunks), 'segment refs', nsl,
           'bytes ~', len(chunks) * 1024 + nsl * 2 + len(segs) * 16 + len(table) * 2, 'max segs/chunk', max(len(i) for i, _ in chunks))
     trees = place_trees(M, occ); lamps = place_lamps(M)
+    # where a new game starts: the right-hand lane of the Old Town street nearest the Act One corner
+    global START, START_HEAD
+    tx_, ty_ = 1180 + OFS, 2010 + OFS
+    k = min((i for i, sg in enumerate(segs) if sg[5] in ('street', 'avenue') and math.hypot(sg[2] - sg[0], sg[3] - sg[1]) > 30),
+            key=lambda i: math.hypot((segs[i][0] + segs[i][2]) / 2 - tx_, (segs[i][1] + segs[i][3]) / 2 - ty_))
+    ax, ay, bx, by, w, cls = segs[k]; L = math.hypot(bx - ax, by - ay); dx, dy = (bx - ax) / L, (by - ay) / L
+    START = ((ax + bx) / 2 - dy * w / 2, (ay + by) / 2 + dx * w / 2)
+    START_HEAD = int(round(math.atan2(dy, dx) / (2 * math.pi) * 4096)) & 4095   # game headings: forward = (cos, sin)
+    print('start', START, START_HEAD, cls)
     HC = build_heights(landm); radar = build_radar(M, blds)
     print('trees', len(trees), 'lamps', len(lamps), 'height max m', HC.max() / 4 - 1)
-    write_blob(os.path.join(out, 'newmap.bin'), chunks, table, segs, side, blds, trees, lamps, HC, radar)
+    write_blob(os.path.join(out, 'newmap.bin'), sys.argv[2] if len(sys.argv) > 2 else os.path.join(out, 'newmap_gen.h'), chunks, table, segs, side, blds, trees, lamps, HC, radar)
     Image.fromarray((HC.astype(np.float32) * 2).clip(0, 255).astype(np.uint8)).save(os.path.join(out, 'heights.png'))
     for name, (x0, y0) in (('oldtown', (1000, 1950)), ('downtown', (1050, 1150)), ('brook', (1900, 1500)), ('hills', (1150, 380)), ('shore', (850, 1300))):
         decode_preview(chunks, table, segs, side, x0 + OFS - 64, y0 + OFS - 64, 128, 4).save(os.path.join(out, 'dec_%s.png' % name))
