@@ -3576,6 +3576,11 @@ void game_init(void)
 /* ------------------------------------------------------------ update */
 /* ------------------------------------------------------------ save game (SRAM) */
 #define SAVE_MAGIC 0x31415447u               /* "GTA1" */
+#ifdef NEWMAP
+#define SAVE_MAP 2                             /* which map the position belongs to (ver) */
+#else
+#define SAVE_MAP 1
+#endif
 #ifdef HOST
 static u8 sram_sim[512];
 #define SRAM_B(i) sram_sim[i]
@@ -3628,7 +3633,7 @@ static void save_write(void)
 {
     SaveData d;
     { u8 *z = (u8 *)&d; for (unsigned i = 0; i < sizeof d; i++) z[i] = 0; }   /* no stray padding bytes in the checksum */
-    d.magic = SAVE_MAGIC; d.ver = 1; d.mission = (u16)(mission | (story_flags << 8)); d.money = pl.money; d.hp = (s16)pl.hp;
+    d.magic = SAVE_MAGIC; d.ver = SAVE_MAP; d.mission = (u16)(mission | (story_flags << 8)); d.money = pl.money; d.hp = (s16)pl.hp;
     d.owned = pl.owned; d.weapon = pl.weapon;
     for (int i = 1; i < 5; i++) d.ammo[i] = pl.ammo[i];
     d.ammo[0] = pl.ammo[5];                       /* slot 0 (fists) was unused: it holds the rockets */
@@ -3695,13 +3700,16 @@ static void load_game(const SaveData *d)
     pl.owned = d->owned; pl.weapon = d->weapon;
     for (int i = 1; i < 5; i++) pl.ammo[i] = d->ammo[i];
     pl.ammo[0] = 0; pl.ammo[5] = d->ammo[0];
-    /* back where the game was saved: in the car you saved in, or on foot with no free car */
-    pl.x = Q8(d->x); pl.y = Q8(d->y);
+    /* back where the game was saved: in the car you saved in, or on foot with no free car. A save made
+       on the other map keeps its progress, but you start where a new game does (in the car you had) */
+    if (d->ver == SAVE_MAP) { pl.x = Q8(d->x); pl.y = Q8(d->y); }
+    else { pl.x = cars[0].x; pl.y = cars[0].y; }
     int set = (d->car & 255) - 1;
     if (set >= 0 && set < CAR_NSETS) {
         Car *c = &cars[0];
         c->model = (u16)(CAR_COUPE_BLUE + set * CAR_SET_FRAMES); c->police = 0;
-        c->x = pl.x; c->y = pl.y; c->head = Q8((d->car >> 8) << 4); cam_ang = c->head;
+        c->x = pl.x; c->y = pl.y; if (d->ver == SAVE_MAP) c->head = Q8((d->car >> 8) << 4);
+        cam_ang = c->head;
         pl.in_car = 0; pl.head = c->head;
     } else { pl.in_car = -1; cars[0].active = 0; }
 }
