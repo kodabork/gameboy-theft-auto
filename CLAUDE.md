@@ -317,10 +317,45 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
   - `fix_road_ends` runs ends that stop short on to the nearest road and cuts back short overshoots, so no street dead-ends (dead ends 0).
   - game.c `nav_*`: cars follow an edge in the right-hand lane (avenues and highways: inner or outer lane) and pick a new edge at each node (no U-turns or sharp turns; highways prefer highways). `spawn_traffic_near` picks a random segment 60-130 m away. One empty traffic slot respawns per frame.
 - Hills: `build_heights` in gen_map.py (the Heights, Cliffside, Gull Island; 18% grade limit). The renderer and physics read the height map through `HM_DATA` / `HM_W` / `HM_ORG` (ground.h); hills.s and vfill.s get `-Wa,-defsym,NEWMAP=1` (clang spells it with one dash; vfill.s then leaves out the old grid ground code).
-- Not ported yet (switched off under NEWMAP): peds, street crime, shops, missions, pickups. Police spawn through `spawn_traffic_near`. Parked cars use kerb spots on random segments.
+- Everything is ported. Police spawn through `spawn_traffic_near`; parked cars use kerb spots on random segments.
+- **Peds:** they walk the nav edges on the sidewalk.
+  - Ped fields `ne, nk, nd, sr`, cached target `wtx, wty, wok`.
+  - `ped_nav_target` sets corners back from the crossing street (`PED_SIDE`).
+  - `ped_nav_step` prefers going round the block.
+  - `place_ped_near` spawns 10 m or more from nodes.
+  - Street crime runs as on the old map.
+- **Pickups and cats:**
+  - Pickups sit mid-edge on the sidewalk on about one street in seven, indexed per 64 m chunk (`PKG`).
+  - Cats walk sidewalk stretches kept 9 m clear of the ends (`StreetCat` `ax, ay, len, ux, uy`).
+- **Shops:** `place_shops` (gen_map.py) puts the 36 doors in the middle of front-row building faces.
+  - Placement uses `SHOP_TAB`, in the same order as before (pool hall 0, bowling 1, clubs 32-35).
+  - Doors are spread out and kept clear of trees and lamps.
+  - Blob section `shops` (`NmShop`: door, step out `ex, ey`, type).
+  - The game copies them in `setup_shops`. A bought car goes in the kerb lane out front.
+  - `wpos16` (game.h) is u16 on the new map for shop and HUD marker coordinates.
+- **Missions:** `mpos(old_x, old_y, kind)` (game.c, above `setup_missions`) moves an old-map spot to the new map.
+  - The old district box is stretched over the new district's outline box (`NM_DBOX`, inset 1/16).
+  - Mapping: Docks to Old Town, the Heights, Downtown, Industrial, Gull Island.
+  - The spot is snapped to the first clear spot on the 6 nearest street pieces of that district (blob `dist_chunk`: district per chunk).
+  - Kinds: `MP_WALK` (sidewalk), `MP_KERB` (parked, facing traffic, `mp_head`), `MP_LANE` (kerb lane).
+  - Story steps translate once per step (`step_x/y/h`); markers go through `story_marker`.
+  - `park_at` and `kerb_row` place job cars; `car_on_road` uses the nav.
+  - On the old map `mpos` returns the point unchanged.
+  - The scratchpad `spots.c` audits every spot (all on sidewalk or lane).
+- **Saves:** `SaveData.ver` = `SAVE_MAP` (1 old, 2 new). A save from the other map keeps its progress and starts at the new-game spot.
+- **Tests:** `mission_test`, `street_test`, the ASan fuzz and the debug keys all build with `-DNEWMAP` (call `nm_init()` and define `tex_pixels`).
 - Test keys (PC build and `EXTRA_CF="-DDEBUG_NMTP=0x3421A"`): `(dir+1) << 16 | x << 8 | y` with x, y in 16 m steps puts the car in the nearest road's right lane. Examples: 0x3421A is the top of the Heights looking down to the harbour; 0x1519D is the Gull Island bridge; 0x15A7D is the Old Town east bridge; 0x16E46 is the creek street. The PC build calls `game_build_scene` every frame, as the GBA does (camera smoothing). The PC build's `game_debug` line `traffic N on-road .. in-building ..` checks that traffic stays on the roads.
-- Speed (bench.sh): 21.9 fps with traffic, rails off (old map 22.0). With rails the late part of the drive differs: the car now stops at a rail instead of driving into the sea. Compare with `HIST=60-300`. IWRAM `__bss_end` 0x7590, lowest stack 0x7A40.
-  - Biggest costs: render_frame (walls, ground setup) ~21%, `nm_run_a` ~17%, `tex_column` + `texcol1` ~14%, game_update ~7%.
+- Speed (bench.sh):
+  - 21.9 fps with traffic and no rails (old map 22.0).
+  - With rails the late part of the drive differs: the car now stops at a rail instead of driving into the sea. Compare with `HIST=60-300`.
+  - With peds, crime, shops and missions: 19.95. After the speed pass: 20.31.
+    - Water towers moved to their own table (`towers`, `tower_start`).
+    - The camera boom calls `world_first_blocked` once instead of `world_point_blocked` per point.
+    - `ped_move` uses constant divisors.
+  - IWRAM `__bss_end` 0x75F8.
+  - Biggest costs: render_frame ~22% (sky ~6.6%, walls, ground setup), ground (`nm_run_a` + helpers) ~27%, walls (`tex_column`, `texcol*`) ~10%, game_update ~12% (update_peds ~3.3%), game_build_scene ~4.4%, radar 3.6%.
+  - Tried and dropped: a row-by-row sky fill (STM-style runs plus a cloud pass). It was slower (cloud pixels dominate) and used about 800 bytes more IWRAM.
+  - Division calls: draw_wall makes about 60 a frame (dx16 per wall), worth about 1%.
 
 ## Ideas not done yet
 - Boats (the yacht model exists; needs water driving).
