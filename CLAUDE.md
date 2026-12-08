@@ -301,12 +301,26 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 ## New map engine (NEWMAP, in progress)
 - `NEWMAP=1 ./build.sh` builds the new map; without it the old grid map builds exactly as before (pixel-identical, same bench). `tools/gen_map.py build/newmap src/newmap_gen.h` (about 21 s; build.sh re-runs it when the script is newer than `build/newmap/newmap.bin`) writes one blob (`src/newmap.s` includes it; the PC build loads it in `nm_init`). Layout and accessors: `src/newmap.h`.
 - Frame: 1/16 m units, origin at the north-west corner, 0..49152 (3072 m), 48 x 48 chunks of 64 m.
-- Ground: per chunk 32 x 32 cells of 2 m (a background code 0x80-0x85, a road segment index, or 127 = junction), drawn by `nm_run` in render.c from each segment's exact centre line (zone tables `nm_zone`). `nm_run` is about 41% of a frame: an ARM rewrite is the next speed step.
-- Buildings: convex quads (`NmBld`, 56 bytes) bucketed by chunk; `draw_buildings` (NEWMAP) draws the faces the camera sees. Collision in collide.c (NEWMAP block). Trees, lamps and roof water towers come from ROM tables in `game_build_scene`.
-- Hills: `build_heights` in gen_map.py (the Heights, Cliffside, Gull Island; 18% grade limit). The renderer and physics read the height map through `HM_DATA` / `HM_W` / `HM_ORG` (ground.h); hills.s gets `-Wa,-defsym,NEWMAP=1` (clang spells it with one dash).
-- Not ported yet (switched off under NEWMAP): traffic, peds, police, street crime, shops, missions, pickups. Parked cars use kerb spots on random segments.
-- Test keys (PC build and `EXTRA_CF="-DDEBUG_NMTP=0x3421A"`): `(dir+1) << 16 | x << 8 | y` with x, y in 16 m steps puts the car in the nearest road's right lane (0x3421A: top of the Heights looking down to the harbour). The PC build now calls `game_build_scene` every frame, as the GBA does (camera smoothing).
-- Speed: 16.6 fps in the bench (old map 22.0). IWRAM `__bss_end` 0x7634 with hills, lowest stack 0x7A40.
+- Ground: per chunk 32 x 32 cells of 2 m (a background code 0x80-0x85, a road segment index, or 127 = junction), worked out from each segment's exact centre line (signed zone table `nm_zs`, lat >> 17).
+  - `nm_run_a` in `src/nmrun.s` (ARM, IWRAM) draws a row; the C `nm_run` stays for the PC build (`EXTRA_CF=-DNM_C` builds a GBA reference with it). Its state struct `NmRS` is pinned by `_Static_assert`s; the C helpers `nm_chunk_ld` / `nm_seg_ld` load a chunk and a segment.
+  - Near rows: row y + 1 = row y + the fog difference, word-wise (`nm_copy2`).
+  - `draw_ground` (NEWMAP version): ground columns per row as bit masks of even and odd columns, flipped by `gtog` where a ground range starts or stops. So ground shows below the nearest wall, above a guard rail lower than the eye, and between two walls. The old map keeps its own `draw_ground`.
+- Buildings: convex quads (`NmBld`, 56 bytes) bucketed by chunk; `draw_buildings` (NEWMAP) draws the faces the camera sees. Collision in collide.c (NEWMAP block; `car_vs_world` scans nearby quads once into `cand[8]`; `nm_is_water`). Trees, lamps and roof water towers (flags bit 0) come from ROM tables in `game_build_scene`.
+- Guard rails (owner's request): `place_rails` in gen_map.py puts concrete rails wherever a road runs beside water (bridges, quays).
+  - Position: at the outer edge of the sidewalk; on highways, at the edge of the asphalt.
+  - Pieces are straight, at most 48 m long, 1 m high and 1.2 m deep toward the water, so fast cars can't pass through.
+  - They are `NmBld` quads with flags bit 1 and `RAIL_STYLE` 3. A 1 m wall is all parapet tile. Flag bits 4-7 skip end faces where the next piece joins.
+  - The renderer keeps the nearest rail per column apart from the nearest tall wall (`col_liz` / `col_ltop`, EWRAM), so sprites behind a rail show above it.
+  - About 1160 pieces, 23.7 km. Cost about 1% where rails are in view. Buildings and the radar don't change (rails take no random draws and are added after `build_radar`). `NO_RAILS=1` leaves them out.
+- Road network (traffic): `build_nav` in gen_map.py.
+  - Nodes are road crossings and ends, merged greedily within 5 m. Edges are the road pieces between nodes, simplified to 0.3 m. Every ground segment links to its edge (`nm_segref`).
+  - `fix_road_ends` runs ends that stop short on to the nearest road and cuts back short overshoots, so no street dead-ends (dead ends 0).
+  - game.c `nav_*`: cars follow an edge in the right-hand lane (avenues and highways: inner or outer lane) and pick a new edge at each node (no U-turns or sharp turns; highways prefer highways). `spawn_traffic_near` picks a random segment 60-130 m away. One empty traffic slot respawns per frame.
+- Hills: `build_heights` in gen_map.py (the Heights, Cliffside, Gull Island; 18% grade limit). The renderer and physics read the height map through `HM_DATA` / `HM_W` / `HM_ORG` (ground.h); hills.s and vfill.s get `-Wa,-defsym,NEWMAP=1` (clang spells it with one dash; vfill.s then leaves out the old grid ground code).
+- Not ported yet (switched off under NEWMAP): peds, street crime, shops, missions, pickups. Police spawn through `spawn_traffic_near`. Parked cars use kerb spots on random segments.
+- Test keys (PC build and `EXTRA_CF="-DDEBUG_NMTP=0x3421A"`): `(dir+1) << 16 | x << 8 | y` with x, y in 16 m steps puts the car in the nearest road's right lane. Examples: 0x3421A is the top of the Heights looking down to the harbour; 0x1519D is the Gull Island bridge; 0x15A7D is the Old Town east bridge; 0x16E46 is the creek street. The PC build calls `game_build_scene` every frame, as the GBA does (camera smoothing). The PC build's `game_debug` line `traffic N on-road .. in-building ..` checks that traffic stays on the roads.
+- Speed (bench.sh): 21.9 fps with traffic, rails off (old map 22.0). With rails the late part of the drive differs: the car now stops at a rail instead of driving into the sea. Compare with `HIST=60-300`. IWRAM `__bss_end` 0x7590, lowest stack 0x7A40.
+  - Biggest costs: render_frame (walls, ground setup) ~21%, `nm_run_a` ~17%, `tex_column` + `texcol1` ~14%, game_update ~7%.
 
 ## Ideas not done yet
 - Boats (the yacht model exists; needs water driving).

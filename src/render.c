@@ -28,6 +28,16 @@ static s16 col_ymax[SCR_W];
 static s16 col_wtop[SCR_W];
 static s32 col_wiz[SCR_W];   /* inverse depth of nearest wall (0 = none) */
 static int cols_left;
+#ifdef NEWMAP
+#ifndef HILLS
+#error "NEWMAP needs HILLS (row depths come from row_z)"
+#endif
+EWRAM_BSS static s16 col_ltop[SCR_W];   /* EWRAM: only guard rails and sprite columns read them */
+EWRAM_BSS static s32 col_liz[SCR_W];   /* the nearest low wall (guard rail) in front of the nearest tall wall: things behind it show above it */
+static int wall_low;         /* draw_buildings: the wall being drawn is a guard rail */
+EWRAM_BSS static u32 gtog[SCR_H + 1][4];   /* ground rows: per row, the columns where ground starts or stops (even/odd column, pair word) */
+#define GTOG(y, x) (gtog[y][((x) & 1) * 2 + ((x) >> 6)] ^= 1u << (((x) >> 1) & 31))
+#endif
 
 static const Camera *C;
 static u16 *FB;
@@ -454,7 +464,20 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
         int yt = HORIZON - ((hc * izc) >> 16);
         if (yt > ym) continue;                                  /* hidden in this column */
         int yb = HORIZON + ((camh * izc) >> 16);
-#ifdef HILLS
+#ifdef NEWMAP
+        { int o = oc16 >> 16; if (yb > o) yb = o; }             /* nearer ground hides the rest */
+        int rs = yt < 0 ? 0 : yt;
+        int re = yb - 1 < ym ? yb - 1 : ym;
+        if (col_gfl[c] > SCR_H) col_gfl[c] = (s16)(yb < 0 ? 0 : yb);   /* the nearest wall: ground below it */
+        else if (re < ym) {                                     /* ground between this wall and the nearer one (rows g0..ym) */
+            int g0 = re + 1 > rs ? re + 1 : rs; if (g0 < ytop) g0 = ytop;
+            if (g0 <= ym) { GTOG(g0, c); GTOG(ym + 1, c); }
+        }
+        if (col_wiz[c] == 0) {
+            if (!wall_low) { col_wiz[c] = izc; col_wtop[c] = yt; }
+            else if (col_liz[c] == 0) { col_liz[c] = izc; col_ltop[c] = yt; }
+        }
+#elif defined(HILLS)
         { int o = oc16 >> 16; if (yb > o) yb = o; }             /* nearer ground hides the rest */
         int rs = yt < 0 ? 0 : yt;
         int re = yb - 1 < ym ? yb - 1 : ym;
@@ -568,12 +591,15 @@ static void draw_buildings(void)
 #endif
         for (int e = 0; e < 4; e++) {
             if ((cx - b->x[e]) * b->nx[e] + (cy - b->y[e]) * b->ny[e] <= 0) continue;   /* camera behind this face */
+            if (b->flags & (16 << e)) continue;                                        /* a guard rail's end where the next piece joins */
             int e1 = (e + 1) & 3, xa, za, xb, zb, L = b->len[e];
             to_cam(b->x[e], b->y[e], &xa, &za); to_cam(b->x[e1], b->y[e1], &xb, &zb);
             int nx = b->nx[e] < 0 ? -b->nx[e] : b->nx[e], ny = b->ny[e] < 0 ? -b->ny[e] : b->ny[e];
+            wall_low = b->flags & 2;
             draw_wall(xa, za, 0, xb, zb, L, L, b->h, BB, b->mat, b->wmat, ny > nx, bi * (3 + 2 * e), b->style);
         }
     }
+    wall_low = 0;
 }
 #else
 static void draw_buildings(void)
@@ -1030,7 +1056,7 @@ static inline int ctz32(u32 x)
                                 31, 27, 13, 23, 21, 19, 16, 7, 26, 12, 18, 6, 11, 5, 10, 9 };
     return tab[(x * 0x077CB531u) >> 27];
 }
-#ifdef HILLS
+#if defined(HILLS) && !defined(NEWMAP)
 static HILL_FN void hill_gaps(int gu0, int gv0, int du0, int dv0, int ddu, int ddv)   /* ground seen between two walls of a column */
 {
     for (int i = 0; i < ngap; i++) {
@@ -1051,6 +1077,122 @@ __attribute__((noinline, section(".romcode"))) static void lots_init(void)
         tile_pal[128 * 128 + (i / LOTW) * 32 + i % LOTW] = lot_base[i];
     }
 }
+#ifdef NEWMAP
+/* new map: floor-cast row by row into every pixel not covered by a wall. A column can show ground in
+   several row ranges (below its nearest wall, above a guard rail lower than the eye, between two walls),
+   so the ground columns of each row are kept as bit masks of even and odd columns (L, R: pairs 0..31 in
+   word 0, 32..59 in word 1), flipped where a range starts or stops (gtog, filled in draw_wall and here). */
+static void draw_ground(void)
+{
+    const int c = C->c, s = C->s, gy0 = ytop;                  /* gy0: first row with ground */
+    const int gu0 = C->x << 13, gv0 = C->y << 13;            /* texel 16.16 */
+    const int du0 = (c << 2) + ((s * col_k[0]) >> 14), dv0 = (s << 2) - ((c * col_k[0]) >> 14);   /* units 16.16 per z */
+    const int kst = col_k[1] - col_k[0];
+    const int ddu = (s * kst) >> 14, ddv = -((c * kst) >> 14);
+    for (int x = 0; x < SCR_W; x++) {
+        int ym = col_ymax[x], gf = col_gfl[x];
+        if (gf > SCR_H) gf = SCR_H;
+        if (gf < gy0) gf = gy0;
+        if (ym < gy0) { if (gf < SCR_H) GTOG(gf, x); }        /* only below the nearest wall */
+        else if (ym >= gf - 1) GTOG(gy0, x);                  /* every row from gy0 */
+        else { GTOG(gy0, x); GTOG(ym + 1, x); if (gf < SCR_H) GTOG(gf, x); }   /* above a low wall, and below it */
+    }
+    u32 L0 = 0, L1 = 0, R0 = 0, R1 = 0;
+    #define FULL0 0xFFFFFFFFu
+    #define FULL1 ((1u << (SCR_W / 2 - 32)) - 1)
+    for (int y = gy0; y < SCR_H; y++) {
+        L0 ^= gtog[y][0]; L1 ^= gtog[y][1]; R0 ^= gtog[y][2]; R1 ^= gtog[y][3];
+        const int z = row_z[y];                       /* hill_prep */
+        int gu = gu0 + ((z * du0) >> 3), gv = gv0 + ((z * dv0) >> 3);
+        const int su = (z * ddu) >> 3, sv = (z * ddv) >> 3;
+        const int fe = fogpair[z >> 5][0][y & 1], fo = fogpair[z >> 5][1][y & 1];
+        const int lanes = z < 640;
+        u16 *row = FB + y * SCR_W;
+        if (z < 256 && y + 1 < SCR_H) {        /* near rows: one sample per column, shared by two rows */
+            const int y1 = y + 1;
+            const int fe1 = fogpair[z >> 5][0][y1 & 1], fo1 = fogpair[z >> 5][1][y1 & 1];
+            const u32 pp0 = (u32)(fe * 0x0101) | ((u32)(fo * 0x0101) << 16), pp1 = (u32)(fe1 * 0x0101) | ((u32)(fo1 * 0x0101) << 16);
+            u32 *r0 = (u32 *)row;
+            const u32 nL0 = L0 ^ gtog[y1][0], nL1 = L1 ^ gtog[y1][1], nR0 = R0 ^ gtog[y1][2], nR1 = R1 ^ gtog[y1][3];
+            const u32 f0 = L0 & R0 & nL0 & nR0, f1 = L1 & R1 & nL1 & nR1;   /* all four pixels of the pair are ground */
+            if (f0 == FULL0 && f1 == FULL1) gen_span2(r0, SCR_W / 2, gu, gv, su, sv, pp0, pp1, lanes);
+            else {
+                u32 w1x = f1;                              /* word 1, less any run carried over from word 0 */
+                for (int wd = 0; wd < 2; wd++) {
+                    u32 w = wd ? w1x : f0;
+                    while (w) {
+                        u32 lb = w & -w, t = w | (lb - 1), nb = (t + 1) & ~t;
+                        int i = (wd << 5) + ctz32(lb), j = nb ? (wd << 5) + ctz32(nb) : (wd << 5) + 32;
+                        if (!wd && !nb && (w1x & 1)) {     /* the run goes on past pair 31: one span */
+                            u32 t1 = w1x, nb1 = (t1 + 1) & ~t1;
+                            j = nb1 ? 32 + ctz32(nb1) : 64;
+                            w1x &= ~(nb1 - 1);
+                        }
+                        gen_span2(r0 + i, j - i, gu + su * 2 * i, gv + sv * 2 * i, su, sv, pp0, pp1, lanes);
+                        w &= ~(nb - lb);
+                    }
+                }
+                for (int wd = 0; wd < 2; wd++) {           /* pairs that are ground in only some of their four pixels */
+                    const u32 la = wd ? L1 : L0, ra = wd ? R1 : R0, lb_ = wd ? nL1 : nL0, rb = wd ? nR1 : nR0;
+                    u32 w = (la | ra | lb_ | rb) & ~(wd ? f1 : f0);
+                    while (w) {
+                        u32 bit = w & -w; w &= w - 1;
+                        int i = (wd << 5) + ctz32(bit);
+                        int gx = gu + su * 2 * i, gy = gv + sv * 2 * i;
+                        int b0 = ground_base(gx, gy, lanes), b1 = ground_base(gx + su, gy + sv, lanes);
+                        u32 bb = (u32)b0 * 0x0101u | ((u32)b1 * 0x0101u << 16), p0 = bb + pp0, p1 = bb + pp1;
+                        u16 *q0 = row + i * 2, *q1 = q0 + SCR_W;
+                        if (la & bit) q0[0] = (u16)p0;
+                        if (ra & bit) q0[1] = (u16)(p0 >> 16);
+                        if (lb_ & bit) q1[0] = (u16)p1;
+                        if (rb & bit) q1[1] = (u16)(p1 >> 16);
+                    }
+                }
+            }
+            L0 = nL0; L1 = nL1; R0 = nR0; R1 = nR1;
+            y++;
+            continue;
+        }
+        if (z < 256) {                         /* near rows: one sample per two columns */
+            const u32 pp = (u32)(fe * 0x0101) | ((u32)(fo * 0x0101) << 16);
+            u32 *rw = (u32 *)row;
+            for (int wd = 0; wd < 2; wd++) {
+                const u32 la = wd ? L1 : L0, ra = wd ? R1 : R0;
+                u32 w = la | ra;
+                while (w) {
+                    u32 bit = w & -w; w &= w - 1;
+                    int i = (wd << 5) + ctz32(bit);
+                    u32 p = (u32)ground_base(gu + su * 2 * i, gv + sv * 2 * i, lanes) * 0x01010101u + pp;
+                    if ((la & ra) & bit) rw[i] = p;
+                    else if (la & bit) row[2 * i] = (u16)p; else row[2 * i + 1] = (u16)(p >> 16);
+                }
+            }
+            continue;
+        }
+        const u32 f0 = L0 & R0, f1 = L1 & R1;
+        if (f0 == FULL0 && f1 == FULL1) { gen_span(row, 0, SCR_W, gu, gv, su, sv, fe, fo, lanes); continue; }
+        for (int wd = 0; wd < 2; wd++) {
+            u32 w = wd ? f1 : f0;
+            while (w) {                        /* runs of pairs that are all ground */
+                u32 lb = w & -w, t = w | (lb - 1), nb = (t + 1) & ~t;
+                int i = (wd << 5) + ctz32(lb), j = nb ? (wd << 5) + ctz32(nb) : (wd << 5) + 32;
+                gen_span(row, 2 * i, 2 * j, gu + su * 2 * i, gv + sv * 2 * i, su, sv, fe, fo, lanes);
+                w &= ~(nb - lb);
+            }
+            const u32 la = wd ? L1 : L0;
+            w = (la | (wd ? R1 : R0)) & ~(wd ? f1 : f0);
+            while (w) {                        /* only one column of the pair shows ground */
+                u32 bit = w & -w; w &= w - 1;
+                int i = (wd << 5) + ctz32(bit);
+                int x = (la & bit) ? 2 * i : 2 * i + 1;
+                gen_span(row, x, x + 1, gu + su * x, gv + sv * x, su, sv, fe, fo, lanes);
+            }
+        }
+    }
+    #undef FULL0
+    #undef FULL1
+}
+#else
 /* flat ground, floor-cast row by row into every pixel that is not covered by a wall */
 static void draw_ground(void)
 {
@@ -1235,6 +1377,7 @@ static void draw_ground(void)
     }
 }
 
+#endif
 EWRAM_BSS static u32 cloud_bits[256][4];   /* clouds[y][a] packed 2 bits per row, per view angle a (built at start-up) */
 #ifdef HILLS
 #define SKY_B (ytop - 1)                             /* the sky ends where the ground starts */
@@ -1437,6 +1580,9 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip)
         if (flip) { ua = w - 1 - ua; ub = w - 1 - ub; }
         int rend = re;
         if (izs < col_wiz[c] && col_wtop[c] < rend) rend = col_wtop[c];
+#ifdef NEWMAP
+        if (izs < col_liz[c] && col_ltop[c] < rend) rend = col_ltop[c];
+#endif
         if (rs >= rend) continue;
         /* stored rows top..end-1 of each source column (they cover the opaque rows of the column and its
            neighbours, tools/make_pack.py), drawn over rows worked out exactly from them */
@@ -1501,6 +1647,9 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) static void lamp_dot(in
             if (d >= 3 && ex && ey) continue;                /* round the corners */
             int c = x >> 1;
             if (izs < col_wiz[c] && y >= col_wtop[c]) continue;
+#ifdef NEWMAP
+            if (izs < col_liz[c] && y >= col_ltop[c]) continue;
+#endif
 #ifdef HILLS
             if (y >= spr_ylim) continue;
 #endif
@@ -1623,7 +1772,12 @@ void render_frame(u16 *fb, const Camera *cam, const Sprite *spr, int nspr)
         col_wiz[i] = 0; col_wtop[i] = SCR_H;
     }
     cols_left = SCR_W;
+#ifdef NEWMAP
+    for (int i = 0; i < SCR_W; i++) { col_gfl[i] = 0x7fff; col_liz[i] = 0; }
+    { u32 *t = &gtog[0][0]; for (int i = 0; i < (SCR_H + 1) * 4; i += 4) { t[i] = 0; t[i + 1] = 0; t[i + 2] = 0; t[i + 3] = 0; } }
+#else
     for (int i = 0; i < SCR_W; i++) col_gfl[i] = SCR_H;
+#endif
     draw_buildings();
     draw_ground();
     draw_sky();

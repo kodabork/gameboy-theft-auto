@@ -732,6 +732,64 @@ def place_lamps(M):
             side = -side
     return out
 
+RAIL_H, RAIL_T, RAIL_MAX, RAIL_STYLE = 1.0, 1.2, 48.0, 3     # guard rails: height, depth (toward the water, so fast cars can't pass through), longest piece (m)
+def place_rails(M):
+    """guard rails wherever a road runs beside water (bridges, quays): at the outer edge of the sidewalk
+    (highways: the edge of the asphalt), in straight pieces of at most RAIL_MAX m. Each piece is a thin
+    low quad drawn and collided like a building (flags bit 1); it reaches RAIL_T m out over the water."""
+    out = []
+    def mat(x, y):
+        xi, yi = int(x), int(y)
+        return int(M[yi, xi]) if 0 <= xi < MW and 0 <= yi < MW else WATER
+    asph = (ROAD, ROADC, ROADE)
+    for pts, cls in roads:
+        w = W[cls] / 2
+        hw = cls == 'highway'
+        off = w + 0.1 if hw else w + 3.0
+        P = np.array(pts, float); seg = np.hypot(*(P[1:] - P[:-1]).T); cum = np.concatenate([[0], np.cumsum(seg)])
+        if cum[-1] < 8: continue
+        ss = np.arange(3.0, cum[-1] - 3.0 + 1e-6, 2.0)
+        for side in (1, -1):
+            pts_, oks = [], []
+            for s_ in ss:
+                i = max(0, min(int(np.searchsorted(cum, s_) - 1), len(seg) - 1))
+                t = (s_ - cum[i]) / max(seg[i], 1e-6)
+                a = P[i] + (P[i + 1] - P[i]) * t; tx, ty = (P[i + 1] - P[i]) / max(seg[i], 1e-6)
+                nx, ny = -ty * side, tx * side
+                def at(d): return mat(a[0] + nx * d, a[1] + ny * d)
+                ok = at(off + 1.0) == WATER and at(off + 2.0) == WATER
+                if ok and not hw: ok = at(off - 1.0) in (SIDEWALK, WATER) and at(off - 2.5) in (SIDEWALK, WATER)
+                pts_.append((a[0] + nx * off, a[1] + ny * off, nx, ny)); oks.append(ok)
+            for k in range(1, len(oks) - 1):             # one odd sample (1 m cell rounding) does not break a rail
+                if not oks[k] and oks[k - 1] and oks[k + 1]: oks[k] = 2
+            run = []
+            for p_, ok in zip(pts_ + [None], oks + [False]):
+                if ok: run.append(p_); continue
+                if len(run) >= 3: out.extend(_rail_pieces(run))
+                run = []
+    return out
+
+def _rail_pieces(run):
+    """split a run of rail points into straight pieces (chord within 0.25 m of every point, at most RAIL_MAX m)"""
+    pieces = []; i = 0
+    while i < len(run) - 1:
+        j = i + 1
+        while j + 1 < len(run):
+            ax, ay = run[i][:2]; bx, by = run[j + 1][:2]; L = math.hypot(bx - ax, by - ay)
+            if L > RAIL_MAX: break
+            if any(abs((run[k][0] - ax) * (by - ay) - (run[k][1] - ay) * (bx - ax)) / max(L, 1e-6) > 0.25 for k in range(i + 1, j + 1)): break
+            j += 1
+        (ax, ay, nx, ny), (bx, by) = run[i], run[j][:2]
+        L = math.hypot(bx - ax, by - ay)
+        if L > 0.5:
+            ux, uy = -(by - ay) / L, (bx - ax) / L          # chord normal, turned toward the water
+            if ux * nx + uy * ny < 0: ux, uy = -ux, -uy
+            T = RAIL_T
+            pieces.append({'c': [(ax, ay), (bx, by), (bx + ux * T, by + uy * T), (ax + ux * T, ay + uy * T)], 'h': RAIL_H, 'd': 'rail', 'rail': True,
+                           'jA': i > 0, 'jB': j < len(run) - 1})     # ends joined to the next piece: those end faces are never seen
+        i = j
+    return pieces
+
 # ------------------------------------------------------------------ heights (8 m cells)
 HCELL = 8
 def build_heights(landm):
@@ -1001,6 +1059,21 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
         # corners anticlockwise on screen (y down): signed area < 0 means clockwise in maths terms
         a = sum(c[i][0] * c[(i + 1) % 4][1] - c[(i + 1) % 4][0] * c[i][1] for i in range(4))
         if a < 0: c = c[::-1]
+        if b.get('rail'):                                 # guard rail: plain concrete, no random draws (buildings keep their looks)
+            # edges: A->B inner, B cap, outer, A cap; reversed (A', B', B, A) the caps are still edges 1 and 3
+            skip = (2 if b['jB'] else 0) | (8 if b['jA'] else 0)
+            ci = [(int(round(x * U)), int(round(y * U))) for x, y in c]
+            nrm, lens = [], []
+            for k in range(4):
+                (px, py), (qx, qy) = ci[k], ci[(k + 1) % 4]
+                L = max(math.hypot(qx - px, qy - py), 1e-6); lens.append(int(round(L)))
+                nrm.append((int(round((qy - py) / L * 16384)), int(round(-(qx - px) / L * 16384))))
+            xs = [p[0] for p in ci]; ys = [p[1] for p in ci]
+            base = min(h_at(HC, x, y) for x, y in c)
+            bb += struct.pack('<8H4H8h4HHhBBBB', *[v for p in ci for v in p][0::2], *[v for p in ci for v in p][1::2], min(xs), min(ys), max(xs), max(ys),
+                              *[n[0] for n in nrm], *[n[1] for n in nrm], *lens, int(round(b['h'] * U)), int(round(base * U)) - 4,
+                              MATN['CONCRETE'], MATN['CONCRETE'], RAIL_STYLE, 2 | skip << 4)
+            continue
         mats, wm = WALL_MATS[b['d']]
         h = b['h']
         mat = MATN[r.choice(mats)]; wmat = MATN[wm]
@@ -1102,6 +1175,9 @@ if __name__ == '__main__':
     HC = build_heights(landm); radar = build_radar(M, blds)
     print('trees', len(trees), 'lamps', len(lamps), 'height max m', HC.max() / 4 - 1)
     navsecs, navcounts = nav_pack(*build_nav())
+    rails = place_rails(M) if not os.environ.get('NO_RAILS') else []
+    print('guard rails', len(rails), 'pieces', round(sum(math.hypot(r_['c'][1][0] - r_['c'][0][0], r_['c'][1][1] - r_['c'][0][1]) for r_ in rails) / 1000, 2), 'km')
+    blds = blds + rails
     write_blob(os.path.join(out, 'newmap.bin'), sys.argv[2] if len(sys.argv) > 2 else os.path.join(out, 'newmap_gen.h'), chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs, navcounts)
     Image.fromarray((HC.astype(np.float32) * 2).clip(0, 255).astype(np.uint8)).save(os.path.join(out, 'heights.png'))
     for name, (x0, y0) in (('oldtown', (1000, 1950)), ('downtown', (1050, 1150)), ('brook', (1900, 1500)), ('hills', (1150, 380)), ('shore', (850, 1300))):
