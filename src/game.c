@@ -71,6 +71,10 @@ typedef struct {
     int rvx, rvy, rvz, rh;   /* ragdoll: velocity (q8 units/s) and height above the ground (q8 units) */
     u16 rang; s16 rspin; u8 rag, rbounce;   /* tumble pitch (4096/turn), spin (per s), flying?, bounces */
     s8 tgt; u8 crim;  /* street crime: target ped (or 100 + car), criminal flag (2 = armed) */
+#ifdef NEWMAP
+    u16 ne, nk; u8 nd, sr;   /* new map: road edge, next point, going against the edge's points, on the left of the way it walks */
+    u16 wtx, wty; u8 wok;    /* the walking target worked out by ped_arm (wok: valid; cleared whenever the ped is not walking) */
+#endif
 } Ped;
 
 typedef struct { int x, y, h, vx, vy, vh; s16 life; } Drop;
@@ -1050,11 +1054,132 @@ static void ped_corner(const Ped *p, int k, int *x, int *y)
 #define NCIV_MODELS 8
 static const u16 civ_models[NCIV_MODELS] = { PED_GREY, PED_WOMAN_A, PED_RED, PED_NAVY, PED_WOMAN_B, PED_SUIT, PED_GREEN, PED_WHITE };
 
+#ifdef NEWMAP
+/* new map: people walk the middle of the sidewalk of a road edge, on the right (or left) of the way they go,
+   and pick another street at each junction (never a highway: no sidewalks there) */
+#define PED_SIDE(e) ((e)->w8 * 2 + M(1.5))                /* the sidewalk's middle, from the road centre */
+static void ped_nav_target(const Ped *p, int *tx, int *ty)
+{
+    const NmEdge *e = &nm_nedges[p->ne];
+    const NmPt *P = nm_npts + e->p0;
+    int k = p->nk, kp = p->nd ? k + 1 : k - 1;
+    int dx, dy;
+    if (kp >= 0 && kp < e->n) { dx = P[k].x - P[kp].x; dy = P[k].y - P[kp].y; }
+    else { int kn = p->nd ? k - 1 : k + 1; dx = P[kn].x - P[k].x; dy = P[kn].y - P[k].y; }
+    int L = dist_approx(dx, dy); if (L < 1) L = 1;
+    int off = p->sr ? -PED_SIDE(e) : PED_SIDE(e), back = 0;
+    int end = k == (p->nd ? 0 : e->n - 1), start = k == (p->nd ? e->n - 1 : 0);
+    if (end || start) {                                   /* a junction: the sidewalk corner, clear of the crossing street */
+        const NmNode *nd = &nm_nnodes[k == 0 ? e->a : e->b];
+        for (int i = 0; i < nd->n; i++) { const NmEdge *f = &nm_nedges[nm_nlinks[nd->e0 + i] >> 1]; if (f != e && PED_SIDE(f) > back) back = PED_SIDE(f); }
+        if (back > L - M(1)) back = L - M(1);
+        if (back < 0) back = 0;
+        if (start) back = -back;                          /* the corner past the junction, on the new street */
+    }
+    *tx = P[k].x - (dy * off + dx * back) / L; *ty = P[k].y + (dx * off - dy * back) / L;
+}
+static void ped_arm(Ped *p)                       /* time allowed to reach the target: twice the walk, plus 3 s */
+{
+    int tx, ty; ped_nav_target(p, &tx, &ty);
+    p->wtx = (u16)clampi(tx, 0, NM_UNITS - 1); p->wty = (u16)clampi(ty, 0, NM_UNITS - 1); p->wok = 1;
+    int d = dist_approx(tx - (p->x >> 8), ty - (p->y >> 8)), v = p->speed >> 8; if (v < M(0.8)) v = M(0.8);
+    int t = d * 512 / v + 3 * 256;
+    p->timer = (s16)(t > 32000 ? 32000 : t);
+}
+static void ped_nav_step(Ped *p);
+static void ped_nav_advance(Ped *p) { ped_nav_step(p); ped_arm(p); }
+static void ped_nav_step(Ped *p)
+{
+    const NmEdge *e = &nm_nedges[p->ne];
+    if (!p->nd && p->nk + 1 < e->n) { p->nk++; return; }
+    if (p->nd && p->nk > 0) { p->nk--; return; }
+    const NmNode *nd = &nm_nnodes[p->nd ? e->a : e->b];
+    const NmPt *P = nm_npts + e->p0;
+    int i1 = p->nd ? 0 : e->n - 1, i0 = p->nd ? 1 : e->n - 2;
+    const int h = iatan2(P[i1].y - P[i0].y, P[i1].x - P[i0].x);   /* the way it arrives */
+    int opt[12], n = 0, best = -1, bt = -99999;
+    for (int i = 0; i < nd->n && n < 12; i++) {
+        int v = nm_nlinks[nd->e0 + i], ed = v >> 1;
+        if (ed == p->ne) continue;
+        const NmEdge *f = &nm_nedges[ed];
+        if (f->cls == NM_C_HIGHWAY || (f->a == f->b && f->len < 30)) continue;
+        int t = angdiff(nav_leave_ang(ed, v & 1), h);    /* > 0: a right turn (y down) */
+        if (p->sr) t = -t;                                /* walking on the left: left turns keep to the block */
+        if (t < 1700 && t > bt) { bt = t; best = v; }
+        opt[n++] = v;
+    }
+    int v;
+    if (n == 0) { v = p->ne * 2 + (p->nd ? 0 : 1); p->sr ^= 1; }   /* a dead end: back the other way, same side of the street */
+    else if (best >= 0 && bt > 300 && rnd() % 4) v = best;          /* mostly round the block, on the same sidewalk */
+    else v = opt[rnd() % n];                                        /* now and then across the street */
+    p->ne = (u16)(v >> 1); p->nd = (u8)(v & 1);
+    const NmEdge *f = &nm_nedges[p->ne];
+    p->nk = (u16)(p->nd ? f->n - 1 : 0);                  /* first the corner where the new street starts */
+    /* a short link between two junctions that nearly touch is part of one junction: walk straight on to the next street */
+    static u8 depth;
+    if (f->n == 2 && f->len < 25 && n > 0 && depth < 2) { depth++; p->nk = (u16)(p->nd ? 0 : 1); ped_nav_step(p); depth--; }
+}
+/* on to the sidewalk of the nearest street (after fleeing, or a ped placed by other code) */
+static int ped_nav_rejoin(Ped *p)
+{
+    int x = p->x >> 8, y = p->y >> 8, si = nav_nearest_seg(x, y, 1);
+    if (si < 0) return 0;
+    const NmSeg *sg = &nm_segs[si];
+    const NmSegRef *r = &nm_segref[si];
+    int nd = rnd() & 1;
+    int dx = x - sg->mx, dy = y - sg->my, t = (dx * sg->tx + dy * sg->ty) >> 14, lat = (-dx * sg->ty + dy * sg->tx) >> 14;
+    p->ne = r->e; p->nd = (u8)nd; p->sr = (u8)(nd ? lat > 0 : lat < 0);
+    int k = r->k;
+    if (nd) k--;
+    if (!nd && t > 0 && k + 1 < nm_nedges[r->e].n) k++;
+    if (nd && t < 0 && k > 0) k--;
+    if (k < 0) k = 0;
+    p->nk = (u16)k; ped_arm(p);
+    return 1;
+}
+#endif
 /* drop a pedestrian onto a sidewalk near the player but out of sight-range */
 static void place_ped_near(Ped *p, int min_d)
 {
 #ifdef NEWMAP
-    p->active = 0; (void)min_d; return;        /* new map, first test: no pedestrians yet */
+    p->active = 0;
+    for (int tries = 0; tries < 12; tries++) {
+        int a = rnd() & 4095, r = rndr(min_d, M(90));
+        int x = plx() + ((icos(a) * r) >> 14), y = ply() + ((isin(a) * r) >> 14);
+        if ((unsigned)x >= NM_UNITS || (unsigned)y >= NM_UNITS) continue;
+        const NmChunk *ch = &nm_crec[nm_ctab[(y >> 10) * NM_NC + (x >> 10)]];
+        if (!ch->n) continue;
+        int si = nm_refs[ch->list + rnd() % ch->n];
+        const NmSeg *sg = &nm_segs[si];
+        const NmSegRef *rf = &nm_segref[si];
+        if (sg->cls == NM_C_HIGHWAY || rf->e == 0xFFFF) continue;
+        /* on the sidewalk of the segment's street, between two of its points, worked out from the street itself
+           (the way the ped will walk it) */
+        const NmEdge *e = &nm_nedges[rf->e];
+        if (e->len < 25) continue;
+        const NmPt *P = nm_npts + e->p0;
+        int j = rf->k - 1; if (j < 0) j = 0; if (j > e->n - 2) j = e->n - 2;
+        int nd = rnd() & 1, sr = rnd() & 1, t = rndr(0, 255);
+        int dx = P[j + 1].x - P[j].x, dy = P[j + 1].y - P[j].y;
+        if (nd) { dx = -dx; dy = -dy; }
+        int L = dist_approx(dx, dy); if (L < M(2)) continue;
+        int off = sr ? -PED_SIDE(e) : PED_SIDE(e);
+        x = P[j].x + (((P[j + 1].x - P[j].x) * t) >> 8) - dy * off / L; y = P[j].y + (((P[j + 1].y - P[j].y) * t) >> 8) + dx * off / L;
+        if (dist_approx(x - plx(), y - ply()) <= min_d || world_point_blocked(x, y, M(0.5))) continue;
+        {   /* not in a junction: 10 m clear of both ends of the street */
+            const NmNode *na = &nm_nnodes[e->a], *nb = &nm_nnodes[e->b];
+            if (dist_approx(x - na->x, y - na->y) < M(10) || dist_approx(x - nb->x, y - nb->y) < M(10)) continue;
+        }
+        p->x = Q8(x); p->y = Q8(y); p->head = Q8(iatan2(dy, dx));
+        p->ne = rf->e; p->nd = (u8)nd; p->sr = (u8)sr;
+        p->nk = (u16)(nd ? j : j + 1); ped_arm(p);
+#ifdef HOST
+        if (getenv("PEDDBG2")) printf("place %d,%d edge %d j %d t %d nd %d sr %d P %d,%d -> %d,%d off %d L %d\n", x / 16, y / 16, rf->e, j, t, nd, sr, P[j].x / 16, P[j].y / 16, P[j + 1].x / 16, P[j + 1].y / 16, off, L);
+#endif
+        p->down = 0; p->pool = 0; p->state = S_WALK; p->hp = 100; p->run = 0; p->aim = 0; p->active = 1; p->rag = 0; p->crim = 0; p->tgt = -1;
+        return;
+    }
+    return;
 #endif
     int pbx = plx() >> 10, pby = ply() >> 10;
     for (int tries = 0; tries < 10; tries++) {
@@ -1231,11 +1356,24 @@ static void update_peds(int dt0)
         if (i == PED_ACTOR && !cut_on && dpl > M(60)) { p->active = 0; continue; }
         /* keep the street population around the player */
         if (i < PED_CIV_END && p->state != S_CHASE && dpl > M(95)) { place_ped_near(p, M(50)); continue; }
+#ifdef NEWMAP
+        if (p->state != S_WALK) p->wok = 0;
+#endif
         switch (p->state) {
         case S_WALK: {
+#ifdef NEWMAP
+            if (!p->wok && !ped_nav_rejoin(p)) { p->state = S_IDLE; break; }   /* back to walking: on to the nearest sidewalk */
+            int dx = p->wtx - x, dy = p->wty - y;
+            p->timer -= dt >> 6;
+            {   const NmEdge *e_ = &nm_nedges[p->ne]; int corner = p->nk == 0 || p->nk == e_->n - 1;
+                int r_ = corner ? M(2.5) : M(1);                  /* corners: near enough (rails and building corners) */
+                if (dx * dx + dy * dy < r_ * r_ || p->timer <= 0) { ped_nav_advance(p); break; }   /* there (or stuck): the next point */
+            }
+#else
             int tx, ty; ped_corner(p, p->corner, &tx, &ty);
             int dx = tx - x, dy = ty - y;
             if (dx * dx + dy * dy < M(1) * M(1)) { p->corner = (p->corner + (p->cw ? 1 : 3)) & 3; break; }
+#endif
             ped_move(p, iatan2(dy, dx), p->speed, dt, 0);
             if (p->type == P_COP && wanted > 0 && dpl < M(55)) p->state = S_CHASE;
             if (p->type == P_GUARD && dpl < M(24)) p->state = S_CHASE;
@@ -1252,7 +1390,11 @@ static void update_peds(int dt0)
             if (p->timer <= 0) {
                 p->state = (p->type == P_TARGET) ? S_IDLE : S_WALK;
                 /* re-route on the nearest block */
+#ifdef NEWMAP
+                ped_nav_rejoin(p);
+#else
                 p->bx = (u8)clampi((x - M(13)) >> 10, 0, NB - 1); p->by = (u8)clampi((y - M(13)) >> 10, 0, NB - 1);
+#endif
             }
             break; }
         case S_MUG:                                   /* a street criminal goes for a victim (or a car) */
@@ -4334,6 +4476,18 @@ void game_debug(void)
     int act = 0; for (int i = 0; i < MAX_PEDS; i++) act += peds[i].active;
     printf("peds active %d  wanted %d  hp %d  police %d\n", act, wanted, pl.hp, active_police());
 #ifdef NEWMAP
+    {   int n30 = 0, n60 = 0, blk = 0, walk = 0, idle = 0;
+        for (int i = 0; i < PED_CIV_END; i++) {
+            const Ped *q = &peds[i]; if (!q->active) continue;
+            int x = q->x >> 8, y = q->y >> 8, d = dist_approx(x - plx(), y - ply());
+            n30 += d < M(30); n60 += d < M(60); blk += world_point_blocked(x, y, 0);
+            walk += q->state == S_WALK; idle += q->state == S_IDLE;
+            if (getenv("PEDDBG")) { int tx, ty; ped_nav_target(q, &tx, &ty); const NmEdge *e = &nm_nedges[q->ne];
+                printf("  ped%d %d,%d d=%dm st=%d ne=%d nk=%d nd=%d sr=%d tgt %d,%d edge n=%d len=%d cls=%d a=%d,%d b=%d,%d timer=%d\n", i, x, y, d / 16, q->state, q->ne, q->nk, q->nd, q->sr,
+                       tx / 16, ty / 16, e->n, e->len, e->cls, nm_nnodes[e->a].x / 16, nm_nnodes[e->a].y / 16, nm_nnodes[e->b].x / 16, nm_nnodes[e->b].y / 16, q->timer); }
+        }
+        printf("street peds: within30m %d within60m %d blocked %d walking %d idle %d\n", n30, n60, blk, walk, idle);
+    }
     {   int n = 0, road = 0, stopped = 0, blocked = 0, near = 0;
         for (int i = 0; i < ncars; i++) {
             const Car *c = &cars[i];
