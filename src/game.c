@@ -1567,9 +1567,6 @@ static void street_copchase(Ped *p, int dt)
 static void street_life(int dt)
 {
     if (cut_on) return;
-#ifdef NEWMAP
-    (void)dt; return;
-#endif
     if (crim_ped >= 0 || crim_car >= 0) {            /* a crime is under way */
         crim_age += dt;
         if (crim_ped >= 0) {
@@ -1914,11 +1911,23 @@ static void toggle_car(void)
 #define CAT_B M(61.7)
 #define CAT_SIDE (CAT_B - CAT_A)
 enum { CAT_WALK, CAT_SIT, CAT_RUN };
-typedef struct { int s; int x, y, head, phase; s16 timer, meow_cd; u8 active, bx, by, state, coat; s8 dir; } StreetCat;
+typedef struct { int s; int x, y, head, phase; s16 timer, meow_cd; u8 active, bx, by, state, coat; s8 dir;
+#ifdef NEWMAP
+    int ax, ay, len; s16 ux, uy;     /* new map: a straight stretch of sidewalk from (ax, ay) along (ux, uy) (Q14), len units */
+#endif
+} StreetCat;
 EWRAM_BSS static StreetCat street_cats[MAX_CATS];
 
 static void cat_place(StreetCat *c)
 {
+#ifdef NEWMAP
+    {   int t = c->s >> 8;
+        c->x = c->ax + ((c->ux * t) >> 14); c->y = c->ay + ((c->uy * t) >> 14);
+        int h = iatan2(c->uy, c->ux);
+        if (c->state != CAT_SIT) c->head = c->dir > 0 ? h : (h + 2048) & 4095;
+        return;
+    }
+#endif
     int s = c->s >> 8, side = s / CAT_SIDE, t = s - side * CAT_SIDE;
     int ox = c->bx * 1024, oy = c->by * 1024, x, y, h;
     switch (side & 3) {
@@ -1934,7 +1943,36 @@ static void cat_place(StreetCat *c)
 static void cat_spawn(StreetCat *c)
 {
 #ifdef NEWMAP
-    c->active = 0; return;
+    c->active = 0;
+    for (int tries = 0; tries < 8; tries++) {           /* the outer half of a sidewalk, 25-60 m away, clear of junctions */
+        int a = rnd() & 4095, r = M(rndr(25, 60));
+        int x = plx() + ((icos(a) * r) >> 14), y = ply() + ((isin(a) * r) >> 14);
+        if ((unsigned)x >= NM_UNITS || (unsigned)y >= NM_UNITS) continue;
+        const NmChunk *ch = &nm_crec[nm_ctab[(y >> 10) * NM_NC + (x >> 10)]];
+        if (!ch->n) continue;
+        int si = nm_refs[ch->list + rnd() % ch->n];
+        const NmSegRef *rf = &nm_segref[si];
+        if (rf->e == 0xFFFF) continue;
+        const NmEdge *e = &nm_nedges[rf->e];
+        if (e->cls == NM_C_HIGHWAY) continue;
+        const NmPt *P = nm_npts + e->p0;
+        int j = rf->k - 1; if (j < 0) j = 0; if (j > e->n - 2) j = e->n - 2;
+        int dx = P[j + 1].x - P[j].x, dy = P[j + 1].y - P[j].y, L = dist_approx(dx, dy);
+        if (L < M(28)) continue;
+        int ux = (dx << 14) / L, uy = (dy << 14) / L, off = e->w8 * 2 + M(2.4);
+        if (rnd() & 1) off = -off;
+        int ax = P[j].x + ((ux * M(9) - uy * off) >> 14), ay = P[j].y + ((uy * M(9) + ux * off) >> 14), len = L - M(18);
+        if (world_point_blocked(ax, ay, M(0.4)) || world_point_blocked(ax + ((ux * len) >> 14), ay + ((uy * len) >> 14), M(0.4))) continue;
+        c->ax = ax; c->ay = ay; c->ux = (s16)ux; c->uy = (s16)uy; c->len = len;
+        c->s = rndr(0, len) << 8;
+        c->dir = (rnd() & 1) ? 1 : -1; c->state = CAT_SIT; c->timer = (s16)(rnd() % 6 + 2) * 64;
+        c->head = (int)(rnd() & 4095);
+        cat_place(c);
+        if (dist_approx(c->x - plx(), c->y - ply()) < M(22)) continue;
+        c->coat = (u8)(rnd() % 3); c->phase = 0; c->meow_cd = 0; c->active = 1;
+        return;
+    }
+    return;
 #endif
     int pbx = plx() >> 10, pby = ply() >> 10;
     for (int tries = 0; tries < 8; tries++) {
@@ -1950,7 +1988,11 @@ static void cat_spawn(StreetCat *c)
 
 static void update_cats(int dt)
 {
+#ifdef NEWMAP
+    const int in_town = 1;
+#else
     const int in_town = plx() > 0 && ply() > 0 && plx() < NB * 1024 && ply() < NB * 1024;
+#endif
     for (int i = 0; i < MAX_CATS; i++) {
         StreetCat *c = &street_cats[i];
         if (!c->active || dist_approx(c->x - plx(), c->y - ply()) > M(90)) {
@@ -1992,8 +2034,13 @@ static void update_cats(int dt)
             int speed = c->state == CAT_RUN ? Q8(M(4.5)) : Q8(M(0.6));      /* q8 units per second */
             int step = (speed >> 6) * dt / (TICKS >> 6);
             c->s += c->dir * step;
+#ifdef NEWMAP
+            if (c->s < 0) { c->s = 0; c->dir = 1; }               /* the end of its stretch: turn round */
+            else if (c->s > Q8(c->len)) { c->s = Q8(c->len); c->dir = -1; }
+#else
             const int loop = Q8(4 * CAT_SIDE);
             if (c->s < 0) c->s += loop; else if (c->s >= loop) c->s -= loop;
+#endif
             c->phase += step;
             cat_place(c);
         }
@@ -2013,13 +2060,35 @@ static void setup_pickups(void)
         /* v0.20: a second set, mostly guns; these sit on the far side of their block */
         {1,5,5}, {6,2,5}, {3,0,5}, {5,7,5},      /* rocket launchers; the first is a block from the Kings' corner */
         {6,4,0}, {3,1,1}, {0,1,3}, {4,5,4}, {5,7,0}, {2,1,1}, {3,2,3}, {1,3,4}, {0,6,1}, {1,0,4}, {4,2,0}, {6,7,3}, {5,5,1}, {7,6,4}, {1,4,3}, {1,5,0}, {4,0,1}, {3,4,4}, {4,3,2}, {7,3,2}, {2,7,0}, {3,5,3}, {2,4,1}, {4,7,2} };
+#ifdef NEWMAP
+    {   /* new map: on the sidewalk half way along about one street in seven (never highways), the same every game */
+        static const u8 wtype[16] = { 0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 2, 3, 3, 4, 4, 5 };   /* pistols, SMGs, health; fewer long guns, rare rockets */
+        u32 h = 0x9E3779B9u; int n = 0;
+        const int ne = NM_LEN_NAV_EDGES / (int)sizeof(NmEdge);
+        (void)pos;
+        for (int ei = 0; ei < ne && n < MAX_PICKUPS; ei++) {
+            const NmEdge *e = &nm_nedges[ei];
+            h = h * 1664525u + 1013904223u;
+            if (e->cls == NM_C_HIGHWAY || e->len < 40 || (h >> 24) % 7) continue;
+            const NmPt *P = nm_npts + e->p0;
+            int j = (e->n - 1) >> 1, dx = P[j + 1].x - P[j].x, dy = P[j + 1].y - P[j].y, L = dist_approx(dx, dy);
+            if (L < M(4)) continue;
+            int off = e->w8 * 2 + M(2); if ((h >> 20) & 1) off = -off;
+            int x = (P[j].x + P[j + 1].x) / 2 - dy * off / L, y = (P[j].y + P[j + 1].y) / 2 + dx * off / L;
+            if (world_point_blocked(x, y, M(0.6))) continue;
+            pickups[n].x = x; pickups[n].y = y;
+            pickups[n].type = wtype[(h >> 8) & 15]; pickups[n].avail = 1; pickups[n].timer = 0;
+            n++;
+        }
+        for (; n < MAX_PICKUPS; n++) pickups[n].avail = 0, pickups[n].timer = 0x7fff, pickups[n].x = pickups[n].y = -M(500);
+        pk_index(); pk_taken = 0;
+        return;
+    }
+#endif
     for (int i = 0; i < NFIXED_PICKUPS; i++) {
         int x = pos[i][0] * 1024 + M(13.5), y = pos[i][1] * 1024 + M(30 + (i * 7) % 25);
         if (i >= 24) { x = pos[i][0] * 1024 + M(28 + (i * 11) % 24); y = pos[i][1] * 1024 + M(13.5); }   /* the cross street's sidewalk */
         for (int k = 0; k < 8 && world_point_blocked(x, y, M(0.6)); k++) { x += M(2); y += M(2); }   /* never inside a wall */
-#ifdef NEWMAP
-        x = y = -M(4000);                      /* first test: no pickups on the new map */
-#endif
         pickups[i].x = x; pickups[i].y = y;
         pickups[i].type = (u8)pos[i][2]; pickups[i].avail = 1; pickups[i].timer = 0;
     }
@@ -2053,36 +2122,41 @@ static void setup_pickups(void)
    only the blocks in range. pk_near gathers the indices in ascending order, so every loop sees the
    pickups in exactly the order a scan of the whole array would. Unused slots (parked far outside the
    map) are left out: nothing can ever come within range of them. */
+#ifdef NEWMAP
+#define PKG NM_NC                                   /* pickups listed by 64 m chunk */
+#else
+#define PKG NB                                      /* pickups listed by city block */
+#endif
 EWRAM_BSS static u8 pk_idx[MAX_PICKUPS], pk_out[MAX_PICKUPS];
-EWRAM_BSS static u16 pk_start[NBLK + 1];
+EWRAM_BSS static u16 pk_start[(PKG * PKG) + 1];
 static int npk_out;
 static void pk_index(void)
 {
-    EWRAM_BSS static u16 cnt[NBLK + 1];
-    for (int b = 0; b <= NBLK; b++) cnt[b] = 0;
+    EWRAM_BSS static u16 cnt[(PKG * PKG) + 1];
+    for (int b = 0; b <= (PKG * PKG); b++) cnt[b] = 0;
     npk_out = 0;
     for (int i = 0; i < MAX_PICKUPS; i++) {
         if (pickups[i].x == -M(500) && pickups[i].y == -M(500)) continue;
         int bx = pickups[i].x >> 10, by = pickups[i].y >> 10;
-        if ((unsigned)bx < NB && (unsigned)by < NB) cnt[by * NB + bx]++; else pk_out[npk_out++] = (u8)i;
+        if ((unsigned)bx < PKG && (unsigned)by < PKG) cnt[by * PKG + bx]++; else pk_out[npk_out++] = (u8)i;
     }
     int at = 0;
-    for (int b = 0; b < NBLK; b++) { pk_start[b] = (u16)at; at += cnt[b]; cnt[b] = pk_start[b]; }
-    pk_start[NBLK] = (u16)at;
+    for (int b = 0; b < (PKG * PKG); b++) { pk_start[b] = (u16)at; at += cnt[b]; cnt[b] = pk_start[b]; }
+    pk_start[(PKG * PKG)] = (u16)at;
     for (int i = 0; i < MAX_PICKUPS; i++) {
         if (pickups[i].x == -M(500) && pickups[i].y == -M(500)) continue;
         int bx = pickups[i].x >> 10, by = pickups[i].y >> 10;
-        if ((unsigned)bx < NB && (unsigned)by < NB) pk_idx[cnt[by * NB + bx]++] = (u8)i;
+        if ((unsigned)bx < PKG && (unsigned)by < PKG) pk_idx[cnt[by * PKG + bx]++] = (u8)i;
     }
 }
 /* indices (ascending) of the listed pickups in the blocks within r units of (x, y), plus those outside the grid */
 static int pk_near(int x, int y, int r, u8 *out)
 {
     int bx0 = (x - r) >> 10, bx1 = (x + r) >> 10, by0 = (y - r) >> 10, by1 = (y + r) >> 10;
-    if (bx0 < 0) bx0 = 0; if (by0 < 0) by0 = 0; if (bx1 > NB - 1) bx1 = NB - 1; if (by1 > NB - 1) by1 = NB - 1;
+    if (bx0 < 0) bx0 = 0; if (by0 < 0) by0 = 0; if (bx1 > PKG - 1) bx1 = PKG - 1; if (by1 > PKG - 1) by1 = PKG - 1;
     int n = 0;
     for (int j = by0; j <= by1; j++)
-        for (int k = pk_start[j * NB + bx0], e = pk_start[j * NB + bx1 + 1]; k < e; k++) {
+        for (int k = pk_start[j * PKG + bx0], e = pk_start[j * PKG + bx1 + 1]; k < e; k++) {
             int v = pk_idx[k], m = n++;
             while (m > 0 && out[m - 1] > v) { out[m] = out[m - 1]; m--; }
             out[m] = (u8)v;
@@ -4486,6 +4560,8 @@ void game_debug(void)
                 printf("  ped%d %d,%d d=%dm st=%d ne=%d nk=%d nd=%d sr=%d tgt %d,%d edge n=%d len=%d cls=%d a=%d,%d b=%d,%d timer=%d\n", i, x, y, d / 16, q->state, q->ne, q->nk, q->nd, q->sr,
                        tx / 16, ty / 16, e->n, e->len, e->cls, nm_nnodes[e->a].x / 16, nm_nnodes[e->a].y / 16, nm_nnodes[e->b].x / 16, nm_nnodes[e->b].y / 16, q->timer); }
         }
+        { int np = 0, nd = 1 << 30, ni = -1; for (int i = 0; i < MAX_PICKUPS; i++) if (pickups[i].avail) { np++; int d = dist_approx(pickups[i].x - plx(), pickups[i].y - ply()); if (d < nd) { nd = d; ni = i; } }
+          printf("pickups %d, nearest %d m (type %d at %d,%d)\n", np, nd / 16, ni >= 0 ? pickups[ni].type : -1, ni >= 0 ? pickups[ni].x : 0, ni >= 0 ? pickups[ni].y : 0); }
         printf("street peds: within30m %d within60m %d blocked %d walking %d idle %d\n", n30, n60, blk, walk, idle);
     }
     {   int n = 0, road = 0, stopped = 0, blocked = 0, near = 0;

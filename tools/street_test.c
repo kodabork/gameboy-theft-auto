@@ -1,10 +1,14 @@
 /* stands the player on a street corner for ten minutes of game time and counts street crimes */
 #include "game.c"
 const unsigned char spr_pixels[1 << 25];
+unsigned char tex_pixels[1 << 24];
 unsigned char terrain_m[TMAP_W * TMAP_W], terrain_r[TMAP_W * TMAP_W], radar_map[RADAR_MAP_W * RADAR_MAP_W];
 int main(void)
 {
     FILE *tf = fopen("../build/terrain.bin", "rb"); fread(terrain_m, 1, sizeof terrain_m, tf); fread(terrain_r, 1, sizeof terrain_r, tf); fread(radar_map, 1, sizeof radar_map, tf); fclose(tf);
+#ifdef NEWMAP
+    { void nm_init(void); nm_init(); }         /* new map: load build/newmap/newmap.bin */
+#endif
     game_init(); new_game_state(); gstate = GS_PLAY; mission = NMISSIONS;      /* free roam */
     if (pl.in_car >= 0) { cars[pl.in_car].ai = AI_NONE; pl.in_car = -1; }
     int wanted_seen = 0;
