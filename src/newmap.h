@@ -26,7 +26,13 @@ typedef struct {
     u8 mat, wmat, style, flags;
 } NmBld;
 typedef struct { u16 x, y; } NmTree;
+/* road network (gen_map.py build_nav): nodes at junctions, edges = road pieces between two nodes */
+typedef struct { u16 x, y, e0; u8 n, pad; } NmNode;            /* e0: first entry in nav_nedges (edge << 1 | 1 if this is the edge's end b) */
+typedef struct { u16 a, b; u32 p0; u16 n, len; u8 cls, w8; u16 pad; } NmEdge;   /* nodes, first point, point count, length (m), class, half width (1/8 m) */
+typedef struct { u16 x, y; } NmPt;
+typedef struct { u16 e, k; } NmSegRef;                         /* a ground segment's edge and the first edge point at or past its midpoint */
 typedef struct { u16 x, y; s16 head; u16 pad; } NmLamp;
+_Static_assert(sizeof(NmNode) == 8 && sizeof(NmEdge) == 16 && sizeof(NmSegRef) == 4, "gen_map.py nav records");
 _Static_assert(sizeof(NmSeg) == 16 && sizeof(NmChunk) == 8 && sizeof(NmBld) == 56 && sizeof(NmLamp) == 8, "gen_map.py record layouts");
 
 #ifdef HOST
@@ -52,6 +58,11 @@ extern const u8 nm_blob[];             /* newmap.s */
 #define nm_hmap   NM_T(u8, HMAP)
 #define nm_rtab   NM_T(u16, RADAR_TAB)
 #define nm_rchunk NM_T(u8, RADAR_CHUNKS)
+#define nm_nnodes NM_T(NmNode, NAV_NODES)
+#define nm_nlinks NM_T(u16, NAV_NEDGES)
+#define nm_nedges NM_T(NmEdge, NAV_EDGES)
+#define nm_npts   NM_T(NmPt, NAV_PTS)
+#define nm_segref NM_T(NmSegRef, NAV_SEGREF)
 
 void nm_init(void);
 

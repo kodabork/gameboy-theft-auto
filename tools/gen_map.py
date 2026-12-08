@@ -5,7 +5,7 @@
 # World frame: metres, map MW x MW, origin at the north-west corner; the game puts its origin at the map
 # centre so coordinates fit in s16 units (1/16 m).
 # Usage: python3 tools/gen_map.py build/newmap  (writes preview.png, stats, and the binary tables)
-import math, random, sys, os, json
+import math, bisect, random, sys, os, json
 import numpy as np
 from PIL import Image, ImageDraw
 
@@ -340,6 +340,65 @@ for park, (cx, cy, rx, ry, rot, sd) in (('harbor', (1155, 925, 115, 200, AX, 5))
     i1 = min(range(len(loop)), key=lambda i: (loop[i][0] - cx - OFS) * math.cos(rot + (math.pi / 2 if ry > rx else 0)) + (loop[i][1] - cy - OFS) * math.sin(rot + (math.pi / 2 if ry > rx else 0)))
     for i in (i0, i1):
         add_road([loop[i], nearest_on(PARKS[park], *loop[i])], 'lane')
+
+# streets only end at other streets: an end that stops short of a road within 40 m runs on to it; an end
+# that overshoots the last road it crosses by less than 20 m is cut back to that crossing
+def _seg_x(a, b, c, d):
+    den = (b[0] - a[0]) * (d[1] - c[1]) - (b[1] - a[1]) * (d[0] - c[0])
+    if abs(den) < 1e-9: return None
+    t = ((c[0] - a[0]) * (d[1] - c[1]) - (c[1] - a[1]) * (d[0] - c[0])) / den
+    u = ((c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0])) / den
+    return t if 0 <= t <= 1 and 0 <= u <= 1 else None
+def _near_road(px, py, skip):
+    best = None
+    for ri, (pts, cls) in enumerate(roads):
+        if ri == skip: continue
+        for a, b in zip(pts[:-1], pts[1:]):
+            ex, ey = b[0] - a[0], b[1] - a[1]; L2 = ex * ex + ey * ey or 1e-9
+            t = max(0.0, min(1.0, ((px - a[0]) * ex + (py - a[1]) * ey) / L2))
+            X, Y = a[0] + ex * t, a[1] + ey * t; dd = math.hypot(px - X, py - Y)
+            if best is None or dd < best[0]: best = (dd, (X, Y))
+    return best
+def fix_road_ends():
+    nfix = 0
+    for ri in range(len(roads)):
+        pts, cls = roads[ri]
+        if math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) < 0.5: continue
+        for end in (0, 1):
+            P = pts if end else pts[::-1]                 # walk back from this end
+            E = P[-1]
+            nb = _near_road(E[0], E[1], ri)
+            if nb and nb[0] < 3.0: continue               # already ends on a road
+            # overshoot: the last crossing within 20 m of the end
+            cut = None; acc = 0.0
+            for i in range(len(P) - 1, 0, -1):
+                a, b = P[i - 1], P[i]
+                best_t = None
+                for rj, (q, _) in enumerate(roads):
+                    if rj == ri: continue
+                    for c, d in zip(q[:-1], q[1:]):
+                        if max(c[0], d[0]) < min(a[0], b[0]) - 1 or min(c[0], d[0]) > max(a[0], b[0]) + 1: continue
+                        if max(c[1], d[1]) < min(a[1], b[1]) - 1 or min(c[1], d[1]) > max(a[1], b[1]) + 1: continue
+                        t = _seg_x(a, b, c, d)
+                        if t is not None and (best_t is None or t > best_t): best_t = t
+                L = math.hypot(b[0] - a[0], b[1] - a[1])
+                if best_t is not None:
+                    if acc + L * (1 - best_t) < 20.0:
+                        cut = (i, (a[0] + (b[0] - a[0]) * best_t, a[1] + (b[1] - a[1]) * best_t))
+                    break
+                acc += L
+                if acc > 20.0: break
+            if cut:
+                i, X = cut; P = P[:i] + [X]
+            elif nb and nb[0] < 40.0:
+                P = P + [nb[1]]
+            else:
+                continue
+            pts = P if end else P[::-1]
+            nfix += 1
+        roads[ri] = (pts, cls)
+    return nfix
+print('road ends fixed', fix_road_ends())
 
 # ------------------------------------------------------------------ rasterise: 1 m cells
 def build_cells():
@@ -751,7 +810,164 @@ CLS_ID = {'lane': 0, 'street': 1, 'edge': 2, 'avenue': 3, 'highway': 4}
 NC = MW // 64                                             # 48 chunks of 64 m per side
 U = 16                                                    # world units per metre
 
-def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC, radar):
+
+# ------------------------------------------------------------------ road network for traffic and people
+# Roads are polylines that cross each other. Nodes: every crossing and every place a road ends on another
+# (merged within NAV_MERGE m). Edges: the pieces of each road between two nodes. Cars follow an edge's
+# points in the right-hand lane (offset (-ty, tx) of the travel direction) and pick a new edge at a node.
+NAV_MERGE = 5.0
+def build_nav():
+    segs = segments()
+    # all road pieces in a 32 m spatial hash
+    G = 32.0; grid = {}
+    cum = []
+    for ri, (pts, cls) in enumerate(roads):
+        c = [0.0]
+        for a, b in zip(pts[:-1], pts[1:]): c.append(c[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
+        cum.append(c)
+        for i, (a, b) in enumerate(zip(pts[:-1], pts[1:])):
+            for gx in range(int(min(a[0], b[0]) // G), int(max(a[0], b[0]) // G) + 1):
+                for gy in range(int(min(a[1], b[1]) // G), int(max(a[1], b[1]) // G) + 1):
+                    grid.setdefault((gx, gy), []).append((ri, i))
+    jp = [[] for _ in roads]                               # per road: (arc, x, y) junction points
+    seen = set()
+    for cellk, lst in grid.items():
+        for x in range(len(lst)):
+            ri, i = lst[x]; a, b = roads[ri][0][i], roads[ri][0][i + 1]
+            for y in range(x + 1, len(lst)):
+                rj, j = lst[y]
+                if ri == rj and abs(i - j) <= 1: continue
+                key = (ri, i, rj, j)
+                if key in seen: continue
+                seen.add(key)
+                c, d = roads[rj][0][j], roads[rj][0][j + 1]
+                den = (b[0] - a[0]) * (d[1] - c[1]) - (b[1] - a[1]) * (d[0] - c[0])
+                if abs(den) < 1e-9: continue
+                t = ((c[0] - a[0]) * (d[1] - c[1]) - (c[1] - a[1]) * (d[0] - c[0])) / den
+                u = ((c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0])) / den
+                if 0 <= t <= 1 and 0 <= u <= 1:
+                    X, Y = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
+                    La = cum[ri][i + 1] - cum[ri][i]; Lc = cum[rj][j + 1] - cum[rj][j]
+                    jp[ri].append((cum[ri][i] + La * t, X, Y)); jp[rj].append((cum[rj][j] + Lc * u, X, Y))
+    # road ends: on another road (a T junction) or a dead end; ends always become nodes
+    def nearest_road_pt(px, py, skip):
+        best = None
+        for gx in (int(px // G) - 1, int(px // G), int(px // G) + 1):
+            for gy in (int(py // G) - 1, int(py // G), int(py // G) + 1):
+                for ri, i in grid.get((gx, gy), ()):
+                    if ri == skip: continue
+                    a, b = roads[ri][0][i], roads[ri][0][i + 1]
+                    ex, ey = b[0] - a[0], b[1] - a[1]; L2 = ex * ex + ey * ey or 1e-9
+                    t = max(0.0, min(1.0, ((px - a[0]) * ex + (py - a[1]) * ey) / L2))
+                    X, Y = a[0] + ex * t, a[1] + ey * t; dd = math.hypot(px - X, py - Y)
+                    if best is None or dd < best[0]: best = (dd, ri, cum[ri][i] + math.sqrt(L2) * t, X, Y)
+        return best
+    for ri, (pts, cls) in enumerate(roads):
+        closed = math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) < 0.5
+        if closed: continue
+        for end, arc in ((pts[0], 0.0), (pts[-1], cum[ri][-1])):
+            jp[ri].append((arc, end[0], end[1]))
+            nb = nearest_road_pt(end[0], end[1], ri)
+            if nb and nb[0] < 3.0: jp[nb[1]].append((nb[2], end[0], end[1]))
+    # nodes: each junction point joins the first node within NAV_MERGE of it, else starts a new one (no chains)
+    allp = [(x, y) for l in jp for _, x, y in l]
+    node_of = {}; nodes = []; acc = []; nh = {}
+    for k, (x, y) in enumerate(allp):
+        gx, gy = int(x // NAV_MERGE), int(y // NAV_MERGE); hit = None
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for nid in nh.get((gx + dx, gy + dy), ()):
+                    if math.hypot(nodes[nid][0] - x, nodes[nid][1] - y) < NAV_MERGE: hit = nid; break
+                if hit is not None: break
+            if hit is not None: break
+        if hit is None:
+            hit = len(nodes); nodes.append((x, y)); nh.setdefault((gx, gy), []).append(hit)
+        node_of[k] = hit
+    # edges: split each road at its junction arcs
+    edges = []                                             # (node a, node b, [points], cls, road, arc0, arc1)
+    k = 0
+    def pts_between(pts, c, a0, a1):
+        """the polyline from arc a0 to arc a1 (a0 < a1)"""
+        out = []
+        def at(arc):
+            i = max(0, min(len(pts) - 2, bisect.bisect_right(c, arc) - 1))
+            L = c[i + 1] - c[i] or 1e-9; t = (arc - c[i]) / L
+            return (pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t)
+        out.append(at(a0))
+        for i in range(len(pts)):
+            if a0 + 0.3 < c[i] < a1 - 0.3: out.append(pts[i])
+        out.append(at(a1))
+        return out
+    for ri, (pts, cls) in enumerate(roads):
+        lst = sorted((arc, node_of[k + n]) for n, (arc, x, y) in enumerate(jp[ri]))
+        k += len(jp[ri])
+        closed = math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) < 0.5
+        # one node per stretch of arcs that merged into the same node
+        js = []
+        for arc, nd in lst:
+            if js and js[-1][1] == nd and arc - js[-1][0] < NAV_MERGE * 2: continue
+            js.append((arc, nd))
+        c = cum[ri]
+        for (a0, n0), (a1, n1) in zip(js[:-1], js[1:]):
+            if a1 - a0 < 1.0: continue
+            edges.append((n0, n1, pts_between(pts, c, a0, a1), cls, ri, a0, a1))
+        if closed and js:
+            (a1, n1), (a0, n0) = js[0], js[-1]
+            P = pts_between(pts, c, a0, c[-1]) + pts_between(pts, c, 0.0, a1)[1:]
+            if c[-1] - a0 + a1 > 1.0: edges.append((n0, n1, P, cls, ri, a0, a1 + c[-1]))
+    # simplify points (Douglas-Peucker, 0.3 m)
+    def dp(P, tol=0.3):
+        if len(P) <= 2: return P
+        a, b = P[0], P[-1]; ex, ey = b[0] - a[0], b[1] - a[1]; L = math.hypot(ex, ey) or 1e-9
+        dmax, im = 0, 0
+        for i in range(1, len(P) - 1):
+            d = abs((P[i][0] - a[0]) * ey - (P[i][1] - a[1]) * ex) / L
+            if d > dmax: dmax, im = d, i
+        if dmax < tol: return [a, b]
+        return dp(P[:im + 1], tol)[:-1] + dp(P[im:], tol)
+    edges = [(a, b, dp(P), cls, ri, a0, a1) for a, b, P, cls, ri, a0, a1 in edges]
+    adj = [[] for _ in nodes]
+    for ei, (a, b, P, cls, ri, a0, a1) in enumerate(edges):
+        adj[a].append(ei * 2); adj[b].append(ei * 2 + 1)
+    # each ground segment: its edge and the index of the first edge point at or past the segment's midpoint
+    road_edges = {}
+    for ei, e in enumerate(edges): road_edges.setdefault(e[4], []).append(ei)
+    segref = []
+    for si in range(len(segs)):
+        ri, arc = SEG_ROAD[si], SEG_ARC[si]
+        best = None
+        for ei in road_edges.get(ri, ()):
+            a0, a1 = edges[ei][5], edges[ei][6]
+            L = cum[ri][-1]
+            for off in (0.0, L):
+                if a0 - 0.01 <= arc + off <= a1 + 0.01: best = (ei, arc + off - a0)
+        if best is None: segref.append((0xFFFF, 0)); continue
+        ei, along = best; P = edges[ei][2]; acc = 0.0; idx = len(P) - 1
+        for i in range(1, len(P)):
+            acc += math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1])
+            if acc >= along: idx = i; break
+        segref.append((ei, idx))
+    deg = [len(a) for a in adj]
+    print('nav: nodes', len(nodes), 'edges', len(edges), 'points', sum(len(e[2]) for e in edges), 'dead ends', sum(1 for d in deg if d == 1),
+          'unmapped segments', sum(1 for e, _ in segref if e == 0xFFFF))
+    return nodes, edges, adj, segref
+
+def nav_pack(nodes, edges, adj, segref):
+    import struct
+    nb = bytearray(); ne = bytearray()
+    for (x, y), a in zip(nodes, adj):
+        nb += struct.pack('<HHHBB', int(round(x * U)), int(round(y * U)), len(ne) // 2, len(a), 0)
+        ne += struct.pack('<%dH' % len(a), *a)
+    eb = bytearray(); pb = bytearray(); npts = 0
+    for a, b, P, cls, ri, a0, a1 in edges:
+        eb += struct.pack('<HHIHHBBH', a, b, npts, len(P), int(round(pl_len(P))), CLS_ID[cls], int(round(W[cls] / 2 * 8)), 0)
+        for x, y in P: pb += struct.pack('<HH', int(round(x * U)), int(round(y * U)))
+        npts += len(P)
+    sr = b''.join(struct.pack('<HH', e, i) for e, i in segref)
+    return [('nav_nodes', bytes(nb)), ('nav_nedges', bytes(ne)), ('nav_edges', bytes(eb)), ('nav_pts', bytes(pb)), ('nav_segref', sr)], \
+           dict(nav_nodes=len(nodes), nav_edges=len(edges), nav_pts=npts)
+
+def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs=(), navcounts=None):
     import struct
     r = random.Random(5)
     parts = []                                            # (name, bytes)
@@ -820,7 +1036,7 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
     rt = struct.pack('<%dH' % len(rtab), *rtab)
     secs = [('chunk_tab', ct), ('chunk_rec', bytes(cb)), ('chunk_cells', bytes(cells)), ('seg_refs', bytes(refs)), ('segs', bytes(sb)),
             ('bld_start', bstart), ('blds', bytes(bb)), ('tree_start', tstart), ('trees', tb), ('tree_kind', tk),
-            ('lamp_start', lstart), ('lamps', lb), ('hmap', HC.tobytes()), ('radar_tab', rt), ('radar_chunks', bytes(rchunks))]
+            ('lamp_start', lstart), ('lamps', lb), ('hmap', HC.tobytes()), ('radar_tab', rt), ('radar_chunks', bytes(rchunks))] + list(navsecs)
     HDR = 8 + 8 * len(secs)
     out = bytearray(); offs = []
     pos = HDR
@@ -832,6 +1048,7 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
         out += b'\0' * (o - len(out)); out += data
     open(path, 'wb').write(out)
     counts = dict(segs=len(segs), chunks=len(chunks), blds=len(bflat), trees=len(tflat), lamps=len(lflat), radar_chunks=len(rchunks) // 512)
+    if navcounts: counts.update(navcounts)
     print('blob', path, len(out), 'bytes', counts)
     # the header the game reads: section order and counts
     with open(hdr_path, 'w') as f:
@@ -884,7 +1101,8 @@ if __name__ == '__main__':
     print('start', START, START_HEAD, cls)
     HC = build_heights(landm); radar = build_radar(M, blds)
     print('trees', len(trees), 'lamps', len(lamps), 'height max m', HC.max() / 4 - 1)
-    write_blob(os.path.join(out, 'newmap.bin'), sys.argv[2] if len(sys.argv) > 2 else os.path.join(out, 'newmap_gen.h'), chunks, table, segs, side, blds, trees, lamps, HC, radar)
+    navsecs, navcounts = nav_pack(*build_nav())
+    write_blob(os.path.join(out, 'newmap.bin'), sys.argv[2] if len(sys.argv) > 2 else os.path.join(out, 'newmap_gen.h'), chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs, navcounts)
     Image.fromarray((HC.astype(np.float32) * 2).clip(0, 255).astype(np.uint8)).save(os.path.join(out, 'heights.png'))
     for name, (x0, y0) in (('oldtown', (1000, 1950)), ('downtown', (1050, 1150)), ('brook', (1900, 1500)), ('hills', (1150, 380)), ('shore', (850, 1300))):
         decode_preview(chunks, table, segs, side, x0 + OFS - 64, y0 + OFS - 64, 128, 4).save(os.path.join(out, 'dec_%s.png' % name))

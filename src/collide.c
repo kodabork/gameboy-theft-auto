@@ -68,9 +68,18 @@ static int water_push(int x, int y, int *nx, int *ny)
    New map: buildings are convex quads (any angle), bucketed by the 64 m chunk of their centre; a
    building reaches less than 64 m from its centre, so the 3 x 3 chunks round a point hold every
    building that can touch it. The sea comes from the ground cells. */
+/* is (x, y) water? (nm_surface == NM_WATER, without the segment maths unless a side of the road is water) */
+static inline int nm_is_water(int x, int y)
+{
+    int c = nm_cell(x, y);
+    if (c >= NM_JUNCTION) return c == NM_WATER;
+    const NmSeg *s = nm_seg_of(x, y, c);
+    if (s->side0 != NM_WATER && s->side1 != NM_WATER) return 0;
+    return nm_surface(x, y) == NM_WATER;
+}
 static int nm_water_push(int x, int y, int *nx, int *ny)
 {
-    if (x < M(6) || y < M(6) || x > NM_UNITS - M(6) || y > NM_UNITS - M(6) || nm_surface(x, y) == NM_WATER) return water_out(x, y, nx, ny);
+    if (x < M(6) || y < M(6) || x > NM_UNITS - M(6) || y > NM_UNITS - M(6) || nm_is_water(x, y)) return water_out(x, y, nx, ny);
     return 0;
 }
 /* signed distance from (x, y) to quad b (units; negative inside) and the outward normal (Q14) of the
@@ -117,7 +126,7 @@ ROM_THUMB int world_collide(int *px, int *py, int rad)
 
 ROM_THUMB int world_point_blocked(int x, int y, int margin)
 {
-    if (nm_surface(x, y) == NM_WATER) return 1;
+    if (nm_is_water(x, y)) return 1;
     NM_NEAR_BLDS(x, y, {
         if (x <= b->x0 - margin || x >= b->x1 + margin || y <= b->y0 - margin || y >= b->y1 + margin) continue;
         int e = 0;
@@ -127,20 +136,17 @@ ROM_THUMB int world_point_blocked(int x, int y, int margin)
     return 0;
 }
 
-static int point_in_buildings(int x, int y, int *nx, int *ny)
-{
-    int best = nm_water_push(x, y, nx, ny);
-    NM_NEAR_BLDS(x, y, {
-        if (x <= b->x0 || x >= b->x1 || y <= b->y0 || y >= b->y1) continue;
-        int qx, qy, d = quad_dist(b, x, y, &qx, &qy);
-        if (d < 0 && -d > best) { best = -d; *nx = qx >> 4; *ny = qy >> 4; }
-    });
-    return best;
-}
-
 int car_vs_world(int cx, int cy, int c, int s, int hl, int hw,
                  int *nx, int *ny, int *qx, int *qy)
 {
+    /* the buildings the car can touch: one scan of the chunks round it (every test point and every corner
+       inside the car lies within hl + hw of its centre) */
+    const int reach = hl + hw;
+    const NmBld *cand[8]; int nc = 0;
+    NM_NEAR_BLDS(cx, cy, {
+        if (b->x1 < cx - reach || b->x0 > cx + reach || b->y1 < cy - reach || b->y0 > cy + reach) continue;
+        if (nc < 8) cand[nc++] = b;
+    });
     int best = 0;
     static const s8 pts[8][2] = { {1,1},{1,-1},{-1,1},{-1,-1},{0,1},{0,-1},{1,0},{-1,0} };
     for (int i = 0; i < 8; i++) {
@@ -148,13 +154,18 @@ int car_vs_world(int cx, int cy, int c, int s, int hl, int hw,
         int px = cx + ((f * c + r * s) >> 14);
         int py = cy + ((f * s - r * c) >> 14);
         int tnx, tny;
-        int d = point_in_buildings(px, py, &tnx, &tny);
+        int d = nm_water_push(px, py, &tnx, &tny);       /* point_in_buildings over the candidates */
+        for (int k = 0; k < nc; k++) {
+            const NmBld *b = cand[k];
+            if (px <= b->x0 || px >= b->x1 || py <= b->y0 || py >= b->y1) continue;
+            int ux, uy, dd = quad_dist(b, px, py, &ux, &uy);
+            if (dd < 0 && -dd > d) { d = -dd; tnx = ux >> 4; tny = uy >> 4; }
+        }
         if (d > best) { best = d; *nx = tnx; *ny = tny; *qx = px; *qy = py; }
     }
     /* building corners inside the car */
-    const int reach = hl + hw;
-    NM_NEAR_BLDS(cx, cy, {
-        if (b->x1 < cx - reach || b->x0 > cx + reach || b->y1 < cy - reach || b->y0 > cy + reach) continue;
+    for (int k = 0; k < nc; k++) {
+        const NmBld *b = cand[k];
         for (int q = 0; q < 4; q++) {
             int wx = b->x[q], wy = b->y[q];
             int dx = wx - cx, dy = wy - cy;
@@ -166,7 +177,7 @@ int car_vs_world(int cx, int cy, int c, int s, int hl, int hw,
             else { d = pr; int sg = lr > 0 ? -1 : 1; fx = sg * s >> 4; fy = -sg * c >> 4; }
             if (d > best) { best = d; *nx = fx; *ny = fy; *qx = wx; *qy = wy; }
         }
-    });
+    }
     return best;
 }
 #else

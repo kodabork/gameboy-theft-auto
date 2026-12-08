@@ -50,6 +50,9 @@ typedef struct {
     u16 cp;          /* coast-road traffic: next waypoint (0..NCOAST_WP-1, more than a byte holds) */
     s16 flee;        /* traffic scared by gunfire or an explosion: time left (1/256 s); tx, ty = the danger */
     s16 stuck, rev;
+#ifdef NEWMAP
+    u16 ne, nk; u8 nd, nlo;   /* new map traffic: road network edge, next point, direction (1 = against the points), outer lane */
+#endif
     int kx, ky;      /* knock-back velocity from collisions (q8 units/s) */
     int spin;        /* yaw rate from collisions (q8 angle units/s) */
     s16 dmg;         /* damage 0..1000: smokes from 650, burns from 880, then explodes */
@@ -190,11 +193,146 @@ static int spawn_coast_near(Car *c)
     return 0;
 }
 
+#ifdef NEWMAP
+/* ---- new map traffic: cars follow the road network (newmap.h) in the right-hand lane: the target is the
+   next edge point moved right of the travel direction by the lane offset; at a node a new edge is picked */
+static int nav_lane(const NmEdge *e, int outer)          /* lane centre's distance from the road centre (units) */
+{
+    int w = e->w8 * 2;                                   /* half width in units */
+    if (e->cls == NM_C_AVENUE || e->cls == NM_C_HIGHWAY) return outer ? w * 3 / 4 : w / 4;
+    return w / 2;
+}
+static void nav_target(Car *c)
+{
+    const NmEdge *e = &nm_nedges[c->ne];
+    const NmPt *P = nm_npts + e->p0;
+    int k = c->nk, kp = c->nd ? k + 1 : k - 1;           /* the point before k along the way the car goes */
+    int dx, dy;
+    if (kp >= 0 && kp < e->n) { dx = P[k].x - P[kp].x; dy = P[k].y - P[kp].y; }
+    else { int kn = c->nd ? k - 1 : k + 1; dx = P[kn].x - P[k].x; dy = P[kn].y - P[k].y; }
+    int L = dist_approx(dx, dy); if (L < 1) L = 1;
+    int lane = nav_lane(e, c->nlo);
+    c->tx = P[k].x - dy * lane / L; c->ty = P[k].y + dx * lane / L;
+}
+/* the travel direction (angle) of edge ed leaving its end (from_b: leaving from end b) */
+static int nav_leave_ang(int ed, int from_b)
+{
+    const NmEdge *e = &nm_nedges[ed]; const NmPt *P = nm_npts + e->p0;
+    int i0 = from_b ? e->n - 1 : 0, i1 = from_b ? e->n - 2 : 1;
+    return iatan2(P[i1].y - P[i0].y, P[i1].x - P[i0].x);
+}
+static void nav_advance(Car *c)
+{
+    const NmEdge *e = &nm_nedges[c->ne];
+    if (!c->nd && c->nk + 1 < e->n) { c->nk++; nav_target(c); return; }
+    if (c->nd && c->nk > 0) { c->nk--; nav_target(c); return; }
+    const NmNode *nd = &nm_nnodes[c->nd ? e->a : e->b];
+    const int h = c->head >> 8, hw = e->cls == NM_C_HIGHWAY;
+    int opt[12], n = 0, best = -1, bd = 99999;
+    for (int i = 0; i < nd->n && n < 12; i++) {
+        int v = nm_nlinks[nd->e0 + i], ed = v >> 1;
+        if (ed == c->ne) continue;                       /* no U-turns while there is another way */
+        const NmEdge *f = &nm_nedges[ed];
+        if (f->a == f->b && f->len < 30) continue;       /* junction slivers */
+        int dd = iabs(angdiff(nav_leave_ang(ed, v & 1), h));
+        if (dd > 1700) continue;                         /* no sharp turns back */
+        if (hw && f->cls == NM_C_HIGHWAY) dd -= 1024;    /* highways keep to highways */
+        if (dd < bd) { bd = dd; best = v; }
+        opt[n++] = v;
+    }
+    int v;
+    if (n == 0) v = c->ne * 2 + (c->nd ? 0 : 1);         /* nowhere else: turn round */
+    else v = (best >= 0 && (rnd() & 1)) ? best : opt[rnd() % n];
+    c->ne = (u16)(v >> 1); c->nd = (u8)(v & 1);
+    const NmEdge *f = &nm_nedges[c->ne];
+    c->nk = (u16)(c->nd ? f->n - 2 : 1);
+    if (f->cls != NM_C_AVENUE && f->cls != NM_C_HIGHWAY) c->nlo = 0;
+    else if (rnd() % 4 == 0) c->nlo ^= 1;
+    nav_target(c);
+}
+/* put a car on the network at ground segment si, going along it (nd 0) or against it (1), at the segment's
+   midpoint plus `along` units in its travel direction; returns 0 if the segment has no edge */
+static int nav_place_seg(Car *c, int si, int nd, int along)
+{
+    const NmSegRef *r = &nm_segref[si];
+    if (r->e == 0xFFFF) return 0;
+    const NmSeg *sg = &nm_segs[si];
+    const NmEdge *e = &nm_nedges[r->e];
+    c->ne = r->e; c->nd = (u8)nd;
+    c->nlo = (e->cls == NM_C_AVENUE || e->cls == NM_C_HIGHWAY) ? (rnd() & 1) : 0;
+    int tx = nd ? -sg->tx : sg->tx, ty = nd ? -sg->ty : sg->ty;
+    int lane = nav_lane(e, c->nlo);
+    int x = sg->mx + ((tx * along - ty * lane) >> 14), y = sg->my + ((ty * along + tx * lane) >> 14);
+    c->x = Q8(x); c->y = Q8(y); c->head = Q8(iatan2(ty, tx));
+    int k = r->k;
+    if (nd) { k--; if (k < 0) k = 0; }
+    c->nk = (u16)k;
+    nav_target(c);
+    return 1;
+}
+/* the ground segment nearest a point (searching the chunks round it), or -1 */
+static int nav_nearest_seg(int x, int y, int skip_hw)
+{
+    int best = -1, bd = 0x7FFFFFFF;
+    for (int cy = (y >> 10) - 1; cy <= (y >> 10) + 1; cy++)
+    for (int cx = (x >> 10) - 1; cx <= (x >> 10) + 1; cx++) {
+        if ((unsigned)cx >= NM_NC || (unsigned)cy >= NM_NC) continue;
+        const NmChunk *ch = &nm_crec[nm_ctab[cy * NM_NC + cx]];
+        for (int i = 0; i < ch->n; i++) {
+            int si = nm_refs[ch->list + i];
+            const NmSeg *sg = &nm_segs[si];
+            if (skip_hw && sg->cls == NM_C_HIGHWAY) continue;
+            int dx = x - sg->mx, dy = y - sg->my;
+            int t = (dx * sg->tx + dy * sg->ty) >> 14, l = (-dx * sg->ty + dy * sg->tx) >> 14;
+            if (t > sg->hl) t -= sg->hl; else if (t < -sg->hl) t = -sg->hl - t; else t = 0;
+            int d = dist_approx(t, l);
+            if (d < bd && nm_segref[si].e != 0xFFFF) { bd = d; best = si; }
+        }
+    }
+    return best;
+}
+/* back on the network at the road nearest the car, going the way the car faces */
+static void nav_rejoin(Car *c)
+{
+    int x = c->x >> 8, y = c->y >> 8, si = nav_nearest_seg(x, y, 0);
+    if (si < 0) return;
+    const NmSeg *sg = &nm_segs[si];
+    int nd = iabs(angdiff(iatan2(sg->ty, sg->tx), c->head >> 8)) > 1024;
+    int dx = x - sg->mx, dy = y - sg->my, t = (dx * sg->tx + dy * sg->ty) >> 14;
+    const NmSegRef *r = &nm_segref[si];
+    c->ne = r->e; c->nd = (u8)nd;
+    int k = r->k;
+    if (nd) k--;
+    if (!nd && t > 0 && k + 1 < nm_nedges[r->e].n) k++;  /* already past the midpoint: aim further on */
+    if (nd && t < 0 && k > 0) k--;
+    if (k < 0) k = 0;
+    c->nk = (u16)k;
+    nav_target(c);
+}
+#endif
 /* put a traffic car on a road 60..130 m from the player */
 static void spawn_traffic_near(Car *c)
 {
 #ifdef NEWMAP
-    c->active = 0; return;                     /* new map, first test: no traffic yet (it moves to the road graph next) */
+    for (int tries = 0; tries < 16; tries++) {
+        int a = rnd() & 4095, r = M(rndr(60, 130));
+        int x = plx() + ((icos(a) * r) >> 14), y = ply() + ((isin(a) * r) >> 14);
+        if ((unsigned)x >= NM_UNITS || (unsigned)y >= NM_UNITS) continue;
+        const NmChunk *ch = &nm_crec[nm_ctab[(y >> 10) * NM_NC + (x >> 10)]];
+        if (!ch->n) continue;
+        int si = nm_refs[ch->list + rnd() % ch->n];
+        if (nm_segs[si].hl < M(4)) continue;
+        if (!nav_place_seg(c, si, rnd() & 1, 0)) continue;
+        int px = c->x >> 8, py = c->y >> 8, d = dist_approx(px - plx(), py - ply());
+        if (d < M(55) || d > M(140) || world_point_blocked(px, py, M(1.5))) continue;
+        int busy = 0;
+        for (int k = 0; k < ncars && !busy; k++)
+            if (&cars[k] != c && cars[k].active && dist_approx((cars[k].x >> 8) - px, (cars[k].y >> 8) - py) < M(9)) busy = 1;
+        if (busy) continue;
+        c->road = 0; c->speed = Q8(M(6)); c->ai = AI_TRAFFIC; c->active = 1; c->police = 0; c->wait = 1; c->kx = c->ky = c->spin = 0; c->dmg = 0; c->burn = 0; c->flee = 0;
+        return;
+    }
+    c->active = 0; return;
 #endif
     int pbx = plx() >> 10, pby = ply() >> 10;
     /* near the edge of the grid or out of town: some of the traffic uses the coastal road */
@@ -267,6 +405,9 @@ static void car_panic(int x, int y, int range)
 /* after fleeing: back to the lane (or coast-road waypoint) ahead in the direction the car now faces */
 static void traffic_rejoin(Car *c)
 {
+#ifdef NEWMAP
+    nav_rejoin(c); return;
+#endif
     int x = c->x >> 8, y = c->y >> 8, h = c->head >> 8;
     if (c->road == ROAD_COAST) {
         int best = 0, bd = 0x7FFFFFFF;
@@ -315,7 +456,13 @@ static void update_traffic(int i, int dt)
             c->cp = c->dir ? (c->cp + NCOAST_WP - 1) % NCOAST_WP : (c->cp + 1) % NCOAST_WP;
             coast_target(c);
         }
-    } else if (dx * dx + dy * dy < M(3) * M(3)) ai_choose(c);
+    } else if (dx * dx + dy * dy < M(3) * M(3)) {
+#ifdef NEWMAP
+        nav_advance(c);
+#else
+        ai_choose(c);
+#endif
+    }
     int diff; steer_to(c, c->tx, c->ty, 1100, dt, &diff);
     int target = coast ? Q8(M(12)) : Q8(M(9));
     if (i == SLOT_MISSION) target = tail_mode ? Q8(M(10)) : Q8(M(17));
@@ -1232,8 +1379,12 @@ static void street_mug(Ped *p, int i, int dt)
         street_say(cx, cy, "CARJACKING!", "SOMEBODY CALL THE COPS");
         int hit_msg = g_hud.msg_t; eject_driver(c); g_hud.msg_t = hit_msg;   /* the driver runs; keep our line */
         c->ai = AI_TRAFFIC; c->wait = 1; c->speed = Q8(M(6));
+#ifdef NEWMAP
+        nav_target(c);
+#else
         if (c->road == ROAD_COAST) coast_target(c);   /* a coast-road car carries on along the coast */
         else lane_point(c->dir, c->road, c->cross, &c->tx, &c->ty);
+#endif
         crim_car = p->tgt - 100; crim_ped = -1; crim_age = 0; st_carjacks++;
         place_ped_near(p, M(50));                    /* he's in the car now */
         panic(cx, cy, M(14));
@@ -3371,6 +3522,17 @@ void game_update(u16 keys, int dt)
     n_near = 0;
     for (int i = 0; i < ncars; i++)
         if (cars[i].active && dist_approx((cars[i].x >> 8) - pbx, (cars[i].y >> 8) - pby) < M(70)) near_cars[n_near++] = (u8)i;
+#ifdef NEWMAP
+    {   /* a traffic slot left empty (no free spot when it was recycled): try again, one slot per frame */
+        static int rs;
+        rs = (rs + 1) % NTRAFFIC;
+        Car *c = &cars[SLOT_TRAFFIC0 + rs];
+        if (!c->active && SLOT_TRAFFIC0 + rs != pl.in_car) {
+            u16 m = c->model; spawn_traffic_near(c);
+            c->model = m == CAR_WRECK ? CAR_TAXI : m;
+        }
+    }
+#endif
     EWRAM_BSS static int mdt[MAX_CARS];
     for (int i = 0; i < ncars; i++) mdt[i] = 0;
     for (int i = 0; i < ncars; i++) {
@@ -4171,6 +4333,21 @@ void game_debug(void)
         printf("car%-2d pos %5d,%5d speed %d dmg %d burn %d model %d\n", i, cars[i].x >> 8, cars[i].y >> 8, cars[i].speed / 4096, cars[i].dmg, cars[i].burn, cars[i].model);
     int act = 0; for (int i = 0; i < MAX_PEDS; i++) act += peds[i].active;
     printf("peds active %d  wanted %d  hp %d  police %d\n", act, wanted, pl.hp, active_police());
+#ifdef NEWMAP
+    {   int n = 0, road = 0, stopped = 0, blocked = 0, near = 0;
+        for (int i = 0; i < ncars; i++) {
+            const Car *c = &cars[i];
+            if (!c->active || c->ai != AI_TRAFFIC) continue;
+            int x = c->x >> 8, y = c->y >> 8; n++;
+            if (nm_surface(x, y) == NM_JUNCTION) road++;
+            if (c->speed == 0) stopped++;
+            if (world_point_blocked(x, y, M(0.5))) blocked++;
+            if (dist_approx(x - plx(), y - ply()) < M(80)) near++;
+            if (getenv("TRDBG") && nm_surface(x, y) != NM_JUNCTION) printf("  off-road car %d at %d,%d surf %x e%d k%d d%d t %d,%d\n", i, x, y, nm_surface(x, y), c->ne, c->nk, c->nd, c->tx, c->ty);
+        }
+        printf("traffic %d on-road %d stopped %d in-building %d within80m %d\n", n, road, stopped, blocked, near);
+    }
+#endif
     printf("pl %d,%d g=%d in_car %d hp %d dead %d\n", plx(), ply(), ground_h(plx(), ply()), pl.in_car, pl.hp, pl.dead_t);
     for (int i = 0; i < MAX_CATS; i++) if (street_cats[i].active) printf("cat%d %5d,%5d state %d coat %d d=%d\n", i, street_cats[i].x, street_cats[i].y, street_cats[i].state, street_cats[i].coat, dist_approx(street_cats[i].x - plx(), street_cats[i].y - ply()) / 16);
     for (int i = 0; i < MAX_ROCKETS; i++) if (rockets[i].active) printf("rocket%d %d,%d\n", i, rockets[i].x >> 8, rockets[i].y >> 8);
