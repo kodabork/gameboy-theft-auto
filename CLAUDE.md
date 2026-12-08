@@ -213,5 +213,6 @@ See `STORY.md`. 40 missions: Act One is the nine hand-written jobs in `start_mis
 
 ## Ideas not done yet
 - Boats (the yacht model exists; needs water driving).
+- Car jumps on hills (owner asked to list it, not build yet): vertical speed, leave the ground when a crest drops faster than gravity, no steering in the air, bounce and capped damage on landing, a ground shadow under the car (`Sprite.h` is already height over the sprite's own ground). Player car first; maybe a few steeper crests on purpose.
 - More performance work: walls (`band`/`vspan`) and sprite blits are now the largest costs.
 - A finer ground texture (0.5 m texels look stair-stepped close up).
