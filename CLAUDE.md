@@ -271,6 +271,26 @@ See `STORY.md`. 40 missions: Act One is the nine hand-written jobs in `start_mis
   - terrain storage for a much bigger area;
   - all per-block systems (traffic, peds, shops, missions) moved to the new road graph.
 
+## New map build plan (owner approved the concept, after v1.3)
+The engine is built around the street grid. Build the new map behind a `NEWMAP` build flag so the current game keeps working until the new one is complete.
+1. **Map compiler** (`tools/gen_map.py`), from the concept geometry. Its output is vector data, not raster:
+   - road graph: nodes at junctions, edges as polylines with width and lane count;
+   - district polygons, parks, water;
+   - building lots filled along each street's frontage, as quads turned to face that street (convex, 4 corners);
+   - trees, lamps and props;
+   - the height field and the radar map.
+   It also writes the 1 m terrain cells (`terrain_m` / `terrain_r` codes: road, edge and centre lines, sidewalk, grass, sand, water), packed by tile dedupe, so the existing off-grid ground path (`gen_run`, the coast-ring code) draws the whole city.
+2. **Renderer:**
+   - ground: the `gen_run` path everywhere (measure the frame rate first; a per-district rotated-grid fast path can come later);
+   - buildings: quads instead of axis-aligned boxes. A face is visible when the camera is on its outer side; light comes from the face normal; `L` = face length. `draw_wall` is already general;
+   - buildings, trees and props live in ROM tables bucketed by 64 m cell (no EWRAM copy).
+3. **Collision:** quads (`world_collide`, `car_vs_world`); water from the terrain, as now.
+4. **Game systems moved to the road graph:**
+   - traffic lanes and junctions, police routing, parked cars along the curbs;
+   - peds on sidewalks, street crime;
+   - shops (doors on a frontage), missions (coordinates remapped by district), the radar and pause map, save positions.
+5. Measure speed (bench + sweep), run all the tests (missions, street, crash, fuzz), and test on hardware before release.
+
 ## Ideas not done yet
 - Boats (the yacht model exists; needs water driving).
 - Golf course and an 18-hole golf minigame, part of the new, less grid-like map (owner's request): a course on the map with a clubhouse door, and a full minigame with driving (power/accuracy swing), fairway and rough play with club choice and wind, and putting on sloped greens.
