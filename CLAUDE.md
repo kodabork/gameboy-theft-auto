@@ -167,6 +167,10 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
 - Bench v1.2 (lime tuner start): day 21.55 fps, night 20.37 (v1.0 21.07 / 20.34).
 - Bench after compression: day 21.36 fps (v1.0 21.07), night drive (`-DDEBUG_HOUR=23`) 20.11 (v1.0 20.34, v1.1 before compression 20.22). IWRAM `__bss_end` 0x7548, lowest stack 0x7850.
 
+## Car handling (after v1.2)
+- `handling[CAR_NSETS]` in game.c (just above `drive`), indexed by sprite set (`handling_of(model)` via `car_set_of`): top speed and accel/brake (m/s, m/s^2), grip at low/high speed (old all-car value 10/7), turning circle `r0` (1/10 m) and its widening with speed `rk`, `mass` (16 = average; `collide_pair` splits impulse, spin and damage by mass) and engine `note` (pitch x/16; gears are spread over each car's top speed). Nitro adds 18 m/s to the car's own top.
+- `tools/handling_test.c` (build from `src/` like mission_test, run from `build/`) prints 0-60, top speed, braking distance and turning circle for every model.
+
 ## Memory budget
 - **IWRAM:** the stack sits at 0x7E00. v0.48: `__bss_end` 0x739C, deepest stack about 0x77F0 (check both with `STACK=1` after any IWRAM change). Keep `__bss_end` (`llvm-nm build/steelharbor.elf | grep __bss_end`) at or below about 0x7400 (v0.20: 0x6A5C, after `g_world` moved to EWRAM; v0.31: 0x6CDC, after the radar icons moved to ROM). render.o, collide.o and sound.o code lives in IWRAM; code that runs once or rarely goes in ROM with `__attribute__((section(".romcode")))`.
 - Put big arrays in EWRAM with `EWRAM_BSS`.
