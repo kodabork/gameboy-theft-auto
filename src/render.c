@@ -528,6 +528,12 @@ static void draw_buildings(void)
         if (ay < 0) ay = -ay;
         int d = ax > ay ? ax + (ay >> 1) : ay + (ax >> 1);
         if (d > FARZ) continue;
+        {   /* quick reject from the bounding box centre: the box lies within r of it (r >= half the diagonal) */
+            int r = ((b->x1 - b->x0) + (b->y1 - b->y0)) >> 1, xm, zm;
+            to_cam((b->x0 + b->x1) >> 1, (b->y0 + b->y1) >> 1, &xm, &zm);
+            if (zm + r < NEARZ) continue;                                      /* every corner behind */
+            if ((xm - r) * FX > (zm + r) * 62 || (-xm - r) * FX > (zm + r) * 62) continue;   /* all right / all left */
+        }
         int behind = 0, right = 0, left = 0;
         for (int k = 0; k < 4; k++) {
             int xs, zs; to_cam(b->x[k], b->y[k], &xs, &zs);
@@ -806,13 +812,23 @@ void gen_run2(u16 *p, u16 *e, u32 u, u32 v, u32 su8, u32 sv8, u32 pp0, u32 pp1);
 #include "newmap.h"
 enum { NZ_SIDE = 0xF0, NZ_DASHY, NZ_DASHW };
 EWRAM_BSS u8 nm_zone[2][5][128];                   /* [lane lines on][class][|lat| in 1/8 m] -> palette base or NZ_* */
-static const u8 nm_bg8[6] = { 8 + MAT_CONCRETE * 8, 8 + MAT_WATER * 8, 8 + MAT_GRASS * 8, 8 + MAT_SAND * 8, 8 + MAT_GRASS * 8, 8 + MAT_SIDEWALK * 8 };
+/* nm_zs: the same by signed lat, [lat >> 17] for lat within +-32 m (index + 256): the side becomes 0xF0
+   (lat >= 0, side0... see nm_seg_px) or 0xF1, the dashes 0xF2 (yellow) and 0xF3 (white). Road cells lie
+   within about 15 m of their segment's centre line (gen_map.py build_vector), so no clamp is needed. */
+EWRAM_BSS u8 nm_zs[2][5][512];
+/* nm_pal8: palette bases [background code & 7] (0..5), [7] asphalt, [8] yellow line, [9] white line */
+EWRAM_BSS u8 nm_pal8[16];
+EWRAM_BSS const NmSeg *nm_segs_p;
 #define NB_ASPH (8 + MAT_ASPHALT * 8 + 1)
 #define NB_YEL (8 + MAT_YELLOW * 8 + 1)
 #define NB_WHITE (8 + MAT_SILVER * 8 + 1)
 __attribute__((section(".romcode"))) static void nm_zones_init(void)
 {
     static const u8 w8s[5] = NM_CLS_W8;
+    static const u8 bg8[6] = { 8 + MAT_CONCRETE * 8, 8 + MAT_WATER * 8, 8 + MAT_GRASS * 8, 8 + MAT_SAND * 8, 8 + MAT_GRASS * 8, 8 + MAT_SIDEWALK * 8 };
+    for (int i = 0; i < 6; i++) nm_pal8[i] = bg8[i];
+    nm_pal8[7] = NB_ASPH; nm_pal8[8] = NB_YEL; nm_pal8[9] = NB_WHITE;
+    nm_segs_p = nm_segs;
     for (int ln = 0; ln < 2; ln++)
     for (int c = 0; c < 5; c++) {
         int w = w8s[c];
@@ -833,11 +849,20 @@ __attribute__((section(".romcode"))) static void nm_zones_init(void)
             else z = NZ_SIDE;
             nm_zone[ln][c][a] = (u8)z;
         }
+        for (int i = 0; i < 512; i++) {
+            int L = i - 256, a = L >= 0 ? L : -L - 1;
+            if (a > 127) a = 127;
+            int z = nm_zone[ln][c][a];
+            if (z == NZ_SIDE) z = L >= 0 ? 0xF0 : 0xF1;
+            else if (z == NZ_DASHY) z = 0xF2;
+            else if (z == NZ_DASHW) z = 0xF3;
+            nm_zs[ln][c][i] = (u8)z;
+        }
     }
 }
 static inline u32 nm_shade(u32 u, u32 v) { return ((u >> 21) * 0x9E3779B1u ^ (v >> 21) * 0x85EBCA77u) >> 31; }
 /* the palette base of a background or junction cell code */
-static inline u32 nm_bg(int c, u32 u, u32 v) { return c == NM_JUNCTION ? NB_ASPH : nm_bg8[c & 7] + nm_shade(u, v); }
+static inline u32 nm_bg(int c, u32 u, u32 v) { return c == NM_JUNCTION ? NB_ASPH : nm_pal8[c & 7] + nm_shade(u, v); }
 typedef struct { const NmSeg *s; s32 lat, lon, dlat, dlon; const u8 *zt; u8 sb[2]; } NmSegRun;
 /* set up a segment at map point (u, v) for steps (su, sv) */
 static __attribute__((noinline)) void nm_seg_setup(NmSegRun *R, const NmSeg *s, u32 u, u32 v, u32 su, u32 sv, int lanes)
@@ -849,19 +874,16 @@ static __attribute__((noinline)) void nm_seg_setup(NmSegRun *R, const NmSeg *s, 
     R->lon = (s32)(((s64)dx * tx + (s64)dy * ty) >> 14) + ((s32)s->s0 << 16);
     R->dlat = (s32)(((s64)(s32)su * -ty + (s64)(s32)sv * tx) >> 14);
     R->dlon = (s32)(((s64)(s32)su * tx + (s64)(s32)sv * ty) >> 14);
-    R->zt = nm_zone[lanes][s->cls];
-    R->sb[0] = (u8)nm_bg(s->side0, u, v); R->sb[1] = (u8)nm_bg(s->side1, u, v);
+    R->zt = nm_zs[lanes][s->cls] + 256;
+    R->sb[0] = (u8)nm_bg(s->side1, u, v); R->sb[1] = (u8)nm_bg(s->side0, u, v);   /* [0]: lat >= 0, [1]: lat < 0 (side0) */
 }
 static inline __attribute__((always_inline)) u32 nm_seg_px(const NmSegRun *R)
 {
-    s32 lat = R->lat;
-    u32 a = (u32)(lat < 0 ? -lat : lat) >> 17;
-    if (a > 127) a = 127;
-    u32 z = R->zt[a];
-    if (z < NZ_SIDE) return z;
-    if (z == NZ_SIDE) return R->sb[lat < 0];
+    u32 z = R->zt[R->lat >> 17];
+    if (z < 0xF0) return z;
+    if (z < 0xF2) return R->sb[z - 0xF0];
     if ((R->lon >> 22) & 1) return NB_ASPH;
-    return z == NZ_DASHY ? NB_YEL : NB_WHITE;
+    return nm_pal8[z - 0xF2 + 8];
 }
 /* the cell code at map point (u, v) and, for a segment cell, its segment */
 static inline __attribute__((always_inline)) int nm_cell_uv(u32 u, u32 v, const NmSeg **sp)
@@ -872,13 +894,16 @@ static inline __attribute__((always_inline)) int nm_cell_uv(u32 u, u32 v, const 
     if (c < NM_JUNCTION) *sp = &nm_segs[nm_refs[ch->list + c]];
     return c;
 }
-/* pixels p..e-1 of one row (two rows when p2: rows p and p + SCR_W with fog offsets pp, pp2) */
-static __attribute__((noinline)) void nm_run(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, u32 pp2, int two, int lanes)
+#if defined(HOST) || defined(NM_C)
+/* pixels p..e-1 of one row (the PC build; nmrun.s on the GBA draws the same picture).
+   A pixel takes the colour of the 2 m cell under it; in a road segment's cells the colour comes from
+   the segment's zone table at the pixel's lateral position, kept by one add per pixel. */
+static void nm_run(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, int lanes)
 {
     u32 cu = ~u, cv = v, cb = 0;
     int mode = 0;                                       /* 0: background colour cb, 1: segment */
     NmSegRun R; R.s = 0; R.lat = R.lon = R.dlat = R.dlon = 0;
-    for (; p < e; p++, u += su, v += sv, R.lat += R.dlat, R.lon += R.dlon, pp = ROR16(pp), pp2 = ROR16(pp2)) {
+    for (; p < e; p++, u += su, v += sv, R.lat += R.dlat, R.lon += R.dlon, pp = ROR16(pp)) {
         if (((u ^ cu) | (v ^ cv)) >= (1u << 21)) {
             cu = u; cv = v;
             const NmSeg *s = 0;
@@ -887,10 +912,37 @@ static __attribute__((noinline)) void nm_run(u16 *p, u16 *e, u32 u, u32 v, u32 s
             else { mode = 1; if (s != R.s) nm_seg_setup(&R, s, u, v, su, sv, lanes); }
         }
         if (mode) cb = nm_seg_px(&R) * 0x0101;
-        if (two) p[SCR_W] = (u16)(cb + pp2);
         p[0] = (u16)(cb + pp);
     }
 }
+#endif
+#ifndef HOST
+/* nmrun.s keeps this state on its stack and calls the two helpers below when the chunk or segment changes */
+typedef struct {
+    u32 su, sv; s32 key; const u8 *cells; const u16 *list; const NmSeg *seg;
+    s32 lat0, dlat; u16 *p0; s32 lon0, dlon; const u8 *zt; u8 sb[2], pad0[3], lanes, pad1[2]; const NmSeg *segs;
+} NmRS;
+_Static_assert(offsetof(NmRS, key) == 8 && offsetof(NmRS, seg) == 20 && offsetof(NmRS, p0) == 32 && offsetof(NmRS, zt) == 44
+               && offsetof(NmRS, sb) == 48 && offsetof(NmRS, lanes) == 53 && offsetof(NmRS, segs) == 56 && sizeof(NmRS) == 60, "nmrun.s NmRS");
+void nm_run_a(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, u32 lanes);
+void nm_chunk_ld(NmRS *rs, u32 key)
+{
+    const NmChunk *ch = &nm_crec[nm_ctab[key]];
+    rs->key = (s32)key; rs->cells = nm_cells + ch->cells; rs->list = nm_refs + ch->list;
+}
+void nm_seg_ld(NmRS *rs, const NmSeg *s, u32 u, u32 v)
+{
+    NmSegRun R; nm_seg_setup(&R, s, u, v, rs->su, rs->sv, rs->lanes);
+    rs->seg = s; rs->lat0 = R.lat; rs->dlat = R.dlat; rs->lon0 = R.lon; rs->dlon = R.dlon; rs->zt = R.zt;
+    rs->sb[0] = R.sb[0]; rs->sb[1] = R.sb[1];
+}
+#ifndef NM_C
+#define nm_run(p, e, u, v, su, sv, pp, lanes) nm_run_a(p, e, u, v, su, sv, pp, lanes)
+#endif
+#endif
+#ifdef HOST
+#undef nm_run
+#endif
 static __attribute__((noinline)) ROM_THUMB int nm_px(u32 u, u32 v, int lanes)
 {
     const NmSeg *s = 0;
@@ -903,11 +955,19 @@ static void gen_span(u16 *row, int x, int x1, int gu, int gv, int su, int sv, in
 {
     u32 pe = (u32)fe * 0x0101, po = (u32)fo * 0x0101;
     u32 pp = (x & 1) ? po | (pe << 16) : pe | (po << 16);
-    nm_run(row + x, row + x1, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, pp, 0, 0, lanes);
+    nm_run(row + x, row + x1, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, pp, lanes);
 }
 static void gen_span2(u32 *dst, int n, int gu, int gv, int su, int sv, u32 pp0, u32 pp1, int lanes)
 {
-    nm_run((u16 *)dst, (u16 *)dst + 2 * n, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, pp0, pp1, 1, lanes);
+    nm_run((u16 *)dst, (u16 *)dst + 2 * n, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, pp0, lanes);
+    /* row y + 1: the same colours with its own fog offsets (whole words: ground bases + fog never carry) */
+#ifdef HOST
+    const u32 k = pp1 - pp0;
+    for (u32 *d = dst, *de = dst + n; d < de; d++) d[SCR_W / 2] = *d + k;
+#else
+    void nm_copy2(u32 *d, int n, u32 k);
+    if (n > 0) nm_copy2(dst, n, pp1 - pp0);
+#endif
 }
 static __attribute__((noinline)) ROM_THUMB int ground_base(int gu, int gv, int lanes) { return nm_px((u32)gu << 3, (u32)gv << 3, lanes); }
 #else

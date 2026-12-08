@@ -622,14 +622,24 @@ IWRAM_ARM void radar_build(u32 *t, int part)
         u += (x + xo) * sxx; v += (x + xo) * sxy;
         if (x <= hi) {
             int ue = u + (hi - x) * sxx, ve = v + (hi - x) * sxy;   /* linear: both ends inside means all inside */
+#ifdef NEWMAP
+            /* new map: radar chunks of 32 x 32 texels, 4 bits each; the chunk pointer is kept while the row stays in it */
+            unsigned ck = ~0u; const u8 *cp = 0;
+#define RADAR_PX(mx, my) ({ unsigned k_ = ((my) >> 5) * (NM_RADAR_W / 32) + ((mx) >> 5); \
+                if (k_ != ck) { ck = k_; cp = nm_rchunk + nm_rtab[k_] * 512; } \
+                (cp[(((my) & 31) << 4) + (((mx) & 31) >> 1)] >> (((mx) & 1) << 2)) & 15; })
+#else
+#define RADAR_PX(mx, my) MM_PX(mx, my)
+#endif
             if ((unsigned)u >> 16 < MM_W && (unsigned)v >> 16 < MM_W && (unsigned)ue >> 16 < MM_W && (unsigned)ve >> 16 < MM_W) {
-                for (; x <= hi; x++, u += sxx, v += sxy) row[32 + x] = MM_PX((unsigned)u >> 16, (unsigned)v >> 16);
+                for (; x <= hi; x++, u += sxx, v += sxy) row[32 + x] = RADAR_PX((unsigned)u >> 16, (unsigned)v >> 16);
             } else {
                 for (; x <= hi; x++, u += sxx, v += sxy) {
                     unsigned mx = (unsigned)u >> 16, my = (unsigned)v >> 16;
-                    row[32 + x] = (mx < MM_W && my < MM_W) ? MM_PX(mx, my) : 3;
+                    row[32 + x] = (mx < MM_W && my < MM_W) ? RADAR_PX(mx, my) : 3;
                 }
             }
+#undef RADAR_PX
         }
         for (; x <= xo; x++) row[32 + x] = 4;
         for (int w = w0; w <= w1; w++) {

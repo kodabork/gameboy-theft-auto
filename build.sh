@@ -27,7 +27,7 @@ if [ -n "$NEWMAP" ]; then
     HILLS_AS="-Wa,-defsym,NEWMAP=1"
     mkdir -p build/newmap
     [ -f build/newmap/newmap.bin ] && [ build/newmap/newmap.bin -nt tools/gen_map.py ] || python3 tools/gen_map.py build/newmap src/newmap_gen.h > build/newmap/gen.log
-    NM_O="build/newmap.o build/newmap_bin.o"
+    NM_O="build/newmap.o build/newmap_bin.o build/nmrun.o"
 fi
 CF="$EXTRA_CF -g --target=arm-none-eabi -mcpu=arm7tdmi -mfloat-abi=soft -O2 -ffreestanding -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-stack-protector -Wall -Wno-unused-function"
 python3 tools/make_logo.py src/assets.c src/logo.c build/logo_preview.png > /dev/null
@@ -35,7 +35,7 @@ python3 tools/make_portraits.py src/assets.c src/portraits.c > /dev/null
 [ src/interiors.c -nt tools/make_interiors.py ] && [ src/interiors.c -nt src/assets.c ] || python3 tools/make_interiors.py src/assets.c src/interiors.c build/interiors_preview.png > /dev/null
 [ src/hudart.c -nt tools/make_hudart.py ] || python3 tools/make_hudart.py src/hudart.c src/hudart.h build/hudart_prev.png > /dev/null
 for f in game world tables gba_main libc assets hud terrain logo portraits interiors minigames minigame_art club_art textures hudart; do clang $CF $ROMOPT -mthumb -c src/$f.c -o build/$f.o; done
-[ -n "$NEWMAP" ] && clang $CF $ROMOPT -mthumb -c src/newmap.c -o build/newmap.o && clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/newmap.s -o build/newmap_bin.o
+[ -n "$NEWMAP" ] && clang $CF $ROMOPT -mthumb -c src/newmap.c -o build/newmap.o && clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/newmap.s -o build/newmap_bin.o && clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/nmrun.s -o build/nmrun.o
 for f in render collide sound; do clang $CF -marm -c src/$f.c -o build/$f.o; done
 for f in crt0 divmod assets_bin; do :; done
 clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/crt0.s -o build/crt0.o
