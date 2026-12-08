@@ -201,7 +201,7 @@ int main(void)
     ewram_fast();                             /* EWRAM 1 wait state where the hardware takes it */
 #endif
     REG_DISPCNT = 0x0080;                     /* forced blank during setup */
-    u16 pal[256];
+    EWRAM_BSS static u16 pal[256];   /* the working palette (static: off the stack) */
     palette_build(pal);
     render_init();
     for (int i = 0; i < 256; i++) PAL_BG[i] = pal[i];
@@ -292,7 +292,7 @@ int main(void)
         /* the radar picture goes to its own buffer, so it is built while the last frame may still be
            waiting for its flip (time that would otherwise be spent idle) */
         int part = frame_n++ & 3, radar_new = part == 3;
-        if (!g_hud.shop && !g_hud.mini && !g_hud.map) radar_build(radar_buf, part);   /* hidden on the 2D screens */
+        if (!g_hud.shop && !g_hud.mini && !g_hud.map) { radar_build(radar_buf, part); render_prep(&cam); }   /* hidden on the 2D screens */
         while (flip_req) ;
         u16 *back = (REG_DISPCNT & 0x0010) ? PAGE0 : PAGE1;
         {   int pg = back == PAGE0 ? 0 : 1;              /* this page shows with frame-select = pg */

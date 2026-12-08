@@ -125,7 +125,7 @@ ROM_THUMB int world_collide(int *px, int *py, int rad)
     return hit;
 }
 
-int world_point_blocked(int x, int y, int margin)
+ROM_THUMB int world_point_blocked(int x, int y, int margin)   /* ROM: called a few times a frame */
 {
     if (ground_mat(x, y) == TM_WATER) return 1;
     int bx = x >> 10, by = y >> 10;

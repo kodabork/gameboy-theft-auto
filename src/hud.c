@@ -81,7 +81,13 @@ static void rect(int x, int y, int w, int h, int c)
         if (a & 1) { put_px(a, j, c); a++; }
         if (b & 1) { b--; put_px(b, j, c); }
         u16 *p = FBH + j * SCR_W + (a >> 1), *e = FBH + j * SCR_W + (b >> 1);
-        while (p < e) *p++ = cc;
+        if (p < e && (((unsigned long)p >> 1) & 1)) *p++ = cc;   /* then two pixel pairs per store */
+        u32 *q = (u32 *)p, *qe = (u32 *)(e - (((unsigned long)e >> 1) & 1));
+        const u32 c4 = cc | ((u32)cc << 16);
+        while (q + 4 <= qe) { q[0] = c4; q[1] = c4; q[2] = c4; q[3] = c4; q += 4; }
+        while (q < qe) *q++ = c4;
+        p = (u16 *)q;
+        if (p < e) *p = cc;
     }
 }
 

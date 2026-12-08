@@ -1885,7 +1885,7 @@ static const u8 shop_nitems[NSHOP_TYPES] = { 5, 3, 3, 5, 3, 3, 5 };
    radio as it was before you walked in (the club plays KICK 104.5) */
 static int club_booth, club_dancer, club_t, club_radio_on, club_station;
 /* club tallies, kept in their own SRAM record (so older saved stats stay valid) */
-static struct { u32 magic; s32 tips, dances; u32 sum; } cst;
+EWRAM_BSS static struct { u32 magic; s32 tips, dances; u32 sum; } cst;
 static const s16 resale[6] = { 0, 60, 180, 240, 360, 900 };
 
 static void setup_shops(void)
@@ -1931,7 +1931,7 @@ static void shop_leave(void)
         h->cd = 240 * TICKS;                    /* four minutes before it has cash again */
         int w = shop_take < 700 ? 2 : 3;
         if (w > wanted) { wanted = w; wanted_cool = 0; }
-        static char buf[24]; buf[0] = '+'; buf[1] = '$';
+        EWRAM_BSS static char buf[24]; buf[0] = '+'; buf[1] = '$';
         { char tmp[12]; int n = 0, v = shop_take; do { tmp[n++] = (char)('0' + v % 10); v /= 10; } while (v); int k = 2; while (n) buf[k++] = tmp[--n]; buf[k] = 0; }
         big(buf, 1, 3);
         g_snd.sfx |= SFX_CASH;
@@ -2461,7 +2461,7 @@ static void step_done(void)
     const MissionDef *d = story_def();
     phase++; ssub = 0; time_left = -1; tail_mode = 0; spress = 0;
     if (phase >= d->nsteps) {
-        static char buf[24]; char *q = buf; const char *a = "JOB DONE  $";
+        EWRAM_BSS static char buf[24]; char *q = buf; const char *a = "JOB DONE  $";
         while (*a) *q++ = *a++;
         { char t[8]; int n = 0, v = d->pay; do { t[n++] = (char)('0' + v % 10); v /= 10; } while (v); while (n) *q++ = t[--n]; *q = 0; }
         int had_after = d->after != 0;
@@ -3145,7 +3145,7 @@ static void meta_update(u16 keys, u16 pressed, int dt)
         }
         static const char *items[6] = { "RESUME", "MAP", "SAVE GAME", "", "STATS", "QUIT TO TITLE" };
         for (int i = 0; i < 6; i++) g_hud.menu_item[i] = items[i];
-        static char rbuf[24];
+        EWRAM_BSS static char rbuf[24];
         { const char *a = "RADIO: ", *b = g_snd.radio_on ? station_name[g_snd.station] : "OFF"; int n = 0; while (*a) rbuf[n++] = *a++; while (*b && n < 23) rbuf[n++] = *b++; rbuf[n] = 0; }
         g_hud.menu_item[3] = rbuf;
         g_hud.menu_n = 6; g_hud.menu_title = "PAUSED";
@@ -3487,7 +3487,7 @@ static int view_dist(int x, int y, int *rel_view)
 static void push_h(int x, int y, int frame, int h)
 {
     if (nsp >= MAX_SPRITES) return;
-    h = (h == SPR_DECAL ? 0 : h) + ground_h(x, y);
+    h = h == SPR_DECAL ? 0 : h;                    /* over the sprite's own ground: the renderer stands it on the drawn ground */
     sp[nsp].x = x; sp[nsp].y = y; sp[nsp].frame = (u16)frame; sp[nsp].h = (s16)h; nsp++;
 }
 static void push(int x, int y, int frame) { push_h(x, y, frame, 0); }

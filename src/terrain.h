@@ -5,6 +5,8 @@
 #define TMAP_ORIGIN -1024   /* units: map cell 0 starts at -64 m */
 enum { TM_GRID, TM_WATER, TM_SAND, TM_GRASS, TM_DIRT, TM_ROAD, TM_ROADC, TM_ROADE, TM_PATH, TM_GRAVEL };
 #define CITY_NB 20   /* city blocks per side */
+#define HMAP_W 180    /* terrain_hc: 8 m cells from TMAP_ORIGIN, (height + 1 m) * 4 */
+extern const unsigned char terrain_hc[32400];
 enum { BK_BUILT, BK_PARK, BK_WATER };
 enum { DI_DOCKS, DI_DOWNTOWN, DI_INDUSTRIAL, DI_HEIGHTS, DI_ISLAND, DI_RIVER };
 extern const unsigned char city_kind[400], city_district[400];

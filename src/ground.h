@@ -4,7 +4,33 @@
 #include "engine.h"
 #include "terrain.h"
 
+#ifdef HILLS
+/* terrain height (units) at world point x, y: bilinear on the 8 m height map (terrain_hc) */
+static inline int ground_h(int x, int y)
+{
+#if defined(HILL_FLATT) || defined(HILL_RENDERONLY)
+    return 0;
+#endif
+#ifdef HOST
+    { static int ff = -1; if (ff < 0) ff = getenv("FLATT") != 0; if (ff) return 0; }
+#endif
+    int u = x - TMAP_ORIGIN, v = y - TMAP_ORIGIN;
+    const int hi = (HMAP_W - 1) * 128 - 1;
+    if (u < 0) u = 0; else if (u > hi) u = hi;
+    if (v < 0) v = 0; else if (v > hi) v = hi;
+    int fx = u & 127, fy = v & 127;
+    const unsigned char *p = terrain_hc + (v >> 7) * HMAP_W + (u >> 7);
+    int a = (p[0] << 7) + (p[1] - p[0]) * fx;
+    int b = (p[HMAP_W] << 7) + (p[HMAP_W + 1] - p[HMAP_W]) * fx;
+#ifdef HILL_SCALE
+    return ((((a << 7) + (b - a) * fy) >> 12) - 16) * HILL_SCALE;   /* test builds: steeper hills */
+#else
+    return (((a << 7) + (b - a) * fy) >> 12) - 16;
+#endif
+}
+#else
 static inline int ground_h(int x, int y) { (void)x; (void)y; return 0; }   /* flat ground */
+#endif
 
 /* terrain_m / terrain_r of map cell (u, v), 0 <= u, v < TMAP_W. In the ROM they are packed
    (tools/pack_terrain.py): the coast ring in full, and inside the street grid (cells 64..1357) only a

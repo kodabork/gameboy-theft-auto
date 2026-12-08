@@ -72,7 +72,7 @@ int main(int argc, char **argv)
                 Camera cam; int no;
                 game_build_scene(&cam, objs, &no);
                 memset(fb, 0xEE, sizeof fb);   /* garbage colour to catch unfilled pixels */
-                render_frame(fb, &cam, objs, no);
+                render_prep(&cam); render_frame(fb, &cam, objs, no);
                 beam_lvl = game_beam(beam_tab, beam_lv, &cam);
                 if (getenv("BDBG")) { for (int y = 0; y < 160; y++) if (beam_tab[y]) printf("y%d %08x ", y, beam_tab[y]); for (int k = 0; k < no; k++) if ((objs[k].frame & 0x7fff) >= SPR_LIGHT) printf("L%d %d,%d h%d ", objs[k].frame & 15, objs[k].x, objs[k].y, objs[k].h); printf("\n"); }
                 hud_draw(fb);
