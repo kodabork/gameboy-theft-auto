@@ -278,7 +278,68 @@ for h in HIGHWAYS: add_road(spline(P_(h)), 'highway')
 BRIDGES = [((560, 380), (912, 380)), ((1440, 520), (1640, 520)), ((1495, 1300), (1680, 1300)), ((1365, 1980), (1690, 1990)), ((1330, 200), (1665, 180)), ((1750, 2505), (780, 2465))]
 for a, b in BRIDGES: add_road(P_([a, b]), 'highway')
 for x in (1840, 2050, 2250): add_road(P_([(x, CREEK_Y - 40), (x, CREEK_Y + 40)]), 'street')     # over the creek
-PARKS = {'harbor': None, 'prospect': None}
+def rot_rect(cx, cy, w, h, ang):
+    c, s_ = math.cos(ang), math.sin(ang)
+    return [(cx + u * c - v * s_, cy + u * s_ + v * c) for u, v in ((-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2))]
+PARKS = {
+    'harbor': rot_rect(1155 + OFS, 925 + OFS, 300, 460, AX),
+    'prospect': chaikin(ellipse_pts(2300 + OFS, 1750 + OFS, 170, 150, 0.3, n=14, seed=8, amp=0.1), 3),
+    'cliffpark': chaikin(ellipse_pts(260 + OFS, 700 + OFS, 70, 90, 0, n=10, seed=6, amp=0.2), 3),
+    'golf': chaikin(ellipse_pts(440 + OFS, 2435 + OFS, 255, 185, -0.15, n=16, seed=12, amp=0.06), 3),
+}
+def clip_outside(pts, poly):
+    """the parts of a polyline outside a polygon"""
+    out, cur = [], []
+    for a, b in zip(pts[:-1], pts[1:]):
+        ts = [0.0, 1.0]
+        for i in range(len(poly)):
+            p, q = poly[i], poly[(i + 1) % len(poly)]
+            d = (b[0] - a[0]) * (q[1] - p[1]) - (b[1] - a[1]) * (q[0] - p[0])
+            if abs(d) < 1e-12: continue
+            t = ((p[0] - a[0]) * (q[1] - p[1]) - (p[1] - a[1]) * (q[0] - p[0])) / d
+            u = ((p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0])) / d
+            if 0 < t < 1 and 0 <= u <= 1: ts.append(t)
+        ts.sort()
+        for t0, t1 in zip(ts[:-1], ts[1:]):
+            P0 = (a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0)
+            P1 = (a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1)
+            tm = (t0 + t1) / 2
+            if not inside(poly, a[0] + (b[0] - a[0]) * tm, a[1] + (b[1] - a[1]) * tm):
+                if not cur: cur = [P0]
+                cur.append(P1)
+            elif cur:
+                out.append(cur); cur = []
+    if cur: out.append(cur)
+    return out
+
+def pl_len(pts): return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts[:-1], pts[1:]))
+# streets stop at the big parks (they end on the street round the park)
+_kept = []
+for pts, cls in roads:
+    pieces = [pts]
+    for k in ('harbor', 'prospect'):
+        pieces = [q for pc in pieces for q in clip_outside(pc, PARKS[k])]
+    _kept += [(pc, cls) for pc in pieces if pl_len(pc) > 12 or (pc == pts)]
+roads[:] = _kept
+for k, pp in PARKS.items():
+    if k != 'golf': add_road(pp + [pp[0]], 'edge')            # a street round each park
+def nearest_on(poly, x, y):
+    best = None
+    for i in range(len(poly)):
+        p, q = poly[i], poly[(i + 1) % len(poly)]
+        dx, dy = q[0] - p[0], q[1] - p[1]; L2 = dx * dx + dy * dy
+        t = 0 if L2 == 0 else max(0, min(1, ((x - p[0]) * dx + (y - p[1]) * dy) / L2))
+        c = (p[0] + dx * t, p[1] + dy * t); d = math.hypot(c[0] - x, c[1] - y)
+        if best is None or d < best[0]: best = (d, c)
+    return best[1]
+for park, (cx, cy, rx, ry, rot, sd) in (('harbor', (1155, 925, 115, 200, AX, 5)), ('prospect', (2300, 1750, 110, 95, 0.3, 4))):
+    loop = chaikin(ellipse_pts(cx + OFS, cy + OFS, rx, ry, rot, n=10, seed=sd, amp=0.12), 3)
+    add_road(loop + [loop[0]], 'lane')                        # a loop drive inside the park
+    # two drives join it to the street round the park, at the ends of its long axis
+    i0 = max(range(len(loop)), key=lambda i: (loop[i][0] - cx - OFS) * math.cos(rot + (math.pi / 2 if ry > rx else 0)) + (loop[i][1] - cy - OFS) * math.sin(rot + (math.pi / 2 if ry > rx else 0)))
+    i1 = min(range(len(loop)), key=lambda i: (loop[i][0] - cx - OFS) * math.cos(rot + (math.pi / 2 if ry > rx else 0)) + (loop[i][1] - cy - OFS) * math.sin(rot + (math.pi / 2 if ry > rx else 0)))
+    for i in (i0, i1):
+        add_road([loop[i], nearest_on(PARKS[park], *loop[i])], 'lane')
 
 # ------------------------------------------------------------------ rasterise: 1 m cells
 def build_cells():
@@ -289,6 +350,13 @@ def build_cells():
     dl.polygon(creek, fill=0)
     landm = np.asarray(land) > 127
     M = np.where(landm, LOT, WATER).astype(np.uint8)
+    pk = Image.new('L', (N, N), 0); dp = ImageDraw.Draw(pk)
+    for v in PARKS.values(): dp.polygon(v, fill=255)
+    M[(np.asarray(pk) > 127) & landm] = PARK
+    # the beach along Seaside's south shore: the land between the beachfront street and the sea
+    bm = Image.new('L', (N, N), 0); db = ImageDraw.Draw(bm)
+    db.polygon(band(LAND['east'], 2475, None), fill=255)
+    M[(np.asarray(bm) > 127) & landm] = SAND
     R = np.zeros((N, N), np.uint8)
     best = np.full((N, N), 99.0, np.float32)          # distance to the nearest road centre (for lane coordinates)
     nroads = np.zeros((N, N), np.uint8)               # how many roads cover the cell (junctions: no lane lines)
@@ -334,12 +402,24 @@ def build_cells():
 # segment's exact centre line, so edges stay sharp at any angle and the ROM holds ~1 KB per chunk.
 CELL = 2.0
 JUNCTION = 127
+SEG_MAX = 96.0       # longer pieces are split: the renderer measures from a segment's midpoint in s32
+_SEGS = None; SEG_ARC = []; SEG_ROAD = []
 def segments():
+    global _SEGS
+    if _SEGS is not None: return _SEGS
     out = []
-    for pts, cls in roads:
+    for ri, (pts, cls) in enumerate(roads):
+        arc = 0.0
         for (ax, ay), (bx, by) in zip(pts[:-1], pts[1:]):
             L = math.hypot(bx - ax, by - ay)
-            if L > 1e-3: out.append((ax, ay, bx, by, W[cls] / 2, cls))
+            if L <= 1e-3: continue
+            k = max(1, int(math.ceil(L / SEG_MAX)))
+            for j in range(k):
+                t0, t1 = j / k, (j + 1) / k
+                out.append((ax + (bx - ax) * t0, ay + (by - ay) * t0, ax + (bx - ax) * t1, ay + (by - ay) * t1, W[cls] / 2, cls))
+                SEG_ARC.append(arc + L * (t0 + t1) / 2); SEG_ROAD.append(ri)
+            arc += L
+    _SEGS = out
     return out
 
 def build_vector(landm, M1):
@@ -432,6 +512,323 @@ def decode_preview(chunks, table, segs, side, x0, y0, size, ppm):
             img[j, i] = col
     return Image.fromarray(img)
 
+# ------------------------------------------------------------------ buildings: quads facing their street
+DSTYLE = {   # district: (frontage m, depth m, gap m, height range m, tall chance, tall range)
+    'downtown':   ((14, 30), (16, 34), 0.0, (22, 44), 0.35, (44, 64)),
+    'oldtown':    ((10, 20), (12, 22), 0.0, (12, 30), 0.15, (30, 44)),
+    'heights':    ((10, 16), (12, 18), 0.0, (9, 15), 0.12, (18, 24)),
+    'industrial': ((24, 44), (20, 40), 3.0, (8, 14), 0.12, (18, 26)),
+    'brookside':  ((10, 16), (12, 18), 0.0, (9, 15), 0.10, (18, 24)),
+    'seaside':    ((12, 20), (12, 20), 2.0, (6, 12), 0.10, (14, 20)),
+    'cliffside':  ((10, 14), (10, 14), 6.0, (6, 9), 0.05, (10, 14)),
+    'gull':       ((9, 13), (9, 13), 4.0, (6, 9), 0.0, (6, 9)),
+}
+_DLAB = None
+def district_at(x, y):
+    """district name at a map point (a label raster, first polygon in DIST wins as in the old test)"""
+    global _DLAB
+    if _DLAB is None:
+        im = Image.new('L', (MW, MW), 0); dr = ImageDraw.Draw(im)
+        names = list(DIST)
+        for i in range(len(names) - 1, -1, -1): dr.polygon(DIST[names[i]], fill=i + 1)
+        _DLAB = (np.asarray(im), [None] + names)
+    xi, yi = int(x), int(y)
+    if not (0 <= xi < MW and 0 <= yi < MW): return None
+    return _DLAB[1][_DLAB[0][yi, xi]]
+
+def place_buildings(M):
+    """Rows of buildings along every street, walked by arc length so curved lanes get them too.
+    Each building is a rectangle whose front edge is the chord between two points on the centre
+    line, pushed out past the sidewalk; it is kept only if every 1 m cell under it is free lot."""
+    occ = (M != LOT).copy()
+    r = random.Random(77)
+    out = []
+    order = sorted(range(len(roads)), key=lambda i: ({'avenue': 0, 'street': 1, 'edge': 2, 'lane': 3, 'highway': 9}[roads[i][1]], i))
+    DEEP = {'downtown': 2, 'oldtown': 2, 'industrial': 1}       # extra rows behind the front one
+    for row in range(3):
+        for ri in order:
+            pts, cls = roads[ri]
+            if cls == 'highway': continue
+            w = W[cls] / 2
+            P = np.array(pts, float)
+            seg = np.hypot(*(P[1:] - P[:-1]).T); cum = np.concatenate([[0], np.cumsum(seg)])
+            tot = cum[-1]
+            def at(s):
+                i = min(max(np.searchsorted(cum, s) - 1, 0), len(seg) - 1)
+                t = (s - cum[i]) / max(seg[i], 1e-6)
+                return P[i] + (P[i + 1] - P[i]) * t
+            for sg in (-1, 1):
+                lon = r.uniform(0, 4)
+                while lon < tot - 6:
+                    A = at(lon)
+                    f = None
+                    probe = at(min(lon + 8, tot)) - A; pl = math.hypot(*probe)
+                    if pl < 1e-3: break
+                    tx, ty = probe / pl; nx, ny = -ty, tx
+                    d = district_at(A[0] + nx * sg * (w + 10), A[1] + ny * sg * (w + 10))
+                    if d is None or row > DEEP.get(d, 0): lon += 8; continue
+                    fr, dp, gap, hr, tc, th = DSTYLE[d]
+                    f = min(r.uniform(*fr), tot - lon)
+                    if f < 7: break
+                    B = at(lon + f); ch = B - A; cl = math.hypot(*ch)
+                    if cl < 6: lon += 3; continue
+                    tx, ty = ch / cl; nx, ny = -ty, tx
+                    # how far the centre line bulges toward this side between A and B (keep the front off the road)
+                    bul = 0.0
+                    for k in (0.25, 0.5, 0.75):
+                        Q = at(lon + f * k) - A
+                        bul = max(bul, (Q[0] * nx + Q[1] * ny) * sg)
+                    f0 = w + 3.4 + bul + row * 26
+                    dep = r.uniform(*dp)
+                    ok = False
+                    for shrink in (1.0, 0.75, 0.55):
+                        dd = dep * shrink
+                        if dd < 8: break
+                        cs = [(A[0] + nx * sg * b_ + tx * a_, A[1] + ny * sg * b_ + ty * a_) for a_, b_ in ((0, f0), (cl, f0), (cl, f0 + dd), (0, f0 + dd))]
+                        xs = [c[0] for c in cs]; ys = [c[1] for c in cs]
+                        x0, x1, y0, y1 = int(min(xs)), int(max(xs)) + 1, int(min(ys)), int(max(ys)) + 1
+                        if x0 < 0 or y0 < 0 or x1 >= MW or y1 >= MW: break
+                        yy, xx = np.mgrid[y0:y1, x0:x1] + 0.5
+                        px, py = xx - A[0], yy - A[1]
+                        lo = px * tx + py * ty; la = (px * nx + py * ny) * sg
+                        cov = (lo >= 0.2) & (lo <= cl - 0.2) & (la >= f0 + 0.2) & (la <= f0 + dd - 0.2)
+                        # a little ring of free lot round deeper rows, so back buildings never touch the front ones' backs oddly
+                        if not occ[y0:y1, x0:x1][cov].any():
+                            ok = True; break
+                    if not ok:
+                        lon += 3; continue
+                    o = occ[y0:y1, x0:x1]; o[cov] = True
+                    h = r.uniform(*th) if r.random() < tc else r.uniform(*hr)
+                    if d == 'downtown':                       # tallest toward the middle of downtown
+                        k = math.exp(-((A[0] - 1150 - OFS) ** 2 + (A[1] - 1250 - OFS) ** 2) / (2 * 350.0 ** 2)); h = h * (0.7 + 0.5 * k)
+                    out.append(dict(c=cs, h=round(h, 1), d=d))
+                    lon += f + gap
+    return out, occ
+
+# ------------------------------------------------------------------ trees, lamps
+def place_trees(M, occ):
+    """park trees (dense, kept off the park drives), trees in yards and on the open hillsides,
+    and street trees on the residential sidewalks"""
+    r = random.Random(91)
+    occ = occ.copy()
+    out = []
+    def free(x, y, rad):
+        x0, x1, y0, y1 = int(x - rad), int(x + rad) + 1, int(y - rad), int(y + rad) + 1
+        if x0 < 0 or y0 < 0 or x1 >= MW or y1 >= MW: return False
+        return not occ[y0:y1, x0:x1].any()
+    def put(x, y, rad, kind):
+        out.append((x, y, kind))
+        occ[int(y - rad):int(y + rad) + 1, int(x - rad):int(x + rad) + 1] = True
+    occ[M == PARK] = False                                # park lawn is open ground for trees
+    park = (M == PARK)
+    ys, xs = np.nonzero(park[::4, ::4])
+    for j in r.sample(range(len(xs)), len(xs)):
+        x, y = xs[j] * 4 + r.uniform(0, 4), ys[j] * 4 + r.uniform(0, 4)
+        if r.random() < 0.16 and park[int(y), int(x)] and free(x, y, 4.0): put(x, y, 4.0, 0)
+    # yards and open land: back gardens (heights, brookside, cliffside, gull, seaside)
+    lot = (M == LOT) & ~occ
+    ys, xs = np.nonzero(lot[::6, ::6])
+    for j in r.sample(range(len(xs)), len(xs)):
+        x, y = xs[j] * 6 + r.uniform(0, 6), ys[j] * 6 + r.uniform(0, 6)
+        d = district_at(x, y)
+        dens = {'cliffside': 0.22, 'gull': 0.25, 'heights': 0.10, 'brookside': 0.07, 'seaside': 0.08}.get(d, 0.0)
+        if r.random() < dens and free(x, y, 3.5): put(x, y, 3.5, 0)
+    # street trees: on the outer edge of the sidewalk, every 14 m or so
+    for pts, cls in roads:
+        if cls in ('highway', 'avenue'): continue
+        w = W[cls] / 2
+        for (ax, ay), (bx, by) in zip(pts[:-1], pts[1:]):
+            L = math.hypot(bx - ax, by - ay)
+            if L < 20: continue
+            tx, ty = (bx - ax) / L, (by - ay) / L; nx, ny = -ty, tx
+            for sg in (-1, 1):
+                lon = r.uniform(6, 12)
+                while lon < L - 6:
+                    x, y = ax + tx * lon + nx * sg * (w + 2.3), ay + ty * lon + ny * sg * (w + 2.3)
+                    d = district_at(x, y)
+                    if d in ('brookside', 'heights', 'seaside', 'oldtown') and r.random() < 0.7:
+                        xi, yi = int(x), int(y)
+                        if 0 <= xi < MW and 0 <= yi < MW and M[yi, xi] == SIDEWALK: out.append((x, y, 1))
+                    lon += r.uniform(12, 17)
+    return out
+
+def place_lamps(M):
+    """street lamps on the kerb, staggered on alternate sides every ~32 m; head = the angle they face"""
+    out = []
+    r = random.Random(23)
+    for pts, cls in roads:
+        w = W[cls] / 2
+        P = np.array(pts, float); seg = np.hypot(*(P[1:] - P[:-1]).T); cum = np.concatenate([[0], np.cumsum(seg)])
+        s_, side = r.uniform(4, 20), 1
+        while s_ < cum[-1] - 4:
+            i = min(np.searchsorted(cum, s_) - 1, len(seg) - 1); i = max(i, 0)
+            t = (s_ - cum[i]) / max(seg[i], 1e-6)
+            a = P[i] + (P[i + 1] - P[i]) * t; tx, ty = (P[i + 1] - P[i]) / max(seg[i], 1e-6); nx, ny = -ty, tx
+            off = (w + 0.7) if cls != 'highway' else (w + 0.4)
+            x, y = a[0] + nx * side * off, a[1] + ny * side * off
+            xi, yi = int(x), int(y)
+            if 0 <= xi < MW and 0 <= yi < MW and M[yi, xi] in (SIDEWALK, LOT, PARK, GRASS):
+                out.append((x, y, math.atan2(-ny * side, -nx * side)))   # facing the road
+            s_ += 32 if cls != 'highway' else 48
+            side = -side
+    return out
+
+# ------------------------------------------------------------------ heights (8 m cells)
+HCELL = 8
+def build_heights(landm):
+    """the Heights and Cliffside are hilly, Gull Island gently rolling; every other district is exactly flat.
+    Heights fall to quay level (1.5 m) within ~60 m of the water."""
+    N = MW // HCELL
+    yy, xx = (np.mgrid[0:N, 0:N] + 0.5) * HCELL
+    H = np.zeros((N, N))
+    for cx, cy, R, hh in ((1150, 380, 340, 26), (1330, 560, 150, 9), (230, 700, 300, 30), (300, 1250, 300, 22), (280, 1800, 220, 14), (470, 2430, 240, 6)):
+        cx += OFS; cy += OFS
+        d = np.hypot(xx - cx, yy - cy) / R
+        H += hh * np.where(d < 1, 0.5 * (1 + np.cos(np.pi * np.minimum(d, 1))), 0)
+    lab = np.zeros((N, N), object)
+    for j in range(N):
+        for i in range(N): lab[j, i] = district_at(xx[j, i], yy[j, i])
+    hilly = np.isin(lab, ['heights', 'cliffside', 'gull'])
+    H[~hilly] = 0
+    # distance to water (in cells), so slopes ease off toward the shore
+    lw = landm[HCELL // 2::HCELL, HCELL // 2::HCELL][:N, :N]
+    dist = np.where(lw & hilly, 99, 0).astype(float)      # cells to the nearest water or flat district
+    for _ in range(12):
+        d2 = dist.copy()
+        d2[1:, :] = np.minimum(d2[1:, :], dist[:-1, :] + 1); d2[:-1, :] = np.minimum(d2[:-1, :], dist[1:, :] + 1)
+        d2[:, 1:] = np.minimum(d2[:, 1:], dist[:, :-1] + 1); d2[:, :-1] = np.minimum(d2[:, :-1], dist[:, 1:] + 1)
+        dist = d2
+    H *= np.clip((dist - 1) / 9.0, 0, 1)                # eases to zero over ~80 m: no step at a district edge
+    # soften the step where a hilly district meets a flat one
+    for _ in range(3):
+        Hs = H.copy(); Hs[1:-1, 1:-1] = (H[1:-1, 1:-1] * 4 + H[:-2, 1:-1] + H[2:, 1:-1] + H[1:-1, :-2] + H[1:-1, 2:]) / 8
+        H = np.where(hilly, Hs, 0)
+    # slope limit: at most 18% between neighbouring cells, measured from the flat land and the water
+    H[~(hilly & lw)] = 0
+    step = 0.18 * HCELL
+    for _ in range(60):
+        Hn = H.copy()
+        Hn[1:, :] = np.minimum(Hn[1:, :], H[:-1, :] + step); Hn[:-1, :] = np.minimum(Hn[:-1, :], H[1:, :] + step)
+        Hn[:, 1:] = np.minimum(Hn[:, 1:], H[:, :-1] + step); Hn[:, :-1] = np.minimum(Hn[:, :-1], H[:, 1:] + step)
+        if np.array_equal(Hn, H): break
+        H = Hn
+    Hs = H.copy(); Hs[1:-1, 1:-1] = (H[1:-1, 1:-1] * 4 + H[:-2, 1:-1] + H[2:, 1:-1] + H[1:-1, :-2] + H[1:-1, 2:]) / 8
+    H = np.where(hilly & lw, Hs, 0)
+    H = H + 1.5 * lw                                      # quay level on land, sea level in the water
+    return np.clip(np.round((H + 1.0) * 4), 0, 255).astype(np.uint8)   # same code as terrain_hc: (height + 1 m) * 4
+
+def h_at(HC, x, y):
+    N = HC.shape[0]
+    u, v = min(max(x / HCELL, 0), N - 1.001), min(max(y / HCELL, 0), N - 1.001)
+    i, j = int(u), int(v); fx, fy = u - i, v - j
+    a = HC[j, i] * (1 - fx) + HC[j, i + 1] * fx; b = HC[j + 1, i] * (1 - fx) + HC[j + 1, i + 1] * fx
+    return (a * (1 - fy) + b * fy) / 4.0 - 1.0
+
+# ------------------------------------------------------------------ radar (2 m texels, radar palette)
+def build_radar(M, blds):
+    """1 block, 2 road, 3 water, 10 sidewalk, 11 green, 12 sand; buildings drawn as block"""
+    N = MW // 2
+    m = M[0::2, 0::2]
+    rd = np.full((N, N), 1, np.uint8)
+    rd[(m == WATER)] = 3; rd[m == SIDEWALK] = 10; rd[(m == PARK) | (m == GRASS)] = 11; rd[m == SAND] = 12
+    road = np.isin(M, [ROAD, ROADC, ROADE]).reshape(N, 2, N, 2).any(axis=(1, 3))
+    rd[road] = 2
+    return rd
+
+# ------------------------------------------------------------------ binary output (src/newmap.h has the layout)
+WALL_MATS = {   # district: (wall material choices, window material)
+    'downtown':   (('CONCRETE', 'GLASS', 'SAND', 'BRICK', 'CONCRETE'), 'GLASS'),
+    'oldtown':    (('BRICK', 'BROWN', 'BRICK', 'SAND', 'CONCRETE', 'BROWN'), 'GLASS'),
+    'heights':    (('BRICK', 'BROWN', 'SAND', 'BROWN', 'BRICK', 'SIDEWALK'), 'GLASS'),
+    'industrial': (('CONCRETE', 'BRICK', 'CONCRETE', 'BROWN', 'TRIM', 'CONCRETE'), 'TRIM'),
+    'brookside':  (('BRICK', 'BROWN', 'SAND', 'BROWN', 'BRICK', 'SIDEWALK'), 'GLASS'),
+    'seaside':    (('SAND', 'SIDEWALK', 'SAND', 'BRICK', 'CONCRETE'), 'GLASS'),
+    'cliffside':  (('SAND', 'SIDEWALK', 'BRICK', 'SAND'), 'GLASS'),
+    'gull':       (('SIDEWALK', 'SAND', 'SIDEWALK', 'BRICK'), 'GLASS'),
+}
+MATN = dict(ASPHALT=0, SIDEWALK=1, YELLOW=2, GRASS=3, BRICK=4, BROWN=5, CONCRETE=6, SAND=7, GLASS=8, WATER=9, SILVER=10, TRIM=11)
+CLS_ID = {'lane': 0, 'street': 1, 'edge': 2, 'avenue': 3, 'highway': 4}
+NC = MW // 64                                             # 48 chunks of 64 m per side
+U = 16                                                    # world units per metre
+
+def write_blob(path, chunks, table, segs, side, blds, trees, lamps, HC, radar):
+    import struct
+    r = random.Random(5)
+    parts = []                                            # (name, bytes)
+    # segments
+    sb = bytearray()
+    for k, (ax, ay, bx, by, w, cls) in enumerate(segs):
+        L = math.hypot(bx - ax, by - ay); tx, ty = (bx - ax) / L, (by - ay) / L
+        mx, my = (ax + bx) / 2, (ay + by) / 2
+        s0 = int(round(SEG_ARC[k] * U)) & 0xFFFF
+        sb += struct.pack('<HHhhHBBBBH', int(round(mx * U)), int(round(my * U)), int(round(tx * 16384)), int(round(ty * 16384)),
+                          int(round(L / 2 * U)), int(round(w * 8)), CLS_ID[cls], side[k][0], side[k][1], s0)
+    # chunk records and data
+    cb = bytearray(); cells = bytearray(); refs = bytearray()
+    for ids, c_ in chunks:
+        cb += struct.pack('<IHH', len(cells), len(refs) // 2, len(ids))
+        cells += c_.astype(np.uint8).tobytes()
+        refs += struct.pack('<%dH' % len(ids), *ids)
+    ct = struct.pack('<%dH' % len(table), *table)
+    # buildings, bucketed by the chunk of their centre
+    def bucket(items, xy):
+        lists = [[] for _ in range(NC * NC)]
+        for it in items:
+            x, y = xy(it); lists[min(int(y) // 64, NC - 1) * NC + min(int(x) // 64, NC - 1)].append(it)
+        start = [0]; flat = []
+        for l in lists: flat += l; start.append(len(flat))
+        return flat, struct.pack('<%dH' % len(start), *start)
+    bflat, bstart = bucket(blds, lambda b: (sum(c[0] for c in b['c']) / 4, sum(c[1] for c in b['c']) / 4))
+    bb = bytearray()
+    for b in bflat:
+        c = b['c']
+        # corners anticlockwise on screen (y down): signed area < 0 means clockwise in maths terms
+        a = sum(c[i][0] * c[(i + 1) % 4][1] - c[(i + 1) % 4][0] * c[i][1] for i in range(4))
+        if a < 0: c = c[::-1]
+        mats, wm = WALL_MATS[b['d']]
+        h = b['h']
+        mat = MATN[r.choice(mats)]; wmat = MATN[wm]
+        if b['d'] == 'downtown' and h > 40 and r.random() < 0.5: mat, wmat = MATN['GLASS'], MATN['SILVER']
+        base = min(h_at(HC, x, y) for x, y in c)
+        bb += struct.pack('<8HHhBBBB', *[int(round(v * U)) for p in c for v in p], int(round(h * U)), int(round(base * U)) - 4, mat, wmat, 0, 0)
+    tflat, tstart = bucket(trees, lambda t: (t[0], t[1]))
+    tb = b''.join(struct.pack('<HH', int(round(x * U)), int(round(y * U)) | 0) + b'' for x, y, k in tflat)
+    tk = bytes(k for x, y, k in tflat) + b'\0' * ((-len(tflat)) % 4)
+    lflat, lstart = bucket(lamps, lambda l: (l[0], l[1]))
+    lb = b''.join(struct.pack('<HHhH', int(round(x * U)), int(round(y * U)), int(round(hd / (2 * math.pi) * 4096)) & 4095, 0) for x, y, hd in lflat)
+    # radar: 32 x 32 texel chunks of 4 bits, deduped
+    N = radar.shape[0]; RT = 32; RN = N // RT
+    rchunks = bytearray(); rindex = {}; rtab = []
+    for j in range(RN):
+        for i in range(RN):
+            blk = radar[j * RT:(j + 1) * RT, i * RT:(i + 1) * RT]
+            pk = (blk[:, 0::2] | (blk[:, 1::2] << 4)).astype(np.uint8).tobytes()
+            if pk not in rindex: rindex[pk] = len(rchunks) // 512; rchunks += pk
+            rtab.append(rindex[pk])
+    rt = struct.pack('<%dH' % len(rtab), *rtab)
+    secs = [('chunk_tab', ct), ('chunk_rec', bytes(cb)), ('chunk_cells', bytes(cells)), ('seg_refs', bytes(refs)), ('segs', bytes(sb)),
+            ('bld_start', bstart), ('blds', bytes(bb)), ('tree_start', tstart), ('trees', tb), ('tree_kind', tk),
+            ('lamp_start', lstart), ('lamps', lb), ('hmap', HC.tobytes()), ('radar_tab', rt), ('radar_chunks', bytes(rchunks))]
+    HDR = 8 + 8 * len(secs)
+    out = bytearray(); offs = []
+    pos = HDR
+    for name, data in secs:
+        pos = (pos + 3) & ~3; offs.append((pos, len(data))); pos += len(data)
+    out += struct.pack('<4sI', b'NMAP', 1)
+    for o, n in offs: out += struct.pack('<II', o, n)
+    for (name, data), (o, n) in zip(secs, offs):
+        out += b'\0' * (o - len(out)); out += data
+    open(path, 'wb').write(out)
+    counts = dict(segs=len(segs), chunks=len(chunks), blds=len(bflat), trees=len(tflat), lamps=len(lflat), radar_chunks=len(rchunks) // 512)
+    print('blob', path, len(out), 'bytes', counts)
+    # the header the game reads: section order and counts
+    with open(os.path.join(os.path.dirname(path), 'newmap_gen.h'), 'w') as f:
+        f.write('/* written by tools/gen_map.py */\n')
+        for i, (name, data) in enumerate(secs): f.write('#define NM_SEC_%s %d\n' % (name.upper(), i))
+        f.write('#define NM_NSEC %d\n' % len(secs))
+        for k, v in counts.items(): f.write('#define NM_N_%s %d\n' % (k.upper(), v))
+    return counts
+
 def stats(M):
     N = MW; T = 64; uniq = {}; kinds = {}
     for j in range(0, N, T):
@@ -447,15 +844,28 @@ if __name__ == '__main__':
     print('roads', len(roads), 'segments', sum(len(p) - 1 for p, _ in roads), 'km', round(sum(sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(p[:-1], p[1:])) for p, _ in roads) / 1000, 1))
     M, R, landm = build_cells()
     print('land km2', landm.sum() / 1e6, 'unique 64 m tiles (1 m cells)', stats(M))
+    blds, occ = place_buildings(M)
+    print('buildings', len(blds), {d: sum(1 for b in blds if b['d'] == d) for d in DSTYLE})
     segs, sid, inside_n, cell, side = build_vector(landm, M)
     chunks, table = pack_chunks(segs, sid, inside_n, cell)
     nsl = sum(len(i) for i, _ in chunks)
     print('segments', len(segs), 'unique chunks', len(chunks), 'segment refs', nsl,
           'bytes ~', len(chunks) * 1024 + nsl * 2 + len(segs) * 16 + len(table) * 2, 'max segs/chunk', max(len(i) for i, _ in chunks))
+    trees = place_trees(M, occ); lamps = place_lamps(M)
+    HC = build_heights(landm); radar = build_radar(M, blds)
+    print('trees', len(trees), 'lamps', len(lamps), 'height max m', HC.max() / 4 - 1)
+    write_blob(os.path.join(out, 'newmap.bin'), chunks, table, segs, side, blds, trees, lamps, HC, radar)
+    Image.fromarray((HC.astype(np.float32) * 2).clip(0, 255).astype(np.uint8)).save(os.path.join(out, 'heights.png'))
     for name, (x0, y0) in (('oldtown', (1000, 1950)), ('downtown', (1050, 1150)), ('brook', (1900, 1500)), ('hills', (1150, 380)), ('shore', (850, 1300))):
         decode_preview(chunks, table, segs, side, x0 + OFS - 64, y0 + OFS - 64, 128, 4).save(os.path.join(out, 'dec_%s.png' % name))
     pal = {WATER: (72, 128, 186), LOT: (214, 204, 184), SIDEWALK: (170, 168, 160), ROAD: (90, 90, 96), ROADC: (230, 200, 70), ROADE: (240, 240, 240), PARK: (110, 160, 90)}
+    pal[SAND] = (232, 216, 168)
     img = np.zeros((MW, MW, 3), np.uint8)
     for k, c in pal.items(): img[M == k] = c
-    Image.fromarray(img).save(os.path.join(out, 'cells.png'))
+    im = Image.fromarray(img); dd = ImageDraw.Draw(im)
+    for b in blds:
+        v = int(min(255, 90 + b['h'] * 2.5)); dd.polygon(b['c'], fill=(v, v - 30, v - 60), outline=(60, 50, 40))
+    for x, y, k in trees: dd.ellipse((x - 3, y - 3, x + 3, y + 3), fill=(40, 100, 40) if k == 0 else (60, 130, 50))
+    for x, y, hd in lamps: dd.rectangle((x - 0.7, y - 0.7, x + 0.7, y + 0.7), fill=(250, 240, 120))
+    im.save(os.path.join(out, 'cells.png')); img = np.asarray(im)
     Image.fromarray(img).resize((1024, 1024), Image.LANCZOS).save(os.path.join(out, 'preview.png'))
