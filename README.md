@@ -22,6 +22,47 @@ read and learn from the code, change it and share it for free. You may **not** s
 cartridges or ROMs of it, or use it in anything commercial without written permission from the
 copyright holder (kodabork).
 
+## What's new in v1.4
+- **A brand-new, much bigger New York.** The city is now about three times bigger, laid out like a
+  real coastal city instead of a perfect grid:
+  - **The island:** the Heights on its hill, Downtown with long Manhattan-style blocks and a Broadway
+    diagonal, Harbor Park with its lake, and the winding lanes of Old Town and the Docks.
+  - **Cliffside** to the west, with winding roads over three hills.
+  - **The east borough**, split by a creek: Industrial and Brookside, which has its own park.
+  - **Seaside**, with a beach along the south shore.
+  - **Gull Island**, with gentle rolling hills.
+  - Shoreline highways, an expressway, five river bridges and a long bridge out to Gull Island.
+  - Every street leads to another street: no dead ends at the water or the edge of the map.
+- **Hills across the new map.** The Heights, Cliffside and Gull Island climb and dip.
+- **Guard rails** along every road beside the water (bridges and quays), so you can't drive into
+  the sea by accident.
+- **Everything moved to the new city.**
+  - Traffic follows real lanes and picks its own way at each junction.
+  - Police chase you along the roads.
+  - People walk the sidewalks, and street crime happens around you as before.
+  - All 36 shops have new doors on the new streets: gun shops, stores, pawn shops, car lots,
+    the bowling and pool halls, and the four Velvet Room clubs.
+  - All 40 story missions take place in the matching districts of the new city.
+  - The radar and the pause map show the new city.
+- **Just as busy as before.** The bigger city has more people (52 on the streets around you instead
+  of 42) and five times as many weapon pickups (about 880), so you meet as many of each as on the old map.
+- **Saves:** a save from v1.3 keeps all your progress, but the game starts you back at the new-game
+  spot, because the old streets no longer exist.
+- **Fixed:** on foot, the "get in" prompt could sometimes show up with no car nearby.
+- **Speed:** 20.1 fps in the city test drive (v1.3 on the old map: 22.0). The new city has more to
+  draw, and frame-rate work continues.
+
+## What's new in v1.3
+- **Hills.** The Heights now climb a real hill, 24 m high, with steep San Francisco-style streets, and
+  Old Town has a smaller one. Streets rise and dip, you lose sight of the road past a crest, and the
+  car slows on the way up and speeds up on the way down. Downtown and the rest stay flat, like Manhattan.
+- **Every car handles differently.** Each model has its own top speed, acceleration, braking, grip,
+  turning circle, weight and engine note. A supercar does 0-60 mph in about 2.4 s; a box truck takes
+  almost 10 s. Heavy vehicles push light ones around in crashes.
+- **Speed.** The hills are drawn by new fast code, so the hilly districts run only about 2% slower than
+  flat ones, and flat districts are as fast as before (22.0 fps in the test drive through Old Town,
+  22.6 with hills switched off).
+
 ## What's new in v1.2
 - **Faster than v1.0 again.** The photo textures made v1.1 about 11% slower. v1.2 draws exactly the
   same picture, but faster: 21.6 fps in the city test drive by day (v1.0: 21.1, v1.1: 18.7) and

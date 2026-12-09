@@ -16,13 +16,6 @@ X, Y = np.meshgrid(x, x)        # X[row, col] = x in metres, Y = y
 # material codes (0 = city grid: use the street tile texture)
 GRIDM, WATER, SAND, GRASS, DIRT, ROAD, ROADC, ROADE, PATH, GRAVEL = range(10)
 
-# ---------------------------------------------------------------- city hills
-def city_height(xm, ym):
-    h = 6.0 + 4.5 * np.sin(xm / 95.0 + 0.7) * np.sin(ym / 128.0 + 1.3) + 2.2 * np.sin((xm + ym) / 72.0 + 0.4)
-    h += 1.4 * np.sin((xm - 0.6 * ym) / 41.0)
-    return h
-
-H = city_height(X, Y)
 M = np.full(X.shape, GRIDM, np.uint8)
 
 # ---------------------------------------------------------------- districts
@@ -54,6 +47,39 @@ for by in range(NB):
                 for qx, qy in zip(px, py):
                     ix, iy = int(qx) + x0, int(qy) + y0
                     M[max(iy - 1, y0):min(iy + 2, y0 + 47), max(ix - 1, x0):min(ix + 2, x0 + 47)] = PATH
+
+# ---------------------------------------------------------------- city hills
+# Hills stand inland: the Heights (south-west) are the big hill district and Old Town has a smaller hill.
+# Everything flattens toward the water (river, Gull Island channel, the coast) to quay level, and the other
+# districts (Downtown, Industrial, Gull Island, the park) are exactly flat, like Manhattan: the renderer
+# draws a view with no height change in it on its faster flat path (render.c hill_prep, cflat).
+QUAY = 1.5
+HILL_DEF = [  # centre (blocks), radius (blocks), height (m)
+    (3.3, 14.6, 5.4, 24.0), (5.8, 11.2, 2.8, 7.0), (1.4, 11.6, 2.4, 6.0),     # the Heights
+    (3.6, 3.2, 3.8, 13.0),                                                      # Old Town hill
+]
+def water_rects():
+    r = []
+    for by in range(NB):
+        for bx in range(NB):
+            if KIND[by, bx] == 2: r.append((bx * 64 + 15.0, by * 64 + 15.0, bx * 64 + 62.0, by * 64 + 62.0))
+    return r
+def city_height(xm, ym):
+    xm = np.asarray(xm, np.float64); ym = np.asarray(ym, np.float64)
+    hill = np.zeros(np.broadcast(xm, ym).shape)
+    for cx, cy, R, hh in HILL_DEF:
+        r2 = ((xm - cx * 64) ** 2 + (ym - cy * 64) ** 2) / (R * 64) ** 2
+        hill += hh * np.clip(1 - r2, 0, 1) ** 2
+    hill *= 1 + 0.12 * np.sin(xm / 53.0 + 0.4) * np.sin(ym / 61.0 + 1.9)     # less perfectly round
+    d = np.minimum(np.minimum(xm, GRID - xm), np.minimum(ym, GRID - ym)) + 50.0   # the sea, beyond the coast ring
+    for x0, y0, x1, y1 in WATER_R:
+        dx = np.maximum(np.maximum(x0 - xm, xm - x1), 0); dy = np.maximum(np.maximum(y0 - ym, ym - y1), 0)
+        d = np.minimum(d, np.hypot(dx, dy))
+    t = np.clip((d - 12.0) / 170.0, 0, 1)
+    return QUAY + hill * t * t * (3 - 2 * t)
+
+WATER_R = water_rects()
+H = city_height(X, Y)
 
 # ---------------------------------------------------------------- coastal road
 # rounded rectangle around the grid, pushed out and wiggled along its length
@@ -171,6 +197,15 @@ for rr in (2, 6, 10, 14, 18):
     stamp_road(-2, c, -48, c, c); stamp_road(GRID + 2, c, GRID + 48, c, c)
 
 # grid cells keep code 0, but the far edge strip of the grid that is not road/sidewalk is land
+# the sea at sea level, except a 9 m band along its edges (heights are sampled every 8 m: a step right at the
+# quay would drag the road down; the band keeps quays and bridge approaches level). Water inside the street
+# grid (the river, the channel, the harbour basins) stays at quay level so flat districts stay flat.
+er = (M == WATER) & ~((X >= 0) & (X <= GRID) & (Y >= 0) & (Y <= GRID))
+for _ in range(9):
+    e = er.copy()
+    e[1:, :] &= er[:-1, :]; e[:-1, :] &= er[1:, :]; e[:, 1:] &= er[:, :-1]; e[:, :-1] &= er[:, 1:]
+    er = e
+H[er] = np.minimum(H[er], 0.0)
 H = np.clip(H, -1.0, 60.0)
 hq = np.clip(np.round((H + 1.0) * 8), 0, 255).astype(np.uint8)  # eighth metres, +1 m offset
 # shading bit (bit 7) for natural ground: slopes facing the sun are lit, plus 1 m speckle
@@ -224,10 +259,15 @@ for j in range(0, len(road), 34):
     ang = math.atan2(nrm[j, 1], nrm[j, 0])                       # arm reaches seaward over the road
     lamps.append((lx, ly, int(round(ang / (2 * math.pi) * 4096)) & 4095))
 def u(v): return int(round(v * 16))
+# coarse height map for rendering and physics: 8 m cells, value = (height + 1 m) * 4, bilinear in ground.h
+HCW = MAPW // 8 + 2
+ci = np.clip(np.arange(HCW) * 8, 0, MAPW - 1)
+HC = np.clip(np.round((H[np.ix_(ci, ci)] + 1.0) * 4), 0, 255).astype(np.uint8)
 C = ['#include "terrain.h"', '',
      'const short coast_wp[%d][2] = {' % len(wp)] + ['  {%d,%d},' % (u(a), u(b)) for a, b in wp] + ['};',
      'const short ring_trees[%d][2] = {' % len(ring_trees)] + ['  {%d,%d},' % (u(a), u(b)) for a, b in ring_trees] + ['};',
      'const short coast_lamps[%d][3] = {' % len(lamps)] + ['  {%d,%d,%d},' % (u(a), u(b), c) for a, b, c in lamps] + ['};',
+     'const unsigned char terrain_hc[%d] = {' % (HCW * HCW)] + ['  ' + ','.join(str(int(v)) for v in row) + ',' for row in HC] + ['};',
      'const unsigned char city_kind[%d] = {' % (NB * NB)] + ['  ' + ','.join(str(int(v)) for v in row) + ',' for row in KIND] + ['};',
      'const unsigned char city_district[%d] = {' % (NB * NB)] + ['  ' + ','.join(str(int(v)) for v in row) + ',' for row in DIST] + ['};']
 open(out_c, 'w').write('\n'.join(C) + '\n')
@@ -235,6 +275,8 @@ Hh = ['#ifndef TERRAIN_H', '#define TERRAIN_H', '/* generated by tools/gen_terra
       '#define TMAP_W %d' % MAPW, '#define TMAP_ORIGIN %d   /* units: map cell 0 starts at -64 m */' % (-MARGIN * 16),
       'enum { TM_GRID, TM_WATER, TM_SAND, TM_GRASS, TM_DIRT, TM_ROAD, TM_ROADC, TM_ROADE, TM_PATH, TM_GRAVEL };',
       '#define CITY_NB %d   /* city blocks per side */' % NB,
+      '#define HMAP_W %d    /* terrain_hc: 8 m cells from TMAP_ORIGIN, (height + 1 m) * 4 */' % HCW,
+      'extern const unsigned char terrain_hc[%d];' % (HCW * HCW),
       'enum { BK_BUILT, BK_PARK, BK_WATER };',
       'enum { DI_DOCKS, DI_DOWNTOWN, DI_INDUSTRIAL, DI_HEIGHTS, DI_ISLAND, DI_RIVER };',
       'extern const unsigned char city_kind[%d], city_district[%d];' % (NB * NB, NB * NB),

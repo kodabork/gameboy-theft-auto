@@ -64,6 +64,11 @@ void world_generate(void)
 {
     World *w = &g_world;
     w->nb = 0; g_ntrees = 0;
+#ifdef NEWMAP
+    for (int i = 0; i <= NBLK; i++) blk_start[i] = tree_start[i] = 0;   /* the new map's buildings and trees live in ROM (newmap.h) */
+    for (int i = 0; i < (NB + 1) * (NB + 1); i++) w->lotmat[i] = MAT_CONCRETE;
+    return;
+#endif
     for (int i = 0; i < (NB + 1) * (NB + 1); i++) w->lotmat[i] = MAT_WATER;
     for (int by = 0; by < NB; by++)
     for (int bx = 0; bx < NB; bx++) {
@@ -223,3 +228,50 @@ __attribute__((section(".romcode"))) void palette_tod(volatile u16 *out, const u
         out[i] = rgb15(clamp255(r), clamp255(g), clamp255(b));
     }
 }
+
+#ifdef NEWMAP
+#include "newmap.h"
+/* new map: in the water or off the map, push toward the nearest dry ground (searched on 16 rays) */
+int water_out(int x, int y, int *nx, int *ny)
+{
+    for (int r = M(2); r <= M(64); r += M(2))
+        for (int a = 0; a < 4096; a += 256) {
+            int c = icos(a), sn = isin(a);
+            int qx = x + ((r * c) >> 14), qy = y + ((r * sn) >> 14);
+            if ((unsigned)qx < NM_UNITS && (unsigned)qy < NM_UNITS && nm_surface(qx, qy) != NM_WATER) {
+                *nx = c >> 4; *ny = sn >> 4; return M(0.5);
+            }
+        }
+    int gx = NM_UNITS / 2 - x, gy = NM_UNITS / 2 - y;          /* far out: head for the middle of the map */
+    int l = isqrt((u32)(gx * gx + gy * gy)); if (l == 0) l = 1;
+    *nx = gx * 1024 / l; *ny = gy * 1024 / l;
+    return M(0.5);
+}
+#else
+/* collide.c water_push: the push out of the water or back onto the map (rare; Thumb in ROM, so ground_h inlines) */
+#define MAP_LO (TMAP_ORIGIN + M(6))
+#define MAP_HI (TMAP_ORIGIN + TMAP_W * 16 - M(6))
+int water_out(int x, int y, int *nx, int *ny)   /* rare: in the water or off the map */
+{
+    int gx = ground_h(x + M(2), y) - ground_h(x - M(2), y);
+    int gy = ground_h(x, y + M(2)) - ground_h(x, y - M(2));
+    if (x < MAP_LO) gx += 64; else if (x > MAP_HI) gx -= 64;
+    if (y < MAP_LO) gy += 64; else if (y > MAP_HI) gy -= 64;
+    if (gx == 0 && gy == 0) {
+        if ((unsigned)x < NB * 1024 && (unsigned)y < NB * 1024) {   /* river / channel block: nearest quay */
+            int lx = x & 1023, ly = y & 1023;
+            int dl = lx - M(15), dr = M(61) - lx, dd = ly - M(15), du = M(61) - ly, m = dl;
+            gx = -1; gy = 0;
+            if (dr < m) { m = dr; gx = 1; gy = 0; }
+            if (dd < m) { m = dd; gx = 0; gy = -1; }
+            if (du < m) { gx = 0; gy = 1; }
+            *nx = gx * 1024; *ny = gy * 1024;
+            return M(0.5);
+        }
+        gx = (GRID_U >> 1) - x; gy = (GRID_U >> 1) - y;     /* flat: head for the city */
+    }
+    int l = isqrt((u32)(gx * gx + gy * gy)); if (l == 0) l = 1;
+    *nx = gx * 1024 / l; *ny = gy * 1024 / l;
+    return M(0.5);
+}
+#endif

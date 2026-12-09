@@ -45,13 +45,13 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
 | `tools/gen_terrain.py` | The map: districts and block kinds (`city_kind`, `city_district`), coast ring, river mouths, radar map. Writes `build/terrain.bin`, `src/terrain.c/.h/.s`. Re-runs whenever it is newer than `build/terrain.bin`. |
 | `src/host_main.c` | PC build for testing (see Testing). |
 
-## Map (v0.30)
+## Old grid map (v0.30; `NEWMAP=0` since v1.4)
 - 20 x 20 blocks of 64 m (`NB` in `world.h`, from `CITY_NB` in `terrain.h`); roads 0..NB at `ROAD_C(i)`. Coast ring around it, 1424 x 1424 terrain cells of 1 m.
 - Districts: Docks/Old Town (blocks x<8, y<8, Act One), river (x=8), Harbor Park (y=8), the Heights (x<8, y>8), Downtown (x>8, y<10), Industrial (x>8, y>=10), Gull Island (x>=15, y>=15, channel at row/column 14).
 - Block kinds: built, park, water. Water blocks are solid (terrain_m is WATER there; `water_push` pushes to the nearest quay).
 - Everything per-frame is bucketed per block: `blk_start`/`tree_start` (world.c), lamps, props, roof props (game.c). Never loop over every building or prop.
 - Parked cars: a pool of slots that follows the player (`park_spot`, `recycle_parked`, `PARKED_NEAR`).
-- Host debug key `0x10000 + ((dir+1) << 16) + (bx << 8) + by`: drop the car on road `by` at cross street `bx`.
+- Host debug key `((dir+1) << 16) + (bx << 8) + by`: drop the car on road `by` at cross street `bx` (dir 0..3).
 
 ## Shops (v0.31)
 - `setup_shops` in game.c: a table of (block, type); the door is on the block's east sidewalk (`x = bx*1024 + M(62.5)`, `y = by*1024 + M(30)`), skipped if the block is not built. Types: NY Guns, Corner Mart, Pawn & Loan, Motor Sales.
@@ -167,6 +167,19 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
 - Bench v1.2 (lime tuner start): day 21.55 fps, night 20.37 (v1.0 21.07 / 20.34).
 - Bench after compression: day 21.36 fps (v1.0 21.07), night drive (`-DDEBUG_HOUR=23`) 20.11 (v1.0 20.34, v1.1 before compression 20.22). IWRAM `__bss_end` 0x7548, lowest stack 0x7850.
 
+## Car handling (after v1.2)
+- `handling[CAR_NSETS]` in game.c (just above `drive`), indexed by sprite set (`handling_of(model)` via `car_set_of`): top speed (m/s), accel (1/10 m/s^2, tuned so 0-60 mph runs 2.4 s supercar to 9.7 s box truck, tops 79-153 mph), brake (m/s^2), grip below/above 70% of top speed (old all-car value 10/7), turning circle `r0` (1/10 m) and its widening with speed `rk`, `mass` (16 = average; `collide_pair` splits impulse, spin and damage by mass) and engine `note` (pitch x/16; gears are spread over each car's top speed). Nitro adds 18 m/s to the car's own top.
+- `tools/handling_test.c` (build from `src/` like mission_test, run from `build/`) prints 0-60, top speed, braking distance and turning circle for every model.
+
+## Hills (v1.3)
+- On by default (`HILLS` in engine.h); `EXTRA_CF="-DNO_HILLS"` builds the flat city (build.sh then skips `src/hills.s`). Host builds and the test tools get hills too.
+- Terrain: `tools/gen_terrain.py` "city hills": `HILL_DEF` bumps (the Heights, centre (3.3, 14.6) 24 m, plus two small ones; Old Town (3.6, 3.2) 13 m), flattened to `QUAY` (1.5 m) toward the sea and every water block. Downtown, Industrial, Gull Island and the park are exactly flat, and water inside the grid stays at quay level, so views there use the fast flat path. Inner streets reach about 20% grade. The coast ring keeps its own rolling heights. `terrain_hc` (8 m cells) is what physics and rendering read.
+- Renderer (render.c, "Hills, the way racing games draw them"): the height profile straight ahead (`hill_t.hp`, 18 samples 16 m apart) is taken to hold across the view, so each screen row is still one depth (`row_z`). `hill_prep` (ROM Thumb, run in `render_prep`) checks the 64 m flat cells (`cflat`) in view; a flat view just fills `row_z` (cached while the eye height is unchanged). A hilly view samples the profile (`hill_sample`) and marches the fixed list of 30 depths (`hill_march`): both are ARM in IWRAM, in `src/hills.s`, and `hill_t`'s layout is pinned by a `_Static_assert`. `hz_y[k]` is the first row of ground nearer than step k, looked up as `OCCL(z)` = `hz_y[hz_of[z >> 4]]`. Buildings stand on the lowest profile height under their corners (written out in `draw_buildings`); walls are clipped where nearer ground rises (`wall_occl`, ROM Thumb, once per wall); sprites stand on the profile (`spr_ground`).
+- Lot texels: `tile_pal` is followed by `lot_base` in rows of 32 (`lots_init`), so `glot` in vfill.s needs no stack.
+- Speed (bench.sh, Old Town start, which has a hill): flat 22.56 fps, hills 22.01 by day; night 21.48 / 20.93. North edge road: 18.33 / 18.13. Every speed change kept the 3D view pixel-identical (`cmpdump.sh` in the scratchpad compares frame dumps of two ROMs).
+- Game side: `ground_h` / `ground_rise3` (ground.h); the camera boom skips its ground checks when no height sample near it is high enough (`boom_bank`, exact); `water_out` (world.c, Thumb) is the rare push out of the water.
+- IWRAM: `__bss_end` 0x7714 with hills (0x722C without); deepest stack seen 0x7A30 (bench drive, minigames, shops).
+
 ## Memory budget
 - **IWRAM:** the stack sits at 0x7E00. v0.48: `__bss_end` 0x739C, deepest stack about 0x77F0 (check both with `STACK=1` after any IWRAM change). Keep `__bss_end` (`llvm-nm build/steelharbor.elf | grep __bss_end`) at or below about 0x7400 (v0.20: 0x6A5C, after `g_world` moved to EWRAM; v0.31: 0x6CDC, after the radar icons moved to ROM). render.o, collide.o and sound.o code lives in IWRAM; code that runs once or rarely goes in ROM with `__attribute__((section(".romcode")))`.
 - Put big arrays in EWRAM with `EWRAM_BSS`.
@@ -211,7 +224,143 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
 ## Story and missions
 See `STORY.md`. 40 missions: Act One is the nine hand-written jobs in `start_mission` / `update_mission` (`NACT1`); missions 10-40 are step lists in `src/story_acts.h` run by the engine just above `respawn_player` in game.c (`story_update`, ops `OP_*`, flags `F_*`; `NOWHERE` coordinates mean "where the last car stopped or target fell"). To add a mission, add a `Page` intro, a `Step` list and an `MDEF` line, bump `NMISSIONS`, and run `tools/mission_test.c` (it solves every step type). Story choices are bits in `story_flags`, saved in the high byte of `SaveData.mission`. Hunter cars use `AI_RIVAL` (the police chase code without a crew). Host debug key `0xE00 + n` jumps to mission n. Cutscenes run in-engine: the giver actor stands in ped slot `PED_ACTOR`, the camera logic is in `game_build_scene`. The dialogue box is in `hud.c`. **Portraits are switched off (`SHOW_PORTRAITS 0`) at the owner's request:** five code-drawn styles (flat pixel, 3D-rendered, painted, anime, SNES) were all rejected. Don't try to generate faces in code again; if the owner supplies art, convert it. The plumbing still works: an 8bpp 64x64 OBJ at tiles 896.., colours in OBJ palette entries 96..255, OAM 127, uploaded when the speaker changes (`src/portraits.c`).
 
+## Asset sources (researched after v1.3)
+- **Reachable from the cloud container and free to use (CC0):**
+  - **Poly Haven** (`api.polyhaven.com`, files on `dl.polyhaven.org`): 500+ photo-scanned models. Street dressing in the "hidden alley" set: fire hydrant, trash cans, concrete barriers, utility boxes, AC units, fire escapes, power poles, chain-link fence, roller shutters, manhole covers, trash bags, tyres; plus trees, barrels, crates and containers.
+    - `tools/ph_props.py` loads a glTF and colours each triangle from its texture, then renders it with `carmesh.render_pr`.
+  - **MakeHuman** (`raw.githubusercontent.com/makehumancommunity/makehuman`, all assets CC0 since 2020): a realistic base body (`base.obj`, keep only group `body`), body-shape targets (`macrodetails/<race>-<gender>-young`, `universal-<gender>-young-<muscle>-<weight>`), the default skeleton (`default.mhskel`; joint positions are the means of the listed vertices) and skin weights (`default_weights.mhw`).
+    - `tools/mh_body.py` renders it, with the clothing regions taken from the dominant bone.
+    - **Still to do:** posing by skinning from the `sprites_people` skeleton, garment shells with volume, and hair.
+    - The clothes repo (makehuman-assets) was not found on raw GitHub.
+  - **Kenney Car Kit** and **Quaternius / rgsdev low-poly cars** (OpenGameArt zips): toy-like. **The owner rejected them: never add or use them.**
+  - The owner likes the MakeHuman people and the Poly Haven props as the direction.
+  - **ambientCG** (already used for building textures).
+- `tools/fetch_cc0.py` downloads the MakeHuman files and the five test props into `build/dl`.
+- **Blocked or unusable:**
+  - Wikimedia Commons answers, but rate-limits the shared proxy IP ("too many requests").
+  - Openverse is slow (429/504).
+  - The proxy blocks download.blender.org (Blender Studio's CC0 human base meshes), quaternius.com, itch.io, loc.gov, si.edu and nasa.gov.
+  - Sketchfab needs an API token.
+  - Realistic free car models are nearly all real licensed designs: use them for proportions only, never copy them.
+
+## New map concept (after v1.3, waiting for the owner)
+- The owner rejected the grid-with-curves sketch and wants the layout "in line with how the Driv3r map is set up, just bigger in scope".
+- Driv3r's GBA cities (VD-dev) are real-city geography (Miami, Nice): coastlines, causeways and bridges, curving coastal roads, mixed street patterns, hillside districts.
+- `tools/map_concept.py` draws a NYC version, 3 x 3 km with about 5.9 km^2 of land (about 3x today):
+  - The island:
+    - the Heights: hill streets;
+    - Downtown: long Manhattan-style blocks with a Broadway diagonal;
+    - Harbor Park: a lake and a loop drive;
+    - Old Town & Docks: organic lanes, Act One.
+  - Around it:
+    - Cliffside on the west mainland: winding cliff-top roads;
+    - an east borough, split by a creek: Industrial (rail yard, airfield) and Brookside (its own grid, Prospect Park);
+    - Seaside: beach, boardwalk, pier;
+    - Gull Island Golf Links: 18 holes, clubhouse, ferry.
+  - Roads: shoreline highways, an expressway, five river bridges and a long bridge to Gull Island.
+- **Owner's rule: streets only end at other streets: never at a border, never at the water.** In the concept:
+  - all land lies inside the frame with water all round;
+  - each district is closed off by an edge street (`erode` ring), which includes the shore roads;
+  - old-town lanes that dead-end inside a district are pruned, and lanes near the edge run on to the edge street;
+  - the beach has a beachfront street, and Broadway ends on the shore road;
+  - hill spokes run to the district edge;
+  - parks and the airfield have streets round them;
+  - the highways form loops (round Cliffside and round the east borough) or end on bridges.
+- **Building it needs engine work:**
+  - angled grids and curved roads (buildings that are not axis-aligned);
+  - terrain storage for a much bigger area;
+  - all per-block systems (traffic, peds, shops, missions) moved to the new road graph.
+
+## New map build plan (owner approved the concept, after v1.3)
+The engine is built around the street grid. Build the new map behind a `NEWMAP` build flag so the current game keeps working until the new one is complete.
+1. **Map compiler** (`tools/gen_map.py`), from the concept geometry. Its output is vector data, not raster:
+   - road graph: nodes at junctions, edges as polylines with width and lane count;
+   - district polygons, parks, water;
+   - building lots filled along each street's frontage, as quads turned to face that street (convex, 4 corners);
+   - trees, lamps and props;
+   - the height field and the radar map.
+   It also writes the 1 m terrain cells (`terrain_m` / `terrain_r` codes: road, edge and centre lines, sidewalk, grass, sand, water), packed by tile dedupe, so the existing off-grid ground path (`gen_run`, the coast-ring code) draws the whole city.
+   - **Ground format (decided after measuring):** 1 m terrain cells for 3x the land came to about 9 MB, so the ground is vector based. Each 64 m chunk has 32 x 32 cells of 2 m.
+     - A cell byte is a background material (bit 7: lot 0x80, water 0x81, park 0x82, sand 0x83, grass 0x84, sidewalk 0x85), or the index of a road segment in the chunk's list, or 127 = junction asphalt.
+     - The renderer works out the kerb, sidewalk, lane lines and the surface beyond the sidewalk (per-segment side materials) from the segment's exact centre line. Lateral and longitudinal positions change linearly along a screen row, so this is incremental.
+     - About 1.7 MB for the whole map (1505 unique chunks, 6343 segments, up to 54 segments per chunk).
+     - `gen_map.py` writes `build/newmap/dec_*.png`, decoded exactly as the game will draw them.
+     - Map frame: 3072 m with its origin at the north-west corner. World units are positive, up to 49152, so static tables use u16, not s16.
+     - Cars, peds and junction rules come later from the same road list.
+2. **Renderer:**
+   - ground: the `gen_run` path everywhere (measure the frame rate first; a per-district rotated-grid fast path can come later);
+   - buildings: quads instead of axis-aligned boxes. A face is visible when the camera is on its outer side; light comes from the face normal; `L` = face length. `draw_wall` is already general;
+   - buildings, trees and props live in ROM tables bucketed by 64 m cell (no EWRAM copy).
+3. **Collision:** quads (`world_collide`, `car_vs_world`); water from the terrain, as now.
+4. **Game systems moved to the road graph:**
+   - traffic lanes and junctions, police routing, parked cars along the curbs;
+   - peds on sidewalks, street crime;
+   - shops (doors on a frontage), missions (coordinates remapped by district), the radar and pause map, save positions.
+5. Measure speed (bench + sweep), run all the tests (missions, street, crash, fuzz), and test on hardware before release.
+
+## New map engine (NEWMAP, the default since v1.4)
+- `./build.sh` builds the new map; `NEWMAP=0 ./build.sh` builds the old grid map exactly as before (pixel-identical, same bench). The PC build and the test tools still need `-DNEWMAP` for the new map. `tools/gen_map.py build/newmap src/newmap_gen.h` (about 21 s; build.sh re-runs it when the script is newer than `build/newmap/newmap.bin`) writes one blob (`src/newmap.s` includes it; the PC build loads it in `nm_init`). Layout and accessors: `src/newmap.h`.
+- Frame: 1/16 m units, origin at the north-west corner, 0..49152 (3072 m), 48 x 48 chunks of 64 m.
+- Ground: per chunk 32 x 32 cells of 2 m (a background code 0x80-0x85, a road segment index, or 127 = junction), worked out from each segment's exact centre line (signed zone table `nm_zs`, lat >> 17).
+  - `nm_run_a` in `src/nmrun.s` (ARM, IWRAM) draws a row; the C `nm_run` stays for the PC build (`EXTRA_CF=-DNM_C` builds a GBA reference with it). Its state struct `NmRS` is pinned by `_Static_assert`s; the C helpers `nm_chunk_ld` / `nm_seg_ld` load a chunk and a segment.
+  - Near rows: row y + 1 = row y + the fog difference, word-wise (`nm_copy2`).
+  - `draw_ground` (NEWMAP version): ground columns per row as bit masks of even and odd columns, flipped by `gtog` where a ground range starts or stops. So ground shows below the nearest wall, above a guard rail lower than the eye, and between two walls. The old map keeps its own `draw_ground`.
+- Buildings: convex quads (`NmBld`, 56 bytes) bucketed by chunk; `draw_buildings` (NEWMAP) draws the faces the camera sees. Collision in collide.c (NEWMAP block; `car_vs_world` scans nearby quads once into `cand[8]`; `nm_is_water`). Trees, lamps and roof water towers (flags bit 0) come from ROM tables in `game_build_scene`.
+- Guard rails (owner's request): `place_rails` in gen_map.py puts concrete rails wherever a road runs beside water (bridges, quays).
+  - Position: at the outer edge of the sidewalk; on highways, at the edge of the asphalt.
+  - Pieces are straight, at most 48 m long, 1 m high and 1.2 m deep toward the water, so fast cars can't pass through.
+  - They are `NmBld` quads with flags bit 1 and `RAIL_STYLE` 3. A 1 m wall is all parapet tile. Flag bits 4-7 skip end faces where the next piece joins.
+  - The renderer keeps the nearest rail per column apart from the nearest tall wall (`col_liz` / `col_ltop`, EWRAM), so sprites behind a rail show above it.
+  - About 1160 pieces, 23.7 km. Cost about 1% where rails are in view. Buildings and the radar don't change (rails take no random draws and are added after `build_radar`). `NO_RAILS=1` leaves them out.
+- Road network (traffic): `build_nav` in gen_map.py.
+  - Nodes are road crossings and ends, merged greedily within 5 m. Edges are the road pieces between nodes, simplified to 0.3 m. Every ground segment links to its edge (`nm_segref`).
+  - `fix_road_ends` runs ends that stop short on to the nearest road and cuts back short overshoots, so no street dead-ends (dead ends 0).
+  - game.c `nav_*`: cars follow an edge in the right-hand lane (avenues and highways: inner or outer lane) and pick a new edge at each node (no U-turns or sharp turns; highways prefer highways). `spawn_traffic_near` picks a random segment 60-130 m away. One empty traffic slot respawns per frame.
+- Hills: `build_heights` in gen_map.py (the Heights, Cliffside, Gull Island; 18% grade limit). The renderer and physics read the height map through `HM_DATA` / `HM_W` / `HM_ORG` (ground.h); hills.s and vfill.s get `-Wa,-defsym,NEWMAP=1` (clang spells it with one dash; vfill.s then leaves out the old grid ground code).
+- Everything is ported. Police spawn through `spawn_traffic_near`; parked cars use kerb spots on random segments.
+- **Peds:** they walk the nav edges on the sidewalk.
+  - Ped fields `ne, nk, nd, sr`, cached target `wtx, wty, wok`.
+  - `ped_nav_target` sets corners back from the crossing street (`PED_SIDE`).
+  - `ped_nav_step` prefers going round the block.
+  - `place_ped_near` spawns 10 m or more from nodes.
+  - Street crime runs as on the old map.
+- **Density (owner's rule: the same density as the old map, more is fine):** the new map has 3x the land, so it has `MAX_PEDS` 66 (52 street people, `PED_CIV_END`; the crew, mission and actor slots follow it) and `MAX_PICKUPS` 900 (indices `pkix_t` u16). Traffic stays at 20, because the cars follow you and already match. The host `game_debug` prints a `DENS` line (people within 60 m, traffic within 80 m and in view, pickups within 150 m). The scratchpad `dens.sh` averages it over 6 drives. Old map: 18.5 / 7.8 / 12.2. New map: 21.6 / 7.6 / 12.4. Cost about 1% (bench 20.31 -> 20.11).
+- **Pickups and cats:**
+  - Pickups sit mid-edge on the sidewalk on about five streets in seven (guns about 80%), indexed per 64 m chunk (`PKG`).
+  - Cats walk sidewalk stretches kept 9 m clear of the ends (`StreetCat` `ax, ay, len, ux, uy`).
+- **Shops:** `place_shops` (gen_map.py) puts the 36 doors in the middle of front-row building faces.
+  - Placement uses `SHOP_TAB`, in the same order as before (pool hall 0, bowling 1, clubs 32-35).
+  - Doors are spread out and kept clear of trees and lamps.
+  - Blob section `shops` (`NmShop`: door, step out `ex, ey`, type).
+  - The game copies them in `setup_shops`. A bought car goes in the kerb lane out front.
+  - `wpos16` (game.h) is u16 on the new map for shop and HUD marker coordinates.
+- **Missions:** `mpos(old_x, old_y, kind)` (game.c, above `setup_missions`) moves an old-map spot to the new map.
+  - The old district box is stretched over the new district's outline box (`NM_DBOX`, inset 1/16).
+  - Mapping: Docks to Old Town, the Heights, Downtown, Industrial, Gull Island.
+  - The spot is snapped to the first clear spot on the 6 nearest street pieces of that district (blob `dist_chunk`: district per chunk).
+  - Kinds: `MP_WALK` (sidewalk), `MP_KERB` (parked, facing traffic, `mp_head`), `MP_LANE` (kerb lane).
+  - Story steps translate once per step (`step_x/y/h`); markers go through `story_marker`.
+  - `park_at` and `kerb_row` place job cars; `car_on_road` uses the nav.
+  - On the old map `mpos` returns the point unchanged.
+  - The scratchpad `spots.c` audits every spot (all on sidewalk or lane).
+- **Saves:** `SaveData.ver` = `SAVE_MAP` (1 old, 2 new). A save from the other map keeps its progress and starts at the new-game spot.
+- **Tests:** `mission_test`, `street_test`, the ASan fuzz and the debug keys all build with `-DNEWMAP` (call `nm_init()` and define `tex_pixels`).
+- Test keys (PC build and `EXTRA_CF="-DDEBUG_NMTP=0x3421A"`): `(dir+1) << 16 | x << 8 | y` with x, y in 16 m steps puts the car in the nearest road's right lane. Examples: 0x3421A is the top of the Heights looking down to the harbour; 0x1519D is the Gull Island bridge; 0x15A7D is the Old Town east bridge; 0x16E46 is the creek street. The PC build calls `game_build_scene` every frame, as the GBA does (camera smoothing). The PC build's `game_debug` line `traffic N on-road .. in-building ..` checks that traffic stays on the roads.
+- Speed (bench.sh):
+  - 21.9 fps with traffic and no rails (old map 22.0).
+  - With rails the late part of the drive differs: the car now stops at a rail instead of driving into the sea. Compare with `HIST=60-300`.
+  - With peds, crime, shops and missions: 19.95. After the speed pass: 20.31.
+    - Water towers moved to their own table (`towers`, `tower_start`).
+    - The camera boom calls `world_first_blocked` once instead of `world_point_blocked` per point.
+    - `ped_move` uses constant divisors.
+  - IWRAM `__bss_end` 0x75F8.
+  - Biggest costs: render_frame ~22% (sky ~6.6%, walls, ground setup), ground (`nm_run_a` + helpers) ~27%, walls (`tex_column`, `texcol*`) ~10%, game_update ~12% (update_peds ~3.3%), game_build_scene ~4.4%, radar 3.6%.
+  - Tried and dropped: a row-by-row sky fill (STM-style runs plus a cloud pass). It was slower (cloud pixels dominate) and used about 800 bytes more IWRAM.
+  - Division calls: draw_wall makes about 60 a frame (dx16 per wall), worth about 1%.
+
 ## Ideas not done yet
 - Boats (the yacht model exists; needs water driving).
+- Golf course and an 18-hole golf minigame, part of the new, less grid-like map (owner's request): a course on the map with a clubhouse door, and a full minigame with driving (power/accuracy swing), fairway and rough play with club choice and wind, and putting on sloped greens.
+- Car jumps on hills (owner asked to list it, not build yet): vertical speed, leave the ground when a crest drops faster than gravity, no steering in the air, bounce and capped damage on landing, a ground shadow under the car (`Sprite.h` is already height over the sprite's own ground). Player car first; maybe a few steeper crests on purpose.
 - More performance work: walls (`band`/`vspan`) and sprite blits are now the largest costs.
 - A finer ground texture (0.5 m texels look stair-stepped close up).

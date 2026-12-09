@@ -2,6 +2,9 @@
 #include "engine.h"
 #include "world.h"
 #include "ground.h"
+#ifdef NEWMAP
+#include "newmap.h"
+#endif
 
 #ifndef HOST
 int tm_cell(int u, int v)                         /* packed terrain_m (ground.h) */
@@ -53,33 +56,168 @@ int isqrt(u32 v)
 #else
 #define ROM_THUMB __attribute__((section(".romcode"), target("thumb")))   /* compact Thumb code in ROM: frees IWRAM */
 #endif
+int water_out(int x, int y, int *nx, int *ny);   /* world.c (Thumb, ROM): rare, in the water or off the map */
 static int water_push(int x, int y, int *nx, int *ny)
 {
-    if (x < MAP_LO || x > MAP_HI || y < MAP_LO || y > MAP_HI || ground_mat(x, y) == TM_WATER) {
-        int gx = ground_h(x + M(2), y) - ground_h(x - M(2), y);
-        int gy = ground_h(x, y + M(2)) - ground_h(x, y - M(2));
-        if (x < MAP_LO) gx += 64; else if (x > MAP_HI) gx -= 64;
-        if (y < MAP_LO) gy += 64; else if (y > MAP_HI) gy -= 64;
-        if (gx == 0 && gy == 0) {
-            if ((unsigned)x < NB * 1024 && (unsigned)y < NB * 1024) {   /* river / channel block: nearest quay */
-                int lx = x & 1023, ly = y & 1023;
-                int dl = lx - M(15), dr = M(61) - lx, dd = ly - M(15), du = M(61) - ly, m = dl;
-                gx = -1; gy = 0;
-                if (dr < m) { m = dr; gx = 1; gy = 0; }
-                if (dd < m) { m = dd; gx = 0; gy = -1; }
-                if (du < m) { gx = 0; gy = 1; }
-                *nx = gx * 1024; *ny = gy * 1024;
-                return M(0.5);
-            }
-            gx = (GRID_U >> 1) - x; gy = (GRID_U >> 1) - y;     /* flat: head for the city */
-        }
-        int l = isqrt((u32)(gx * gx + gy * gy)); if (l == 0) l = 1;
-        *nx = gx * 1024 / l; *ny = gy * 1024 / l;
-        return M(0.5);
-    }
+    if (x < MAP_LO || x > MAP_HI || y < MAP_LO || y > MAP_HI || ground_mat(x, y) == TM_WATER) return water_out(x, y, nx, ny);
     return 0;
 }
 
+#ifdef NEWMAP
+/* ---------------------------------------------------------------------------
+   New map: buildings are convex quads (any angle), bucketed by the 64 m chunk of their centre; a
+   building reaches less than 64 m from its centre, so the 3 x 3 chunks round a point hold every
+   building that can touch it. The sea comes from the ground cells. */
+/* is (x, y) water? (nm_surface == NM_WATER, without the segment maths unless a side of the road is water) */
+static inline int nm_is_water(int x, int y)
+{
+    int c = nm_cell(x, y);
+    if (c >= NM_JUNCTION) return c == NM_WATER;
+    const NmSeg *s = nm_seg_of(x, y, c);
+    if (s->side0 != NM_WATER && s->side1 != NM_WATER) return 0;
+    return nm_surface(x, y) == NM_WATER;
+}
+static int nm_water_push(int x, int y, int *nx, int *ny)
+{
+    if (x < M(6) || y < M(6) || x > NM_UNITS - M(6) || y > NM_UNITS - M(6) || nm_is_water(x, y)) return water_out(x, y, nx, ny);
+    return 0;
+}
+/* signed distance from (x, y) to quad b (units; negative inside) and the outward normal (Q14) of the
+   nearest face; outside, the distance is to the nearest point of the nearest face's edge */
+static int quad_dist(const NmBld *b, int x, int y, int *nx, int *ny)
+{
+    int best = -0x7fffffff, k = 0;
+    for (int e = 0; e < 4; e++) {
+        int d = ((x - b->x[e]) * b->nx[e] + (y - b->y[e]) * b->ny[e]) >> 14;
+        if (d > best) { best = d; k = e; }
+    }
+    if (best <= 0) { *nx = b->nx[k]; *ny = b->ny[k]; return best; }
+    /* outside: clamp to the face's ends (corner regions) */
+    int k1 = (k + 1) & 3, ex = b->x[k1] - b->x[k], ey = b->y[k1] - b->y[k], L = b->len[k];
+    int t = ((x - b->x[k]) * ex + (y - b->y[k]) * ey) / (L ? L : 1);    /* along the face, units */
+    if (t >= 0 && t <= L) { *nx = b->nx[k]; *ny = b->ny[k]; return best; }
+    int cx = t < 0 ? b->x[k] : b->x[k1], cy = t < 0 ? b->y[k] : b->y[k1];
+    int dx = x - cx, dy = y - cy, d = isqrt((u32)(dx * dx + dy * dy));
+    if (d == 0) d = 1;
+    *nx = (dx << 14) / d; *ny = (dy << 14) / d;
+    return d;
+}
+#define NM_NEAR_BLDS(px, py, ...) do { int cx_ = (px) >> 10, cy_ = (py) >> 10; \
+    for (int j_ = cy_ - 1; j_ <= cy_ + 1; j_++) { if ((unsigned)j_ >= NM_NC) continue; \
+        int i0_ = cx_ - 1 < 0 ? 0 : cx_ - 1, i1_ = cx_ + 1 >= NM_NC ? NM_NC - 1 : cx_ + 1; \
+        for (int k_ = nm_bstart[j_ * NM_NC + i0_], e_ = nm_bstart[j_ * NM_NC + i1_ + 1]; k_ < e_; k_++) { const NmBld *b = &nm_blds[k_]; __VA_ARGS__ } } } while (0)
+
+ROM_THUMB int world_collide(int *px, int *py, int rad)
+{
+    int x = *px, y = *py, hit = 0;
+    NM_NEAR_BLDS(x, y, {
+        if (x < b->x0 - rad || x > b->x1 + rad || y < b->y0 - rad || y > b->y1 + rad) continue;
+        int nx, ny, d = quad_dist(b, x, y, &nx, &ny);
+        if (d < rad) { x += ((rad - d) * nx) >> 14; y += ((rad - d) * ny) >> 14; hit = 1; }
+    });
+    for (int it = 0; it < 4; it++) {
+        int nx, ny;
+        if (!nm_water_push(x, y, &nx, &ny)) break;
+        x += (nx * M(0.5)) >> 10; y += (ny * M(0.5)) >> 10; hit = 1;
+    }
+    *px = x; *py = y;
+    return hit;
+}
+
+ROM_THUMB int world_point_blocked(int x, int y, int margin)
+{
+    if (nm_is_water(x, y)) return 1;
+    NM_NEAR_BLDS(x, y, {
+        if (x <= b->x0 - margin || x >= b->x1 + margin || y <= b->y0 - margin || y >= b->y1 + margin) continue;
+        int e = 0;
+        for (; e < 4; e++) if ((((x - b->x[e]) * b->nx[e] + (y - b->y[e]) * b->ny[e]) >> 14) >= margin) break;
+        if (e == 4) return 1;
+    });
+    return 0;
+}
+
+/* the first of n points that world_point_blocked would call blocked (n if none): the buildings near the
+   points are gathered once (camera boom: up to 17 points a frame along one line) */
+ROM_THUMB int world_first_blocked(const int *px, const int *py, int n, int margin)
+{
+    int x0 = px[0], x1 = px[0], y0 = py[0], y1 = py[0];
+    for (int k = 1; k < n; k++) {
+        if (px[k] < x0) x0 = px[k]; if (px[k] > x1) x1 = px[k];
+        if (py[k] < y0) y0 = py[k]; if (py[k] > y1) y1 = py[k];
+    }
+    x0 -= margin; x1 += margin; y0 -= margin; y1 += margin;
+    const NmBld *cand[24]; int nc = 0;
+    int cx0 = (x0 >> 10) - 1, cx1 = (x1 >> 10) + 1, cy0 = (y0 >> 10) - 1, cy1 = (y1 >> 10) + 1;
+    if (cx0 < 0) cx0 = 0; if (cy0 < 0) cy0 = 0; if (cx1 >= NM_NC) cx1 = NM_NC - 1; if (cy1 >= NM_NC) cy1 = NM_NC - 1;
+    for (int j = cy0; j <= cy1; j++)
+        for (int k = nm_bstart[j * NM_NC + cx0], e = nm_bstart[j * NM_NC + cx1 + 1]; k < e; k++) {
+            const NmBld *b = &nm_blds[k];
+            if (b->x1 <= x0 || b->x0 >= x1 || b->y1 <= y0 || b->y0 >= y1) continue;
+            if (nc == 24) {                            /* too many: test point by point */
+                for (int q = 0; q < n; q++) if (world_point_blocked(px[q], py[q], margin)) return q;
+                return n;
+            }
+            cand[nc++] = b;
+        }
+    for (int q = 0; q < n; q++) {
+        int x = px[q], y = py[q];
+        if (nm_is_water(x, y)) return q;
+        for (int i = 0; i < nc; i++) {
+            const NmBld *b = cand[i];
+            if (x <= b->x0 - margin || x >= b->x1 + margin || y <= b->y0 - margin || y >= b->y1 + margin) continue;
+            int e = 0;
+            for (; e < 4; e++) if ((((x - b->x[e]) * b->nx[e] + (y - b->y[e]) * b->ny[e]) >> 14) >= margin) break;
+            if (e == 4) return q;
+        }
+    }
+    return n;
+}
+
+int car_vs_world(int cx, int cy, int c, int s, int hl, int hw,
+                 int *nx, int *ny, int *qx, int *qy)
+{
+    /* the buildings the car can touch: one scan of the chunks round it (every test point and every corner
+       inside the car lies within hl + hw of its centre) */
+    const int reach = hl + hw;
+    const NmBld *cand[8]; int nc = 0;
+    NM_NEAR_BLDS(cx, cy, {
+        if (b->x1 < cx - reach || b->x0 > cx + reach || b->y1 < cy - reach || b->y0 > cy + reach) continue;
+        if (nc < 8) cand[nc++] = b;
+    });
+    int best = 0;
+    static const s8 pts[8][2] = { {1,1},{1,-1},{-1,1},{-1,-1},{0,1},{0,-1},{1,0},{-1,0} };
+    for (int i = 0; i < 8; i++) {
+        int f = pts[i][0] * hl, r = pts[i][1] * hw;
+        int px = cx + ((f * c + r * s) >> 14);
+        int py = cy + ((f * s - r * c) >> 14);
+        int tnx, tny;
+        int d = nm_water_push(px, py, &tnx, &tny);       /* point_in_buildings over the candidates */
+        for (int k = 0; k < nc; k++) {
+            const NmBld *b = cand[k];
+            if (px <= b->x0 || px >= b->x1 || py <= b->y0 || py >= b->y1) continue;
+            int ux, uy, dd = quad_dist(b, px, py, &ux, &uy);
+            if (dd < 0 && -dd > d) { d = -dd; tnx = ux >> 4; tny = uy >> 4; }
+        }
+        if (d > best) { best = d; *nx = tnx; *ny = tny; *qx = px; *qy = py; }
+    }
+    /* building corners inside the car */
+    for (int k = 0; k < nc; k++) {
+        const NmBld *b = cand[k];
+        for (int q = 0; q < 4; q++) {
+            int wx = b->x[q], wy = b->y[q];
+            int dx = wx - cx, dy = wy - cy;
+            int lf = (dx * c + dy * s) >> 14, lr = (dx * s - dy * c) >> 14;
+            int pf = hl - (lf < 0 ? -lf : lf), pr = hw - (lr < 0 ? -lr : lr);
+            if (pf <= 0 || pr <= 0) continue;
+            int d, fx, fy;
+            if (pf < pr) { d = pf; int sg = lf > 0 ? -1 : 1; fx = sg * c >> 4; fy = sg * s >> 4; }
+            else { d = pr; int sg = lr > 0 ? -1 : 1; fx = sg * s >> 4; fy = -sg * c >> 4; }
+            if (d > best) { best = d; *nx = fx; *ny = fy; *qx = wx; *qy = wy; }
+        }
+    }
+    return best;
+}
+#else
 /* Push a circle (x,y,radius; units) out of buildings and the sea.
    Returns 1 if a collision happened. */
 ROM_THUMB int world_collide(int *px, int *py, int rad)
@@ -125,7 +263,7 @@ ROM_THUMB int world_collide(int *px, int *py, int rad)
     return hit;
 }
 
-int world_point_blocked(int x, int y, int margin)
+ROM_THUMB int world_point_blocked(int x, int y, int margin)   /* ROM: called a few times a frame */
 {
     if (ground_mat(x, y) == TM_WATER) return 1;
     int bx = x >> 10, by = y >> 10;
@@ -207,3 +345,4 @@ int car_vs_world(int cx, int cy, int c, int s, int hl, int hw,
     }
     return best;
 }
+#endif /* NEWMAP */

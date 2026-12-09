@@ -8,6 +8,7 @@ from cars3 import HDRI, env_hdri
 from sprites_sdf import nrm, f32
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+LOOK = bool(os.environ.get('LOOK'))                 # test switch for the look pass
 PR = bool(os.environ.get('CAR_PR'))                  # photoreal path: image-based lighting with real shadows
 RASTER = os.path.join(HERE, 'raster')
 
@@ -395,8 +396,8 @@ class MeshCar:
         put(sideb & (z < zb + S.get('rocker', 0.06)), DARK, 5)
         seams = [self.cowl - 0.05, b_x + 0.02, self.blx + 0.10] if S.get('doors', 4) == 4 else [self.cowl - 0.05, self.cowl - 1.25]
         for sx in seams:
-            m = sideb & (np.abs(x - sx) < 0.011) & (z > zb + 0.08)
-            alb[m] *= 0.35
+            m = sideb & (np.abs(x - sx) < (0.016 if LOOK else 0.011)) & (z > zb + 0.08)
+            alb[m] *= 0.15 if LOOK else 0.35
         for hx in seams[:2]:
             put(sideb & (np.abs(x - (hx - 0.24)) < 0.055) & (np.abs(z - (zt - 0.10)) < 0.017), CH if S.get('chrome_trim') else DARK, 7 if S.get('chrome_trim') else 5)
         if S.get('police'):
@@ -423,8 +424,8 @@ class MeshCar:
         rim_r = self.wr * S.get('rim', {'steel': 0.62, 'hubcap': 0.64, 'dish': 0.74, 'truck': 0.62}.get(whs, 0.70))
         rim = face & (rad < rim_r)
         ang = np.arctan2(dz, dx)
-        def spokes(n_, w_): return np.abs(((ang * n_ / (2 * np.pi)) % 1.0) - 0.5) < w_
-        SIL, DK = np.array(S.get('alloy', (0.62, 0.63, 0.66)), f32), (0.10, 0.10, 0.11)
+        def spokes(n_, w_): return np.abs(((ang * n_ / (2 * np.pi)) % 1.0) - 0.5) < (w_ * 1.4 if LOOK else w_)
+        SIL, DK = np.array(S.get('alloy', (0.62, 0.63, 0.66)), f32), ((0.20, 0.20, 0.22) if LOOK else (0.10, 0.10, 0.11))
         put(rim, DK, 5)
         if whs == 'steel':
             put(rim, (0.12, 0.12, 0.13), 3); put(rim & (rad < rim_r * 0.40), (0.62, 0.63, 0.66), 7)
@@ -454,10 +455,10 @@ class MeshCar:
         if S.get('hood_black'): put(body & (nz > 0.6) & (x > self.cowl) & (ay < self.hw * 0.75), (0.04, 0.04, 0.045), 5)
         # road grime low on the paint
         low = mat == 0
-        g_ = np.clip(1 - (z - zb) / 0.35, 0, 1) * 0.20
+        g_ = np.clip(1 - (z - zb) / 0.35, 0, 1) * (0.08 if LOOK else 0.20)
         for wx in self.wx:
             rr = np.sqrt((x - wx) ** 2 + (z - self.wr) ** 2)
-            g_ = np.maximum(g_, np.clip(1 - (rr - self.wr) / 0.22, 0, 1) * 0.26)
+            g_ = np.maximum(g_, np.clip(1 - (rr - self.wr) / 0.22, 0, 1) * (0.10 if LOOK else 0.26))
         alb[low] = alb[low] * (1 - g_[low, None]) + np.array((0.30, 0.27, 0.22), f32) * g_[low, None]
         if getattr(self, '_pr', False): return alb, mat
         return self.light(n, view, alb, mat, ao, z)
@@ -618,7 +619,7 @@ def render_pr(self, yaw, elev, s, w_sq, rows_up, rows_down, shadow=True):
         # light
         Lsky = env_lvl(dirs, vh, 3)                                  # radiance per sample direction (blurred: no hot spots)
         E_sky_h = (Lsky[:n_up] * np.clip(dirs[:n_up, 2:3], 0, 1)).sum(0) * (2 * np.pi / n_up)
-        SUN = np.array((1.00, 0.95, 0.86), f32) * float(E_sky_h.mean()) * 4.5 / max(float(Ls[2]), 0.3)   # sun : sky about 4.5 : 1 (clear day)
+        SUN = np.array((1.00, 0.95, 0.86), f32) * float(E_sky_h.mean()) * (6.5 if LOOK else 4.5) / max(float(Ls[2]), 0.3)   # sun : sky about 4.5 : 1 (clear day)
         G_ALB = 0.16
         Lg = (E_sky_h + SUN * float(Ls[2])) * G_ALB / np.pi          # light bounced up from the street
         E = np.zeros((len(P), 3), f32); vis_k = []
@@ -652,7 +653,9 @@ def render_pr(self, yaw, elev, s, w_sq, rows_up, rows_down, shadow=True):
         g = m == 1
         out[g] = A[g] * E[g] / np.pi * 0.25 + (0.12 + 0.90 * (1 - cosv[g]) ** 3)[:, None] * e0[g] * 1.8 + sunspec(300, 0.25)[g]
         r_ = m == 2; out[r_] = diff[r_] + 0.04 * e2[r_]
-        al = m == 3; out[al] = A[al] * 0.9 * e1[al] + diff[al] * 0.15 + sunspec(80, 0.03)[al]
+        al = m == 3
+        if LOOK: out[al] = A[al] * 0.45 * e1[al] + diff[al] * 0.95 + sunspec(40, 0.05)[al]
+        else: out[al] = A[al] * 0.9 * e1[al] + diff[al] * 0.15 + sunspec(80, 0.03)[al]
         ch = m == 7; out[ch] = (0.75 + 0.25 * A[ch]) * e0[ch] * 0.95 + sunspec(600, 0.08)[ch]
         pl = m == 5; out[pl] = diff[pl] + 0.6 * F[pl, None] * e2[pl] + sunspec(40, 0.005)[pl]
         for mm_ in (4, 6, 8):                                        # lamp lenses: glossy, a little self-lit

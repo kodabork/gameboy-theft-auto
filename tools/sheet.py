@@ -3,7 +3,7 @@ import re, sys
 from PIL import Image
 src = open('src/assets.c').read()
 fr = [tuple(map(int, m)) for m in re.findall(r'\{(-?\d+),(-?\d+),(-?\d+),(-?\d+),(-?\d+),(\d+)\}', src.split('spr_palette')[0])]
-pal = [int(x, 0) for x in re.findall(r'0x[0-9A-Fa-f]+|\d+', src.split('spr_palette[148] = {')[1].split('}')[0])]
+pal = [int(x, 0) for x in re.findall(r'0x[0-9A-Fa-f]+|\d+', re.split(r'spr_palette\[\d+\] = {', src)[1].split('}')[0])]
 blob = open('build/assets.bin', 'rb').read()
 def frame(i):
     w, h, ox, oy, upx, off = fr[i]

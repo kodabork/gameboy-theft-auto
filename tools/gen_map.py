@@ -1,0 +1,1283 @@
+# New map compiler (NEWMAP): turns the approved concept (tools/map_concept.py) into game data.
+#   * a vector road graph (polylines with a width class), built so every street ends on another street
+#   * 1 m terrain cells (material + lateral lane coordinate, the terrain_m / terrain_r codes of gen_terrain.py)
+#   * buildings as quads facing their street, trees, the radar map
+# World frame: metres, map MW x MW, origin at the north-west corner; the game puts its origin at the map
+# centre so coordinates fit in s16 units (1/16 m).
+# Usage: python3 tools/gen_map.py build/newmap  (writes preview.png, stats, and the binary tables)
+import math, bisect, random, sys, os, json
+import numpy as np
+from PIL import Image, ImageDraw
+
+MW = 3072
+GRASS_, WATER, SAND, GRASS, DIRT, ROAD, ROADC, ROADE, PATH, GRAVEL = range(10)
+LOT, SIDEWALK, PARK = 10, 11, 12            # new codes (lot surface, sidewalk, park lawn)
+
+# ------------------------------------------------------------------ geometry helpers
+def chaikin(pts, it=3, closed=True):
+    pts = [tuple(map(float, p)) for p in pts]
+    for _ in range(it):
+        out = []; n = len(pts); m = n if closed else n - 1
+        if not closed: out.append(pts[0])
+        for i in range(m):
+            a, b = pts[i], pts[(i + 1) % n]
+            out += [(a[0] * .75 + b[0] * .25, a[1] * .75 + b[1] * .25), (a[0] * .25 + b[0] * .75, a[1] * .25 + b[1] * .75)]
+        if not closed: out.append(pts[-1])
+        pts = out
+    return pts
+
+def wobble(pts, amp, seed, step=40):
+    r = random.Random(seed); out = []
+    for i in range(len(pts)):
+        a, b = pts[i], pts[(i + 1) % len(pts)]
+        L = math.hypot(b[0] - a[0], b[1] - a[1]); k = max(1, int(L / step))
+        nx, ny = (b[1] - a[1]) / max(L, 1e-9), -(b[0] - a[0]) / max(L, 1e-9)
+        for j in range(k):
+            t = j / k; e = r.uniform(-amp, amp)
+            out.append((a[0] + (b[0] - a[0]) * t + nx * e, a[1] + (b[1] - a[1]) * t + ny * e))
+    return out
+
+def ellipse_pts(cx, cy, rx, ry, rot=0, n=48, seed=0, amp=0.0):
+    r = random.Random(seed); out = []
+    for i in range(n):
+        t = 2 * math.pi * i / n; k = 1 + r.uniform(-amp, amp)
+        x, y = rx * math.cos(t) * k, ry * math.sin(t) * k
+        c, s = math.cos(rot), math.sin(rot)
+        out.append((cx + x * c - y * s, cy + x * s + y * c))
+    return out
+
+def spline(pts, n=10):
+    out = []; pts = [pts[0]] + list(pts) + [pts[-1]]
+    for i in range(1, len(pts) - 2):
+        p0, p1, p2, p3 = map(np.array, pts[i - 1:i + 3])
+        for t in np.linspace(0, 1, n, endpoint=False):
+            out.append(tuple(0.5 * ((2 * p1) + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t * t + (-p0 + 3 * p1 - 3 * p2 + p3) * t ** 3)))
+    out.append(pts[-2]); return out
+
+def area(poly):
+    return 0.5 * sum(poly[i][0] * poly[(i + 1) % len(poly)][1] - poly[(i + 1) % len(poly)][0] * poly[i][1] for i in range(len(poly)))
+
+def inside(poly, x, y):
+    c = False; n = len(poly)
+    for i in range(n):
+        x1, y1 = poly[i]; x2, y2 = poly[(i + 1) % n]
+        if (y1 > y) != (y2 > y) and x < (x2 - x1) * (y - y1) / (y2 - y1) + x1: c = not c
+    return c
+
+def clip_halfplane(poly, a, b, c):
+    """keep a*x + b*y + c >= 0 (Sutherland-Hodgman, any simple polygon)"""
+    out = []; n = len(poly)
+    for i in range(n):
+        p, q = poly[i], poly[(i + 1) % n]
+        fp, fq = a * p[0] + b * p[1] + c, a * q[0] + b * q[1] + c
+        if fp >= 0: out.append(p)
+        if (fp >= 0) != (fq >= 0):
+            t = fp / (fp - fq); out.append((p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t))
+    return out
+
+def inset(poly, d):
+    """offset a smooth closed polygon inward by d (vertex normals; fine for gentle curves)"""
+    if area(poly) < 0: poly = poly[::-1]                   # make counter-clockwise in a y-down frame... normalise
+    n = len(poly); out = []
+    sg = 1 if area(poly) > 0 else -1
+    for i in range(n):
+        a, b, c = poly[i - 1], poly[i], poly[(i + 1) % n]
+        t = (c[0] - a[0], c[1] - a[1]); L = math.hypot(*t) or 1
+        nx, ny = -t[1] / L * sg, t[0] / L * sg               # inward for this orientation
+        out.append((b[0] + nx * d, b[1] + ny * d))
+    # check direction: the inset must have a smaller area; if not, flip
+    if abs(area(out)) > abs(area(poly)):
+        out = [(2 * b[0] - o[0], 2 * b[1] - o[1]) for b, o in zip(poly, out)]
+    return out
+
+def seg_poly_hits(p, q, poly):
+    """parameters t in [0,1] where segment p-q crosses the polygon outline"""
+    ts = []; n = len(poly); dx, dy = q[0] - p[0], q[1] - p[1]
+    for i in range(n):
+        a, b = poly[i], poly[(i + 1) % n]
+        ex, ey = b[0] - a[0], b[1] - a[1]
+        den = dx * ey - dy * ex
+        if abs(den) < 1e-12: continue
+        t = ((a[0] - p[0]) * ey - (a[1] - p[1]) * ex) / den
+        u = ((a[0] - p[0]) * dy - (a[1] - p[1]) * dx) / den
+        if 0 <= t <= 1 and 0 <= u <= 1: ts.append(t)
+    return sorted(ts)
+
+def clip_line(p, q, poly):
+    """the pieces of segment p-q inside poly"""
+    ts = [0.0] + seg_poly_hits(p, q, poly) + [1.0]
+    out = []
+    for a, b in zip(ts[:-1], ts[1:]):
+        if b - a < 1e-6: continue
+        m = (a + b) / 2
+        if inside(poly, p[0] + (q[0] - p[0]) * m, p[1] + (q[1] - p[1]) * m):
+            out.append(((p[0] + (q[0] - p[0]) * a, p[1] + (q[1] - p[1]) * a), (p[0] + (q[0] - p[0]) * b, p[1] + (q[1] - p[1]) * b)))
+    return out
+
+def clip_polyline(pts, poly):
+    out, cur = [], []
+    for p, q in zip(pts[:-1], pts[1:]):
+        pieces = clip_line(p, q, poly)
+        for a, b in pieces:
+            if cur and math.hypot(cur[-1][0] - a[0], cur[-1][1] - a[1]) < 1e-6: cur.append(b)
+            else:
+                if len(cur) > 1: out.append(cur)
+                cur = [a, b]
+    if len(cur) > 1: out.append(cur)
+    return out
+
+# ------------------------------------------------------------------ the land (same shapes as the concept, shifted to the 3072 m frame)
+OFS = 36.0
+def sh(pts): return [(x + OFS, y + OFS) for x, y in pts]
+MAINLAND = [(110, 110), (330, 70), (560, 80), (600, 250), (585, 520), (615, 820), (565, 1100), (525, 1380), (430, 1630), (260, 1760), (110, 1740), (70, 1350), (110, 950), (70, 520)]
+ISLAND = [(1060, 60), (1300, 95), (1385, 300), (1425, 600), (1475, 900), (1505, 1200), (1475, 1500), (1405, 1800), (1300, 2060), (1150, 2300),
+          (1025, 2385), (935, 2305), (885, 2055), (852, 1750), (832, 1450), (822, 1150), (842, 850), (882, 550), (952, 250)]
+EAST = [(1680, 90), (2300, 60), (2860, 80), (2930, 420), (2895, 900), (2940, 1500), (2900, 2100), (2925, 2560), (2700, 2690),
+        (2400, 2650), (2100, 2670), (1860, 2590), (1715, 2460), (1665, 2260), (1712, 2000), (1662, 1750), (1712, 1450), (1650, 1150), (1690, 850), (1632, 550), (1672, 250)]
+GULL = ellipse_pts(470, 2430, 350, 255, rot=-0.15, n=40, seed=3, amp=0.07)
+CREEK_Y = 1120
+
+def land_poly(name, pts, seed): return chaikin(wobble(sh(pts), 9, seed), 3)
+LAND = {'main': land_poly('main', MAINLAND, 0), 'island': land_poly('island', ISLAND, 1), 'east': land_poly('east', EAST, 2), 'gull': land_poly('gull', GULL, 3)}
+
+def band(poly, y0, y1):
+    p = poly
+    if y0 is not None: p = clip_halfplane(p, 0, 1, -(y0 + OFS))
+    if y1 is not None: p = clip_halfplane(p, 0, -1, (y1 + OFS))
+    return p
+
+# districts: (name, polygon, street pattern)
+AX = math.atan2(-180, 2270)
+DIST = {
+    'heights':    band(LAND['island'], None, 640),
+    'downtown':   band(LAND['island'], 640, 1760),
+    'oldtown':    band(LAND['island'], 1760, None),
+    'industrial': band(LAND['east'], None, CREEK_Y - 22),
+    'brookside':  band(LAND['east'], CREEK_Y + 22, 2430),
+    'seaside':    band(LAND['east'], 2430, None),
+    'cliffside':  LAND['main'],
+    'gull':       LAND['gull'],
+}
+# the creek: the east borough is cut in two east of x = 2330 only by a street (the creek ends there)
+CREEK_END = 2330 + OFS
+
+EDGE_IN = 7.0               # edge street centre line, metres inside the district outline
+W = {'lane': 7.0, 'street': 10.0, 'avenue': 14.0, 'edge': 10.0, 'highway': 16.0}
+roads = []                  # (polyline [(x, y)...], class)
+def add_road(pts, cls):
+    if len(pts) >= 2: roads.append(([tuple(map(float, p)) for p in pts], cls))
+
+def edge_ring(dname):
+    return inset(DIST[dname], EDGE_IN)
+
+def grid_district(dname, ox, oy, ang, sx, sy, cls_a='avenue', cls_s='street', broken=0.0, seed=0, ring=None):
+    """streets in a (rotated) grid, clipped to the district's edge street so each one ends on it"""
+    ring = ring or edge_ring(dname)
+    r = random.Random(seed)
+    c, s = math.cos(ang), math.sin(ang)
+    def Wp(u, v): return (ox + u * c - v * s, oy + u * s + v * c)
+    E = 2600
+    for i in range(-int(E / sx), int(E / sx) + 1):
+        for a, b in clip_line(Wp(i * sx, -E), Wp(i * sx, E), ring): add_road([a, b], cls_a)
+    for j in range(-int(E / sy), int(E / sy) + 1):
+        v = j * sy
+        if broken and r.random() < broken:
+            # stops at an avenue a few blocks in (a T junction on an avenue, never a dead end)
+            u0 = r.randrange(-int(E / sx), int(E / sx)) * sx
+            for a, b in clip_line(Wp(-E, v), Wp(u0, v), ring): add_road([a, b], cls_s)
+        else:
+            for a, b in clip_line(Wp(-E, v), Wp(E, v), ring): add_road([a, b], cls_s)
+
+def organic_district(dname, x0, y0, x1, y1, sp, jit, drop, seed, ring=None, cls='lane'):
+    """crooked old lanes: a jittered lattice with some links dropped; lanes that would dead-end inside the
+    district are removed, lanes ending near the edge run on to the edge street"""
+    ring = ring or edge_ring(dname)
+    r = random.Random(seed)
+    nx, ny = int((x1 - x0) / sp) + 1, int((y1 - y0) / sp) + 1
+    P = {(i, j): (x0 + OFS + i * sp + r.uniform(-jit, jit), y0 + OFS + j * sp + r.uniform(-jit, jit)) for i in range(nx) for j in range(ny)}
+    P = {k: p for k, p in P.items() if inside(ring, *p)}
+    E = []
+    for (i, j), p in P.items():
+        for di, dj in ((1, 0), (0, 1), (1, 1) if r.random() < 0.18 else (0, 0)):
+            if (di, dj) == (0, 0) or (i + di, j + dj) not in P or r.random() < drop: continue
+            E.append(((i, j), (i + di, j + dj), r.uniform(-jit, jit) * 0.5, r.uniform(-jit, jit) * 0.5))
+    def dist_edge(p):
+        best = 1e9
+        for k in range(len(ring)):
+            a, b = ring[k], ring[(k + 1) % len(ring)]
+            ex, ey = b[0] - a[0], b[1] - a[1]; L2 = ex * ex + ey * ey or 1
+            t = max(0, min(1, ((p[0] - a[0]) * ex + (p[1] - a[1]) * ey) / L2))
+            best = min(best, math.hypot(p[0] - a[0] - ex * t, p[1] - a[1] - ey * t))
+        return best
+    near = {k: dist_edge(p) < sp * 0.9 for k, p in P.items()}
+    while True:
+        deg = {}
+        for a, b, *_ in E: deg[a] = deg.get(a, 0) + 1; deg[b] = deg.get(b, 0) + 1
+        E2 = [e for e in E if not ((deg[e[0]] == 1 and not near[e[0]]) or (deg[e[1]] == 1 and not near[e[1]]))]
+        if len(E2) == len(E): break
+        E = E2
+    deg = {}
+    for a, b, *_ in E: deg[a] = deg.get(a, 0) + 1; deg[b] = deg.get(b, 0) + 1
+    for a, b, ox_, oy_ in E:
+        p, q = P[a], P[b]
+        mid = ((p[0] + q[0]) / 2 + ox_, (p[1] + q[1]) / 2 + oy_)
+        for piece in clip_polyline(chaikin([p, mid, q], 2, closed=False), ring): add_road(piece, cls)
+        for leaf, other in ((a, b), (b, a)):
+            if deg[leaf] == 1:                                # run on to the edge street
+                p0, q0 = P[leaf], P[other]; L = math.hypot(p0[0] - q0[0], p0[1] - q0[1]) or 1
+                e = (p0[0] + (p0[0] - q0[0]) / L * 400, p0[1] + (p0[1] - q0[1]) / L * 400)
+                for piece in clip_line(p0, e, ring)[:1]: add_road(list(piece), cls)
+    # a node with all its lanes dropped never got a road: fine
+
+def hill_district(dname, cx, cy, radii, spokes, seed, sq=1.0, ring=None, cls='street'):
+    ring = ring or edge_ring(dname)
+    r = random.Random(seed); cx += OFS; cy += OFS
+    for R in radii:
+        ph = r.uniform(0, 6.28); pts = []
+        for i in range(97):
+            t = 2 * math.pi * i / 96
+            rr = R * (1 + 0.16 * math.sin(3 * t + ph) + 0.08 * math.sin(5 * t + ph * 2))
+            pts.append((cx + rr * math.cos(t), cy + rr * math.sin(t) * sq))
+        for piece in clip_polyline(pts, ring): add_road(piece, cls)
+    if spokes:                                            # a small roundabout where the hill roads meet
+        rr = 18.0
+        add_road([(cx + rr * math.cos(t), cy + rr * math.sin(t) * sq) for t in np.linspace(0, 2 * math.pi, 25)], cls)
+    for a in spokes:
+        pts = []
+        for i in range(60):
+            t = i / 59; R = 18.0 + 2400 * t
+            aa = a + 0.5 * math.sin(min(t * 6 * 3000 / 2400, 6) + a)
+            pts.append((cx + R * math.cos(aa), cy + R * math.sin(aa) * sq))
+        pieces = clip_polyline(pts, ring)
+        if pieces: add_road(pieces[0], cls)
+
+# ------------------------------------------------------------------ the street network
+for d in DIST: add_road(edge_ring(d) + [edge_ring(d)[0]], 'edge')        # every district closed off by a street
+grid_district('downtown', 1160 + OFS, 1200 + OFS, AX, 150, 62)
+hill_district('heights', 1150, 380, [80, 150, 230, 320], [0.3, 1.9, 3.4, 4.6], 11)
+grid_district('industrial', 2200 + OFS, 600 + OFS, math.radians(12), 120, 92, broken=0.25, seed=8)
+grid_district('brookside', 2200 + OFS, 1800 + OFS, math.radians(-9), 78, 78, broken=0.15, seed=9)
+grid_district('seaside', 2300 + OFS, 2560 + OFS, math.radians(-2), 140, 60)
+organic_district('oldtown', 860, 1700, 1500, 2420, 52, 17, 0.22, 5)
+hill_district('cliffside', 260, 700, [110, 200, 300, 400, 500], [0.2, 1.3, 2.6, 3.9, 5.2], 21, sq=1.4)
+organic_district('gull', 650, 2300, 830, 2560, 45, 12, 0.3, 33)
+hill_district('gull', 470, 2430, [255], [], 31, sq=0.72)
+# Broadway and the Brookside diagonal (avenues), highways and bridges
+def P_(pts): return [(x + OFS, y + OFS) for x, y in pts]
+for piece in clip_polyline(spline(P_([(1320, 640), (1255, 950), (1135, 1300), (1010, 1640), (975, 1800), (1000, 2000), (1050, 2200), (1045, 2335)])), edge_ring('downtown') + []): add_road(piece, 'avenue')
+for piece in clip_polyline(spline(P_([(975, 1790), (1000, 2000), (1050, 2200), (1045, 2335)])), edge_ring('oldtown')): add_road(piece, 'avenue')
+for piece in clip_polyline(spline(P_([(1712, 2010), (1950, 2150), (2250, 2300), (2650, 2420), (2845, 2440)])), edge_ring('brookside')): add_road(piece, 'avenue')
+HIGHWAYS = [
+    [(912, 380), (915, 560), (873, 850), (856, 1150), (866, 1450), (887, 1750), (917, 2050), (968, 2285), (1030, 2340)],
+    [(1330, 200), (1375, 380), (1400, 600), (1437, 900), (1468, 1200), (1438, 1500), (1370, 1800), (1268, 2050), (1125, 2290), (1030, 2340)],
+    [(1742, 2010), (1900, 1900), (2050, 1600), (2010, 1300), (1900, 1000), (1850, 700), (1800, 420), (1760, 200), (1700, 185)],
+    [(1760, 2500), (2000, 2565), (2400, 2545), (2700, 2560), (2840, 2420), (2850, 1900), (2810, 1300), (2830, 700), (2790, 230), (2500, 150), (2100, 150), (1760, 200)],
+    [(470, 160), (455, 560), (505, 880), (470, 1150), (380, 1420), (250, 1620), (150, 1610), (130, 1200), (165, 800), (140, 420), (250, 175), (470, 160), (455, 560)],
+]
+for h in HIGHWAYS: add_road(spline(P_(h)), 'highway')
+BRIDGES = [((560, 380), (912, 380)), ((1440, 520), (1640, 520)), ((1495, 1300), (1680, 1300)), ((1365, 1980), (1690, 1990)), ((1330, 200), (1665, 180)), ((1750, 2505), (780, 2465))]
+for a, b in BRIDGES: add_road(P_([a, b]), 'highway')
+for x in (1840, 2050, 2250): add_road(P_([(x, CREEK_Y - 40), (x, CREEK_Y + 40)]), 'street')     # over the creek
+def rot_rect(cx, cy, w, h, ang):
+    c, s_ = math.cos(ang), math.sin(ang)
+    return [(cx + u * c - v * s_, cy + u * s_ + v * c) for u, v in ((-w / 2, -h / 2), (w / 2, -h / 2), (w / 2, h / 2), (-w / 2, h / 2))]
+PARKS = {
+    'harbor': rot_rect(1155 + OFS, 925 + OFS, 300, 460, AX),
+    'prospect': chaikin(ellipse_pts(2300 + OFS, 1750 + OFS, 170, 150, 0.3, n=14, seed=8, amp=0.1), 3),
+    'cliffpark': chaikin(ellipse_pts(260 + OFS, 700 + OFS, 70, 90, 0, n=10, seed=6, amp=0.2), 3),
+    'golf': chaikin(ellipse_pts(440 + OFS, 2435 + OFS, 255, 185, -0.15, n=16, seed=12, amp=0.06), 3),
+}
+def clip_outside(pts, poly):
+    """the parts of a polyline outside a polygon"""
+    out, cur = [], []
+    for a, b in zip(pts[:-1], pts[1:]):
+        ts = [0.0, 1.0]
+        for i in range(len(poly)):
+            p, q = poly[i], poly[(i + 1) % len(poly)]
+            d = (b[0] - a[0]) * (q[1] - p[1]) - (b[1] - a[1]) * (q[0] - p[0])
+            if abs(d) < 1e-12: continue
+            t = ((p[0] - a[0]) * (q[1] - p[1]) - (p[1] - a[1]) * (q[0] - p[0])) / d
+            u = ((p[0] - a[0]) * (b[1] - a[1]) - (p[1] - a[1]) * (b[0] - a[0])) / d
+            if 0 < t < 1 and 0 <= u <= 1: ts.append(t)
+        ts.sort()
+        for t0, t1 in zip(ts[:-1], ts[1:]):
+            P0 = (a[0] + (b[0] - a[0]) * t0, a[1] + (b[1] - a[1]) * t0)
+            P1 = (a[0] + (b[0] - a[0]) * t1, a[1] + (b[1] - a[1]) * t1)
+            tm = (t0 + t1) / 2
+            if not inside(poly, a[0] + (b[0] - a[0]) * tm, a[1] + (b[1] - a[1]) * tm):
+                if not cur: cur = [P0]
+                cur.append(P1)
+            elif cur:
+                out.append(cur); cur = []
+    if cur: out.append(cur)
+    return out
+
+def pl_len(pts): return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts[:-1], pts[1:]))
+# streets stop at the big parks (they end on the street round the park)
+_kept = []
+for pts, cls in roads:
+    pieces = [pts]
+    for k in ('harbor', 'prospect'):
+        pieces = [q for pc in pieces for q in clip_outside(pc, PARKS[k])]
+    _kept += [(pc, cls) for pc in pieces if pl_len(pc) > 12 or (pc == pts)]
+roads[:] = _kept
+for k, pp in PARKS.items():
+    if k != 'golf': add_road(pp + [pp[0]], 'edge')            # a street round each park
+def nearest_on(poly, x, y):
+    best = None
+    for i in range(len(poly)):
+        p, q = poly[i], poly[(i + 1) % len(poly)]
+        dx, dy = q[0] - p[0], q[1] - p[1]; L2 = dx * dx + dy * dy
+        t = 0 if L2 == 0 else max(0, min(1, ((x - p[0]) * dx + (y - p[1]) * dy) / L2))
+        c = (p[0] + dx * t, p[1] + dy * t); d = math.hypot(c[0] - x, c[1] - y)
+        if best is None or d < best[0]: best = (d, c)
+    return best[1]
+for park, (cx, cy, rx, ry, rot, sd) in (('harbor', (1155, 925, 115, 200, AX, 5)), ('prospect', (2300, 1750, 110, 95, 0.3, 4))):
+    loop = chaikin(ellipse_pts(cx + OFS, cy + OFS, rx, ry, rot, n=10, seed=sd, amp=0.12), 3)
+    add_road(loop + [loop[0]], 'lane')                        # a loop drive inside the park
+    # two drives join it to the street round the park, at the ends of its long axis
+    i0 = max(range(len(loop)), key=lambda i: (loop[i][0] - cx - OFS) * math.cos(rot + (math.pi / 2 if ry > rx else 0)) + (loop[i][1] - cy - OFS) * math.sin(rot + (math.pi / 2 if ry > rx else 0)))
+    i1 = min(range(len(loop)), key=lambda i: (loop[i][0] - cx - OFS) * math.cos(rot + (math.pi / 2 if ry > rx else 0)) + (loop[i][1] - cy - OFS) * math.sin(rot + (math.pi / 2 if ry > rx else 0)))
+    for i in (i0, i1):
+        add_road([loop[i], nearest_on(PARKS[park], *loop[i])], 'lane')
+
+# streets only end at other streets: an end that stops short of a road within 40 m runs on to it; an end
+# that overshoots the last road it crosses by less than 20 m is cut back to that crossing
+def _seg_x(a, b, c, d):
+    den = (b[0] - a[0]) * (d[1] - c[1]) - (b[1] - a[1]) * (d[0] - c[0])
+    if abs(den) < 1e-9: return None
+    t = ((c[0] - a[0]) * (d[1] - c[1]) - (c[1] - a[1]) * (d[0] - c[0])) / den
+    u = ((c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0])) / den
+    return t if 0 <= t <= 1 and 0 <= u <= 1 else None
+def _near_road(px, py, skip):
+    best = None
+    for ri, (pts, cls) in enumerate(roads):
+        if ri == skip: continue
+        for a, b in zip(pts[:-1], pts[1:]):
+            ex, ey = b[0] - a[0], b[1] - a[1]; L2 = ex * ex + ey * ey or 1e-9
+            t = max(0.0, min(1.0, ((px - a[0]) * ex + (py - a[1]) * ey) / L2))
+            X, Y = a[0] + ex * t, a[1] + ey * t; dd = math.hypot(px - X, py - Y)
+            if best is None or dd < best[0]: best = (dd, (X, Y))
+    return best
+def fix_road_ends():
+    nfix = 0
+    for ri in range(len(roads)):
+        pts, cls = roads[ri]
+        if math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) < 0.5: continue
+        for end in (0, 1):
+            P = pts if end else pts[::-1]                 # walk back from this end
+            E = P[-1]
+            nb = _near_road(E[0], E[1], ri)
+            if nb and nb[0] < 3.0: continue               # already ends on a road
+            # overshoot: the last crossing within 20 m of the end
+            cut = None; acc = 0.0
+            for i in range(len(P) - 1, 0, -1):
+                a, b = P[i - 1], P[i]
+                best_t = None
+                for rj, (q, _) in enumerate(roads):
+                    if rj == ri: continue
+                    for c, d in zip(q[:-1], q[1:]):
+                        if max(c[0], d[0]) < min(a[0], b[0]) - 1 or min(c[0], d[0]) > max(a[0], b[0]) + 1: continue
+                        if max(c[1], d[1]) < min(a[1], b[1]) - 1 or min(c[1], d[1]) > max(a[1], b[1]) + 1: continue
+                        t = _seg_x(a, b, c, d)
+                        if t is not None and (best_t is None or t > best_t): best_t = t
+                L = math.hypot(b[0] - a[0], b[1] - a[1])
+                if best_t is not None:
+                    if acc + L * (1 - best_t) < 20.0:
+                        cut = (i, (a[0] + (b[0] - a[0]) * best_t, a[1] + (b[1] - a[1]) * best_t))
+                    break
+                acc += L
+                if acc > 20.0: break
+            if cut:
+                i, X = cut; P = P[:i] + [X]
+            elif nb and nb[0] < 40.0:
+                P = P + [nb[1]]
+            else:
+                continue
+            pts = P if end else P[::-1]
+            nfix += 1
+        roads[ri] = (pts, cls)
+    return nfix
+print('road ends fixed', fix_road_ends())
+
+# ------------------------------------------------------------------ rasterise: 1 m cells
+def build_cells():
+    N = MW
+    land = Image.new('L', (N, N), 0); dl = ImageDraw.Draw(land)
+    for v in LAND.values(): dl.polygon(v, fill=255)
+    creek = chaikin(P_([(1640, 1105), (1800, 1090), (1950, 1130), (2100, 1110), (2260, 1150), (2330, 1185), (2320, 1215), (2250, 1185), (2100, 1145), (1950, 1165), (1800, 1125), (1640, 1145)]), 3)
+    dl.polygon(creek, fill=0)
+    landm = np.asarray(land) > 127
+    M = np.where(landm, LOT, WATER).astype(np.uint8)
+    pk = Image.new('L', (N, N), 0); dp = ImageDraw.Draw(pk)
+    for v in PARKS.values(): dp.polygon(v, fill=255)
+    M[(np.asarray(pk) > 127) & landm] = PARK
+    # the beach along Seaside's south shore: the land between the beachfront street and the sea
+    bm = Image.new('L', (N, N), 0); db = ImageDraw.Draw(bm)
+    db.polygon(band(LAND['east'], 2475, None), fill=255)
+    M[(np.asarray(bm) > 127) & landm] = SAND
+    R = np.zeros((N, N), np.uint8)
+    best = np.full((N, N), 99.0, np.float32)          # distance to the nearest road centre (for lane coordinates)
+    nroads = np.zeros((N, N), np.uint8)               # how many roads cover the cell (junctions: no lane lines)
+    for pts, cls in roads:
+        w = W[cls] / 2
+        for (ax, ay), (bx, by) in zip(pts[:-1], pts[1:]):
+            L = math.hypot(bx - ax, by - ay)
+            if L < 1e-6: continue
+            tx, ty = (bx - ax) / L, (by - ay) / L
+            m = w + 3.5
+            x0, x1 = int(max(0, min(ax, bx) - m)), int(min(N - 1, max(ax, bx) + m)) + 1
+            y0, y1 = int(max(0, min(ay, by) - m)), int(min(N - 1, max(ay, by) + m)) + 1
+            if x1 <= x0 or y1 <= y0: continue
+            yy, xx = np.mgrid[y0:y1, x0:x1] + 0.5
+            px, py = xx - ax, yy - ay
+            lon = px * tx + py * ty; lat = -px * ty + py * tx
+            on = (lon >= -0.5) & (lon <= L + 0.5)
+            al = np.abs(lat)
+            sub = M[y0:y1, x0:x1]; bsub = best[y0:y1, x0:x1]; rsub = R[y0:y1, x0:x1]; nsub = nroads[y0:y1, x0:x1]
+            road = on & (al <= w)
+            walk = on & (al > w) & (al <= w + 3.0) & (sub != WATER) & ~np.isin(sub, [ROAD, ROADC, ROADE])
+            if cls != 'highway': sub[walk] = SIDEWALK
+            nsub[road & (al < w - 0.6)] += 1
+            closer = road & (al < bsub)
+            sub[road] = ROAD
+            bsub[closer] = al[closer]
+            rv = np.clip(np.round(lat * 8) + 64, 1, 127).astype(np.uint8)
+            dash = ((lon % 9.0) < 4.5).astype(np.uint8) << 7
+            rsub[closer] = rv[closer] | dash[closer]
+    junction = nroads >= 2
+    R[junction] = 0
+    road = M == ROAD
+    lat = (R.astype(np.int16) & 127) - 64
+    edge_ok = (R > 0)
+    # lines: dashed centre (2-lane roads), solid edge lines just inside the kerb
+    M[road & edge_ok & (np.abs(lat) <= 3) & ((R & 128) > 0)] = ROADC
+    return M, R, landm
+
+# ------------------------------------------------------------------ vector ground: 2 m cells naming their road segment
+# Each 64 m chunk holds 32 x 32 cells of 2 m. A cell byte is either a background material (bit 7 set:
+# lot, park, sand, water...) or the index of a road segment in the chunk's list (0..126), or 127 =
+# junction asphalt (no markings). The renderer works out kerb, lane lines and the far side's surface from the
+# segment's exact centre line, so edges stay sharp at any angle and the ROM holds ~1 KB per chunk.
+CELL = 2.0
+JUNCTION = 127
+SEG_MAX = 96.0       # longer pieces are split: the renderer measures from a segment's midpoint in s32
+_SEGS = None; SEG_ARC = []; SEG_ROAD = []
+def segments():
+    global _SEGS
+    if _SEGS is not None: return _SEGS
+    out = []
+    for ri, (pts, cls) in enumerate(roads):
+        arc = 0.0
+        for (ax, ay), (bx, by) in zip(pts[:-1], pts[1:]):
+            L = math.hypot(bx - ax, by - ay)
+            if L <= 1e-3: continue
+            k = max(1, int(math.ceil(L / SEG_MAX)))
+            for j in range(k):
+                t0, t1 = j / k, (j + 1) / k
+                out.append((ax + (bx - ax) * t0, ay + (by - ay) * t0, ax + (bx - ax) * t1, ay + (by - ay) * t1, W[cls] / 2, cls))
+                SEG_ARC.append(arc + L * (t0 + t1) / 2); SEG_ROAD.append(ri)
+            arc += L
+    _SEGS = out
+    return out
+
+def build_vector(landm, M1):
+    N = MW // 2
+    segs = segments()
+    best = np.full((N, N), 1e9, np.float32)          # signed distance to the nearest asphalt (negative inside)
+    sid = np.full((N, N), -1, np.int32)
+    inside_n = np.zeros((N, N), np.uint8)
+    for k, (ax, ay, bx, by, w, cls) in enumerate(segs):
+        L = math.hypot(bx - ax, by - ay); tx, ty = (bx - ax) / L, (by - ay) / L
+        m = w + 3.0 + CELL * 1.5
+        x0, x1 = int(max(0, (min(ax, bx) - m) / CELL)), int(min(N - 1, (max(ax, bx) + m) / CELL)) + 1
+        y0, y1 = int(max(0, (min(ay, by) - m) / CELL)), int(min(N - 1, (max(ay, by) + m) / CELL)) + 1
+        if x1 <= x0 or y1 <= y0: continue
+        yy, xx = (np.mgrid[y0:y1, x0:x1] + 0.5) * CELL
+        px, py = xx - ax, yy - ay
+        lon = px * tx + py * ty; lat = np.abs(-px * ty + py * tx)
+        # distance from the cell centre to this segment's asphalt, measured past the segment's ends too
+        over = np.maximum(np.maximum(-lon, lon - L), 0)
+        dist = np.where(over > 0, np.hypot(over, np.maximum(lat - w, 0)) + 0.01, lat - w)
+        reach = (dist < 3.0 + CELL) & (over < CELL * 1.2)
+        b = best[y0:y1, x0:x1]; sd = sid[y0:y1, x0:x1]; inn = inside_n[y0:y1, x0:x1]
+        inn[(dist < -0.3) & (over == 0)] += 1
+        better = reach & (dist < b)
+        b[better] = dist[better]; sd[better] = k
+    cell = np.zeros((N, N), np.uint8)
+    # background: sample the 1 m material map at the cell centre
+    bg = M1[1::2, 1::2]
+    BGCODE = {LOT: 0x80, WATER: 0x81, PARK: 0x82, SAND: 0x83, GRASS: 0x84, SIDEWALK: 0x85}
+    for k_, v in BGCODE.items(): cell[bg == k_] = v
+    cell[(bg == ROAD) | (bg == ROADC) | (bg == ROADE)] = 0x80
+    side = []                                         # surface beyond each side's sidewalk: sampled from the 1 m map
+    for (ax, ay, bx, by, w, cls) in segs:
+        L = math.hypot(bx - ax, by - ay); nx, ny = -(by - ay) / L, (bx - ax) / L
+        mx, my = (ax + bx) / 2, (ay + by) / 2
+        sm = []
+        for sg in (-1, 1):
+            x, y = int(mx + nx * sg * (w + 4.5)), int(my + ny * sg * (w + 4.5))
+            m = M1[y, x] if 0 <= x < MW and 0 <= y < MW else WATER
+            sm.append(BGCODE.get(int(m), 0x80) if m not in (ROAD, ROADC, ROADE, SIDEWALK) else 0x80)
+        side.append(sm)
+    return segs, sid, inside_n, cell, side
+
+def pack_chunks(segs, sid, inside_n, cell):
+    """per chunk: local segment list + 32x32 cell bytes; identical chunks shared"""
+    N = MW // 2; T = 32; NC = N // T
+    chunks = []; table = []; index = {}
+    for cj in range(NC):
+        for ci in range(NC):
+            sl = (slice(cj * T, cj * T + T), slice(ci * T, ci * T + T))
+            s_ = sid[sl]; c_ = cell[sl].copy(); n_ = inside_n[sl]
+            ids = sorted(set(int(v) for v in s_.ravel() if v >= 0))
+            loc = {g: i for i, g in enumerate(ids)}
+            if len(ids) > 126: raise SystemExit('chunk %d,%d has %d segments' % (ci, cj, len(ids)))
+            for (y, x), g in np.ndenumerate(s_):
+                if g >= 0: c_[y, x] = loc[g]
+            c_[n_ >= 2] = JUNCTION
+            key = (tuple(ids), c_.tobytes())
+            if key not in index:
+                index[key] = len(chunks); chunks.append((ids, c_))
+            table.append(index[key])
+    return chunks, table
+
+BGRGB = {0x80: (196, 188, 172), 0x81: (60, 104, 150), 0x82: (92, 140, 74), 0x83: (226, 210, 160), 0x84: (100, 150, 80), 0x85: (160, 158, 152)}
+def decode_preview(chunks, table, segs, side, x0, y0, size, ppm):
+    """draw the ground the way the game will: what the renderer computes per pixel"""
+    n = size * ppm; img = np.zeros((n, n, 3), np.uint8)
+    NC = MW // 64
+    for j in range(n):
+        y = y0 + (j + 0.5) / ppm
+        for i in range(n):
+            x = x0 + (i + 0.5) / ppm
+            ch = table[int(y // 64) * NC + int(x // 64)]
+            ids, cells = chunks[ch]
+            c = cells[int(y % 64 // 2), int(x % 64 // 2)]
+            if c >= 0x80: img[j, i] = BGRGB.get(int(c), (255, 0, 255)); continue
+            if c == JUNCTION: img[j, i] = (88, 88, 94); continue
+            ax, ay, bx, by, w, cls = segs[ids[c]]
+            L = math.hypot(bx - ax, by - ay); tx, ty = (bx - ax) / L, (by - ay) / L
+            lon = (x - ax) * tx + (y - ay) * ty; lat = -(x - ax) * ty + (y - ay) * tx; al = abs(lat)
+            if al <= w:
+                col = (88, 88, 94)
+                if cls == 'avenue' or cls == 'highway':
+                    if al < 0.25: col = (226, 190, 60)
+                    elif abs(al - w / 2) < 0.08 and (lon % 9.0) < 4.5: col = (230, 230, 230)
+                elif cls != 'lane' and al < 0.08 and (lon % 9.0) < 4.5: col = (226, 190, 60)
+                if w - 0.55 < al < w - 0.4 and cls in ('highway', 'avenue'): col = (230, 230, 230)
+            elif al <= w + 3.0 and cls != 'highway': col = (164, 162, 156) if al > w + 0.25 else (120, 118, 114)
+            else: col = BGRGB.get(side[ids[c]][1 if lat > 0 else 0], (255, 0, 255))
+            img[j, i] = col
+    return Image.fromarray(img)
+
+# ------------------------------------------------------------------ buildings: quads facing their street
+DSTYLE = {   # district: (frontage m, depth m, gap m, height range m, tall chance, tall range)
+    'downtown':   ((14, 30), (16, 34), 0.0, (22, 44), 0.35, (44, 64)),
+    'oldtown':    ((10, 20), (12, 22), 0.0, (12, 30), 0.15, (30, 44)),
+    'heights':    ((10, 16), (12, 18), 0.0, (9, 15), 0.12, (18, 24)),
+    'industrial': ((24, 44), (20, 40), 3.0, (8, 14), 0.12, (18, 26)),
+    'brookside':  ((10, 16), (12, 18), 0.0, (9, 15), 0.10, (18, 24)),
+    'seaside':    ((12, 20), (12, 20), 2.0, (6, 12), 0.10, (14, 20)),
+    'cliffside':  ((10, 14), (10, 14), 6.0, (6, 9), 0.05, (10, 14)),
+    'gull':       ((9, 13), (9, 13), 4.0, (6, 9), 0.0, (6, 9)),
+}
+_DLAB = None
+def district_at(x, y):
+    """district name at a map point (a label raster, first polygon in DIST wins as in the old test)"""
+    global _DLAB
+    if _DLAB is None:
+        im = Image.new('L', (MW, MW), 0); dr = ImageDraw.Draw(im)
+        names = list(DIST)
+        for i in range(len(names) - 1, -1, -1): dr.polygon(DIST[names[i]], fill=i + 1)
+        _DLAB = (np.asarray(im), [None] + names)
+    xi, yi = int(x), int(y)
+    if not (0 <= xi < MW and 0 <= yi < MW): return None
+    return _DLAB[1][_DLAB[0][yi, xi]]
+
+DIST_IDS = list(DIST)          # the game's district numbers (newmap_gen.h NM_D_*)
+def district_chunks(M):
+    """per 64 m chunk: the district holding most of its land, or 255 (all water); and per district
+    the bounding box of its outline (m)"""
+    district_at(0, 0)
+    lab = _DLAB[0].astype(np.int32) - 1
+    lab[M == WATER] = -1
+    out = bytearray()
+    for j in range(NC):
+        for i in range(NC):
+            t = lab[j * 64:(j + 1) * 64, i * 64:(i + 1) * 64]
+            v = t[t >= 0]
+            out.append(int(np.bincount(v).argmax()) if v.size else 255)
+    boxes = []
+    for n in DIST_IDS:
+        xs = [p[0] for p in DIST[n]]; ys = [p[1] for p in DIST[n]]
+        boxes.append((min(xs), min(ys), max(xs), max(ys)))
+    return bytes(out), boxes
+
+def place_buildings(M):
+    """Rows of buildings along every street, walked by arc length so curved lanes get them too.
+    Each building is a rectangle whose front edge is the chord between two points on the centre
+    line, pushed out past the sidewalk; it is kept only if every 1 m cell under it is free lot."""
+    occ = (M != LOT).copy()
+    r = random.Random(77)
+    out = []
+    order = sorted(range(len(roads)), key=lambda i: ({'avenue': 0, 'street': 1, 'edge': 2, 'lane': 3, 'highway': 9}[roads[i][1]], i))
+    DEEP = {'downtown': 2, 'oldtown': 2, 'industrial': 1}       # extra rows behind the front one
+    for row in range(3):
+        for ri in order:
+            pts, cls = roads[ri]
+            if cls == 'highway': continue
+            w = W[cls] / 2
+            P = np.array(pts, float)
+            seg = np.hypot(*(P[1:] - P[:-1]).T); cum = np.concatenate([[0], np.cumsum(seg)])
+            tot = cum[-1]
+            def at(s):
+                i = min(max(np.searchsorted(cum, s) - 1, 0), len(seg) - 1)
+                t = (s - cum[i]) / max(seg[i], 1e-6)
+                return P[i] + (P[i + 1] - P[i]) * t
+            for sg in (-1, 1):
+                lon = r.uniform(0, 4)
+                while lon < tot - 6:
+                    A = at(lon)
+                    f = None
+                    probe = at(min(lon + 8, tot)) - A; pl = math.hypot(*probe)
+                    if pl < 1e-3: break
+                    tx, ty = probe / pl; nx, ny = -ty, tx
+                    d = district_at(A[0] + nx * sg * (w + 10), A[1] + ny * sg * (w + 10))
+                    if d is None or row > DEEP.get(d, 0): lon += 8; continue
+                    fr, dp, gap, hr, tc, th = DSTYLE[d]
+                    f = min(r.uniform(*fr), tot - lon)
+                    if f < 7: break
+                    B = at(lon + f); ch = B - A; cl = math.hypot(*ch)
+                    if cl < 6: lon += 3; continue
+                    tx, ty = ch / cl; nx, ny = -ty, tx
+                    # how far the centre line bulges toward this side between A and B (keep the front off the road)
+                    bul = 0.0
+                    for k in (0.25, 0.5, 0.75):
+                        Q = at(lon + f * k) - A
+                        bul = max(bul, (Q[0] * nx + Q[1] * ny) * sg)
+                    f0 = w + 3.4 + bul + row * 26
+                    dep = r.uniform(*dp)
+                    ok = False
+                    for shrink in (1.0, 0.75, 0.55):
+                        dd = dep * shrink
+                        if dd < 8: break
+                        cs = [(A[0] + nx * sg * b_ + tx * a_, A[1] + ny * sg * b_ + ty * a_) for a_, b_ in ((0, f0), (cl, f0), (cl, f0 + dd), (0, f0 + dd))]
+                        xs = [c[0] for c in cs]; ys = [c[1] for c in cs]
+                        x0, x1, y0, y1 = int(min(xs)), int(max(xs)) + 1, int(min(ys)), int(max(ys)) + 1
+                        if x0 < 0 or y0 < 0 or x1 >= MW or y1 >= MW: break
+                        yy, xx = np.mgrid[y0:y1, x0:x1] + 0.5
+                        px, py = xx - A[0], yy - A[1]
+                        lo = px * tx + py * ty; la = (px * nx + py * ny) * sg
+                        cov = (lo >= 0.2) & (lo <= cl - 0.2) & (la >= f0 + 0.2) & (la <= f0 + dd - 0.2)
+                        # a little ring of free lot round deeper rows, so back buildings never touch the front ones' backs oddly
+                        if not occ[y0:y1, x0:x1][cov].any():
+                            ok = True; break
+                    if not ok:
+                        lon += 3; continue
+                    o = occ[y0:y1, x0:x1]; o[cov] = True
+                    h = r.uniform(*th) if r.random() < tc else r.uniform(*hr)
+                    if d == 'downtown':                       # tallest toward the middle of downtown
+                        k = math.exp(-((A[0] - 1150 - OFS) ** 2 + (A[1] - 1250 - OFS) ** 2) / (2 * 350.0 ** 2)); h = h * (0.7 + 0.5 * k)
+                    out.append(dict(c=cs, h=round(h, 1), d=d, row=row, cls=cls, fw=cl, fn=(-nx * sg, -ny * sg)))
+                    lon += f + gap
+    return out, occ
+
+# ------------------------------------------------------------------ shops: doors on a street frontage
+SHOP_GUN, SHOP_STORE, SHOP_PAWN, SHOP_CARS, SHOP_BOWL, SHOP_POOL, SHOP_CLUB = range(7)
+# (district, type), in the game's shop order: shop 0 is a pool hall and shop 1 a bowling alley (host keys
+# 0xF10 + i), the four strip clubs are shops 32-35 (DEBUG_SHOP=33)
+SHOP_TAB = [('oldtown', SHOP_POOL), ('oldtown', SHOP_BOWL),
+            ('downtown', SHOP_POOL), ('downtown', SHOP_BOWL), ('heights', SHOP_POOL), ('industrial', SHOP_BOWL),
+            ('brookside', SHOP_POOL), ('brookside', SHOP_BOWL), ('seaside', SHOP_POOL),
+            ('oldtown', SHOP_GUN), ('oldtown', SHOP_STORE), ('oldtown', SHOP_STORE), ('oldtown', SHOP_PAWN), ('oldtown', SHOP_CARS),
+            ('downtown', SHOP_STORE), ('downtown', SHOP_STORE), ('downtown', SHOP_GUN), ('downtown', SHOP_PAWN), ('downtown', SHOP_CARS),
+            ('industrial', SHOP_GUN), ('industrial', SHOP_STORE), ('industrial', SHOP_CARS),
+            ('heights', SHOP_STORE), ('heights', SHOP_STORE), ('heights', SHOP_GUN), ('heights', SHOP_PAWN),
+            ('brookside', SHOP_STORE), ('brookside', SHOP_PAWN), ('seaside', SHOP_STORE),
+            ('cliffside', SHOP_STORE), ('gull', SHOP_STORE), ('gull', SHOP_GUN),
+            ('oldtown', SHOP_CLUB), ('downtown', SHOP_CLUB), ('industrial', SHOP_CLUB), ('brookside', SHOP_CLUB)]
+
+def place_shops(M, blds, trees, lamps):
+    """one door per SHOP_TAB entry: the middle of a front-row building's street face, 0.8 m out on the
+    sidewalk, spread out (at least 140 m from other shops where the district allows), clear of trees and lamps.
+    Returns (x, y, ex, ey, type): ex, ey = the step out of the door toward the street (m)."""
+    r = random.Random(61)
+    props = [(x, y) for x, y, k in trees] + [(x, y) for x, y, h in lamps]
+    PG = {}
+    for x, y in props: PG.setdefault((int(x) // 16, int(y) // 16), []).append((x, y))
+    def clear(x, y):
+        for i in range(int(x) // 16 - 1, int(x) // 16 + 2):
+            for j in range(int(y) // 16 - 1, int(y) // 16 + 2):
+                for px, py in PG.get((i, j), ()):
+                    if math.hypot(px - x, py - y) < 3.0: return False
+        return True
+    cand = {}
+    for b in blds:
+        if b.get('rail') or b['row'] != 0 or b['fw'] < 10 or b['cls'] == 'highway': continue
+        c = b['c']; nx, ny = b['fn']
+        mx, my = (c[0][0] + c[1][0]) / 2 + nx * 0.8, (c[0][1] + c[1][1]) / 2 + ny * 0.8
+        xi, yi = int(mx), int(my)
+        if not (0 <= xi < MW and 0 <= yi < MW) or M[yi, xi] != SIDEWALK: continue
+        # the step out lands on sidewalk too
+        if M[int(my + ny * 1.8), int(mx + nx * 1.8)] != SIDEWALK or not clear(mx, my): continue
+        cand.setdefault(b['d'], []).append((mx, my, nx, ny))
+    for d in cand: r.shuffle(cand[d])
+    out = []
+    for d, t in SHOP_TAB:
+        best = None
+        for sep in (140, 90, 50, 20):
+            for mx, my, nx, ny in cand.get(d, ()):
+                if all(math.hypot(mx - o[0], my - o[1]) >= sep for o in out):
+                    best = (mx, my, nx, ny); break
+            if best: break
+        if best is None: raise SystemExit('no shop spot in ' + d)
+        mx, my, nx, ny = best
+        out.append((mx, my, nx * 1.8, ny * 1.8, t))
+    return out
+
+# ------------------------------------------------------------------ trees, lamps
+def place_trees(M, occ):
+    """park trees (dense, kept off the park drives), trees in yards and on the open hillsides,
+    and street trees on the residential sidewalks"""
+    r = random.Random(91)
+    occ = occ.copy()
+    out = []
+    def free(x, y, rad):
+        x0, x1, y0, y1 = int(x - rad), int(x + rad) + 1, int(y - rad), int(y + rad) + 1
+        if x0 < 0 or y0 < 0 or x1 >= MW or y1 >= MW: return False
+        return not occ[y0:y1, x0:x1].any()
+    def put(x, y, rad, kind):
+        out.append((x, y, kind))
+        occ[int(y - rad):int(y + rad) + 1, int(x - rad):int(x + rad) + 1] = True
+    occ[M == PARK] = False                                # park lawn is open ground for trees
+    park = (M == PARK)
+    ys, xs = np.nonzero(park[::4, ::4])
+    for j in r.sample(range(len(xs)), len(xs)):
+        x, y = xs[j] * 4 + r.uniform(0, 4), ys[j] * 4 + r.uniform(0, 4)
+        if r.random() < 0.16 and park[int(y), int(x)] and free(x, y, 4.0): put(x, y, 4.0, 0)
+    # yards and open land: back gardens (heights, brookside, cliffside, gull, seaside)
+    lot = (M == LOT) & ~occ
+    ys, xs = np.nonzero(lot[::6, ::6])
+    for j in r.sample(range(len(xs)), len(xs)):
+        x, y = xs[j] * 6 + r.uniform(0, 6), ys[j] * 6 + r.uniform(0, 6)
+        d = district_at(x, y)
+        dens = {'cliffside': 0.22, 'gull': 0.25, 'heights': 0.10, 'brookside': 0.07, 'seaside': 0.08}.get(d, 0.0)
+        if r.random() < dens and free(x, y, 3.5): put(x, y, 3.5, 0)
+    # street trees: on the outer edge of the sidewalk, every 14 m or so
+    for pts, cls in roads:
+        if cls in ('highway', 'avenue'): continue
+        w = W[cls] / 2
+        for (ax, ay), (bx, by) in zip(pts[:-1], pts[1:]):
+            L = math.hypot(bx - ax, by - ay)
+            if L < 20: continue
+            tx, ty = (bx - ax) / L, (by - ay) / L; nx, ny = -ty, tx
+            for sg in (-1, 1):
+                lon = r.uniform(6, 12)
+                while lon < L - 6:
+                    x, y = ax + tx * lon + nx * sg * (w + 2.3), ay + ty * lon + ny * sg * (w + 2.3)
+                    d = district_at(x, y)
+                    if d in ('brookside', 'heights', 'seaside', 'oldtown') and r.random() < 0.7:
+                        xi, yi = int(x), int(y)
+                        if 0 <= xi < MW and 0 <= yi < MW and M[yi, xi] == SIDEWALK: out.append((x, y, 1))
+                    lon += r.uniform(12, 17)
+    return out
+
+def place_lamps(M):
+    """street lamps on the kerb, staggered on alternate sides every ~32 m; head = the angle they face"""
+    out = []
+    r = random.Random(23)
+    for pts, cls in roads:
+        w = W[cls] / 2
+        P = np.array(pts, float); seg = np.hypot(*(P[1:] - P[:-1]).T); cum = np.concatenate([[0], np.cumsum(seg)])
+        s_, side = r.uniform(4, 20), 1
+        while s_ < cum[-1] - 4:
+            i = min(np.searchsorted(cum, s_) - 1, len(seg) - 1); i = max(i, 0)
+            t = (s_ - cum[i]) / max(seg[i], 1e-6)
+            a = P[i] + (P[i + 1] - P[i]) * t; tx, ty = (P[i + 1] - P[i]) / max(seg[i], 1e-6); nx, ny = -ty, tx
+            off = (w + 0.7) if cls != 'highway' else (w + 0.4)
+            x, y = a[0] + nx * side * off, a[1] + ny * side * off
+            xi, yi = int(x), int(y)
+            if 0 <= xi < MW and 0 <= yi < MW and M[yi, xi] in (SIDEWALK, LOT, PARK, GRASS):
+                out.append((x, y, math.atan2(-ny * side, -nx * side)))   # facing the road
+            s_ += 32 if cls != 'highway' else 48
+            side = -side
+    return out
+
+RAIL_H, RAIL_T, RAIL_MAX, RAIL_STYLE = 1.0, 1.2, 48.0, 3     # guard rails: height, depth (toward the water, so fast cars can't pass through), longest piece (m)
+def place_rails(M):
+    """guard rails wherever a road runs beside water (bridges, quays): at the outer edge of the sidewalk
+    (highways: the edge of the asphalt), in straight pieces of at most RAIL_MAX m. Each piece is a thin
+    low quad drawn and collided like a building (flags bit 1); it reaches RAIL_T m out over the water."""
+    out = []
+    def mat(x, y):
+        xi, yi = int(x), int(y)
+        return int(M[yi, xi]) if 0 <= xi < MW and 0 <= yi < MW else WATER
+    asph = (ROAD, ROADC, ROADE)
+    for pts, cls in roads:
+        w = W[cls] / 2
+        hw = cls == 'highway'
+        off = w + 0.1 if hw else w + 3.0
+        P = np.array(pts, float); seg = np.hypot(*(P[1:] - P[:-1]).T); cum = np.concatenate([[0], np.cumsum(seg)])
+        if cum[-1] < 8: continue
+        ss = np.arange(3.0, cum[-1] - 3.0 + 1e-6, 2.0)
+        for side in (1, -1):
+            pts_, oks = [], []
+            for s_ in ss:
+                i = max(0, min(int(np.searchsorted(cum, s_) - 1), len(seg) - 1))
+                t = (s_ - cum[i]) / max(seg[i], 1e-6)
+                a = P[i] + (P[i + 1] - P[i]) * t; tx, ty = (P[i + 1] - P[i]) / max(seg[i], 1e-6)
+                nx, ny = -ty * side, tx * side
+                def at(d): return mat(a[0] + nx * d, a[1] + ny * d)
+                ok = at(off + 1.0) == WATER and at(off + 2.0) == WATER
+                if ok and not hw: ok = at(off - 1.0) in (SIDEWALK, WATER) and at(off - 2.5) in (SIDEWALK, WATER)
+                pts_.append((a[0] + nx * off, a[1] + ny * off, nx, ny)); oks.append(ok)
+            for k in range(1, len(oks) - 1):             # one odd sample (1 m cell rounding) does not break a rail
+                if not oks[k] and oks[k - 1] and oks[k + 1]: oks[k] = 2
+            run = []
+            for p_, ok in zip(pts_ + [None], oks + [False]):
+                if ok: run.append(p_); continue
+                if len(run) >= 3: out.extend(_rail_pieces(run))
+                run = []
+    return out
+
+def _rail_pieces(run):
+    """split a run of rail points into straight pieces (chord within 0.25 m of every point, at most RAIL_MAX m)"""
+    pieces = []; i = 0
+    while i < len(run) - 1:
+        j = i + 1
+        while j + 1 < len(run):
+            ax, ay = run[i][:2]; bx, by = run[j + 1][:2]; L = math.hypot(bx - ax, by - ay)
+            if L > RAIL_MAX: break
+            if any(abs((run[k][0] - ax) * (by - ay) - (run[k][1] - ay) * (bx - ax)) / max(L, 1e-6) > 0.25 for k in range(i + 1, j + 1)): break
+            j += 1
+        (ax, ay, nx, ny), (bx, by) = run[i], run[j][:2]
+        L = math.hypot(bx - ax, by - ay)
+        if L > 0.5:
+            ux, uy = -(by - ay) / L, (bx - ax) / L          # chord normal, turned toward the water
+            if ux * nx + uy * ny < 0: ux, uy = -ux, -uy
+            T = RAIL_T
+            pieces.append({'c': [(ax, ay), (bx, by), (bx + ux * T, by + uy * T), (ax + ux * T, ay + uy * T)], 'h': RAIL_H, 'd': 'rail', 'rail': True,
+                           'jA': i > 0, 'jB': j < len(run) - 1})     # ends joined to the next piece: those end faces are never seen
+        i = j
+    return pieces
+
+# ------------------------------------------------------------------ heights (8 m cells)
+HCELL = 8
+def build_heights(landm):
+    """the Heights and Cliffside are hilly, Gull Island gently rolling; every other district is exactly flat.
+    Heights fall to quay level (1.5 m) within ~60 m of the water."""
+    N = MW // HCELL
+    yy, xx = (np.mgrid[0:N, 0:N] + 0.5) * HCELL
+    H = np.zeros((N, N))
+    for cx, cy, R, hh in ((1150, 380, 340, 26), (1330, 560, 150, 9), (230, 700, 300, 30), (300, 1250, 300, 22), (280, 1800, 220, 14), (470, 2430, 240, 6)):
+        cx += OFS; cy += OFS
+        d = np.hypot(xx - cx, yy - cy) / R
+        H += hh * np.where(d < 1, 0.5 * (1 + np.cos(np.pi * np.minimum(d, 1))), 0)
+    lab = np.zeros((N, N), object)
+    for j in range(N):
+        for i in range(N): lab[j, i] = district_at(xx[j, i], yy[j, i])
+    hilly = np.isin(lab, ['heights', 'cliffside', 'gull'])
+    H[~hilly] = 0
+    # distance to water (in cells), so slopes ease off toward the shore
+    lw = landm[HCELL // 2::HCELL, HCELL // 2::HCELL][:N, :N]
+    dist = np.where(lw & hilly, 99, 0).astype(float)      # cells to the nearest water or flat district
+    for _ in range(12):
+        d2 = dist.copy()
+        d2[1:, :] = np.minimum(d2[1:, :], dist[:-1, :] + 1); d2[:-1, :] = np.minimum(d2[:-1, :], dist[1:, :] + 1)
+        d2[:, 1:] = np.minimum(d2[:, 1:], dist[:, :-1] + 1); d2[:, :-1] = np.minimum(d2[:, :-1], dist[:, 1:] + 1)
+        dist = d2
+    H *= np.clip((dist - 1) / 9.0, 0, 1)                # eases to zero over ~80 m: no step at a district edge
+    # soften the step where a hilly district meets a flat one
+    for _ in range(3):
+        Hs = H.copy(); Hs[1:-1, 1:-1] = (H[1:-1, 1:-1] * 4 + H[:-2, 1:-1] + H[2:, 1:-1] + H[1:-1, :-2] + H[1:-1, 2:]) / 8
+        H = np.where(hilly, Hs, 0)
+    # slope limit: at most 18% between neighbouring cells, measured from the flat land and the water
+    H[~(hilly & lw)] = 0
+    step = 0.18 * HCELL
+    for _ in range(60):
+        Hn = H.copy()
+        Hn[1:, :] = np.minimum(Hn[1:, :], H[:-1, :] + step); Hn[:-1, :] = np.minimum(Hn[:-1, :], H[1:, :] + step)
+        Hn[:, 1:] = np.minimum(Hn[:, 1:], H[:, :-1] + step); Hn[:, :-1] = np.minimum(Hn[:, :-1], H[:, 1:] + step)
+        if np.array_equal(Hn, H): break
+        H = Hn
+    Hs = H.copy(); Hs[1:-1, 1:-1] = (H[1:-1, 1:-1] * 4 + H[:-2, 1:-1] + H[2:, 1:-1] + H[1:-1, :-2] + H[1:-1, 2:]) / 8
+    H = np.where(hilly & lw, Hs, 0)
+    H = H + 1.5                                           # quay level on land and water alike: views of flat districts and the sea stay flat (fast path)
+    return np.clip(np.round((H + 1.0) * 4), 0, 255).astype(np.uint8)   # same code as terrain_hc: (height + 1 m) * 4
+
+def h_at(HC, x, y):
+    N = HC.shape[0]
+    u, v = min(max(x / HCELL, 0), N - 1.001), min(max(y / HCELL, 0), N - 1.001)
+    i, j = int(u), int(v); fx, fy = u - i, v - j
+    a = HC[j, i] * (1 - fx) + HC[j, i + 1] * fx; b = HC[j + 1, i] * (1 - fx) + HC[j + 1, i + 1] * fx
+    return (a * (1 - fy) + b * fy) / 4.0 - 1.0
+
+# ------------------------------------------------------------------ radar (2 m texels, radar palette)
+def build_radar(M, blds):
+    """1 block, 2 road, 3 water, 10 sidewalk, 11 green, 12 sand; buildings drawn as block"""
+    N = MW // 2
+    m = M[0::2, 0::2]
+    rd = np.full((N, N), 1, np.uint8)
+    rd[(m == WATER)] = 3; rd[m == SIDEWALK] = 10; rd[(m == PARK) | (m == GRASS)] = 11; rd[m == SAND] = 12
+    road = np.isin(M, [ROAD, ROADC, ROADE]).reshape(N, 2, N, 2).any(axis=(1, 3))
+    rd[road] = 2
+    return rd
+
+# ------------------------------------------------------------------ binary output (src/newmap.h has the layout)
+WALL_MATS = {   # district: (wall material choices, window material)
+    'downtown':   (('CONCRETE', 'GLASS', 'SAND', 'BRICK', 'CONCRETE'), 'GLASS'),
+    'oldtown':    (('BRICK', 'BROWN', 'BRICK', 'SAND', 'CONCRETE', 'BROWN'), 'GLASS'),
+    'heights':    (('BRICK', 'BROWN', 'SAND', 'BROWN', 'BRICK', 'SIDEWALK'), 'GLASS'),
+    'industrial': (('CONCRETE', 'BRICK', 'CONCRETE', 'BROWN', 'TRIM', 'CONCRETE'), 'TRIM'),
+    'brookside':  (('BRICK', 'BROWN', 'SAND', 'BROWN', 'BRICK', 'SIDEWALK'), 'GLASS'),
+    'seaside':    (('SAND', 'SIDEWALK', 'SAND', 'BRICK', 'CONCRETE'), 'GLASS'),
+    'cliffside':  (('SAND', 'SIDEWALK', 'BRICK', 'SAND'), 'GLASS'),
+    'gull':       (('SIDEWALK', 'SAND', 'SIDEWALK', 'BRICK'), 'GLASS'),
+}
+MATN = dict(ASPHALT=0, SIDEWALK=1, YELLOW=2, GRASS=3, BRICK=4, BROWN=5, CONCRETE=6, SAND=7, GLASS=8, WATER=9, SILVER=10, TRIM=11)
+CLS_ID = {'lane': 0, 'street': 1, 'edge': 2, 'avenue': 3, 'highway': 4}
+NC = MW // 64                                             # 48 chunks of 64 m per side
+U = 16                                                    # world units per metre
+
+
+# ------------------------------------------------------------------ road network for traffic and people
+# Roads are polylines that cross each other. Nodes: every crossing and every place a road ends on another
+# (merged within NAV_MERGE m). Edges: the pieces of each road between two nodes. Cars follow an edge's
+# points in the right-hand lane (offset (-ty, tx) of the travel direction) and pick a new edge at a node.
+NAV_MERGE = 5.0
+def build_nav():
+    segs = segments()
+    # all road pieces in a 32 m spatial hash
+    G = 32.0; grid = {}
+    cum = []
+    for ri, (pts, cls) in enumerate(roads):
+        c = [0.0]
+        for a, b in zip(pts[:-1], pts[1:]): c.append(c[-1] + math.hypot(b[0] - a[0], b[1] - a[1]))
+        cum.append(c)
+        for i, (a, b) in enumerate(zip(pts[:-1], pts[1:])):
+            for gx in range(int(min(a[0], b[0]) // G), int(max(a[0], b[0]) // G) + 1):
+                for gy in range(int(min(a[1], b[1]) // G), int(max(a[1], b[1]) // G) + 1):
+                    grid.setdefault((gx, gy), []).append((ri, i))
+    jp = [[] for _ in roads]                               # per road: (arc, x, y) junction points
+    seen = set()
+    for cellk, lst in grid.items():
+        for x in range(len(lst)):
+            ri, i = lst[x]; a, b = roads[ri][0][i], roads[ri][0][i + 1]
+            for y in range(x + 1, len(lst)):
+                rj, j = lst[y]
+                if ri == rj and abs(i - j) <= 1: continue
+                key = (ri, i, rj, j)
+                if key in seen: continue
+                seen.add(key)
+                c, d = roads[rj][0][j], roads[rj][0][j + 1]
+                den = (b[0] - a[0]) * (d[1] - c[1]) - (b[1] - a[1]) * (d[0] - c[0])
+                if abs(den) < 1e-9: continue
+                t = ((c[0] - a[0]) * (d[1] - c[1]) - (c[1] - a[1]) * (d[0] - c[0])) / den
+                u = ((c[0] - a[0]) * (b[1] - a[1]) - (c[1] - a[1]) * (b[0] - a[0])) / den
+                if 0 <= t <= 1 and 0 <= u <= 1:
+                    X, Y = a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t
+                    La = cum[ri][i + 1] - cum[ri][i]; Lc = cum[rj][j + 1] - cum[rj][j]
+                    jp[ri].append((cum[ri][i] + La * t, X, Y)); jp[rj].append((cum[rj][j] + Lc * u, X, Y))
+    # road ends: on another road (a T junction) or a dead end; ends always become nodes
+    def nearest_road_pt(px, py, skip):
+        best = None
+        for gx in (int(px // G) - 1, int(px // G), int(px // G) + 1):
+            for gy in (int(py // G) - 1, int(py // G), int(py // G) + 1):
+                for ri, i in grid.get((gx, gy), ()):
+                    if ri == skip: continue
+                    a, b = roads[ri][0][i], roads[ri][0][i + 1]
+                    ex, ey = b[0] - a[0], b[1] - a[1]; L2 = ex * ex + ey * ey or 1e-9
+                    t = max(0.0, min(1.0, ((px - a[0]) * ex + (py - a[1]) * ey) / L2))
+                    X, Y = a[0] + ex * t, a[1] + ey * t; dd = math.hypot(px - X, py - Y)
+                    if best is None or dd < best[0]: best = (dd, ri, cum[ri][i] + math.sqrt(L2) * t, X, Y)
+        return best
+    for ri, (pts, cls) in enumerate(roads):
+        closed = math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) < 0.5
+        if closed: continue
+        for end, arc in ((pts[0], 0.0), (pts[-1], cum[ri][-1])):
+            jp[ri].append((arc, end[0], end[1]))
+            nb = nearest_road_pt(end[0], end[1], ri)
+            if nb and nb[0] < 3.0: jp[nb[1]].append((nb[2], end[0], end[1]))
+    # nodes: each junction point joins the first node within NAV_MERGE of it, else starts a new one (no chains)
+    allp = [(x, y) for l in jp for _, x, y in l]
+    node_of = {}; nodes = []; acc = []; nh = {}
+    for k, (x, y) in enumerate(allp):
+        gx, gy = int(x // NAV_MERGE), int(y // NAV_MERGE); hit = None
+        for dx in (-1, 0, 1):
+            for dy in (-1, 0, 1):
+                for nid in nh.get((gx + dx, gy + dy), ()):
+                    if math.hypot(nodes[nid][0] - x, nodes[nid][1] - y) < NAV_MERGE: hit = nid; break
+                if hit is not None: break
+            if hit is not None: break
+        if hit is None:
+            hit = len(nodes); nodes.append((x, y)); nh.setdefault((gx, gy), []).append(hit)
+        node_of[k] = hit
+    # edges: split each road at its junction arcs
+    edges = []                                             # (node a, node b, [points], cls, road, arc0, arc1)
+    k = 0
+    def pts_between(pts, c, a0, a1):
+        """the polyline from arc a0 to arc a1 (a0 < a1)"""
+        out = []
+        def at(arc):
+            i = max(0, min(len(pts) - 2, bisect.bisect_right(c, arc) - 1))
+            L = c[i + 1] - c[i] or 1e-9; t = (arc - c[i]) / L
+            return (pts[i][0] + (pts[i + 1][0] - pts[i][0]) * t, pts[i][1] + (pts[i + 1][1] - pts[i][1]) * t)
+        out.append(at(a0))
+        for i in range(len(pts)):
+            if a0 + 0.3 < c[i] < a1 - 0.3: out.append(pts[i])
+        out.append(at(a1))
+        return out
+    for ri, (pts, cls) in enumerate(roads):
+        lst = sorted((arc, node_of[k + n]) for n, (arc, x, y) in enumerate(jp[ri]))
+        k += len(jp[ri])
+        closed = math.hypot(pts[0][0] - pts[-1][0], pts[0][1] - pts[-1][1]) < 0.5
+        # one node per stretch of arcs that merged into the same node
+        js = []
+        for arc, nd in lst:
+            if js and js[-1][1] == nd and arc - js[-1][0] < NAV_MERGE * 2: continue
+            js.append((arc, nd))
+        c = cum[ri]
+        for (a0, n0), (a1, n1) in zip(js[:-1], js[1:]):
+            if a1 - a0 < 1.0: continue
+            edges.append((n0, n1, pts_between(pts, c, a0, a1), cls, ri, a0, a1))
+        if closed and js:
+            (a1, n1), (a0, n0) = js[0], js[-1]
+            P = pts_between(pts, c, a0, c[-1]) + pts_between(pts, c, 0.0, a1)[1:]
+            if c[-1] - a0 + a1 > 1.0: edges.append((n0, n1, P, cls, ri, a0, a1 + c[-1]))
+    # simplify points (Douglas-Peucker, 0.3 m)
+    def dp(P, tol=0.3):
+        if len(P) <= 2: return P
+        a, b = P[0], P[-1]; ex, ey = b[0] - a[0], b[1] - a[1]; L = math.hypot(ex, ey) or 1e-9
+        dmax, im = 0, 0
+        for i in range(1, len(P) - 1):
+            d = abs((P[i][0] - a[0]) * ey - (P[i][1] - a[1]) * ex) / L
+            if d > dmax: dmax, im = d, i
+        if dmax < tol: return [a, b]
+        return dp(P[:im + 1], tol)[:-1] + dp(P[im:], tol)
+    edges = [(a, b, dp(P), cls, ri, a0, a1) for a, b, P, cls, ri, a0, a1 in edges]
+    adj = [[] for _ in nodes]
+    for ei, (a, b, P, cls, ri, a0, a1) in enumerate(edges):
+        adj[a].append(ei * 2); adj[b].append(ei * 2 + 1)
+    # each ground segment: its edge and the index of the first edge point at or past the segment's midpoint
+    road_edges = {}
+    for ei, e in enumerate(edges): road_edges.setdefault(e[4], []).append(ei)
+    segref = []
+    for si in range(len(segs)):
+        ri, arc = SEG_ROAD[si], SEG_ARC[si]
+        best = None
+        for ei in road_edges.get(ri, ()):
+            a0, a1 = edges[ei][5], edges[ei][6]
+            L = cum[ri][-1]
+            for off in (0.0, L):
+                if a0 - 0.01 <= arc + off <= a1 + 0.01: best = (ei, arc + off - a0)
+        if best is None: segref.append((0xFFFF, 0)); continue
+        ei, along = best; P = edges[ei][2]; acc = 0.0; idx = len(P) - 1
+        for i in range(1, len(P)):
+            acc += math.hypot(P[i][0] - P[i - 1][0], P[i][1] - P[i - 1][1])
+            if acc >= along: idx = i; break
+        segref.append((ei, idx))
+    deg = [len(a) for a in adj]
+    print('nav: nodes', len(nodes), 'edges', len(edges), 'points', sum(len(e[2]) for e in edges), 'dead ends', sum(1 for d in deg if d == 1),
+          'unmapped segments', sum(1 for e, _ in segref if e == 0xFFFF))
+    return nodes, edges, adj, segref
+
+def nav_pack(nodes, edges, adj, segref):
+    import struct
+    nb = bytearray(); ne = bytearray()
+    for (x, y), a in zip(nodes, adj):
+        nb += struct.pack('<HHHBB', int(round(x * U)), int(round(y * U)), len(ne) // 2, len(a), 0)
+        ne += struct.pack('<%dH' % len(a), *a)
+    eb = bytearray(); pb = bytearray(); npts = 0
+    for a, b, P, cls, ri, a0, a1 in edges:
+        eb += struct.pack('<HHIHHBBH', a, b, npts, len(P), int(round(pl_len(P))), CLS_ID[cls], int(round(W[cls] / 2 * 8)), 0)
+        for x, y in P: pb += struct.pack('<HH', int(round(x * U)), int(round(y * U)))
+        npts += len(P)
+    sr = b''.join(struct.pack('<HH', e, i) for e, i in segref)
+    return [('nav_nodes', bytes(nb)), ('nav_nedges', bytes(ne)), ('nav_edges', bytes(eb)), ('nav_pts', bytes(pb)), ('nav_segref', sr)], \
+           dict(nav_nodes=len(nodes), nav_edges=len(edges), nav_pts=npts)
+
+def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs=(), navcounts=None, shops=(), dist=(b'', [])):
+    import struct
+    r = random.Random(5)
+    parts = []                                            # (name, bytes)
+    # segments
+    sb = bytearray()
+    for k, (ax, ay, bx, by, w, cls) in enumerate(segs):
+        L = math.hypot(bx - ax, by - ay); tx, ty = (bx - ax) / L, (by - ay) / L
+        mx, my = (ax + bx) / 2, (ay + by) / 2
+        s0 = int(round(SEG_ARC[k] * U)) & 0xFFFF
+        sb += struct.pack('<HHhhHBBBBH', int(round(mx * U)), int(round(my * U)), int(round(tx * 16384)), int(round(ty * 16384)),
+                          int(round(L / 2 * U)), int(round(w * 8)), CLS_ID[cls], side[k][0], side[k][1], s0)
+    # chunk records and data
+    cb = bytearray(); cells = bytearray(); refs = bytearray()
+    for ids, c_ in chunks:
+        cb += struct.pack('<IHH', len(cells), len(refs) // 2, len(ids))
+        cells += c_.astype(np.uint8).tobytes()
+        refs += struct.pack('<%dH' % len(ids), *ids)
+    ct = struct.pack('<%dH' % len(table), *table)
+    # buildings, bucketed by the chunk of their centre
+    def bucket(items, xy):
+        lists = [[] for _ in range(NC * NC)]
+        for it in items:
+            x, y = xy(it); lists[min(int(y) // 64, NC - 1) * NC + min(int(x) // 64, NC - 1)].append(it)
+        start = [0]; flat = []
+        for l in lists: flat += l; start.append(len(flat))
+        return flat, struct.pack('<%dH' % len(start), *start)
+    bflat, bstart = bucket(blds, lambda b: (sum(c[0] for c in b['c']) / 4, sum(c[1] for c in b['c']) / 4))
+    bb = bytearray()
+    towers = [[] for _ in range(NC * NC)]                 # roof water towers, bucketed like the buildings
+    bstart_l = struct.unpack('<%dH' % (NC * NC + 1), bstart)
+    bk = 0
+    for bi_, b in enumerate(bflat):
+        while bstart_l[bk + 1] <= bi_: bk += 1
+        c = b['c']
+        # corners anticlockwise on screen (y down): signed area < 0 means clockwise in maths terms
+        a = sum(c[i][0] * c[(i + 1) % 4][1] - c[(i + 1) % 4][0] * c[i][1] for i in range(4))
+        if a < 0: c = c[::-1]
+        if b.get('rail'):                                 # guard rail: plain concrete, no random draws (buildings keep their looks)
+            # edges: A->B inner, B cap, outer, A cap; reversed (A', B', B, A) the caps are still edges 1 and 3
+            skip = (2 if b['jB'] else 0) | (8 if b['jA'] else 0)
+            ci = [(int(round(x * U)), int(round(y * U))) for x, y in c]
+            nrm, lens = [], []
+            for k in range(4):
+                (px, py), (qx, qy) = ci[k], ci[(k + 1) % 4]
+                L = max(math.hypot(qx - px, qy - py), 1e-6); lens.append(int(round(L)))
+                nrm.append((int(round((qy - py) / L * 16384)), int(round(-(qx - px) / L * 16384))))
+            xs = [p[0] for p in ci]; ys = [p[1] for p in ci]
+            base = min(h_at(HC, x, y) for x, y in c)
+            bb += struct.pack('<8H4H8h4HHhBBBB', *[v for p in ci for v in p][0::2], *[v for p in ci for v in p][1::2], min(xs), min(ys), max(xs), max(ys),
+                              *[n[0] for n in nrm], *[n[1] for n in nrm], *lens, int(round(b['h'] * U)), int(round(base * U)) - 4,
+                              MATN['CONCRETE'], MATN['CONCRETE'], RAIL_STYLE, 2 | skip << 4)
+            continue
+        mats, wm = WALL_MATS[b['d']]
+        h = b['h']
+        mat = MATN[r.choice(mats)]; wmat = MATN[wm]
+        if b['d'] == 'downtown' and h > 40 and r.random() < 0.5: mat, wmat = MATN['GLASS'], MATN['SILVER']
+        base = min(h_at(HC, x, y) for x, y in c)
+        ci = [(int(round(x * U)), int(round(y * U))) for x, y in c]
+        nrm, lens = [], []
+        for k in range(4):                                # outward unit normals (Q14) and edge lengths (units)
+            (px, py), (qx, qy) = ci[k], ci[(k + 1) % 4]
+            L = math.hypot(qx - px, qy - py); lens.append(int(round(L)))
+            nrm.append((int(round((qy - py) / L * 16384)), int(round(-(qx - px) / L * 16384))))
+        xs = [p[0] for p in ci]; ys = [p[1] for p in ci]
+        style = {'BROWN': 1, 'GLASS': 2, 'TRIM': 5, 'SAND': 4, 'SIDEWALK': 4}.get([k for k, v in MATN.items() if v == mat][0], -1)
+        if style < 0: style = (3 if r.random() < 0.5 else 2) if mat == MATN['CONCRETE'] else (4 if r.random() < 0.33 else 0)
+        # a wooden water tower on some older, mid-height roofs (old town, the Heights, Brookside, downtown walk-ups)
+        flags = int(mat != MATN['GLASS'] and 12 <= h <= 36 and min(lens) >= 9 * U and b['d'] in ('oldtown', 'heights', 'brookside', 'downtown') and r.random() < 0.3)
+        bb += struct.pack('<8H4H8h4HHhBBBB', *[v for p in ci for v in p][0::2], *[v for p in ci for v in p][1::2], min(xs), min(ys), max(xs), max(ys),
+                          *[n[0] for n in nrm], *[n[1] for n in nrm], *lens, int(round(h * U)), int(round(base * U)) - 4, mat, wmat, style, flags)
+        if flags & 1: towers[bk].append((sum(p[0] for p in ci) >> 2, sum(p[1] for p in ci) >> 2, int(round(h * U)) + int(round(base * U)) - 4))
+    wst = [0]; wb = bytearray()
+    for l in towers:
+        for x, y, hh in l: wb += struct.pack('<HHhH', x, y, hh, 0)
+        wst.append(wst[-1] + len(l))
+    wstart = struct.pack('<%dH' % len(wst), *wst)
+    tflat, tstart = bucket(trees, lambda t: (t[0], t[1]))
+    tb = b''.join(struct.pack('<HH', int(round(x * U)), int(round(y * U)) | 0) + b'' for x, y, k in tflat)
+    tk = bytes(k for x, y, k in tflat) + b'\0' * ((-len(tflat)) % 4)
+    lflat, lstart = bucket(lamps, lambda l: (l[0], l[1]))
+    lb = b''.join(struct.pack('<HHhH', int(round(x * U)), int(round(y * U)), int(round(hd / (2 * math.pi) * 4096)) & 4095, 0) for x, y, hd in lflat)
+    # radar: 32 x 32 texel chunks of 4 bits, deduped
+    N = radar.shape[0]; RT = 32; RN = N // RT
+    rchunks = bytearray(); rindex = {}; rtab = []
+    for j in range(RN):
+        for i in range(RN):
+            blk = radar[j * RT:(j + 1) * RT, i * RT:(i + 1) * RT]
+            pk = (blk[:, 0::2] | (blk[:, 1::2] << 4)).astype(np.uint8).tobytes()
+            if pk not in rindex: rindex[pk] = len(rchunks) // 512; rchunks += pk
+            rtab.append(rindex[pk])
+    rt = struct.pack('<%dH' % len(rtab), *rtab)
+    shb = b''.join(struct.pack('<HHbbBB', int(round(x * U)), int(round(y * U)), int(round(ex * U)), int(round(ey * U)), t, 0) for x, y, ex, ey, t in shops)
+    secs = [('chunk_tab', ct), ('chunk_rec', bytes(cb)), ('chunk_cells', bytes(cells)), ('seg_refs', bytes(refs)), ('segs', bytes(sb)),
+            ('bld_start', bstart), ('blds', bytes(bb)), ('tree_start', tstart), ('trees', tb), ('tree_kind', tk),
+            ('lamp_start', lstart), ('lamps', lb), ('hmap', HC.tobytes()), ('radar_tab', rt), ('radar_chunks', bytes(rchunks)), ('shops', shb), ('dist_chunk', dist[0]), ('tower_start', wstart), ('towers', bytes(wb))] + list(navsecs)
+    HDR = 8 + 8 * len(secs)
+    out = bytearray(); offs = []
+    pos = HDR
+    for name, data in secs:
+        pos = (pos + 3) & ~3; offs.append((pos, len(data))); pos += len(data)
+    out += struct.pack('<4sI', b'NMAP', 1)
+    for o, n in offs: out += struct.pack('<II', o, n)
+    for (name, data), (o, n) in zip(secs, offs):
+        out += b'\0' * (o - len(out)); out += data
+    open(path, 'wb').write(out)
+    counts = dict(segs=len(segs), chunks=len(chunks), blds=len(bflat), trees=len(tflat), lamps=len(lflat), radar_chunks=len(rchunks) // 512, shops=len(shops))
+    if navcounts: counts.update(navcounts)
+    print('blob', path, len(out), 'bytes', counts)
+    # the header the game reads: section order and counts
+    with open(hdr_path, 'w') as f:
+        f.write('/* written by tools/gen_map.py: where each table sits in build/newmap/newmap.bin */\n')
+        f.write('#ifndef NEWMAP_GEN_H\n#define NEWMAP_GEN_H\n')
+        for (name, data), (o, n) in zip(secs, offs): f.write('#define NM_OFF_%s %d\n#define NM_LEN_%s %d\n' % (name.upper(), o, name.upper(), n))
+        for k, v in counts.items(): f.write('#define NM_N_%s %d\n' % (k.upper(), v))
+        f.write('#define NM_BLOB_SIZE %d\n' % len(out))
+        f.write('#define NM_NC %d          /* 64 m chunks per side */\n' % NC)
+        f.write('#define NM_HMAP_W %d     /* height map: %d m cells, (height + 1 m) * 4 */\n' % (HC.shape[0], HCELL))
+        f.write('#define NM_RADAR_W %d    /* radar: 2 m texels, chunks of 32 x 32 (4 bits) */\n' % radar.shape[0])
+        f.write('#define NM_CLS_W8 { %s }   /* half width of each road class, 1/8 m: lane street edge avenue highway */\n' %
+                ', '.join(str(int(W[c] / 2 * 8)) for c in ('lane', 'street', 'edge', 'avenue', 'highway')))
+        f.write('enum { %s, NM_NDIST };\n' % ', '.join('NM_D_' + n.upper() for n in DIST_IDS))
+        f.write('#define NM_DBOX { %s }   /* district outline bounding boxes (units): x0, y0, x1, y1 */\n' %
+                ', '.join('{ %d, %d, %d, %d }' % tuple(int(round(v * U)) for v in b) for b in dist[1]))
+        x0, y0 = START
+        f.write('#define NM_START_X %d\n#define NM_START_Y %d\n#define NM_START_HEAD %d\n' % (int(x0 * U), int(y0 * U), START_HEAD))
+        f.write('#endif\n')
+    return counts
+
+def stats(M):
+    N = MW; T = 64; uniq = {}; kinds = {}
+    for j in range(0, N, T):
+        for i in range(0, N, T):
+            t = M[j:j + T, i:i + T]
+            key = t.tobytes()
+            uniq.setdefault(key, 0); uniq[key] += 1
+    return len(uniq)
+
+if __name__ == '__main__':
+    out = sys.argv[1] if len(sys.argv) > 1 else 'build/newmap'
+    os.makedirs(out, exist_ok=True)
+    print('roads', len(roads), 'segments', sum(len(p) - 1 for p, _ in roads), 'km', round(sum(sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(p[:-1], p[1:])) for p, _ in roads) / 1000, 1))
+    M, R, landm = build_cells()
+    print('land km2', landm.sum() / 1e6, 'unique 64 m tiles (1 m cells)', stats(M))
+    blds, occ = place_buildings(M)
+    print('buildings', len(blds), {d: sum(1 for b in blds if b['d'] == d) for d in DSTYLE})
+    segs, sid, inside_n, cell, side = build_vector(landm, M)
+    chunks, table = pack_chunks(segs, sid, inside_n, cell)
+    nsl = sum(len(i) for i, _ in chunks)
+    print('segments', len(segs), 'unique chunks', len(chunks), 'segment refs', nsl,
+          'bytes ~', len(chunks) * 1024 + nsl * 2 + len(segs) * 16 + len(table) * 2, 'max segs/chunk', max(len(i) for i, _ in chunks))
+    trees = place_trees(M, occ); lamps = place_lamps(M)
+    # where a new game starts: the right-hand lane of the Old Town street nearest the Act One corner
+    global START, START_HEAD
+    tx_, ty_ = 1180 + OFS, 2010 + OFS
+    k = min((i for i, sg in enumerate(segs) if sg[5] in ('street', 'avenue') and math.hypot(sg[2] - sg[0], sg[3] - sg[1]) > 30),
+            key=lambda i: math.hypot((segs[i][0] + segs[i][2]) / 2 - tx_, (segs[i][1] + segs[i][3]) / 2 - ty_))
+    ax, ay, bx, by, w, cls = segs[k]; L = math.hypot(bx - ax, by - ay); dx, dy = (bx - ax) / L, (by - ay) / L
+    START = ((ax + bx) / 2 - dy * w / 2, (ay + by) / 2 + dx * w / 2)
+    START_HEAD = int(round(math.atan2(dy, dx) / (2 * math.pi) * 4096)) & 4095   # game headings: forward = (cos, sin)
+    print('start', START, START_HEAD, cls)
+    HC = build_heights(landm); radar = build_radar(M, blds)
+    print('trees', len(trees), 'lamps', len(lamps), 'height max m', HC.max() / 4 - 1)
+    navsecs, navcounts = nav_pack(*build_nav())
+    rails = place_rails(M) if not os.environ.get('NO_RAILS') else []
+    print('guard rails', len(rails), 'pieces', round(sum(math.hypot(r_['c'][1][0] - r_['c'][0][0], r_['c'][1][1] - r_['c'][0][1]) for r_ in rails) / 1000, 2), 'km')
+    shops = place_shops(M, blds, trees, lamps)
+    print('shops', len(shops))
+    blds = blds + rails
+    write_blob(os.path.join(out, 'newmap.bin'), sys.argv[2] if len(sys.argv) > 2 else os.path.join(out, 'newmap_gen.h'), chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs, navcounts, shops, district_chunks(M))
+    Image.fromarray((HC.astype(np.float32) * 2).clip(0, 255).astype(np.uint8)).save(os.path.join(out, 'heights.png'))
+    for name, (x0, y0) in (('oldtown', (1000, 1950)), ('downtown', (1050, 1150)), ('brook', (1900, 1500)), ('hills', (1150, 380)), ('shore', (850, 1300))):
+        decode_preview(chunks, table, segs, side, x0 + OFS - 64, y0 + OFS - 64, 128, 4).save(os.path.join(out, 'dec_%s.png' % name))
+    pal = {WATER: (72, 128, 186), LOT: (214, 204, 184), SIDEWALK: (170, 168, 160), ROAD: (90, 90, 96), ROADC: (230, 200, 70), ROADE: (240, 240, 240), PARK: (110, 160, 90)}
+    pal[SAND] = (232, 216, 168)
+    img = np.zeros((MW, MW, 3), np.uint8)
+    for k, c in pal.items(): img[M == k] = c
+    im = Image.fromarray(img); dd = ImageDraw.Draw(im)
+    for b in blds:
+        v = int(min(255, 90 + b['h'] * 2.5)); dd.polygon(b['c'], fill=(v, v - 30, v - 60), outline=(60, 50, 40))
+    for x, y, k in trees: dd.ellipse((x - 3, y - 3, x + 3, y + 3), fill=(40, 100, 40) if k == 0 else (60, 130, 50))
+    for x, y, hd in lamps: dd.rectangle((x - 0.7, y - 0.7, x + 0.7, y + 0.7), fill=(250, 240, 120))
+    im.save(os.path.join(out, 'cells.png')); img = np.asarray(im)
+    Image.fromarray(img).resize((1024, 1024), Image.LANCZOS).save(os.path.join(out, 'preview.png'))

@@ -2,6 +2,13 @@
 #define GAME_H
 #include "engine.h"
 
+/* a world coordinate in 16 bits: the new map runs 0..49152, the old one has negative coast coordinates */
+#ifdef NEWMAP
+typedef u16 wpos16;
+#else
+typedef s16 wpos16;
+#endif
+
 #define KEY_A      0x0001
 #define KEY_B      0x0002
 #define KEY_SELECT 0x0004
@@ -35,10 +42,10 @@ typedef struct {
     int cutscene;                                /* letterbox the dialogue */
     const char *radio_name; int radio_t;         /* station name, shown briefly after a change */
 #define MAX_PK_BLIPS 16
-    s16 pk_x[MAX_PK_BLIPS], pk_y[MAX_PK_BLIPS]; u8 pk_t[MAX_PK_BLIPS]; int npk;   /* pickups on the radar (type: 2 = health) */
+    wpos16 pk_x[MAX_PK_BLIPS], pk_y[MAX_PK_BLIPS]; u8 pk_t[MAX_PK_BLIPS]; int npk;   /* pickups on the radar (type: 2 = health) */
 #define MAX_MAP_ICONS 64
     int map;                                     /* pause menu > MAP: the whole city on screen */
-    s16 map_x[MAX_MAP_ICONS], map_y[MAX_MAP_ICONS]; u8 map_t[MAX_MAP_ICONS]; int map_n;   /* 10 + shop type, 1 job */
+    wpos16 map_x[MAX_MAP_ICONS], map_y[MAX_MAP_ICONS]; u8 map_t[MAX_MAP_ICONS]; int map_n;   /* 10 + shop type, 1 job */
 } GameHud;
 void hud_draw(u16 *fb);
 typedef struct { s16 x, y; u16 tile; u8 bank, scale, shape, pad; } TxtObj;   /* shape: 0 8x8, 1 8x16, 2 32x16 */

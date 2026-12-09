@@ -20,6 +20,7 @@ int rndr(int lo, int hi);
 void world_generate(void);
 int world_collide(int *px, int *py, int rad);
 int world_point_blocked(int x, int y, int margin);
+int world_first_blocked(const int *px, const int *py, int n, int margin);   /* new map only */
 int car_vs_world(int cx, int cy, int c, int s, int hl, int hw, int *nx, int *ny, int *qx, int *qy);
 
 /* road centre line for road index i (0..NB), in units */

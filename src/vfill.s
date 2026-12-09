@@ -63,6 +63,7 @@ vfill:
     add     r2, r2, r4
     add     r3, r3, r5
 .endm
+.ifndef NEWMAP                         @ the old map's ground (the new map draws its own: nmrun.s)
     .global grid_span, grid_span2
 grid_span2:
     stmfd   sp!, {r4-r11, lr}
@@ -100,19 +101,17 @@ grid_span:
     blo     1b
     ldmfd   sp!, {r4-r11, lr}
     bx      lr
-@ lot surfaces (rare): rd = lot_base[(gv >> 23) * 21 + (gu >> 23)] + (rd & 1)
+@ lot surfaces: rd = lot32[(gv >> 23) * 32 + (gu >> 23)] + (rd & 1); lot32 is lot_base with rows of 32, stored
+@ right after tile_pal (render.c: tile_pal[16384 + ...]), so r8 reaches it
 .macro GLOT rd
 glot_\rd:
-    and     \rd, \rd, #1
-    stmfd   sp!, {r0}
-    mov     r0, r3, asr #23
-    add     r12, r0, r0, lsl #2
-    add     r12, r0, r12, lsl #2
+    mov     r12, r3, asr #18
+    bic     r12, r12, #31
     add     r12, r12, r2, asr #23
-    ldr     r0, =lot_base
-    ldrb    r12, [r0, r12]
+    add     r12, r12, #0x4000
+    and     \rd, \rd, #1
+    ldrb    r12, [r8, r12]
     add     \rd, \rd, r12
-    ldmfd   sp!, {r0}
     bx      lr
 .endm
     GLOT r10
@@ -385,6 +384,7 @@ gmiss:
     ldmfd   sp!, {pc}
     .pool
 
+.endif
 @ Photo-textured wall column: one texel per row, rows alternating between two fog variants.
 @ u16 *texcol(u16 *dst, int rows, const u8 *ca, const u8 *cb, u32 t, u32 dt)   rows >= 1
 @ row i reads (i even ? ca : cb)[t >> 16] then t += dt; each texel is written to both pixels.
@@ -664,3 +664,4 @@ sprcol2c:
     bgt     1b
     pop     {r4-r11, lr}
     bx      lr
+

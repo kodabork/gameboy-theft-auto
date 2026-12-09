@@ -81,7 +81,13 @@ static void rect(int x, int y, int w, int h, int c)
         if (a & 1) { put_px(a, j, c); a++; }
         if (b & 1) { b--; put_px(b, j, c); }
         u16 *p = FBH + j * SCR_W + (a >> 1), *e = FBH + j * SCR_W + (b >> 1);
-        while (p < e) *p++ = cc;
+        if (p < e && (((unsigned long)p >> 1) & 1)) *p++ = cc;   /* then two pixel pairs per store */
+        u32 *q = (u32 *)p, *qe = (u32 *)(e - (((unsigned long)e >> 1) & 1));
+        const u32 c4 = cc | ((u32)cc << 16);
+        while (q + 4 <= qe) { q[0] = c4; q[1] = c4; q[2] = c4; q[3] = c4; q += 4; }
+        while (q < qe) *q++ = c4;
+        p = (u16 *)q;
+        if (p < e) *p = cc;
     }
 }
 
@@ -267,6 +273,17 @@ void hud_px(int x, int y, int c) { put_px(x, y, c); }
 /* The radar's 2 m map, shrunk to 160x160 pixels in the middle of the screen, north up (x right,
    y down, as on the radar texture). Built once into EWRAM in the day palette, then copied each frame. */
 #define MAP_X0 40
+#ifdef NEWMAP
+#include "newmap.h"
+#define MM_W NM_RADAR_W
+#define MM_PX(mx, my) nm_radar(mx, my)
+#define MM_ORIGIN 0
+#else
+#define MM_W RADAR_MAP_W
+#define minimap radar_map
+#define MM_PX(mx, my) minimap[(my) * MM_W + (mx)]
+#define MM_ORIGIN TMAP_ORIGIN
+#endif
 #define MAP_PX 160
 static const u16 radar_rgb[16] = { 0, 0x1484, 0x318C, 0x5145, 0x7FFF, 0x7FFF, 0x13FF, 0x13E4, 0x033F, 0x7D08, 0x2529, 0x1A46, 0x3ED8, 0x7FE4, 0x0C7F, 0x7FFF };
 static int pal_near(const u16 *pal, int r, int g, int b)    /* closest day-palette entry, 5-bit channels */
@@ -295,10 +312,10 @@ static void map_build(void)
     static const u8 icol[9] = { COL_WHITE, COL_YELLOW, 1, 2, 3, 4, 5, 6, 7 };
     for (int i = 0; i < 9; i++) map_icol[i] = icol[i];
     for (int y = 0; y < MAP_PX; y++) {
-        int ty = y * RADAR_MAP_W / MAP_PX;
+        int ty = y * MM_W / MAP_PX;
         for (int x = 0; x < MAP_PX; x += 2) {
-            int a = radar_map[ty * RADAR_MAP_W + x * RADAR_MAP_W / MAP_PX] & 15;
-            int b = radar_map[ty * RADAR_MAP_W + (x + 1) * RADAR_MAP_W / MAP_PX] & 15;
+            int a = MM_PX(x * MM_W / MAP_PX, ty) & 15;
+            int b = MM_PX((x + 1) * MM_W / MAP_PX, ty) & 15;
             map_img[y * (MAP_PX / 2) + (x >> 1)] = (u16)(lut[a] | (lut[b] << 8));
         }
     }
@@ -306,8 +323,8 @@ static void map_build(void)
 }
 static void map_to_screen(int wx, int wy, int *sx, int *sy)
 {
-    *sx = MAP_X0 + (wx - TMAP_ORIGIN) * (MAP_PX / 32) / RADAR_MAP_W;
-    *sy = (wy - TMAP_ORIGIN) * (MAP_PX / 32) / RADAR_MAP_W;
+    *sx = MAP_X0 + (wx - MM_ORIGIN) * (MAP_PX / 32) / MM_W;
+    *sy = (wy - MM_ORIGIN) * (MAP_PX / 32) / MM_W;
 }
 static void map_mark(int x, int y, int r, int col)        /* square of radius r with a black rim */
 {
@@ -520,8 +537,6 @@ void hud_draw(u16 *fb)
 #define rpx(t, x, y, c) do { int x_ = (x), y_ = (y); u32 *w_ = &(t)[(((y_) >> 3) * 8 + ((x_) >> 3)) * 8 + ((y_) & 7)]; \
     int sh_ = ((x_) & 7) * 4; *w_ = (*w_ & ~(15u << sh_)) | ((u32)(c) << sh_); } while (0)
 
-#define MM_W RADAR_MAP_W
-#define minimap radar_map
 void radar_init(void) {}
 
 #ifdef HOST
@@ -581,7 +596,7 @@ IWRAM_ARM void radar_build(u32 *t, int part)
         c = icos(g_hud.pang); s = isin(g_hud.pang);
         px0 = g_hud.px; py0 = g_hud.py;
         /* minimap texel coordinates in 16.16, stepped incrementally */
-        ox = (px0 - TMAP_ORIGIN) << 11; oy = (py0 - TMAP_ORIGIN) << 11;   /* units/32 << 16 */
+        ox = (px0 - MM_ORIGIN) << 11; oy = (py0 - MM_ORIGIN) << 11;   /* units/32 << 16 */
     }
     const int sxx = (SCALE * s) >> 3, sxy = -(SCALE * c) >> 3;     /* per +x radar px (>>14, <<11) */
     const int syx = -(SCALE * c) >> 3, syy = -(SCALE * s) >> 3;    /* per +y radar px */
@@ -607,14 +622,24 @@ IWRAM_ARM void radar_build(u32 *t, int part)
         u += (x + xo) * sxx; v += (x + xo) * sxy;
         if (x <= hi) {
             int ue = u + (hi - x) * sxx, ve = v + (hi - x) * sxy;   /* linear: both ends inside means all inside */
+#ifdef NEWMAP
+            /* new map: radar chunks of 32 x 32 texels, 4 bits each; the chunk pointer is kept while the row stays in it */
+            unsigned ck = ~0u; const u8 *cp = 0;
+#define RADAR_PX(mx, my) ({ unsigned k_ = ((my) >> 5) * (NM_RADAR_W / 32) + ((mx) >> 5); \
+                if (k_ != ck) { ck = k_; cp = nm_rchunk + nm_rtab[k_] * 512; } \
+                (cp[(((my) & 31) << 4) + (((mx) & 31) >> 1)] >> (((mx) & 1) << 2)) & 15; })
+#else
+#define RADAR_PX(mx, my) MM_PX(mx, my)
+#endif
             if ((unsigned)u >> 16 < MM_W && (unsigned)v >> 16 < MM_W && (unsigned)ue >> 16 < MM_W && (unsigned)ve >> 16 < MM_W) {
-                for (; x <= hi; x++, u += sxx, v += sxy) row[32 + x] = minimap[((unsigned)v >> 16) * MM_W + ((unsigned)u >> 16)];
+                for (; x <= hi; x++, u += sxx, v += sxy) row[32 + x] = RADAR_PX((unsigned)u >> 16, (unsigned)v >> 16);
             } else {
                 for (; x <= hi; x++, u += sxx, v += sxy) {
                     unsigned mx = (unsigned)u >> 16, my = (unsigned)v >> 16;
-                    row[32 + x] = (mx < MM_W && my < MM_W) ? minimap[my * MM_W + mx] : 3;
+                    row[32 + x] = (mx < MM_W && my < MM_W) ? RADAR_PX(mx, my) : 3;
                 }
             }
+#undef RADAR_PX
         }
         for (; x <= xo; x++) row[32 + x] = 4;
         for (int w = w0; w <= w1; w++) {
