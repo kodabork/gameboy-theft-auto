@@ -670,13 +670,13 @@ if NEXTP:
             if mat is not None: mat[c] = 8; return alb, mat
             return alb
 
-# The golfer on the MakeHuman (CC0) body, posed by skinning (tools/mh_pose.py), when its files are in
+# The golfer on the MakeHuman (CC0) body, posed by skinning (tools/mh_golf.py), when its files are in
 # build/dl/mh (tools/fetch_cc0.py); otherwise the lofted MeshHuman body above.
 MH_DIR = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', 'build', 'dl', 'mh')
 MH_GOLF = NEXTP and _os.environ.get('MH_GOLFER', '1') != '0' and _os.path.exists(_os.path.join(MH_DIR, 'base.obj'))
 MH_GOLF_BODY = [('caucasian-male-young', 1.0), ('universal-male-young-maxmuscle-averageweight', 0.3)]
 if MH_GOLF:
-    from mh_pose import MHPosed
+    from mh_golf import MHPosed
     class GolferMH(MHPosed):
         def build(self):
             MHPosed.build(self)
