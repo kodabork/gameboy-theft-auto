@@ -45,7 +45,7 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
 | `tools/gen_terrain.py` | The map: districts and block kinds (`city_kind`, `city_district`), coast ring, river mouths, radar map. Writes `build/terrain.bin`, `src/terrain.c/.h/.s`. Re-runs whenever it is newer than `build/terrain.bin`. |
 | `src/host_main.c` | PC build for testing (see Testing). |
 
-## Map (v0.30)
+## Old grid map (v0.30; `NEWMAP=0` since v1.4)
 - 20 x 20 blocks of 64 m (`NB` in `world.h`, from `CITY_NB` in `terrain.h`); roads 0..NB at `ROAD_C(i)`. Coast ring around it, 1424 x 1424 terrain cells of 1 m.
 - Districts: Docks/Old Town (blocks x<8, y<8, Act One), river (x=8), Harbor Park (y=8), the Heights (x<8, y>8), Downtown (x>8, y<10), Industrial (x>8, y>=10), Gull Island (x>=15, y>=15, channel at row/column 14).
 - Block kinds: built, park, water. Water blocks are solid (terrain_m is WATER there; `water_push` pushes to the nearest quay).
@@ -298,8 +298,8 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
    - shops (doors on a frontage), missions (coordinates remapped by district), the radar and pause map, save positions.
 5. Measure speed (bench + sweep), run all the tests (missions, street, crash, fuzz), and test on hardware before release.
 
-## New map engine (NEWMAP, in progress)
-- `NEWMAP=1 ./build.sh` builds the new map; without it the old grid map builds exactly as before (pixel-identical, same bench). `tools/gen_map.py build/newmap src/newmap_gen.h` (about 21 s; build.sh re-runs it when the script is newer than `build/newmap/newmap.bin`) writes one blob (`src/newmap.s` includes it; the PC build loads it in `nm_init`). Layout and accessors: `src/newmap.h`.
+## New map engine (NEWMAP, the default since v1.4)
+- `./build.sh` builds the new map; `NEWMAP=0 ./build.sh` builds the old grid map exactly as before (pixel-identical, same bench). The PC build and the test tools still need `-DNEWMAP` for the new map. `tools/gen_map.py build/newmap src/newmap_gen.h` (about 21 s; build.sh re-runs it when the script is newer than `build/newmap/newmap.bin`) writes one blob (`src/newmap.s` includes it; the PC build loads it in `nm_init`). Layout and accessors: `src/newmap.h`.
 - Frame: 1/16 m units, origin at the north-west corner, 0..49152 (3072 m), 48 x 48 chunks of 64 m.
 - Ground: per chunk 32 x 32 cells of 2 m (a background code 0x80-0x85, a road segment index, or 127 = junction), worked out from each segment's exact centre line (signed zone table `nm_zs`, lat >> 17).
   - `nm_run_a` in `src/nmrun.s` (ARM, IWRAM) draws a row; the C `nm_run` stays for the PC build (`EXTRA_CF=-DNM_C` builds a GBA reference with it). Its state struct `NmRS` is pinned by `_Static_assert`s; the C helpers `nm_chunk_ld` / `nm_seg_ld` load a chunk and a segment.

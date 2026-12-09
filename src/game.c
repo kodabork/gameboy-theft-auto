@@ -3579,11 +3579,7 @@ void game_init(void)
     setup_missions();
     pl.in_car = 0; pl.head = 0; pl.hp = 100; pl.money = 0; pl.weapon = 0; pl.owned = 0;
     cam_ang = p->head;
-#ifdef NEWMAP
-    msg("NEW MAP TEST BUILD", "FREE DRIVE.  R: EXIT CAR", 6);
-#else
     msg("WALK TO THE YELLOW MARKER", "TO START A JOB.  R: EXIT CAR", 6);
-#endif
 }
 
 /* ------------------------------------------------------------ update */

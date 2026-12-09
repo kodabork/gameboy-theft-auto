@@ -20,7 +20,8 @@ if [ -n "$REGEN_ASSETS" ] || [ ! -f build/assets.bin ]; then
     python3 tools/append_fx.py src/assets.c src/assets.h build/assets.bin
 fi
 [ -f build/sprpack.bin ] && [ build/sprpack.bin -nt build/assets.bin ] && [ build/sprpack.bin -nt tools/make_pack.py ] || python3 tools/make_pack.py src/assets.c build/assets.bin build/sprpack.bin > /dev/null
-# NEWMAP=1 ./build.sh: the new map (work in progress). gen_map.py writes the data and src/newmap_gen.h.
+# The new map is the default since v1.4; NEWMAP=0 ./build.sh builds the old grid map. gen_map.py writes the data and src/newmap_gen.h.
+NEWMAP=${NEWMAP:-1}; [ "$NEWMAP" = 0 ] && NEWMAP=
 NM_O=
 if [ -n "$NEWMAP" ]; then
     EXTRA_CF="$EXTRA_CF -DNEWMAP"
