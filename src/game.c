@@ -14,10 +14,17 @@
 #define TICKS 16384                 /* dt units per second */
 #define Q8(x) ((x) * 256)
 #define MAX_CARS 60
+#ifdef NEWMAP                       /* the new map is 3x the land: more street people and pickups keep the density */
+#define MAX_PEDS 66
+#define MAX_PICKUPS 900
+typedef u16 pkix_t;
+#else
 #define MAX_PEDS 56
+#define MAX_PICKUPS 180
+typedef u8 pkix_t;
+#endif
 #define MAX_DROPS 32
 #define MAX_FLASH 8
-#define MAX_PICKUPS 180
 #define NFIXED_PICKUPS 52
 
 /* fixed car slots */
@@ -30,10 +37,15 @@
 #define SLOT_RIVAL0 55
 #define SLOT_MISSION 57
 /* fixed ped slots */
+#ifdef NEWMAP
+#define PED_CIV_END 52      /* 0..51 street population (incl. beat cops) */
+#else
 #define PED_CIV_END 42      /* 0..41 street population (incl. beat cops) */
-#define PED_CREW0 42        /* 42..44 cops that jump out of police cars */
-#define PED_MISSION0 45     /* 45..54 job targets and gunmen */
-#define PED_ACTOR 55        /* the person Nick talks to in a cutscene */
+#endif
+#define PED_CREW0 PED_CIV_END           /* 3 cops that jump out of police cars */
+#define PED_MISSION0 (PED_CREW0 + 3)    /* 10 job targets and gunmen */
+#define PED_ACTOR (PED_MISSION0 + 10)   /* the person Nick talks to in a cutscene */
+_Static_assert(PED_ACTOR == MAX_PEDS - 1, "ped slots");
 
 enum { AI_NONE, AI_TRAFFIC, AI_POLICE, AI_RIVAL };
 enum { P_CIV, P_COP, P_TARGET, P_GUARD };
@@ -2061,15 +2073,16 @@ static void setup_pickups(void)
         {1,5,5}, {6,2,5}, {3,0,5}, {5,7,5},      /* rocket launchers; the first is a block from the Kings' corner */
         {6,4,0}, {3,1,1}, {0,1,3}, {4,5,4}, {5,7,0}, {2,1,1}, {3,2,3}, {1,3,4}, {0,6,1}, {1,0,4}, {4,2,0}, {6,7,3}, {5,5,1}, {7,6,4}, {1,4,3}, {1,5,0}, {4,0,1}, {3,4,4}, {4,3,2}, {7,3,2}, {2,7,0}, {3,5,3}, {2,4,1}, {4,7,2} };
 #ifdef NEWMAP
-    {   /* new map: on the sidewalk half way along about one street in seven (never highways), the same every game */
-        static const u8 wtype[16] = { 0, 0, 0, 0, 1, 1, 1, 2, 2, 2, 2, 3, 3, 4, 4, 5 };   /* pistols, SMGs, health; fewer long guns, rare rockets */
+    {   /* new map: on the sidewalk half way along about five streets in seven (never highways), the same every game:
+           the land is 3x the old map's, so this keeps about as many pickups within reach */
+        static const u8 wtype[16] = { 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 3, 3, 4, 4, 5 };   /* pistols, SMGs, health; fewer long guns, rare rockets */
         u32 h = 0x9E3779B9u; int n = 0;
         const int ne = NM_LEN_NAV_EDGES / (int)sizeof(NmEdge);
         (void)pos;
         for (int ei = 0; ei < ne && n < MAX_PICKUPS; ei++) {
             const NmEdge *e = &nm_nedges[ei];
             h = h * 1664525u + 1013904223u;
-            if (e->cls == NM_C_HIGHWAY || e->len < 40 || (h >> 24) % 7) continue;
+            if (e->cls == NM_C_HIGHWAY || e->len < 40 || (h >> 24) % 7 > 4) continue;
             const NmPt *P = nm_npts + e->p0;
             int j = (e->n - 1) >> 1, dx = P[j + 1].x - P[j].x, dy = P[j + 1].y - P[j].y, L = dist_approx(dx, dy);
             if (L < M(4)) continue;
@@ -2127,7 +2140,7 @@ static void setup_pickups(void)
 #else
 #define PKG NB                                      /* pickups listed by city block */
 #endif
-EWRAM_BSS static u8 pk_idx[MAX_PICKUPS], pk_out[MAX_PICKUPS];
+EWRAM_BSS static pkix_t pk_idx[MAX_PICKUPS], pk_out[MAX_PICKUPS];
 EWRAM_BSS static u16 pk_start[(PKG * PKG) + 1];
 static int npk_out;
 static void pk_index(void)
@@ -2138,7 +2151,7 @@ static void pk_index(void)
     for (int i = 0; i < MAX_PICKUPS; i++) {
         if (pickups[i].x == -M(500) && pickups[i].y == -M(500)) continue;
         int bx = pickups[i].x >> 10, by = pickups[i].y >> 10;
-        if ((unsigned)bx < PKG && (unsigned)by < PKG) cnt[by * PKG + bx]++; else pk_out[npk_out++] = (u8)i;
+        if ((unsigned)bx < PKG && (unsigned)by < PKG) cnt[by * PKG + bx]++; else pk_out[npk_out++] = (pkix_t)i;
     }
     int at = 0;
     for (int b = 0; b < (PKG * PKG); b++) { pk_start[b] = (u16)at; at += cnt[b]; cnt[b] = pk_start[b]; }
@@ -2146,11 +2159,11 @@ static void pk_index(void)
     for (int i = 0; i < MAX_PICKUPS; i++) {
         if (pickups[i].x == -M(500) && pickups[i].y == -M(500)) continue;
         int bx = pickups[i].x >> 10, by = pickups[i].y >> 10;
-        if ((unsigned)bx < PKG && (unsigned)by < PKG) pk_idx[cnt[by * PKG + bx]++] = (u8)i;
+        if ((unsigned)bx < PKG && (unsigned)by < PKG) pk_idx[cnt[by * PKG + bx]++] = (pkix_t)i;
     }
 }
 /* indices (ascending) of the listed pickups in the blocks within r units of (x, y), plus those outside the grid */
-static int pk_near(int x, int y, int r, u8 *out)
+static int pk_near(int x, int y, int r, pkix_t *out)
 {
     int bx0 = (x - r) >> 10, bx1 = (x + r) >> 10, by0 = (y - r) >> 10, by1 = (y + r) >> 10;
     if (bx0 < 0) bx0 = 0; if (by0 < 0) by0 = 0; if (bx1 > PKG - 1) bx1 = PKG - 1; if (by1 > PKG - 1) by1 = PKG - 1;
@@ -2159,12 +2172,12 @@ static int pk_near(int x, int y, int r, u8 *out)
         for (int k = pk_start[j * PKG + bx0], e = pk_start[j * PKG + bx1 + 1]; k < e; k++) {
             int v = pk_idx[k], m = n++;
             while (m > 0 && out[m - 1] > v) { out[m] = out[m - 1]; m--; }
-            out[m] = (u8)v;
+            out[m] = (pkix_t)v;
         }
     for (int k = 0; k < npk_out; k++) {
         int v = pk_out[k], m = n++;
         while (m > 0 && out[m - 1] > v) { out[m] = out[m - 1]; m--; }
-        out[m] = (u8)v;
+        out[m] = (pkix_t)v;
     }
     return n;
 }
@@ -2178,7 +2191,7 @@ static void update_pickups(int dt)
             k->timer -= dt >> 6; if (k->timer <= 0) { k->avail = 1; pk_taken--; fresh[i >> 5] |= 1u << (i & 31); }
         }
     if (pl.in_car >= 0 || pl.dead_t > 0) return;
-    EWRAM_BSS static u8 nearl[MAX_PICKUPS]; int nn = pk_near(plx(), ply(), M(2), nearl);
+    EWRAM_BSS static pkix_t nearl[MAX_PICKUPS]; int nn = pk_near(plx(), ply(), M(2), nearl);
     for (int q = 0; q < nn; q++) {
         Pickup *k = &pickups[nearl[q]];
         if (!k->avail || (fresh[nearl[q] >> 5] >> (nearl[q] & 31) & 1)) continue;
@@ -4125,7 +4138,7 @@ void game_update(u16 keys, int dt)
         for (int i = 0; i < ncars; i++) {
             if (!cars[i].active || IS_WRECK(&cars[i])) continue;
             int dx = (cars[i].x - pl.x) >> 8, dy = (cars[i].y - pl.y) >> 8;
-            if (dx * dx + dy * dy < M(3.5) * M(3.5)) g_hud.near_car = 1;
+            if (iabs(dx) < M(3.5) && iabs(dy) < M(3.5) && dx * dx + dy * dy < M(3.5) * M(3.5)) g_hud.near_car = 1;   /* box first: far cars would overflow the square */
         }
     g_hud.clock_min = game_tod();
     g_hud.hp = pl.hp; g_hud.money = pl.money; g_hud.wanted = wanted;
@@ -4148,7 +4161,7 @@ void game_update(u16 keys, int dt)
     g_hud.nblips = nb;
     /* pickups within radar range (about 70 m): drawn as icons, guns and health */
     int np = 0;
-    EWRAM_BSS static u8 pkl[MAX_PICKUPS]; int npl = pk_near(g_hud.px, g_hud.py, M(72), pkl);
+    EWRAM_BSS static pkix_t pkl[MAX_PICKUPS]; int npl = pk_near(g_hud.px, g_hud.py, M(72), pkl);
     for (int q = 0; q < npl && np < MAX_PK_BLIPS; q++) {
         int i = pkl[q];
         if (!pickups[i].avail) continue;
@@ -4610,7 +4623,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         if (view_dist(booms[i].x, booms[i].y, 0) < 0) continue;
         push_h(booms[i].x, booms[i].y, FX_EXPL + booms[i].t * 6 / BOOM_LEN, M(0.5) + booms[i].t * M(2) / BOOM_LEN);
     }
-    EWRAM_BSS static u8 pkl[MAX_PICKUPS]; int npl = pk_near(cm->x, cm->y, M(51), pkl);
+    EWRAM_BSS static pkix_t pkl[MAX_PICKUPS]; int npl = pk_near(cm->x, cm->y, M(51), pkl);
     for (int q = 0; q < npl; q++) {
         int i = pkl[q];
         if (!pickups[i].avail) continue;
@@ -4753,6 +4766,13 @@ void game_debug(void)
         printf("car%-2d pos %5d,%5d speed %d dmg %d burn %d model %d\n", i, cars[i].x >> 8, cars[i].y >> 8, cars[i].speed / 4096, cars[i].dmg, cars[i].burn, cars[i].model);
     int act = 0; for (int i = 0; i < MAX_PEDS; i++) act += peds[i].active;
     printf("peds active %d  wanted %d  hp %d  police %d\n", act, wanted, pl.hp, active_police());
+    {   int pc = 0, p60 = 0, tc = 0, t80 = 0;
+        for (int i = 0; i < PED_CIV_END; i++) if (peds[i].active) { pc++; p60 += dist_approx((peds[i].x >> 8) - plx(), (peds[i].y >> 8) - ply()) < M(60); }
+        for (int i = SLOT_TRAFFIC0; i < SLOT_TRAFFIC0 + NTRAFFIC; i++) if (cars[i].active && i != pl.in_car) { tc++; t80 += dist_approx((cars[i].x >> 8) - plx(), (cars[i].y >> 8) - ply()) < M(80); }
+        int pk = 0, pk150 = 0, gun = 0, tv = 0; int fx = icos(cam_ang >> 8), fy = isin(cam_ang >> 8);
+        for (int i = 0; i < MAX_PICKUPS; i++) if (pickups[i].avail) { pk++; gun += pickups[i].type != 2; pk150 += dist_approx(pickups[i].x - plx(), pickups[i].y - ply()) < M(150); }
+        for (int i = SLOT_TRAFFIC0; i < SLOT_TRAFFIC0 + NTRAFFIC; i++) if (cars[i].active && i != pl.in_car) { int dx = (cars[i].x >> 8) - plx(), dy = (cars[i].y >> 8) - ply(), d = dist_approx(dx, dy), f = (dx * fx + dy * fy) >> 14; tv += d < M(110) && f > d * 7 / 10; }
+        printf("DENS civ %d/%d within60 %d traffic %d/%d within80 %d inview %d pickups %d guns %d within150 %d\n", pc, PED_CIV_END, p60, tc, NTRAFFIC, t80, tv, pk, gun, pk150); }
 #ifdef NEWMAP
     {   int n30 = 0, n60 = 0, blk = 0, walk = 0, idle = 0;
         for (int i = 0; i < PED_CIV_END; i++) {

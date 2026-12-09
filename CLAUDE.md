@@ -324,8 +324,9 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
   - `ped_nav_step` prefers going round the block.
   - `place_ped_near` spawns 10 m or more from nodes.
   - Street crime runs as on the old map.
+- **Density (owner's rule: the same density as the old map, more is fine):** the new map has 3x the land, so it has `MAX_PEDS` 66 (52 street people, `PED_CIV_END`; the crew, mission and actor slots follow it) and `MAX_PICKUPS` 900 (indices `pkix_t` u16). Traffic stays at 20, because the cars follow you and already match. The host `game_debug` prints a `DENS` line (people within 60 m, traffic within 80 m and in view, pickups within 150 m). The scratchpad `dens.sh` averages it over 6 drives. Old map: 18.5 / 7.8 / 12.2. New map: 21.6 / 7.6 / 12.4. Cost about 1% (bench 20.31 -> 20.11).
 - **Pickups and cats:**
-  - Pickups sit mid-edge on the sidewalk on about one street in seven, indexed per 64 m chunk (`PKG`).
+  - Pickups sit mid-edge on the sidewalk on about five streets in seven (guns about 80%), indexed per 64 m chunk (`PKG`).
   - Cats walk sidewalk stretches kept 9 m clear of the ends (`StreetCat` `ax, ay, len, ux, uy`).
 - **Shops:** `place_shops` (gen_map.py) puts the 36 doors in the middle of front-row building faces.
   - Placement uses `SHOP_TAB`, in the same order as before (pool hall 0, bowling 1, clubs 32-35).
