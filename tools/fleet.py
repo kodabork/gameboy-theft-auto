@@ -106,8 +106,66 @@ def prep(out_dir, src_dirs):
         print(name, vid, v['vehicle'], 'sheet', SW, 'x', SH, flush=True)
     json.dump(meta, open(os.path.join(out_dir, 'fleet.json'), 'w'), indent=0)
 
+_RM = None
+def _render_one(a):
+    from frame_render import render_frame
+    lv, i, yaw = a
+    e, sc = ELEV[lv]
+    m = _RM
+    L, Wd, H = float(m.half[0] * 2), float(m.half[1] * 2), float(m.half[2] * 2)
+    w = int(math.ceil(math.hypot(L, Wd) * 1.05 / sc)) + 8
+    up = int(math.ceil((H + 0.5 * L * math.sin(math.radians(e))) / sc)) + 6
+    dn = int(math.ceil(0.5 * math.hypot(L, Wd) * math.sin(math.radians(e)) / sc)) + 6
+    rgb, msk, sm, ox, oy, upx = render_frame(m, yaw, math.radians(e), sc, w, up, dn, shadow=False, ss=4)
+    return rgb, msk, ox, oy
+
+def render(out_dir, src_dir, only=None):
+    """Re-render every fleet vehicle from its GLB/glTF model (tools/fleet_mesh.py) with the game's
+    lighting, into the same sheets and fleet.json that prep() writes (marked 'rendered')."""
+    global _RM
+    import glob, multiprocessing as mp
+    from PIL import Image
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import fleet_mesh
+    old = load(out_dir) if os.path.exists(os.path.join(out_dir, 'fleet.json')) else {'slots': []}
+    olds = {sl['slot']: sl for sl in old['slots']}
+    meta = {'slots': [], 'elev': ELEV, 'angles': CAR_ANGLES, 'rendered': True}
+    for name, vid in SLOTS:
+        v = olds[name]                      # names, sizes and sheet file from the prepared fleet.json
+        if only and vid not in only and name in olds:
+            meta['slots'].append(olds[name]); continue
+        path = sorted(glob.glob(os.path.join(src_dir, 'models', '%02d-*' % vid, '*.gl*')))[0]
+        _RM = fleet_mesh.FleetMesh(path, vid)
+        with mp.Pool(int(os.environ.get('JOBS', os.cpu_count() or 4))) as pool:
+            frames = pool.map(_render_one, [(lv, i, yaw) for lv, i, yaw, j in headings()], chunksize=1)
+        SW = 512; x = y = rh = 0; rects = []
+        for rgb, m, ox, oy in frames:
+            h, w = m.shape
+            if x + w > SW: x, y, rh = 0, y + rh + 1, 0
+            rects.append((x, y, w, h, ox, oy)); x += w + 1; rh = max(rh, h)
+        SH = y + rh
+        sheet = np.zeros((SH, SW, 3), np.float32); msk = np.zeros((SH, SW), bool)
+        for (x, y, w, h, ox, oy), (rgb, m, _, _) in zip(rects, frames):
+            sheet[y:y + h, x:x + w][m] = rgb[m]; msk[y:y + h, x:x + w] |= m
+        im = Image.fromarray((np.clip(sheet, 0, 1) * 255 + 0.5).astype(np.uint8), 'RGB')
+        q = im.quantize(255, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+        idx = np.asarray(q).astype(np.uint8) + 1; idx[~msk] = 0
+        pal = [0, 0, 0] + q.getpalette()[:255 * 3]
+        out = Image.fromarray(idx, 'P'); out.putpalette(pal + [0] * (768 - len(pal)))
+        fn = v['sheet']
+        out.save(os.path.join(out_dir, fn), optimize=True, transparency=0)
+        meta['slots'].append({'slot': name, 'id': vid, 'vehicle': v['vehicle'], 'category': v.get('category', ''),
+                              'dims_m': v['dims_m'], 'sheet': fn, 'rects': rects})
+        print(name, vid, v['vehicle'], len(_RM.tris), 'tris, sheet', SW, 'x', SH, flush=True)
+        json.dump(meta, open(os.path.join(out_dir, 'fleet.json.part'), 'w'), indent=0)
+    json.dump(meta, open(os.path.join(out_dir, 'fleet.json'), 'w'), indent=0)
+    if os.path.exists(os.path.join(out_dir, 'fleet.json.part')): os.remove(os.path.join(out_dir, 'fleet.json.part'))
+
+RENDERED = {}
+REND_SAT = float(os.environ.get('FLEET_SAT', '1.6'))
 def load(art_dir):
-    return json.load(open(os.path.join(art_dir, 'fleet.json')))
+    m = json.load(open(os.path.join(art_dir, 'fleet.json')))
+    RENDERED[art_dir] = bool(m.get('rendered'))     # sheets from render(): already lit like the game, no grade
+    return m
 
 def body_w(slot):
     return slot['dims_m'][0] * 0.92              # the listed width includes the mirrors
@@ -192,7 +250,10 @@ def frames(art_dir, slot):
     im = Image.open(os.path.join(art_dir, slot['sheet']))
     idx = np.asarray(im)
     pal = np.array(im.getpalette()[:768], np.float32).reshape(-1, 3) / 255.0
-    if os.environ.get('FLEET_GRADE', '1') != '0':
+    if RENDERED.get(art_dir) and os.environ.get('FLEET_GRADE', '1') != '0':
+        lum = (pal * np.array((0.30, 0.59, 0.11), np.float32)).sum(-1, keepdims=True)
+        pal = np.clip(lum + (pal - lum) * REND_SAT, 0, 1)      # one saturation lift for every rendered car
+    elif os.environ.get('FLEET_GRADE', '1') != '0':
         cnt = np.bincount(idx.ravel(), minlength=len(pal))[:len(pal)]
         pal = grade(tame(even(pal, cnt, slot['slot']), cnt))
     W_m, H_m, L_m = slot['dims_m']
@@ -233,5 +294,7 @@ def lamps(slot):
 if __name__ == '__main__':
     if len(sys.argv) >= 4 and sys.argv[1] == 'prep':
         prep(sys.argv[2], sys.argv[3:])
+    elif len(sys.argv) >= 4 and sys.argv[1] == 'render':          # render out_dir models_dir [vehicle ids]
+        render(sys.argv[2], sys.argv[3], set(int(a) for a in sys.argv[4:]) or None)
     else:
         print(__doc__ or 'usage: fleet.py prep out_dir atlas_dir...')
