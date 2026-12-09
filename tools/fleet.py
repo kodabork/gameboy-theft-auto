@@ -187,7 +187,7 @@ def shadow(w, h, ox, oy, s, e_deg, yaw, L, Wb):
 # colour grade so the studio-lit renders sit with the game's punchy photo-textured streets (owner: the cars
 # looked bland): more saturation and contrast, a touch warmer. Applied to each vehicle's 255-colour palette.
 GRADE_SAT, GRADE_CON, GRADE_PIVOT, GRADE_WARM = 1.45, 1.06, 0.42, 0.03
-KNEE, ROLL = 0.60, 0.30        # highlight shoulder: brightness 1.0 ends at KNEE + ROLL * 0.74 = 0.82
+KNEE, ROLL = 0.55, 0.22        # highlight shoulder (owner: softer highlights): brightness 1.0 ends at about 0.74, the buildings' top
 
 # Unpainted renders in the source fleet (flat grey, clay-like): give them paint, by slot name
 PAINT = {'CAR_HATCH_WHITE': ((0.46, 0.62, 0.78), 0.15, 1.0, 0.30, 0.55),     # paint, max saturation repainted,
@@ -220,9 +220,35 @@ def even(pal, counts, slot):
 GLASS = np.array((0.075, 0.095, 0.115), np.float32)    # every car's windows: one dark blue-grey tint
 GLASS_REFL = np.array((0.50, 0.57, 0.65), np.float32)  # ... with the Codex reflections kept, cooled and softened
 P_SAT, P_WARM = 1.12, 0.02
+PAINT_FROM_MODEL = os.environ.get('FLEET_MODEL_PAINT', '0') == '1'   # 0: the Codex paint stays as rendered (owner: model colours looked flat)
+# fun colours that sit with the game's palette (sRGB paint at the median brightness), by fleet id.
+# Kept as rendered: the emergency vehicles, the taxis, the story's white van (9) and black car (15),
+# and a few cars already in a strong colour; some everyday cars stay white or dark so traffic looks real.
+PALETTE = {'red': (0.74, 0.15, 0.12), 'yellow': (0.96, 0.78, 0.12), 'green': (0.16, 0.54, 0.22),
+           'lime': (0.50, 0.76, 0.18), 'blue': (0.13, 0.34, 0.82), 'sky': (0.42, 0.68, 0.92),
+           'orange': (0.97, 0.46, 0.09), 'purple': (0.48, 0.22, 0.66), 'teal': (0.08, 0.58, 0.60)}
+PAL_SAT = float(os.environ.get('FLEET_PAL_SAT', '0.70'))
+RECOLOR = {} if os.environ.get('FLEET_RECOLOR', '1') == '0' else {
+    10: 'blue', 31: 'yellow', 35: 'yellow', 33: 'red', 27: 'red', 29: 'green',
+    25: 'orange', 16: 'green', 18: 'red', 19: 'orange', 24: 'blue', 12: 'yellow'}
+KEEP_PAINT = {4, 36, 37}          # the owner's favourites (SWAT van, taxi, off-roader): paint exactly as Codex drew it
+TONE_SD = float(os.environ.get('FLEET_TONE_SD', '0.42'))     # shading spread flat cars are brought up to (the taxi has 0.45)
+TONE_KMAX = 2.6
+TONE_H = float(os.environ.get('FLEET_TONE_H', '0.40'))       # highlights roll off toward 1.4x the body's median brightness
+RECOL_L = float(os.environ.get('FLEET_RECOL_L', '0.34'))     # a repaint's brightness at the median (the taxi's yellow reads at about this depth)
+PUNCH = float(os.environ.get('FLEET_PUNCH', '1.3'))
+PUNCH_SAT = float(os.environ.get('FLEET_PUNCH_SAT', '1.08'))
+CC_SAT = float(os.environ.get('FLEET_CC_SAT', '0.35'))
+CC_TINT = float(os.environ.get('FLEET_CC_TINT', '0.65'))
+CC_ENV_MAX = float(os.environ.get('FLEET_CC_ENV_MAX', '0.85'))   # the sky is no brighter than white paint in the mirror
+CC_AMAX = float(os.environ.get('FLEET_CC_AMAX', '0.2'))
+CC_MIN = float(os.environ.get('FLEET_CC_MIN', '0.08'))
+CC_K = float(os.environ.get('FLEET_CC_K', '0.8'))
+CC_GAIN = float(os.environ.get('FLEET_CC_GAIN', '0.8'))
+MISMATCH = float(os.environ.get('FLEET_MISMATCH', '0.20'))   # paint colour farther than this from the render keeps the render's colour
 SHADE_SD = 0.30                                        # spread of paint shading, the same on every car
 
-def restyle(rgb, msk, parts, alb):
+def restyle(rgb, msk, parts, alb, refl=None, recol=None, keep=False):
     """parts: 0 empty, else renderer material id + 1 (1 paint, 2 glass, ...); alb: the model's sRGB albedo.
     Paint keeps the Codex shading (brightness relative to the car's median paint brightness) on the
     model's own paint colour; glass gets one shared tint; then highlights roll off (KNEE/ROLL),
@@ -230,8 +256,8 @@ def restyle(rgb, msk, parts, alb):
     Wl = np.array((0.30, 0.59, 0.11), np.float32)
     L = rgb @ Wl
     out = rgb.copy()
-    paint = msk & (parts == 1) & (alb.max(-1) > 0)
-    if paint.sum() > 50:
+    paint = msk & (parts == 1) & ((alb.max(-1) > 0) | (not PAINT_FROM_MODEL))
+    if paint.sum() > 50 and PAINT_FROM_MODEL:
         shade = L / max(float(np.median(L[paint])), 1e-3)
         # the same light on every car: smooth the grain out of the Codex shading (3x3, paint only),
         # then bring its spread to one target (flat renders get more form, harsh ones less)
@@ -246,7 +272,47 @@ def restyle(rgb, msk, parts, alb):
         with np.errstate(all='ignore'):
             am = np.nanmedian(st, 0)
         am = np.where(np.isfinite(am), am, alb)
-        out[paint] = (am * np.clip(sm, 0.15, 2.0)[..., None])[paint]
+        new = am * np.clip(sm, 0.15, 2.0)[..., None]
+        # where the model's colour disagrees with the Codex render (liveries, stripes, UV mix-ups, dirty
+        # textures), the render wins: compare both colours with the shading taken out, each scaled to its median
+        raw = box(shade * pm) / np.maximum(box(pm), 1e-6)
+        est = rgb / np.maximum(raw, 0.05)[..., None]
+        e1 = est / max(float(np.median(est[paint] @ Wl)), 1e-3)
+        e2 = am / max(float(np.median(am[paint] @ Wl)), 1e-3)
+        bad = np.linalg.norm(e1 - e2, axis=-1) > MISMATCH
+        new = np.where(bad[..., None], rgb, new)
+        out[paint] = new[paint]
+    if paint.sum() > 50 and not PAINT_FROM_MODEL and not keep:
+        # one tone curve for the paint, toward the cars the owner liked best (the textured SWAT van, taxi
+        # and off-roader): flat renders get deeper shade, bright panels roll off so no roof or door goes
+        # white; a repaint takes the curve's shading on its own colour (stripes and black parts stay)
+        med = max(float(np.median(L[paint])), 1e-3)
+        sr = L / med
+        body = paint & (sr > 0.25)
+        sd = float(np.std(sr[body])) if body.any() else TONE_SD
+        k = min(max(TONE_SD / max(sd, 1e-3), 1.0), TONE_KMAX)
+        lo = np.maximum(1 - (1 - sr) * k, sr * 0.35)
+        hi = 1 + TONE_H * np.tanh((sr - 1) * k / TONE_H)
+        st = np.where(sr < 1, lo, hi)
+        if recol is not None:
+            T = np.array(PALETTE[recol], np.float32)
+            T = float(T @ Wl) + (T - float(T @ Wl)) * PAL_SAT
+            T = T * (RECOL_L / max(float(T @ Wl), 1e-3))
+            new = T[None, None] * st[..., None]
+            w = np.clip((sr - 0.15) / 0.15, 0, 1)[..., None]
+            cp = rgb * (st / np.maximum(sr, 1e-3))[..., None] * (1 - w) + new * w
+        else:
+            cp = rgb * (st / np.maximum(sr, 1e-3))[..., None]
+            # grey glare on a coloured car takes on its paint colour (the green classic's grey patches)
+            sat_ = cp.max(-1) - cp.min(-1)
+            bs = body & (sat_ > 0.10)
+            if bs.sum() > 0.3 * max(body.sum(), 1):
+                B = np.median(cp[bs], 0); Bl = max(float(B @ Wl), 1e-3)
+                lc = (cp @ Wl)[..., None]
+                tgt = np.clip(B[None, None] * (lc / Bl), 0, 1.2)
+                a_ = (np.clip((sr - 0.9) / 0.4, 0, 1) * np.clip(1 - sat_ / 0.12, 0, 1))[..., None] * 0.85
+                cp = cp + (tgt - cp) * a_
+        out[paint] = cp[paint]
     glass = msk & (parts == 2)
     if glass.any():
         refl = np.clip(L - float(np.median(L[glass])), -0.05, 0.45)
@@ -287,6 +353,22 @@ def grade(c):
     c = c * np.array((1 + GRADE_WARM, 1.0, 1 - GRADE_WARM), np.float32)
     return np.clip(c, 0, 1)
 
+def keep_attached(m):
+    """drop loose specks the atlas renders left beside a car (pieces more than 2 px from the body)"""
+    h, w = m.shape
+    if not m.any(): return m
+    seed = np.zeros_like(m); seed[h // 4:h - h // 4, w // 4:w - w // 4] = True
+    cur = m & seed
+    if not cur.any(): return m
+    while True:
+        g = cur.copy()
+        for dy in (-2, -1, 0, 1, 2):
+            for dx in (-2, -1, 0, 1, 2):
+                g |= np.roll(np.roll(cur, dy, 0), dx, 1)
+        g &= m
+        if (g == cur).all(): return cur
+        cur = g
+
 def frames(art_dir, slot):
     """(rgb, mask, smask, ox, oy, upx) for every stored frame of one car set, in the game's order"""
     from PIL import Image
@@ -303,13 +385,17 @@ def frames(art_dir, slot):
     if slot.get('parts') and os.environ.get('FLEET_GRADE', '1') != '0':
         parts = np.asarray(Image.open(os.path.join(art_dir, slot['parts'])))
         alb = np.asarray(Image.open(os.path.join(art_dir, slot['alb'])).convert('RGB'), np.float32) / 255.0
-        sheet = restyle(sheet, idx > 0, parts, alb)
+        refl = None
+        if slot.get('refl') and os.path.exists(os.path.join(art_dir, slot['refl'])):
+            refl = np.asarray(Image.open(os.path.join(art_dir, slot['refl'])).convert('RGBA'), np.float32) / 255.0
+        sheet = restyle(sheet, idx > 0, parts, alb, refl, RECOLOR.get(slot['id']), slot['id'] in KEEP_PAINT)
     W_m, H_m, L_m = slot['dims_m']
     out = []
     for (lv, i, yaw, j), (x, y, w, h, ox, oy) in zip(headings(), slot['rects']):
         e, s = ELEV[lv]
         ix = idx[y:y + h, x:x + w]
-        m = ix > 0
+        m = keep_attached(ix > 0)
+        ix = np.where(m, ix, 0)
         rgb = sheet[y:y + h, x:x + w]
         # grow the box so the shadow fits round the body
         g = int(math.ceil(0.6 / s)) + 2

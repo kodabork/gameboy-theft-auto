@@ -812,7 +812,10 @@
 -11,
 -15
 ]
-]
+],
+"parts": "32-retro-liftback-parts.png",
+"alb": "32-retro-liftback-alb.png",
+"refl": "32-retro-liftback-refl.png"
 },
 {
 "slot": "CAR_COUPE_BLACK",
@@ -1626,7 +1629,10 @@
 -12,
 -17
 ]
-]
+],
+"parts": "14-modern-muscle-coupe-parts.png",
+"alb": "14-modern-muscle-coupe-alb.png",
+"refl": "14-modern-muscle-coupe-refl.png"
 },
 {
 "slot": "CAR_MUSCLE_ORANGE",
@@ -2440,7 +2446,10 @@
 -12,
 -17
 ]
-]
+],
+"parts": "17-vintage-longnose-coupe-parts.png",
+"alb": "17-vintage-longnose-coupe-alb.png",
+"refl": "17-vintage-longnose-coupe-refl.png"
 },
 {
 "slot": "CAR_MUSCLE_SILVER",
@@ -3254,7 +3263,10 @@
 -11,
 -15
 ]
-]
+],
+"parts": "10-classic-fastback-parts.png",
+"alb": "10-classic-fastback-alb.png",
+"refl": "10-classic-fastback-refl.png"
 },
 {
 "slot": "CAR_HATCH_LIME",
@@ -4068,7 +4080,10 @@
 -11,
 -16
 ]
-]
+],
+"parts": "31-performance-hatch-parts.png",
+"alb": "31-performance-hatch-alb.png",
+"refl": "31-performance-hatch-refl.png"
 },
 {
 "slot": "CAR_HATCH_WHITE",
@@ -4882,7 +4897,10 @@
 -9,
 -17
 ]
-]
+],
+"parts": "35-vintage-city-car-parts.png",
+"alb": "35-vintage-city-car-alb.png",
+"refl": "35-vintage-city-car-refl.png"
 },
 {
 "slot": "CAR_SUPER_RED",
@@ -5696,7 +5714,10 @@
 -12,
 -12
 ]
-]
+],
+"parts": "23-aero-hypercar-parts.png",
+"alb": "23-aero-hypercar-alb.png",
+"refl": "23-aero-hypercar-refl.png"
 },
 {
 "slot": "CAR_SUPER_YELLOW",
@@ -6510,7 +6531,10 @@
 -12,
 -14
 ]
-]
+],
+"parts": "22-endurance-coupe-parts.png",
+"alb": "22-endurance-coupe-alb.png",
+"refl": "22-endurance-coupe-refl.png"
 },
 {
 "slot": "CAR_SEDAN_SILVER",
@@ -7324,7 +7348,10 @@
 -12,
 -16
 ]
-]
+],
+"parts": "33-family-sedan-parts.png",
+"alb": "33-family-sedan-alb.png",
+"refl": "33-family-sedan-refl.png"
 },
 {
 "slot": "CAR_SEDAN_BLUE",
@@ -8138,7 +8165,10 @@
 -10,
 -17
 ]
-]
+],
+"parts": "34-commuter-wagon-parts.png",
+"alb": "34-commuter-wagon-alb.png",
+"refl": "34-commuter-wagon-refl.png"
 },
 {
 "slot": "CAR_TAXI",
@@ -8952,7 +8982,10 @@
 -12,
 -19
 ]
-]
+],
+"parts": "36-city-taxi-parts.png",
+"alb": "36-city-taxi-alb.png",
+"refl": "36-city-taxi-refl.png"
 },
 {
 "slot": "CAR_SUV_BLACK",
@@ -9766,7 +9799,10 @@
 -12,
 -21
 ]
-]
+],
+"parts": "37-short-wheelbase-off-roader-parts.png",
+"alb": "37-short-wheelbase-off-roader-alb.png",
+"refl": "37-short-wheelbase-off-roader-refl.png"
 },
 {
 "slot": "CAR_SUV_WHITE",
@@ -10580,7 +10616,10 @@
 -14,
 -28
 ]
-]
+],
+"parts": "38-expedition-utility-parts.png",
+"alb": "38-expedition-utility-alb.png",
+"refl": "38-expedition-utility-refl.png"
 },
 {
 "slot": "CAR_POLICE",
@@ -11394,7 +11433,10 @@
 -12,
 -19
 ]
-]
+],
+"parts": "01-full-size-patrol-sedan-parts.png",
+"alb": "01-full-size-patrol-sedan-alb.png",
+"refl": "01-full-size-patrol-sedan-refl.png"
 },
 {
 "slot": "CAR_HATCH5_RED",
@@ -12208,7 +12250,10 @@
 -10,
 -14
 ]
-]
+],
+"parts": "27-classic-mid-engine-coupe-parts.png",
+"alb": "27-classic-mid-engine-coupe-alb.png",
+"refl": "27-classic-mid-engine-coupe-refl.png"
 },
 {
 "slot": "CAR_HATCH5_GREEN",
@@ -13022,7 +13067,10 @@
 -10,
 -14
 ]
-]
+],
+"parts": "29-mid-engine-sport-compact-parts.png",
+"alb": "29-mid-engine-sport-compact-alb.png",
+"refl": "29-mid-engine-sport-compact-refl.png"
 },
 {
 "slot": "CAR_PICKUP_WHITE",
@@ -13836,7 +13884,10 @@
 -13,
 -20
 ]
-]
+],
+"parts": "39-crew-pickup-parts.png",
+"alb": "39-crew-pickup-alb.png",
+"refl": "39-crew-pickup-refl.png"
 },
 {
 "slot": "CAR_PICKUP_BLUE",
@@ -14650,7 +14701,10 @@
 -8,
 -14
 ]
-]
+],
+"parts": "11-classic-pony-coupe-parts.png",
+"alb": "11-classic-pony-coupe-alb.png",
+"refl": "11-classic-pony-coupe-refl.png"
 },
 {
 "slot": "CAR_VAN_WHITE",
@@ -15464,7 +15518,10 @@
 -20,
 -21
 ]
-]
+],
+"parts": "09-compact-minivan-parts.png",
+"alb": "09-compact-minivan-alb.png",
+"refl": "09-compact-minivan-refl.png"
 },
 {
 "slot": "CAR_WAGON_BROWN",
@@ -16278,7 +16335,10 @@
 -11,
 -14
 ]
-]
+],
+"parts": "21-two-tone-hypercar-parts.png",
+"alb": "21-two-tone-hypercar-alb.png",
+"refl": "21-two-tone-hypercar-refl.png"
 },
 {
 "slot": "CAR_TUNER_GREEN",
@@ -17092,7 +17152,10 @@
 -12,
 -17
 ]
-]
+],
+"parts": "25-widebody-sports-coupe-parts.png",
+"alb": "25-widebody-sports-coupe-alb.png",
+"refl": "25-widebody-sports-coupe-refl.png"
 },
 {
 "slot": "CAR_LUXURY_BLACK",
@@ -17906,7 +17969,10 @@
 -12,
 -17
 ]
-]
+],
+"parts": "15-classic-full-size-coupe-parts.png",
+"alb": "15-classic-full-size-coupe-alb.png",
+"refl": "15-classic-full-size-coupe-refl.png"
 },
 {
 "slot": "CAR_MINIVAN_SILVER",
@@ -18720,7 +18786,10 @@
 -11,
 -22
 ]
-]
+],
+"parts": "08-compact-delivery-van-parts.png",
+"alb": "08-compact-delivery-van-alb.png",
+"refl": "08-compact-delivery-van-refl.png"
 },
 {
 "slot": "CAR_BOXTRUCK_WHITE",
@@ -19534,7 +19603,10 @@
 -15,
 -32
 ]
-]
+],
+"parts": "04-tactical-van-parts.png",
+"alb": "04-tactical-van-alb.png",
+"refl": "04-tactical-van-refl.png"
 },
 {
 "slot": "CAR_YACHT_MAROON",
@@ -20348,7 +20420,10 @@
 -11,
 -14
 ]
-]
+],
+"parts": "12-classic-muscle-coupe-parts.png",
+"alb": "12-classic-muscle-coupe-alb.png",
+"refl": "12-classic-muscle-coupe-refl.png"
 },
 {
 "slot": "CAR_AMBULANCE",
@@ -21162,7 +21237,10 @@
 -17,
 -36
 ]
-]
+],
+"parts": "05-high-roof-ambulance-parts.png",
+"alb": "05-high-roof-ambulance-alb.png",
+"refl": "05-high-roof-ambulance-refl.png"
 },
 {
 "slot": "CAR_SEDAN00",
@@ -21976,7 +22054,10 @@
 -11,
 -16
 ]
-]
+],
+"parts": "13-classic-sport-hardtop-parts.png",
+"alb": "13-classic-sport-hardtop-alb.png",
+"refl": "13-classic-sport-hardtop-refl.png"
 },
 {
 "slot": "CAR_SUV00",
@@ -22790,7 +22871,10 @@
 -10,
 -15
 ]
-]
+],
+"parts": "16-vintage-touring-coupe-parts.png",
+"alb": "16-vintage-touring-coupe-alb.png",
+"refl": "16-vintage-touring-coupe-refl.png"
 },
 {
 "slot": "CAR_PICKUP00",
@@ -23604,7 +23688,10 @@
 -12,
 -14
 ]
-]
+],
+"parts": "18-mid-engine-sports-coupe-parts.png",
+"alb": "18-mid-engine-sports-coupe-alb.png",
+"refl": "18-mid-engine-sports-coupe-refl.png"
 },
 {
 "slot": "CAR_WAGON00",
@@ -24418,7 +24505,10 @@
 -12,
 -12
 ]
-]
+],
+"parts": "19-classic-wedge-parts.png",
+"alb": "19-classic-wedge-alb.png",
+"refl": "19-classic-wedge-refl.png"
 },
 {
 "slot": "CAR_TAXI90",
@@ -25232,7 +25322,10 @@
 -10,
 -22
 ]
-]
+],
+"parts": "07-classic-panel-van-parts.png",
+"alb": "07-classic-panel-van-alb.png",
+"refl": "07-classic-panel-van-refl.png"
 },
 {
 "slot": "CAR_SUV90",
@@ -26046,7 +26139,10 @@
 -12,
 -14
 ]
-]
+],
+"parts": "20-track-supercar-parts.png",
+"alb": "20-track-supercar-alb.png",
+"refl": "20-track-supercar-refl.png"
 },
 {
 "slot": "CAR_MINIVAN90",
@@ -26860,7 +26956,10 @@
 -11,
 -14
 ]
-]
+],
+"parts": "26-widebody-roadster-parts.png",
+"alb": "26-widebody-roadster-alb.png",
+"refl": "26-widebody-roadster-refl.png"
 },
 {
 "slot": "CAR_SEDAN80",
@@ -27674,7 +27773,10 @@
 -10,
 -17
 ]
-]
+],
+"parts": "30-hybrid-commuter-hatch-parts.png",
+"alb": "30-hybrid-commuter-hatch-alb.png",
+"refl": "30-hybrid-commuter-hatch-refl.png"
 },
 {
 "slot": "CAR_WEDGE80",
@@ -28488,7 +28590,10 @@
 -10,
 -15
 ]
-]
+],
+"parts": "28-rear-engine-sports-coupe-parts.png",
+"alb": "28-rear-engine-sports-coupe-alb.png",
+"refl": "28-rear-engine-sports-coupe-refl.png"
 },
 {
 "slot": "CAR_VAN80",
@@ -29302,7 +29407,10 @@
 -15,
 -31
 ]
-]
+],
+"parts": "06-box-ambulance-parts.png",
+"alb": "06-box-ambulance-alb.png",
+"refl": "06-box-ambulance-refl.png"
 },
 {
 "slot": "CAR_CLASSIC_PICKUP",
@@ -30116,7 +30224,10 @@
 -11,
 -14
 ]
-]
+],
+"parts": "24-touring-supercar-parts.png",
+"alb": "24-touring-supercar-alb.png",
+"refl": "24-touring-supercar-refl.png"
 },
 {
 "slot": "CAR_LIMO",
@@ -30930,7 +31041,10 @@
 -12,
 -18
 ]
-]
+],
+"parts": "03-retro-patrol-coupe-parts.png",
+"alb": "03-retro-patrol-coupe-alb.png",
+"refl": "03-retro-patrol-coupe-refl.png"
 },
 {
 "slot": "CAR_POLICE_SUV",
@@ -31744,7 +31858,10 @@
 -11,
 -17
 ]
-]
+],
+"parts": "02-highway-patrol-sedan-parts.png",
+"alb": "02-highway-patrol-sedan-alb.png",
+"refl": "02-highway-patrol-sedan-refl.png"
 }
 ],
 "elev": [

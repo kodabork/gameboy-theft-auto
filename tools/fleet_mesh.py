@@ -17,7 +17,8 @@ NO_VOTE = {24}                     # clean textures where the speck vote only ea
 W3 = np.array((0.30, 0.59, 0.11))
 # per vehicle id: material index -> material id, where the automatic sort gets it wrong
 OVERRIDE = {38: {3: 5},          # expedition utility: the black roof rack is trim, not glass
-            26: {8: 1}}          # widebody roadster (open top): the windscreen is drawn as plain grey
+            26: {8: 1},          # widebody roadster (open top): the windscreen is drawn as plain grey
+            25: {2: 0}}          # widebody sports coupe: the body kit (arch flares) is painted in the body colour
 # per vehicle id: windows painted into a texture: (materials or None for the one-texture body,
 # darkest-glass brightness limit, lowest glass height / H, steepest |normal z|)
 TEXGLASS = {24: (None, 0.20, 0.50, 0.95),         # touring supercar: one texture, black glass
@@ -105,11 +106,17 @@ def find_wheels(T):
             P = T[g].reshape(-1, 3); P = P[P[:, 2] < P[:, 2].min() + 0.03]
             xc = (np.percentile(P[:, 0], 5) + np.percentile(P[:, 0], 95)) / 2
             ylo, yhi = np.percentile(P[:, 1], 1), np.percentile(P[:, 1], 99)
-            r = None
+            r = None; best = None
             for k in np.unique(comp[g]):
                 Q = T[comp == k].reshape(-1, 3); lo, hi = Q.min(0), Q.max(0); e = hi - lo
-                if abs(e[0] - e[2]) < 0.06 and 0.45 < e[2] < 1.1 and e[1] < 0.7 and abs((lo[0] + hi[0]) / 2 - xc) < 0.15:
-                    r = max(r or 0, e[2] / 2)
+                d = abs((lo[0] + hi[0]) / 2 - xc)
+                # a round part (the tyre) near the contact patch; a body kit near the ground can pull the
+                # patch centre off, so the tyre's own centre and width win
+                if abs(e[0] - e[2]) < 0.06 and 0.45 < e[2] < 1.1 and e[1] < 0.7 and d < 0.6 and (best is None or d < best[0]):
+                    best = (d, e[2] / 2, (lo[0] + hi[0]) / 2, lo[1], hi[1])
+            if best is not None:
+                _, r, xc, ylo0, yhi0 = best
+                if best[0] > 0.15: ylo, yhi = ylo0, yhi0
             if r is None:
                 V = np.unique(T.reshape(-1, 3), axis=0)
                 V = V[(V[:, 1] >= ylo - 0.02) & (V[:, 1] <= yhi + 0.02) & (np.abs(V[:, 0] - xc) < 0.75) & (V[:, 2] > 0.30) & (V[:, 2] < 1.1)]
@@ -117,6 +124,11 @@ def find_wheels(T):
                 h, e = np.histogram(rc, bins=np.arange(0.28, 0.455, 0.005))
                 r = float(e[np.convolve(h, (1, 2, 1), 'same').argmax()] + 0.0025)
             out.append((xc, r, ylo, yhi))
+    # both wheels on an axle are the same: the smaller estimate (a body kit only ever makes one too big)
+    for i in range(len(out)):
+        for j in range(len(out)):
+            if i != j and np.sign(out[i][0]) == np.sign(out[j][0]) and out[j][1] < out[i][1] - 0.03:
+                xc_, r_, a_, b_ = out[i]; out[i] = (out[j][0], out[j][1], a_, b_)
     return out
 
 def decimate(T, g=0.015):
@@ -211,13 +223,13 @@ def classify(T, C, A, N, MI, mats, vid):
     for xc, r, ylo, yhi in find_wheels(T):
         d = np.hypot(cen[:, 0] - xc, zc - r) / r
         w = (d < 1.02) & (cen[:, 1] > ylo - 0.10) & (cen[:, 1] < yhi + 0.10)
-        core |= (d < 0.97) & (cen[:, 1] > ylo - 0.08) & (cen[:, 1] < yhi + 0.08)    # surely wheel (domed hub caps stick out), whatever the material
+        core |= ((d < 0.97) & (cen[:, 1] > ylo - 0.03) & (cen[:, 1] < yhi + 0.03)) | ((d < 0.70) & (cen[:, 1] > ylo - 0.08) & (cen[:, 1] < yhi + 0.08))    # surely wheel (domed hub caps stick out; arch flares don't count), whatever the material
         inw |= w; rel = np.where(w, np.minimum(rel, d), rel)
     wheel = np.zeros(len(T), bool)
     for mi in np.unique(MI):
         sel = MI == mi
-        if atl[sel].all(): wheel |= sel & inw                               # one-texture body: per triangle
-        elif area[sel & inw].sum() > 0.7 * area[sel].sum(): wheel |= sel
+        if atl[sel].all(): wheel |= sel & core                              # one-texture body: per triangle, only surely inside (not arch flares)
+        elif area[sel & core].sum() > 0.7 * area[sel].sum(): wheel |= sel     # (core: arch flares beside the tyre are body)
     wheel |= core
     wheel &= (mat != 4) & (mat != 8)
     tyre = wheel & ((Lt < 0.25) | ((rel > 0.8) & (Lt < 0.5)))       # dark is rubber (or a black steel wheel); grey printed sidewalls too; white walls stay

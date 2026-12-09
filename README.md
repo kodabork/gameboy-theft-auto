@@ -24,6 +24,20 @@ cartridges or ROMs of it, or use it in anything commercial without written permi
 copyright holder (kodabork).
 The vehicle sprites are made from CC BY 4.0 models; their creators are credited in `art/fleet/CREDITS.md`.
 
+## What's new in v1.8
+- **Cars that look like part of the same world.** Each car's 3D model is now lined up with its
+  Codex picture, so every pixel knows whether it is paint, glass, tyre, wheel, chrome, lamp or trim.
+  - **Glass:** every car's windows get the same dark tint, including cars whose windows were open
+    or missing in the model.
+  - **Paint:** keeps Codex's own shading, with a soft clear-coat gloss that mirrors the same street
+    and sky the game lights its cars with, so no car looks like clay.
+  - **Colours:** a dozen white, grey or dull cars were repainted in brighter colours that suit the
+    game's palette (red, yellow, green, blue, sky blue, orange, purple, teal), toned down a notch.
+    The AE86-style tuner you start in stays white and black.
+  - **Highlights:** much softer, never blown out.
+  - **Fixes:** tyres are black on every car, the compact van's bonnet is body colour, the
+    ambulance's stripes are clean, and the stray speck beside the white van is gone.
+
 ## What's new in v1.7
 - **Cleaner junctions.** The map's roads were rebuilt so a junction never joins more than four
   roads, no two roads meet at a sliver angle, there are no short stubs between junctions, no road
