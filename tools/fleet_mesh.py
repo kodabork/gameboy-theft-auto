@@ -20,10 +20,10 @@ OVERRIDE = {38: {3: 5},          # expedition utility: the black roof rack is tr
             26: {8: 1},          # widebody roadster (open top): the windscreen is drawn as plain grey
             25: {2: 0}}          # widebody sports coupe: the body kit (arch flares) is painted in the body colour
 # per vehicle id: windows painted into a texture: (materials or None for the one-texture body,
-# darkest-glass brightness limit, lowest glass height / H, steepest |normal z|)
+# darkest-glass brightness limit, lowest glass height / H, steepest |normal z|, optional brightness floor)
 TEXGLASS = {24: (None, 0.20, 0.50, 0.95),         # touring supercar: one texture, black glass
             33: (None, 0.40, 0.55, 0.98),         # family sedan: one texture, grey glass (about 0.22 against 0.7+ paint)
-            11: (None, 1.10, 0.55, 0.92)}         # classic pony coupe: one texture, light grey glass against blue paint (flat white stripes excluded by the slope)
+            11: (None, 1.10, 0.55, 0.985, 0.30)}  # classic pony coupe: one texture, grey and white glass (stripes are near black: brightness floor 0.30)
 # per vehicle id: open windows or empty window holes (no glass in the model). The cabin's outer hull
 # (per 5 cm slice, set 2 cm inside) is added as glass over x from..to and above the belt z0, so a hole
 # shows glass while solid body on the hull stays in front. Metres: (x from, x to, z0 belt, z1 roof).
@@ -207,7 +207,7 @@ def classify(T, C, A, N, MI, mats, vid):
     mat[(mat == 5) & (zc > 0.6 * H) & (np.abs(fn[:, 2]) < 0.85) & (np.abs(cen[:, 0]) < 0.7 * Lh)] = 1
     # windows painted into a texture (set per vehicle)
     if vid in TEXGLASS:
-        ms, lmax, zmin, nzmax = TEXGLASS[vid]
+        ms, lmax, zmin, nzmax = TEXGLASS[vid][:4]; lmin = TEXGLASS[vid][4] if len(TEXGLASS[vid]) > 4 else -1.0
         sel = atl.copy() if ms is None else np.isin(MI, ms)
         # judge each 8 cm patch by its average brightness, so texture grain and specks don't decide
         vk = np.floor(cen / 0.08).astype(np.int64); vk = (vk[:, 0] * 1000003 + vk[:, 1]) * 1000003 + vk[:, 2]
@@ -215,7 +215,7 @@ def classify(T, C, A, N, MI, mats, vid):
         wa = area * sel
         Lm = np.bincount(inv, wa * Lt, len(u)) / np.maximum(np.bincount(inv, wa, len(u)), 1e-12)
         Sm = np.bincount(inv, wa * sat, len(u)) / np.maximum(np.bincount(inv, wa, len(u)), 1e-12)
-        g = sel & (Lm[inv] < lmax) & (Sm[inv] < 0.10) & (zc > zmin * H) & (np.abs(fn[:, 2]) < nzmax)
+        g = sel & (Lm[inv] < lmax) & (Lm[inv] > lmin) & (Sm[inv] < 0.10) & (zc > zmin * H) & (np.abs(fn[:, 2]) < nzmax)
         gf = np.bincount(inv, area * g, len(u)) / np.maximum(np.bincount(inv, wa, len(u)), 1e-12)
         g |= sel & (gf[inv] > 0.5)                              # slivers and specks in a glass patch go with it
         mat[g] = 1

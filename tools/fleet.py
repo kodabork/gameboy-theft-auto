@@ -231,7 +231,10 @@ PAL_SAT = float(os.environ.get('FLEET_PAL_SAT', '0.70'))
 RECOLOR = {} if os.environ.get('FLEET_RECOLOR', '1') == '0' else {
     28: ('green', 0.42, 0.27), 10: 'blue', 31: 'yellow', 35: 'yellow', 33: 'red', 27: 'red', 29: 'green',
     25: 'orange', 16: 'green', 18: 'red', 19: 'orange', 24: 'blue', 12: 'yellow'}
-KEEP_PAINT = {1, 2, 3, 4, 36, 37}          # the owner's favourites (SWAT van, taxi, off-roader) and the police cars (two-tone: the tone pass greyed the white): paint exactly as Codex drew it
+KEEP_PAINT = {1, 2, 3, 4, 11, 36, 37}          # the owner's favourites (SWAT van, taxi, off-roader) and the police cars (two-tone: the tone pass greyed the white): paint exactly as Codex drew it
+IMG_GLASS = set()                  # windows taken from the render itself (unsaturated pixels near the model's glass), where a model's glass is offset
+HUE = {11: 'blue'}                 # keep the render's shading and stripes, palette hue (the pony coupe was purple-blue)
+HUE_SAT = 0.80
 TONE_SD = float(os.environ.get('FLEET_TONE_SD', '0.42'))     # shading spread flat cars are brought up to (the taxi has 0.45)
 TONE_KMAX = 2.6
 TONE_H = float(os.environ.get('FLEET_TONE_H', '0.40'))       # highlights roll off toward 1.4x the body's median brightness
@@ -248,7 +251,7 @@ CC_GAIN = float(os.environ.get('FLEET_CC_GAIN', '0.8'))
 MISMATCH = float(os.environ.get('FLEET_MISMATCH', '0.20'))   # paint colour farther than this from the render keeps the render's colour
 SHADE_SD = 0.30                                        # spread of paint shading, the same on every car
 
-def restyle(rgb, msk, parts, alb, refl=None, recol=None, keep=False):
+def restyle(rgb, msk, parts, alb, refl=None, recol=None, keep=False, img_glass=False, hue=None):
     """parts: 0 empty, else renderer material id + 1 (1 paint, 2 glass, ...); alb: the model's sRGB albedo.
     Paint keeps the Codex shading (brightness relative to the car's median paint brightness) on the
     model's own paint colour; glass gets one shared tint; then highlights roll off (KNEE/ROLL),
@@ -315,6 +318,31 @@ def restyle(rgb, msk, parts, alb, refl=None, recol=None, keep=False):
                 cp = cp + (tgt - cp) * a_
         out[paint] = cp[paint]
     glass = msk & (parts == 2)
+    if img_glass:
+        # the model's windows don't line up with this car's render: take the window shapes from the render
+        # itself, the unsaturated pixels on or within 2 px of the model's glass (saturated ones are body)
+        reg = glass.copy()
+        for _ in range(2):
+            reg = reg | np.roll(reg, 1, 0) | np.roll(reg, -1, 0) | np.roll(reg, 1, 1) | np.roll(reg, -1, 1)
+        sat0 = rgb.max(-1) - rgb.min(-1)
+        glass = msk & reg & (parts != 3) & (parts != 4) & (sat0 < 0.14)
+    if hue is not None:
+        # keep the render's shading and stripes, turn its paint hue to one of the palette's (same brightness
+        # and colour strength): chroma direction replaced, magnitude kept
+        T = np.array(PALETTE[hue], np.float32); d = T - float(T @ Wl); d = d / max(float(np.linalg.norm(d)), 1e-3)
+        Lp = out @ Wl; ch = out - Lp[..., None]; mag = np.linalg.norm(ch, axis=-1)
+        sel = msk & ~glass & (mag > 0.08) & ((parts == 1) | (parts == 2))
+        m0 = float(np.median(mag[sel])) if sel.any() else 0.0
+        # every paint pixel brighter than the dark stripes: palette hue, and colour strength at least a
+        # share of the body's that grows with brightness (sky glare on the roof and boot lid turns blue,
+        # not white); the brightest panels are pulled down
+        stripe = (alb @ Wl < 0.12) & (alb.max(-1) > 0) & (alb.max(-1) - alb.min(-1) < 0.08)   # the model's own colours: black (grey, not blue) stripes
+        pp = msk & ~glass & ~stripe & ((parts == 1) | (parts == 2)) & ((mag > 0.08) | (Lp > 0.25))
+        sp_ = msk & stripe & (parts == 1)
+        out[sp_] = (np.minimum(Lp, 0.30)[..., None] * np.ones(3, np.float32))[sp_]   # stripes stay dark grey, whatever the glare
+        Ln = np.where(Lp > 0.38, 0.38 + (Lp - 0.38) * 0.40, Lp)
+        mn = np.maximum(mag * HUE_SAT, m0 * HUE_SAT * 0.85 * np.clip((Lp - 0.25) / 0.25, 0, 1))
+        out[pp] = (Ln[..., None] + d[None, None] * mn[..., None])[pp]
     if glass.any():
         refl = np.clip(L - float(np.median(L[glass])), -0.05, 0.45)
         out[glass] = (GLASS + refl[..., None] * GLASS_REFL)[glass]
@@ -389,7 +417,7 @@ def frames(art_dir, slot):
         refl = None
         if slot.get('refl') and os.path.exists(os.path.join(art_dir, slot['refl'])):
             refl = np.asarray(Image.open(os.path.join(art_dir, slot['refl'])).convert('RGBA'), np.float32) / 255.0
-        sheet = restyle(sheet, idx > 0, parts, alb, refl, RECOLOR.get(slot['id']), slot['id'] in KEEP_PAINT)
+        sheet = restyle(sheet, idx > 0, parts, alb, refl, RECOLOR.get(slot['id']), slot['id'] in KEEP_PAINT, slot['id'] in IMG_GLASS, HUE.get(slot['id']))
     W_m, H_m, L_m = slot['dims_m']
     out = []
     for (lv, i, yaw, j), (x, y, w, h, ox, oy) in zip(headings(), slot['rects']):
