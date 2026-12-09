@@ -54,7 +54,7 @@ def load(path):
             data = view(im['bufferView']) if 'bufferView' in im else open(os.path.join(d, os.path.basename(im['uri'])), 'rb').read()
             imgs[src] = np.asarray(Image.open(io.BytesIO(data)).convert('RGBA'), np.float32) / 255
         return imgs[src]
-    T, C, A, N, MI = [], [], [], [], []
+    T, C, A, N, MI, CR = [], [], [], [], [], []
     def walk(ni, M):
         n = g['nodes'][ni]
         L = np.eye(4)
@@ -81,8 +81,9 @@ def load(path):
                 m = g['materials'][mi] if mi >= 0 else {}
                 pb = m.get('pbrMetallicRoughness', {})
                 fac = np.array(pb.get('baseColorFactor', [1, 1, 1, 1]), np.float64)
+                fac_raw = fac.copy()                             # as stored (linear): what the part sorting is tuned on
                 fac[:3] = np.clip(fac[:3], 0, 1) ** (1 / 2.2)      # glTF factors are linear; textures and our albedo are sRGB
-                col = np.tile(fac, (len(I), 1))
+                col = np.tile(fac, (len(I), 1)); craw = np.tile(fac_raw, (len(I), 1))
                 t = pb.get('baseColorTexture')
                 uvk = 'TEXCOORD_%d' % (t.get('texCoord', 0) if t else 0)
                 if t is not None and uvk in at:
@@ -98,15 +99,15 @@ def load(path):
                         uv = UV[I[:, 0]] * bc[0] + UV[I[:, 1]] * bc[1] + UV[I[:, 2]] * bc[2]
                         x = (uv[:, 0] % 1 * w).astype(int).clip(0, w - 1); y = (uv[:, 1] % 1 * h).astype(int).clip(0, h - 1)
                         cs.append(tex[y, x])
-                    col = col * np.mean(cs, 0)
+                    col = col * np.mean(cs, 0); craw = craw * np.mean(cs, 0)
                 if 'COLOR_0' in at:
                     vc = acc(at['COLOR_0'])
                     if vc.shape[1] == 3: vc = np.concatenate([vc, np.ones((len(vc), 1))], 1)
-                    col = col * vc[I].mean(1)
-                T.append(Pw[I]); C.append(col[:, :3]); A.append(col[:, 3])
+                    col = col * vc[I].mean(1); craw = craw * vc[I].mean(1)
+                T.append(Pw[I]); C.append(col[:, :3]); A.append(col[:, 3]); CR.append(craw[:, :3])
                 N.append(Nm[I] if Nm is not None else np.full((len(I), 3, 3), np.nan))
                 MI.append(np.full(len(I), mi))
         for c in n.get('children', []): walk(c, W)
     for ni in g['scenes'][g.get('scene', 0)]['nodes']: walk(ni, np.eye(4))
     T = np.concatenate(T)[..., [2, 0, 1]]; N = np.concatenate(N)[..., [2, 0, 1]]
-    return T, np.concatenate(C), np.concatenate(A), N, np.concatenate(MI), g['materials']
+    return T, np.concatenate(C), np.concatenate(A), N, np.concatenate(MI), g['materials'], np.concatenate(CR)

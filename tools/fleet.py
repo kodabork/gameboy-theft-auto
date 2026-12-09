@@ -216,6 +216,49 @@ def even(pal, counts, slot):
     Ln = np.clip(mu + (L - mu) * k, 0.02, 1.2)
     return np.clip(c * (Ln / np.maximum(L, 1e-4))[:, None], 0, 1.2)
 
+# Glass and paint from the part maps (tools/fleet_mask.py), then one grade toward the game palette
+GLASS = np.array((0.075, 0.095, 0.115), np.float32)    # every car's windows: one dark blue-grey tint
+GLASS_REFL = np.array((0.50, 0.57, 0.65), np.float32)  # ... with the Codex reflections kept, cooled and softened
+P_SAT, P_WARM = 1.12, 0.02
+SHADE_SD = 0.30                                        # spread of paint shading, the same on every car
+
+def restyle(rgb, msk, parts, alb):
+    """parts: 0 empty, else renderer material id + 1 (1 paint, 2 glass, ...); alb: the model's sRGB albedo.
+    Paint keeps the Codex shading (brightness relative to the car's median paint brightness) on the
+    model's own paint colour; glass gets one shared tint; then highlights roll off (KNEE/ROLL),
+    saturation and warmth are nudged toward the buildings' palette."""
+    Wl = np.array((0.30, 0.59, 0.11), np.float32)
+    L = rgb @ Wl
+    out = rgb.copy()
+    paint = msk & (parts == 1) & (alb.max(-1) > 0)
+    if paint.sum() > 50:
+        shade = L / max(float(np.median(L[paint])), 1e-3)
+        # the same light on every car: smooth the grain out of the Codex shading (3x3, paint only),
+        # then bring its spread to one target (flat renders get more form, harsh ones less)
+        pm = paint.astype(np.float32); sp = shade * pm
+        box = lambda a: sum(np.roll(np.roll(a, dy, 0), dx, 1) for dy in (-1, 0, 1) for dx in (-1, 0, 1))
+        sm = box(sp) / np.maximum(box(pm), 1e-6)
+        sd = float(np.std(sm[paint]))
+        k = min(max(SHADE_SD / max(sd, 1e-3), 0.6), 1.8)
+        sm = 1 + (sm - 1) * k
+        # the model's paint colour, 3x3 median over paint pixels: weathering specks and stray texels go
+        st = np.stack([np.roll(np.roll(np.where(paint[..., None], alb, np.nan), dy, 0), dx, 1) for dy in (-1, 0, 1) for dx in (-1, 0, 1)])
+        with np.errstate(all='ignore'):
+            am = np.nanmedian(st, 0)
+        am = np.where(np.isfinite(am), am, alb)
+        out[paint] = (am * np.clip(sm, 0.15, 2.0)[..., None])[paint]
+    glass = msk & (parts == 2)
+    if glass.any():
+        refl = np.clip(L - float(np.median(L[glass])), -0.05, 0.45)
+        out[glass] = (GLASS + refl[..., None] * GLASS_REFL)[glass]
+    Lo = out @ Wl
+    Ln = np.where(Lo > KNEE, KNEE + ROLL * (1 - np.exp(-(Lo - KNEE) / ROLL)), Lo)
+    out = out * (Ln / np.maximum(Lo, 1e-4))[..., None]
+    lum = (out @ Wl)[..., None]
+    out = lum + (out - lum) * P_SAT
+    out = out * np.array((1 + P_WARM, 1.0, 1 - P_WARM), np.float32)
+    return np.clip(out, 0, 1)
+
 def tame(pal, counts):
     """Calm the atlas renders' glare (owner: too many highlights, the cars end up looking white).
     The white sky reflections on a coloured car take on its paint colour, then every colour's
@@ -253,16 +296,21 @@ def frames(art_dir, slot):
     if RENDERED.get(art_dir) and os.environ.get('FLEET_GRADE', '1') != '0':
         lum = (pal * np.array((0.30, 0.59, 0.11), np.float32)).sum(-1, keepdims=True)
         pal = np.clip(lum + (pal - lum) * REND_SAT, 0, 1)      # one saturation lift for every rendered car
-    elif os.environ.get('FLEET_GRADE', '1') != '0':
+    elif os.environ.get('FLEET_GRADE', '1') != '0' and not slot.get('parts'):
         cnt = np.bincount(idx.ravel(), minlength=len(pal))[:len(pal)]
         pal = grade(tame(even(pal, cnt, slot['slot']), cnt))
+    sheet = pal[idx]
+    if slot.get('parts') and os.environ.get('FLEET_GRADE', '1') != '0':
+        parts = np.asarray(Image.open(os.path.join(art_dir, slot['parts'])))
+        alb = np.asarray(Image.open(os.path.join(art_dir, slot['alb'])).convert('RGB'), np.float32) / 255.0
+        sheet = restyle(sheet, idx > 0, parts, alb)
     W_m, H_m, L_m = slot['dims_m']
     out = []
     for (lv, i, yaw, j), (x, y, w, h, ox, oy) in zip(headings(), slot['rects']):
         e, s = ELEV[lv]
         ix = idx[y:y + h, x:x + w]
         m = ix > 0
-        rgb = pal[ix]
+        rgb = sheet[y:y + h, x:x + w]
         # grow the box so the shadow fits round the body
         g = int(math.ceil(0.6 / s)) + 2
         H2, W2 = h + 2 * g, w + 2 * g
