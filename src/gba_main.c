@@ -4,6 +4,7 @@
 #include "hudart.h"
 #include "sound.h"
 #include "portraits.h"
+#include "minigames.h"
 extern int g_face, g_face_x, g_face_y;
 extern void irq_handler(void);
 
@@ -286,6 +287,9 @@ int main(void)
             static int map_pal;                  /* the city map borrows sky entries 1..6 for its markers */
             if (g_hud.map) { for (int i = 0; i < 7; i++) PAL_BG[1 + i] = map_marker_rgb[i]; map_pal = 1; }
             else if (map_pal) { map_pal = 0; palette_tod(PAL_BG, day_pal, m); }
+            static int mpal;                     /* golf loads its own greens over the city's entries 8.. */
+            if (mini_pal_n) { for (int i = 0; i < mini_pal_n; i++) PAL_BG[8 + i] = mini_pal[i]; mpal = 1; }
+            else if (mpal) { mpal = 0; palette_tod(PAL_BG, day_pal, m); }
         }
         Camera cam; int nobj;
         if (!g_hud.shop && !g_hud.mini && !g_hud.map) game_build_scene(&cam, sprs, &nobj); else nobj = 0;

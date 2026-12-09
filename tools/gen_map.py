@@ -12,6 +12,7 @@ from PIL import Image, ImageDraw
 MW = 3072
 GRASS_, WATER, SAND, GRASS, DIRT, ROAD, ROADC, ROADE, PATH, GRAVEL = range(10)
 LOT, SIDEWALK, PARK = 10, 11, 12            # new codes (lot surface, sidewalk, park lawn)
+GGREEN = 13                                 # golf green and tee (GRASS is the fairway)
 
 # ------------------------------------------------------------------ geometry helpers
 def chaikin(pts, it=3, closed=True):
@@ -506,7 +507,95 @@ def build_cells():
     edge_ok = (R > 0)
     # lines: dashed centre (2-lane roads), solid edge lines just inside the kerb
     M[road & edge_ok & (np.abs(lat) <= 3) & ((R & 128) > 0)] = ROADC
+    paint_golf(M)
     return M, R, landm
+
+# ------------------------------------------------------------------ Gull Island Golf Links (tools/make_golf.py)
+GOLF = {}
+def golf_course():
+    if not GOLF:
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import make_golf
+        poly, S, org, trees = make_golf.build(mp=PARKS['golf'])
+        GOLF.update(mod=make_golf, S=S, org=org, trees=trees)
+    return GOLF
+
+def paint_golf(M):
+    """the course's surfaces on the park lawn (roads and sidewalks keep theirs): rough stays park lawn,
+    fairway GRASS (mowing stripes), green and tee GGREEN, bunkers SAND, ponds WATER"""
+    g = golf_course(); G = g['mod']; S = g['S']; u0, v0, px = g['org']
+    pts = np.array(PARKS['golf']); x0, y0 = pts.min(0).astype(int) - 2; x1, y1 = pts.max(0).astype(int) + 3
+    yy, xx = np.mgrid[y0:y1, x0:x1] + 0.5
+    c, s_ = math.cos(-G.PARK_ROT), math.sin(-G.PARK_ROT)
+    dx, dy = xx - G.PARK_C[0], yy - G.PARK_C[1]
+    u = (dx * c - dy * s_) / G.MAP_SCALE; v = (dx * s_ + dy * c) / G.MAP_SCALE
+    j = ((u - u0) / px).astype(int); i = ((v - v0) / px).astype(int)
+    ok = (i >= 0) & (i < S.shape[0]) & (j >= 0) & (j < S.shape[1])
+    k = np.full(u.shape, G.OUT, np.uint8); k[ok] = S[i[ok], j[ok]]
+    sub = M[y0:y1, x0:x1]; lawn = sub == PARK
+    for kk, mm in ((G.FAIR, GRASS), (G.GREEN, GGREEN), (G.TEE, GGREEN), (G.SAND, SAND), (G.WATER_, WATER)):
+        sub[lawn & (k == kk)] = mm
+    GOLF['box'] = (x0, y0, x1, y1)
+
+def point_in(x, y, poly):
+    inside = False
+    for (ax, ay), (bx, by) in zip(poly, poly[1:] + poly[:1]):
+        if (ay > y) != (by > y) and x < ax + (y - ay) * (bx - ax) / (by - ay): inside = not inside
+    return inside
+
+def golf_trees():
+    """the course's trees on the map (m), scaled like the course"""
+    g = golf_course(); G = g['mod']
+    return [G.to_map(u, v) for u, v in g['trees']]
+
+CLUB_W, CLUB_D, CLUB_H = 24.0, 14.0, 7.5
+def place_clubhouse(M, occ):
+    """the clubhouse: a two-storey building on the park side of the ring road nearest the course's
+    CLUBHOUSE spot, its front on the sidewalk; returns the building and its door (x, y, ex, ey)"""
+    G = golf_course()['mod']
+    cx, cy = G.to_map(*G.CLUBHOUSE)
+    best = None
+    for pts, cls in roads:
+        if cls == 'highway': continue
+        P = np.array(pts, float); sl = np.hypot(*(P[1:] - P[:-1]).T); cum = np.concatenate([[0], np.cumsum(sl)])
+        if cum[-1] < CLUB_W + 6: continue
+        for i in range(len(sl)):
+            if sl[i] < 1e-6: continue
+            t = min(max(((cx - P[i][0]) * (P[i + 1][0] - P[i][0]) + (cy - P[i][1]) * (P[i + 1][1] - P[i][1])) / sl[i] ** 2, 0), 1)
+            q = P[i] + (P[i + 1] - P[i]) * t; d = math.hypot(cx - q[0], cy - q[1])
+            if best is None or d < best[0]: best = (d, P, cum, cum[i] + t * sl[i], W[cls] / 2)
+    d, P, cum, s0, w = best
+    s0 = min(max(s0, CLUB_W / 2 + 1), cum[-1] - CLUB_W / 2 - 1)
+    def at(sv):
+        i = min(max(np.searchsorted(cum, sv) - 1, 0), len(cum) - 2)
+        return P[i] + (P[i + 1] - P[i]) * ((sv - cum[i]) / max(cum[i + 1] - cum[i], 1e-6))
+    A, B = at(s0 - CLUB_W / 2), at(s0 + CLUB_W / 2)
+    tx, ty = (B - A) / np.hypot(*(B - A)); mx, my = (A + B) / 2
+    nx, ny = -ty, tx
+    if (cx - mx) * nx + (cy - my) * ny < 0: nx, ny = -nx, -ny          # toward the course
+    def edge(q):                                          # distance from q along n to the first cell past the sidewalk
+        f = 0.0
+        while M[int(q[1] + ny * f), int(q[0] + nx * f)] in (ROAD, ROADC, ROADE, SIDEWALK): f += 0.25
+        return f + ((q[0] - mx) * nx + (q[1] - my) * ny)
+    f0 = max(edge(at(s0 + CLUB_W * k)) for k in (-0.5, -0.25, 0, 0.25, 0.5)) + 0.3
+    fm = edge(at(s0)) - 0.3                               # the sidewalk's edge in front of the door
+    cs = [(mx + nx * b_ + tx * a_, my + ny * b_ + ty * a_) for a_, b_ in
+          ((-CLUB_W / 2, f0), (CLUB_W / 2, f0), (CLUB_W / 2, f0 + CLUB_D), (-CLUB_W / 2, f0 + CLUB_D))]
+    xs = [c[0] for c in cs]; ys = [c[1] for c in cs]
+    x0, x1, y0, y1 = int(min(xs)) - 1, int(max(xs)) + 2, int(min(ys)) - 1, int(max(ys)) + 2
+    yy, xx = np.mgrid[y0:y1, x0:x1] + 0.5
+    lo = (xx - mx) * tx + (yy - my) * ty; la = (xx - mx) * nx + (yy - my) * ny
+    under = (np.abs(lo) <= CLUB_W / 2 + 1.5) & (la >= f0 - 0.4) & (la <= f0 + CLUB_D + 1.5)
+    sub = M[y0:y1, x0:x1]
+    keep = np.isin(sub, [ROAD, ROADC, ROADE, SIDEWALK, WATER])
+    sub[under & ~keep] = LOT
+    walk = (np.abs(lo) <= 2.0) & (la >= fm - 0.5) & (la < f0 + 0.5)    # a paved path from the street to the door
+    sub[walk & ~keep] = SIDEWALK
+    occ[y0:y1, x0:x1][under] = True
+    door = (float(mx + nx * (f0 - 0.8)), float(my + ny * (f0 - 0.8)), float(-nx * 1.8), float(-ny * 1.8))
+    b = dict(c=cs, h=CLUB_H, d='gull', row=0, cls='edge', fw=CLUB_W, fn=(-nx, -ny), club=True)
+    print("clubhouse at", round(mx, 1), round(my, 1), "A", A.round(1), "B", B.round(1), "f0", round(f0, 1), "fm", round(fm, 1), 'door', [round(v, 1) for v in door], 'from the course spot', round(d, 1), 'm')
+    return b, door
 
 # ------------------------------------------------------------------ vector ground: 2 m cells naming their road segment
 # Each 64 m chunk holds 32 x 32 cells of 2 m. A cell byte is either a background material (bit 7 set:
@@ -561,7 +650,7 @@ def build_vector(landm, M1):
     cell = np.zeros((N, N), np.uint8)
     # background: sample the 1 m material map at the cell centre
     bg = M1[1::2, 1::2]
-    BGCODE = {LOT: 0x80, WATER: 0x81, PARK: 0x82, SAND: 0x83, GRASS: 0x84, SIDEWALK: 0x85}
+    BGCODE = {LOT: 0x80, WATER: 0x81, PARK: 0x82, SAND: 0x83, GRASS: 0x84, SIDEWALK: 0x85, GGREEN: 0x86}
     for k_, v in BGCODE.items(): cell[bg == k_] = v
     cell[(bg == ROAD) | (bg == ROADC) | (bg == ROADE)] = 0x80
     side = []                                         # surface beyond each side's sidewalk: sampled from the 1 m map
@@ -596,7 +685,7 @@ def pack_chunks(segs, sid, inside_n, cell):
             table.append(index[key])
     return chunks, table
 
-BGRGB = {0x80: (196, 188, 172), 0x81: (60, 104, 150), 0x82: (92, 140, 74), 0x83: (226, 210, 160), 0x84: (100, 150, 80), 0x85: (160, 158, 152)}
+BGRGB = {0x80: (196, 188, 172), 0x81: (60, 104, 150), 0x82: (92, 140, 74), 0x83: (226, 210, 160), 0x84: (100, 150, 80), 0x85: (160, 158, 152), 0x86: (118, 178, 96)}
 def decode_preview(chunks, table, segs, side, x0, y0, size, ppm):
     """draw the ground the way the game will: what the renderer computes per pixel"""
     n = size * ppm; img = np.zeros((n, n, 3), np.uint8)
@@ -738,7 +827,7 @@ def place_buildings(M):
     return out, occ
 
 # ------------------------------------------------------------------ shops: doors on a street frontage
-SHOP_GUN, SHOP_STORE, SHOP_PAWN, SHOP_CARS, SHOP_BOWL, SHOP_POOL, SHOP_CLUB = range(7)
+SHOP_GUN, SHOP_STORE, SHOP_PAWN, SHOP_CARS, SHOP_BOWL, SHOP_POOL, SHOP_CLUB, SHOP_GOLF = range(8)
 # (district, type), in the game's shop order: shop 0 is a pool hall and shop 1 a bowling alley (host keys
 # 0xF10 + i), the four strip clubs are shops 32-35 (DEBUG_SHOP=33)
 SHOP_TAB = [('oldtown', SHOP_POOL), ('oldtown', SHOP_BOWL),
@@ -768,7 +857,7 @@ def place_shops(M, blds, trees, lamps):
         return True
     cand = {}
     for b in blds:
-        if b.get('rail') or b['row'] != 0 or b['fw'] < 10 or b['cls'] == 'highway': continue
+        if b.get('rail') or b.get('club') or b['row'] != 0 or b['fw'] < 10 or b['cls'] == 'highway': continue
         c = b['c']; nx, ny = b['fn']
         mx, my = (c[0][0] + c[1][0]) / 2 + nx * 0.8, (c[0][1] + c[1][1]) / 2 + ny * 0.8
         xi, yi = int(mx), int(my)
@@ -807,9 +896,14 @@ def place_trees(M, occ):
     occ[M == PARK] = False                                # park lawn is open ground for trees
     park = (M == PARK)
     ys, xs = np.nonzero(park[::4, ::4])
+    gx0, gy0, gx1, gy1 = GOLF['box']
     for j in r.sample(range(len(xs)), len(xs)):
         x, y = xs[j] * 4 + r.uniform(0, 4), ys[j] * 4 + r.uniform(0, 4)
-        if r.random() < 0.16 and park[int(y), int(x)] and free(x, y, 4.0): put(x, y, 4.0, 0)
+        if r.random() < 0.16 and park[int(y), int(x)] and free(x, y, 4.0):
+            if gx0 <= x < gx1 and gy0 <= y < gy1 and point_in(x, y, PARKS['golf']): continue    # the course has its own
+            put(x, y, 4.0, 0)
+    for x, y in golf_trees():                             # the course's trees, in the rough clear of play
+        if park[int(y), int(x)] and free(x, y, 2.4): put(x, y, 2.4, 0)
     # yards and open land: back gardens (heights, brookside, cliffside, gull, seaside)
     lot = (M == LOT) & ~occ
     ys, xs = np.nonzero(lot[::6, ::6])
@@ -973,7 +1067,7 @@ def build_radar(M, blds):
     N = MW // 2
     m = M[0::2, 0::2]
     rd = np.full((N, N), 1, np.uint8)
-    rd[(m == WATER)] = 3; rd[m == SIDEWALK] = 10; rd[(m == PARK) | (m == GRASS)] = 11; rd[m == SAND] = 12
+    rd[(m == WATER)] = 3; rd[m == SIDEWALK] = 10; rd[(m == PARK) | (m == GRASS) | (m == GGREEN)] = 11; rd[m == SAND] = 12
     road = np.isin(M, [ROAD, ROADC, ROADE]).reshape(N, 2, N, 2).any(axis=(1, 3))
     rd[road] = 2
     return rd
@@ -1375,9 +1469,13 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
                               *[n[0] for n in nrm], *[n[1] for n in nrm], *lens, int(round(b['h'] * U)), int(round(base * U)) - 4,
                               MATN['CONCRETE'], MATN['CONCRETE'], RAIL_STYLE, 2 | skip << 4)
             continue
-        mats, wm = WALL_MATS[b['d']]
+        if b.get('club'):                                 # the golf clubhouse: fixed look, no random draws
+            mats, wm = None, None
+        else:
+            mats, wm = WALL_MATS[b['d']]
         h = b['h']
-        mat = MATN[r.choice(mats)]; wmat = MATN[wm]
+        if mats is None: mat, wmat = MATN['BROWN'], MATN['TRIM']
+        else: mat = MATN[r.choice(mats)]; wmat = MATN[wm]
         if b['d'] == 'downtown' and h > 40 and r.random() < 0.5: mat, wmat = MATN['GLASS'], MATN['SILVER']
         base = min(h_at(HC, x, y) for x, y in c)
         ci = [(int(round(x * U)), int(round(y * U))) for x, y in c]
@@ -1471,6 +1569,8 @@ if __name__ == '__main__':
     M, R, landm = build_cells()
     print('land km2', landm.sum() / 1e6, 'unique 64 m tiles (1 m cells)', stats(M))
     blds, occ = place_buildings(M)
+    club, club_door = place_clubhouse(M, occ)
+    blds.append(club)
     print('buildings', len(blds), {d: sum(1 for b in blds if b['d'] == d) for d in DSTYLE})
     segs, sid, inside_n, cell, side = build_vector(landm, M)
     chunks, table = pack_chunks(segs, sid, inside_n, cell)
@@ -1506,6 +1606,7 @@ if __name__ == '__main__':
     rails = place_rails(M) if not os.environ.get('NO_RAILS') else []
     print('guard rails', len(rails), 'pieces', round(sum(math.hypot(r_['c'][1][0] - r_['c'][0][0], r_['c'][1][1] - r_['c'][0][1]) for r_ in rails) / 1000, 2), 'km')
     shops = place_shops(M, blds, trees, lamps)
+    shops.append(club_door + (SHOP_GOLF,))                # shop 36: the golf clubhouse
     print('shops', len(shops))
     blds = blds + rails
     write_blob(os.path.join(out, 'newmap.bin'), sys.argv[2] if len(sys.argv) > 2 else os.path.join(out, 'newmap_gen.h'), chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs, navcounts, shops, district_chunks(M))
@@ -1513,7 +1614,7 @@ if __name__ == '__main__':
     for name, (x0, y0) in (('oldtown', (1000, 1950)), ('downtown', (1050, 1150)), ('brook', (1900, 1500)), ('hills', (1150, 380)), ('shore', (850, 1300))):
         decode_preview(chunks, table, segs, side, x0 + OFS - 64, y0 + OFS - 64, 128, 4).save(os.path.join(out, 'dec_%s.png' % name))
     pal = {WATER: (72, 128, 186), LOT: (214, 204, 184), SIDEWALK: (170, 168, 160), ROAD: (90, 90, 96), ROADC: (230, 200, 70), ROADE: (240, 240, 240), PARK: (110, 160, 90)}
-    pal[SAND] = (232, 216, 168)
+    pal[SAND] = (232, 216, 168); pal[GRASS] = (124, 184, 92); pal[GGREEN] = (150, 210, 110)
     img = np.zeros((MW, MW, 3), np.uint8)
     for k, c in pal.items(): img[M == k] = c
     im = Image.fromarray(img); dd = ImageDraw.Draw(im)

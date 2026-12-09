@@ -264,6 +264,7 @@ static int wrap_lines(const char *l1, const char *l2, int width, char out[3][40]
 
 /* drawing helpers for the minigames */
 void hud_blit(const Img *im, int x, int y) { blit_img(im, x, y); }
+void hud_blit_to(u16 *dst, const Img *im, int x, int y) { u16 *o = FBH; FBH = dst; blit_img(im, x, y); FBH = o; }   /* into a 240x160 buffer */
 void hud_rect(int x, int y, int w, int h, int c) { rect(x, y, w, h, c); }
 void hud_text(int x, int y, const char *s, int col, int scale) { text_f(x, y, s, col, scale); }
 void hud_px(int x, int y, int c) { put_px(x, y, c); }
@@ -489,7 +490,7 @@ void hud_draw(u16 *fb)
             return;
         }
         blit_img(room_img[t], 0, 0);
-        if (t == NROOMS - 1) {                   /* the club: dancers on the stage (out of step) and the bouncer */
+        if (t == 6) {                            /* the club: dancers on the stage (out of step) and the bouncer */
             int f = g_hud.club_fr;
             blit_img(stage_img[0][f], stage_pos[0][f][0], stage_pos[0][f][1]);
             int g = (f + 3) & (NCLUB_FR - 1);

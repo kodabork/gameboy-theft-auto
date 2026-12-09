@@ -36,7 +36,7 @@ TILT = math.radians(4)
 FOCAL = 0.78 * W
 HZ = 0.36                            # horizon row as a fraction of the height                     # pixels (logical 240-wide screen)
 CLERK_Y = 4.75                       # depth of the clerk's feet
-CLERK_X = {'gun': 0.0, 'store': 0.3, 'pawn': -0.3, 'cars': 2.0, 'bowl': 0.0, 'pool': 1.6, 'club': 2.2}
+CLERK_X = {'gun': 0.0, 'store': 0.3, 'pawn': -0.3, 'cars': 2.0, 'bowl': 0.0, 'pool': 1.6, 'club': 2.2, 'golf': 0.4}
 
 def rays():
     j, i = np.mgrid[0:H * SS, 0:W * SS].astype(f32)
@@ -374,7 +374,40 @@ def booth_room():
 
 BOOTH_Y = 3.05                                      # where the private dancer stands
 
-ROOMS = [('gun', gun_room), ('store', store_room), ('pawn', pawn_room), ('cars', car_room), ('bowl', bowl_room), ('pool', pool_room), ('club', club_room)]
+def golf_room():
+    """the golf clubhouse pro shop: wood panelling, green carpet, racks of clubs and bags, a window on the course"""
+    r = Room(9)
+    shell(r, (0.50, 0.34, 0.20), (0.16, 0.36, 0.20), 'plain', 'wood', ceil=(0.90, 0.88, 0.82))
+    r.box((-2.9, 7.14, 1.0), (2.9, 7.16, 2.5), (0.55, 0.78, 0.95), 'emit')              # the big window: sky
+    r.box((-2.9, 7.13, 1.0), (2.9, 7.15, 1.55), (0.36, 0.62, 0.30), 'emit')             # the course beyond
+    r.box((-1.2, 7.12, 1.0), (0.4, 7.14, 1.28), (0.50, 0.76, 0.38), 'emit')             # a fairway
+    r.box((0.9, 7.11, 1.3), (1.6, 7.13, 1.6), (0.20, 0.42, 0.20), 'emit')               # trees
+    r.box((-2.6, 7.11, 1.32), (-1.9, 7.13, 1.66), (0.18, 0.40, 0.20), 'emit')
+    for x in (-2.95, -1.0, 1.0, 2.95):                                                  # window bars
+        r.box((x - 0.05, 7.08, 1.0), (x + 0.05, 7.12, 2.5), (0.92, 0.90, 0.85))
+    r.box((-2.95, 7.08, 0.95), (2.95, 7.12, 1.0), (0.92, 0.90, 0.85)); r.box((-2.95, 7.08, 2.5), (2.95, 7.12, 2.56), (0.92, 0.90, 0.85))
+    r.box((-3.2, -1, 0.9), (-3.15, 7.2, 0.96), (0.32, 0.20, 0.10), 'wood')              # dado rails
+    r.box((3.15, -1, 0.9), (3.2, 7.2, 0.96), (0.32, 0.20, 0.10), 'wood')
+    for k in range(3):                                                                  # club racks on the left wall
+        y0 = 0.4 + k * 1.1
+        r.box((-3.15, y0, 0.0), (-2.75, y0 + 0.9, 0.55), (0.30, 0.18, 0.10), 'wood')
+        for j in range(7):
+            yy = y0 + 0.08 + j * 0.115; hgt = 1.05 + 0.04 * ((j * 5 + k) % 3)
+            r.box((-3.0, yy, 0.55), (-2.98, yy + 0.02, hgt), (0.75, 0.75, 0.78))      # shafts
+            r.box((-3.06, yy - 0.02, hgt), (-2.92, yy + 0.05, hgt + 0.08), (0.12, 0.12, 0.12) if j % 2 else (0.70, 0.70, 0.74))  # heads
+    for (x, y, c) in ((2.55, 0.8, (0.70, 0.12, 0.12)), (2.65, 1.6, (0.12, 0.22, 0.55)), (2.5, 2.5, (0.90, 0.90, 0.88))):   # golf bags, right
+        r.box((x - 0.2, y - 0.2, 0.0), (x + 0.2, y + 0.2, 0.95), c)
+        r.box((x - 0.21, y - 0.21, 0.40), (x + 0.21, y + 0.21, 0.46), (0.15, 0.15, 0.15))
+        for j in range(3): r.box((x - 0.12 + j * 0.1, y - 0.05, 0.95), (x - 0.06 + j * 0.1, y + 0.05, 1.15 + 0.05 * j), (0.18, 0.18, 0.18) if j != 1 else (0.75, 0.70, 0.40))
+    counter(r, top=(0.28, 0.17, 0.09), front=(0.36, 0.22, 0.12), ftex='wood')
+    r.box((-2.2, 3.9, 1.05), (-1.6, 4.25, 1.15), (0.95, 0.95, 0.95), 'plain', True)    # a box of balls on the counter
+    for j in range(4): r.box((-2.15 + j * 0.14, 3.95, 1.15), (-2.05 + j * 0.14, 4.05, 1.25), (1.0, 1.0, 1.0), 'plain', True)
+    r.box((-2.2, 7.1, 2.62), (-0.6, 7.12, 2.9), (0.12, 0.30, 0.16)); r.box((0.6, 7.1, 2.62), (2.2, 7.12, 2.9), (0.12, 0.30, 0.16))  # pennants
+    r.box((-0.45, 7.06, 2.58), (0.45, 7.1, 2.95), (0.85, 0.70, 0.25), 'emit')            # the club crest
+    return r
+
+ROOMS = [('gun', gun_room), ('store', store_room), ('pawn', pawn_room), ('cars', car_room), ('bowl', bowl_room), ('pool', pool_room), ('club', club_room),
+         ('golf', golf_room)]
 
 # ------------------------------------------------------------------ minigame art
 LANE_CAM = (np.array((0.0, -2.5, 1.6), f32), math.radians(-6), 300.0, 0.30)   # camera, tilt, focal, horizon
@@ -554,6 +587,115 @@ import os as _os
 NEXTP = bool(_os.environ.get('NEXT_ASSETS'))        # next version: realistic mesh people
 if NEXTP:
     from humanmesh import MeshHuman
+
+# ------------------------------------------------------------------ the golfer (golf minigame): the player, bent over a club
+# Swing frames by the angle of the hands round the chest in the swing plane: 0 address, + back, - through.
+GOLF_SWING = [(0, 0), (55, 95), (115, 250), (-8, -8), (-80, -100), (-140, -215)]   # (hands, shaft) angles: address, takeaway, top, impact, through, finish
+GOLF_YAW, GOLF_ELEV = -math.pi / 2 + 0.55, math.radians(10)    # seen from behind the ball, looking down the line (target +y)
+def _ik(sh, H, pole, l1=0.28, l2=0.30):
+    d = H - sh; L = float(np.linalg.norm(d))
+    if L > l1 + l2 - 0.005: H = sh + d / L * (l1 + l2 - 0.005); d = H - sh; L = l1 + l2 - 0.005
+    u = d / L
+    ca = np.clip((l1 * l1 + L * L - l2 * l2) / (2 * l1 * L), -1, 1)
+    pv = pole - (pole @ u) * u; pv /= np.linalg.norm(pv)
+    el = sh + u * l1 * ca + pv * l1 * np.sqrt(1 - ca * ca)
+    fd = (H - el) / np.linalg.norm(H - el)
+    return (sh, el, H - fd * 0.05, H)
+
+class Golfer(Human):
+    """faces +x, target to the left (+y). th: the hands' angle in the swing plane (degrees)"""
+    def __init__(self, outfit, th, psd):
+        super().__init__(outfit, 0.0, mode='idle')
+        J = self.J; P = J['pelvis'].copy()
+        a = 0.62 if abs(th) < 130 else 0.30          # bent over from the hips
+        turn = math.radians(0.55 * max(-100, min(100, th)))    # shoulders turn with the swing
+        def bend(v):
+            r = v - P
+            x, y = r[0] * math.cos(turn) + r[1] * math.sin(turn), -r[0] * math.sin(turn) + r[1] * math.cos(turn)
+            x, z = x * math.cos(a) + r[2] * math.sin(a), -x * math.sin(a) + r[2] * math.cos(a)
+            return P + np.array((x - 0.06, y, z), f32)
+        for k in ('waist', 'chest', 'neck0', 'neck1', 'head'): J[k] = bend(J[k])
+        J['head'] = J['head'] + np.array((0.0, 0.0, 0.02), f32)
+        # a wider stance, knees flexed
+        legs = []
+        for sg, l in zip((1, -1), self.legs):
+            o = np.array((0, sg * 0.07, 0), f32)
+            legs.append([l[0], l[1] + o * 0.6 + np.array((0.05, 0, -0.02), f32), l[2] + o, l[3] + o, l[4] + o])
+        self.legs = legs
+        sh = [bend(arm[0] - np.array((0, 0, 0), f32)) for arm in self.arms]
+        C0 = (sh[0] + sh[1]) / 2
+        addr = P + np.array((0.30, 0.03, -0.30), f32)           # the hands at address
+        d0 = addr - C0; r = float(np.linalg.norm(d0)); d0 /= r
+        e = np.array((0, -1.0, 0), f32); e = e - (e @ d0) * d0; e /= np.linalg.norm(e)
+        t = math.radians(th)
+        G = C0 + r * (math.cos(t) * d0 + math.sin(t) * e)
+        ps = math.radians(psd)
+        sd = addr + np.array((0.25, -0.02, -0.65), f32) - addr; sd /= np.linalg.norm(sd)   # the shaft at address
+        # the shaft turns in the swing plane with the hands (address shaft rotated by ps about the plane normal)
+        nrm = np.cross(d0, e); nrm /= np.linalg.norm(nrm)
+        S = sd * math.cos(ps) + np.cross(nrm, sd) * math.sin(ps) + nrm * (nrm @ sd) * (1 - math.cos(ps))
+        self.club_a = G + S * 0.02; self.club_b = G + S * 0.92
+        Lh, Rh = G, G + S * 0.09
+        self.arms = [_ik(sh[0], Lh, np.array((0.2, 0.4, -1.0), f32)), _ik(sh[1], Rh, np.array((0.2, -0.6, -1.0), f32))]
+
+if NEXTP:
+    class GolferMesh(MeshHuman):
+        def build(self):
+            MeshHuman.build(self)
+            if getattr(self.H, 'no_club', False): return
+            H = self.H; a, b = H.club_a, H.club_b
+            S = (b - a) / np.linalg.norm(b - a)
+            u = np.cross(S, (0, 0, 1.0)); u = u / max(np.linalg.norm(u), 1e-6); v = np.cross(S, u)
+            T = []
+            def tube(p0, p1, r, n=6):
+                for k in range(n):
+                    a0, a1 = 2 * math.pi * k / n, 2 * math.pi * (k + 1) / n
+                    o0 = (u * math.cos(a0) + v * math.sin(a0)) * r; o1 = (u * math.cos(a1) + v * math.sin(a1)) * r
+                    T.append((p0 + o0, p1 + o0, p1 + o1)); T.append((p0 + o0, p1 + o1, p0 + o1))
+            tube(a, b, 0.013)
+            hd = b + np.cross(S, u) * 0.0
+            toe = H.club_b + np.cross((0, 0, 1.0), S) * 0.0
+            # the head: a small block at the end of the shaft, pointing away from the golfer
+            fw = np.array((1.0, 0, 0)); fw = fw - (fw @ S) * S; fw /= max(np.linalg.norm(fw), 1e-6)
+            tube(b - S * 0.01, b + fw * 0.11, 0.030)
+            tri = np.array(T, np.float32)
+            self.tris = np.concatenate([self.tris, tri]); self.tags = np.concatenate([self.tags, np.array(['club'] * len(T))])
+            fn = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]); fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-9)
+            self.fn = np.concatenate([self.fn, fn]); self.vn = np.concatenate([self.vn, np.repeat(fn[:, None], 3, 1)])
+        def shade(self, p, n, view, tag, ao):
+            r = MeshHuman.shade(self, p, n, view, tag, ao)
+            alb, mat = r if isinstance(r, tuple) else (r, None)
+            c = tag == 'club'
+            alb[c] = (0.80, 0.80, 0.84)
+            if mat is not None: mat[c] = 8; return alb, mat
+            return alb
+
+GOLF_PX = 62
+def golfer_head(px_h):
+    """the club head at address, in pixels from the feet: render frame 0 with and without the club"""
+    th, psd = GOLF_SWING[0]
+    out = []
+    for nc in (False, True):
+        g = Golfer('player', th, psd); g.no_club = nc
+        who = GolferMesh('player', human=g) if NEXTP else g
+        rgb, m, ox, oy = sprite_img(who, GOLF_YAW, GOLF_ELEV, 1.75 / px_h, 160, 110, 10)
+        full = np.zeros((200, 200), bool); full[150 + oy:150 + oy + m.shape[0], 100 + ox:100 + ox + m.shape[1]] = m
+        out.append(full)
+    club = out[0] & ~out[1]
+    ys, xs = np.nonzero(club)
+    k = np.argmax(ys * 4 + xs)                              # the lowest, then rightmost club pixel
+    return int(xs[k] - 100), int(ys[k] - 150)
+
+def golfer_frames(px_h=64):
+    """the swing frames, about px_h pixels tall: [(rgb, mask, ox, oy)] with ox, oy from the feet"""
+    out = []
+    s = 1.75 / px_h
+    for th, psd in GOLF_SWING:
+        g = Golfer('player', th, psd)
+        who = GolferMesh('player', human=g) if NEXTP else g
+        rgb, m, ox, oy = sprite_img(who, GOLF_YAW, GOLF_ELEV, s, 160, 110, 10)
+        out.append((rgb, m, ox, oy))
+    return out
 def sprite_img(model, yaw, elev, scale, w, up, down):
     mesh = hasattr(model, 'render_mesh')
     rgb, m, sm, ox, oy, upx = render_frame(model, yaw, elev, scale, w, up, down, shadow=False, ss=3 if mesh else 2, outline=not mesh)
@@ -580,7 +722,7 @@ def car_layer():
 
 if __name__ == '__main__':
     imgs = []; prev = []
-    outfits = {'gun': 'green', 'store': 'grey', 'pawn': 'suit', 'cars': 'white', 'bowl': 'red', 'pool': 'navy', 'club': 'dee'}
+    outfits = {'gun': 'green', 'store': 'grey', 'pawn': 'suit', 'cars': 'white', 'bowl': 'red', 'pool': 'navy', 'club': 'dee', 'golf': 'white'}
     for name, fn in ROOMS:
         rgb, fgm = render_room(fn())
         if name == 'cars':                                   # the car on the showroom floor
@@ -601,7 +743,7 @@ if __name__ == '__main__':
             imgs.append(('clerkpos_%s_%d' % (name, up), (x0, y0)))
     L = ['/* generated by tools/make_interiors.py: shop rooms, counters and clerks as palette indices, 0 = transparent */',
          '#include "engine.h"', '#include "interiors.h"']
-    Hh = ['#ifndef INTERIORS_H', '#define INTERIORS_H', '#include "logo.h"', '/* per shop type (0 gun, 1 store, 2 pawn, 3 cars, 4 bowling, 5 pool, 6 club) */', '#define NROOMS 7',
+    Hh = ['#ifndef INTERIORS_H', '#define INTERIORS_H', '#include "logo.h"', '/* per shop type (0 gun, 1 store, 2 pawn, 3 cars, 4 bowling, 5 pool, 6 club, 7 golf) */', '#define NROOMS 8',
           'extern const Img *const room_img[NROOMS], *const front_img[NROOMS], *const clerk_img[NROOMS][2];', 'extern const s16 clerk_pos[NROOMS][2][2];']
     pos = {}
     for name, a in imgs:
@@ -615,6 +757,37 @@ if __name__ == '__main__':
         for k in range(0, len(flat), 40): L.append('  ' + ','.join(str(int(v)) for v in flat[k:k + 40]) + ',')
         L.append('};')
         L.append('static const Img %s = { %d, %d, %s_px };' % (name, w, h, name))
+    # the golfer's swing frames (golf minigame), offsets from the feet, and the club head at address
+    gfr = golfer_frames(GOLF_PX)
+    for k, (rgb, m, ox, oy) in enumerate(gfr):
+        a = to_idx(rgb, m); h, w = a.shape
+        L.append('static const u8 golfer_%d_px[%d] __attribute__((aligned(4))) = {' % (k, w * h))
+        flat = a.reshape(-1)
+        for q in range(0, len(flat), 40): L.append('  ' + ','.join(str(int(v)) for v in flat[q:q + 40]) + ',')
+        L.append('};'); L.append('static const Img golfer_%d = { %d, %d, golfer_%d_px };' % (k, w, h, k))
+    L.append('const Img *const golfer_img[NGOLF_FR] = { %s };' % ', '.join('&golfer_%d' % k for k in range(len(gfr))))
+    L.append('const s16 golfer_pos[NGOLF_FR][2] = { %s };' % ', '.join('{%d,%d}' % (ox, oy) for _, _, ox, oy in gfr))
+    hx, hy = golfer_head(GOLF_PX)
+    L.append('const s16 golfer_head[2] = { %d, %d };' % (hx, hy))
+    Hh += ['#define NGOLF_FR %d' % len(gfr), 'extern const Img *const golfer_img[NGOLF_FR];', 'extern const s16 golfer_pos[NGOLF_FR][2], golfer_head[2];']
+    # trees for the golf shot view, in a few sizes (drawn by distance)
+    from sprites_sdf import Tree
+    rgb, m, ox, oy = sprite_img(Tree(), 0.0, math.radians(5), 0.05, 200, 220, 10)
+    tree_m = m.shape[0] * 0.05
+    TREE_PX = [100, 72, 52, 38, 28, 20, 14, 10, 7]
+    for k, hp in enumerate(TREE_PX):
+        rgb, m, ox, oy = sprite_img(Tree(), 0.0, math.radians(5), tree_m / hp, 200, 220, 10)
+        a = to_idx(rgb, m); h, w = a.shape
+        L.append('static const u8 gtree_%d_px[%d] __attribute__((aligned(4))) = {' % (k, w * h))
+        flat = a.reshape(-1)
+        for q in range(0, len(flat), 40): L.append('  ' + ','.join(str(int(v)) for v in flat[q:q + 40]) + ',')
+        L.append('};'); L.append('static const Img gtree_%d = { %d, %d, gtree_%d_px };' % (k, w, h, k))
+        imgs.append(('gtreepos_%d' % k, (ox, oy)))
+    L.append('const Img *const gtree_img[NGTREE] = { %s };' % ', '.join('&gtree_%d' % k for k in range(len(TREE_PX))))
+    L.append('const s16 gtree_pos[NGTREE][2] = { %s };' % ', '.join('{%d,%d}' % dict(imgs)['gtreepos_%d' % k] for k in range(len(TREE_PX))))
+    L.append('const u8 gtree_px[NGTREE] = { %s };' % ', '.join(map(str, TREE_PX)))
+    Hh += ['#define NGTREE %d' % len(TREE_PX), '#define GTREE_H_DM %d   /* the tree is this tall (1/10 m) */' % round(tree_m * 10),
+           'extern const Img *const gtree_img[NGTREE];', 'extern const s16 gtree_pos[NGTREE][2];', 'extern const u8 gtree_px[NGTREE];']
     names = [n for n, _ in ROOMS]
     L.append('const Img *const room_img[NROOMS] = { %s };' % ', '.join('&room_' + n for n in names))
     L.append('const Img *const front_img[NROOMS] = { %s };' % ', '.join('&front_' + n for n in names))

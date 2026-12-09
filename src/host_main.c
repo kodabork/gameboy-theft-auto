@@ -67,7 +67,8 @@ int main(int argc, char **argv)
             if (keys >= 0xFE0 && keys <= 0xFE8) { void game_debug_tp_mission(int); game_debug_tp_mission(keys - 0xFE0); keys = 0; }
             if (keys >= 0xFF0 && keys <= 0xFF3) { void game_debug_tp_mission(int); game_debug_tp_mission(keys - 0xFF0); keys = 0; }
             game_update((u16)keys, 16384 / 20);
-            { int game_tod(void), game_daylight_screen(void); palette_tod(pal, day_pal, game_daylight_screen() ? 720 : game_tod()); if (g_hud.map) for (int i = 0; i < 7; i++) pal[1 + i] = map_marker_rgb[i]; }
+            { int game_tod(void), game_daylight_screen(void); palette_tod(pal, day_pal, game_daylight_screen() ? 720 : game_tod()); if (g_hud.map) for (int i = 0; i < 7; i++) pal[1 + i] = map_marker_rgb[i];
+              { extern u16 mini_pal[]; extern int mini_pal_n; for (int i = 0; i < mini_pal_n; i++) pal[8 + i] = mini_pal[i]; } }
             Camera cam; int no;
             if (getenv("LAMPCAR")) { void game_debug_lampcar(int, int, int, int); int m, d, an, la; sscanf(getenv("LAMPCAR"), "%d,%d,%d,%d", &m, &d, &an, &la); game_debug_lampcar(m, d, an, la); }
             game_build_scene(&cam, objs, &no);   /* every frame, as on the GBA (camera smoothing) */

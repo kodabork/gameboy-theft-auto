@@ -27,7 +27,9 @@ if [ -n "$NEWMAP" ]; then
     EXTRA_CF="$EXTRA_CF -DNEWMAP"
     HILLS_AS="-Wa,-defsym,NEWMAP=1"
     mkdir -p build/newmap
-    [ -f build/newmap/newmap.bin ] && [ build/newmap/newmap.bin -nt tools/gen_map.py ] || python3 tools/gen_map.py build/newmap src/newmap_gen.h > build/newmap/gen.log
+    [ -f build/newmap/newmap.bin ] && [ build/newmap/newmap.bin -nt tools/gen_map.py ] && [ build/newmap/newmap.bin -nt tools/make_golf.py ] || python3 tools/gen_map.py build/newmap src/newmap_gen.h > build/newmap/gen.log
+    # the golf minigame's course (Gull Island; gen_map paints the same course into the map)
+    [ src/golf_course.h -nt tools/make_golf.py ] || python3 tools/make_golf.py build/golf src/golf_course.h > /dev/null
     NM_O="build/newmap.o build/newmap_bin.o build/nmrun.o"
 fi
 CF="$EXTRA_CF -g --target=arm-none-eabi -mcpu=arm7tdmi -mfloat-abi=soft -O2 -ffreestanding -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-stack-protector -Wall -Wno-unused-function"

@@ -842,7 +842,7 @@ EWRAM_BSS u8 nm_zone[2][5][128];                   /* [lane lines on][class][|la
    (lat >= 0, side0... see nm_seg_px) or 0xF1, the dashes 0xF2 (yellow) and 0xF3 (white). Road cells lie
    within about 15 m of their segment's centre line (gen_map.py build_vector), so no clamp is needed. */
 EWRAM_BSS u8 nm_zs[2][5][512];
-/* nm_pal8: palette bases [background code & 7] (0..5), [7] asphalt, [8] yellow line, [9] white line */
+/* nm_pal8: palette bases [background code & 7] (0..6), [7] asphalt, [8] yellow line, [9] white line */
 EWRAM_BSS u8 nm_pal8[16];
 EWRAM_BSS const NmSeg *nm_segs_p;
 #define NB_ASPH (8 + MAT_ASPHALT * 8 + 1)
@@ -851,8 +851,9 @@ EWRAM_BSS const NmSeg *nm_segs_p;
 __attribute__((section(".romcode"))) static void nm_zones_init(void)
 {
     static const u8 w8s[5] = NM_CLS_W8;
-    static const u8 bg8[6] = { 8 + MAT_CONCRETE * 8, 8 + MAT_WATER * 8, 8 + MAT_GRASS * 8, 8 + MAT_SAND * 8, 8 + MAT_GRASS * 8, 8 + MAT_SIDEWALK * 8 };
-    for (int i = 0; i < 6; i++) nm_pal8[i] = bg8[i];
+    static const u8 bg8[7] = { 8 + MAT_CONCRETE * 8, 8 + MAT_WATER * 8, 8 + MAT_GRASS * 8, 8 + MAT_SAND * 8, 8 + MAT_GRASS * 8, 8 + MAT_SIDEWALK * 8,
+                               8 + MAT_GRASS * 8 + 1 };   /* 4 fairway, 6 green (lit grass) */
+    for (int i = 0; i < 7; i++) nm_pal8[i] = bg8[i];
     nm_pal8[7] = NB_ASPH; nm_pal8[8] = NB_YEL; nm_pal8[9] = NB_WHITE;
     nm_segs_p = nm_segs;
     for (int ln = 0; ln < 2; ln++)
@@ -888,7 +889,14 @@ __attribute__((section(".romcode"))) static void nm_zones_init(void)
 }
 static inline u32 nm_shade(u32 u, u32 v) { return ((u >> 21) * 0x9E3779B1u ^ (v >> 21) * 0x85EBCA77u) >> 31; }
 /* the palette base of a background or junction cell code */
-static inline u32 nm_bg(int c, u32 u, u32 v) { return c == NM_JUNCTION ? NB_ASPH : nm_pal8[c & 7] + nm_shade(u, v); }
+static inline u32 nm_bg(int c, u32 u, u32 v)
+{
+    if (c == NM_JUNCTION) return NB_ASPH;
+    c &= 7;
+    if (c == 4) return nm_pal8[4] + (((u + v) >> 22) & 1);    /* golf fairway: diagonal mowing stripes, 4 m */
+    if (c == 6) return nm_pal8[6];                            /* golf green and tee: even */
+    return nm_pal8[c] + nm_shade(u, v);
+}
 typedef struct { const NmSeg *s; s32 lat, lon, dlat, dlon; const u8 *zt; u8 sb[2]; } NmSegRun;
 /* set up a segment at map point (u, v) for steps (su, sv) */
 static __attribute__((noinline)) void nm_seg_setup(NmSegRun *R, const NmSeg *s, u32 u, u32 v, u32 su, u32 sv, int lanes)
@@ -1684,7 +1692,7 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) static void lamp_dot(in
    the ones it drew. The frame buffer under the sprite's box is saved first, so "drawn" also respects
    walls and nearer ground. Rare (one person, while the outline is lit): compact Thumb in ROM. */
 _Static_assert(SPR_NFRAMES <= SPR_OUTLINE, "sprite frame numbers must stay below the outline flag");
-EWRAM_BSS static u16 ol_buf[SCR_W * SCR_H];
+EWRAM_BSS u16 ol_buf[SCR_W * SCR_H] __attribute__((aligned(4)));   /* also the golf shot view's buffer (minigames.c) */
 __attribute__((noinline, section(".romcode"), THUMB_FN)) static void blit_outline(const SprFrame *f, int sx8, int sb8, int z, int flip)
 {
     int inv = (int)(((u32)z << 16) / f->upx) * 64 / 43;

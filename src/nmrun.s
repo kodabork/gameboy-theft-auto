@@ -146,6 +146,10 @@ nm_run_a:
     beq     .Lbgc
     and     r12, r12, #7
     ldrb    r7, [lr, r12]
+    cmp     r12, #4                     @ golf fairway: diagonal mowing stripes 4 m wide
+    beq     .Lstripe
+    cmp     r12, #6                     @ golf green and tee: even, no shading
+    beq     .Lbgc
     ldr     lr, =0x9E3779B1             @ per-cell shade: ((u >> 21) * K1 ^ (v >> 21) * K2) >> 31
     mov     r12, r10, lsr #21
     mul     r8, lr, r12
@@ -155,6 +159,13 @@ nm_run_a:
     eor     r8, r8, r9
     add     r7, r7, r8, lsr #31
 .Lbgc:
+    orr     r7, r7, r7, lsl #8
+    b       .Lbg0
+.Lstripe:
+    add     r12, r10, r11
+    mov     r12, r12, lsr #22
+    and     r12, r12, #1
+    add     r7, r7, r12
     orr     r7, r7, r7, lsl #8
 .Lbg0:
     add     r12, r7, r6

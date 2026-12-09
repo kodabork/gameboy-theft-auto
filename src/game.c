@@ -2401,8 +2401,8 @@ enum { GS_TITLE, GS_PLAY, GS_PAUSE, GS_DIALOG, GS_SHOP, GS_MINI };
 /* ------------------------------------------------------------ shops */
 /* Walk-in shops: a door marker on the east sidewalk of a block. Inside is a 2D room (interiors.c)
    with a buy menu. Any shop can be held up at gunpoint in free roam (never during a job). */
-enum { SHOP_GUN, SHOP_STORE, SHOP_PAWN, SHOP_CARS, SHOP_BOWL, SHOP_POOL, SHOP_CLUB };
-#define NSHOP_TYPES 7
+enum { SHOP_GUN, SHOP_STORE, SHOP_PAWN, SHOP_CARS, SHOP_BOWL, SHOP_POOL, SHOP_CLUB, SHOP_GOLF };
+#define NSHOP_TYPES 8
 typedef struct { wpos16 x, y; u8 type, bx, by; int cd; s8 ex, ey; } Shop;   /* ex, ey: the step out of the door (1/16 m) */        /* cd: ticks until it can be robbed again */
 #define MAX_SHOPS 40
 EWRAM_BSS static Shop shops[MAX_SHOPS];
@@ -2410,7 +2410,7 @@ static int nshops, shop_cur = -1, shop_away = 1, shop_rob, shop_take, shop_goal,
 static const char *shop_note; static int shop_note_t;
 static const char *shop_big; static int shop_big_t;          /* a big "+$200" after a win */
 static char *num_str(char *q, int v) { char t[10]; int n = 0; do { t[n++] = (char)('0' + v % 10); v /= 10; } while (v); while (n) *q++ = t[--n]; *q = 0; return q; }
-static const char *const shop_names[NSHOP_TYPES] = { "NY GUNS", "CORNER MART", "PAWN & LOAN", "MOTOR SALES", "HARBOR LANES", "EIGHT BALL CLUB", "THE VELVET ROOM" };
+static const char *const shop_names[NSHOP_TYPES] = { "NY GUNS", "CORNER MART", "PAWN & LOAN", "MOTOR SALES", "HARBOR LANES", "EIGHT BALL CLUB", "THE VELVET ROOM", "GULL ISLAND GOLF" };
 static int mini_bet, mini_paused, mini_sel;
 enum { K_GUN, K_HEAL, K_SELL, K_CAR, K_ROB, K_PLAY, K_WATCH, K_TIP, K_DANCE, K_TROUBLE };
 typedef struct { const char *label; s16 price; u8 kind, arg; u16 amt; } ShopItem;
@@ -2432,9 +2432,11 @@ static const ShopItem pool_items[] = { { "FRIENDLY 8-BALL    FREE", 0, K_PLAY, M
 static const ShopItem club_items[] = { { "WATCH THE SHOW     FREE", 0, K_WATCH, 0, 0 }, { "TIP THE DANCER", 20, K_TIP, 0, 0 },
                                        { "PRIVATE DANCE", 200, K_DANCE, 0, 0 }, { "BUY A DRINK  +25 HP", 15, K_HEAL, 25, 0 },
                                        { "START TROUBLE", 0, K_TROUBLE, 0, 0 } };
+static const ShopItem golf_items[] = { { "PRACTICE ROUND     FREE", 0, K_PLAY, MINI_GOLF, 0 },
+                                       { "9 HOLES VS BUCK", 200, K_PLAY, MINI_GOLF, 0 }, { "HIGH STAKES ROUND", 1000, K_PLAY, MINI_GOLF, 0 } };
 static const ShopItem rob_item = { "ROB THE PLACE", 0, K_ROB, 0, 0 };
-static const ShopItem *const shop_items[NSHOP_TYPES] = { gun_items, store_items, pawn_items, car_items, bowl_items, pool_items, club_items };
-static const u8 shop_nitems[NSHOP_TYPES] = { 5, 3, 3, 5, 3, 3, 5 };
+static const ShopItem *const shop_items[NSHOP_TYPES] = { gun_items, store_items, pawn_items, car_items, bowl_items, pool_items, club_items, golf_items };
+static const u8 shop_nitems[NSHOP_TYPES] = { 5, 3, 3, 5, 3, 3, 5, 3 };
 /* the club: a private dance in progress (time left), which dancer, the stage animation clock, and the
    radio as it was before you walked in (the club plays KICK 104.5) */
 static int club_booth, club_dancer, club_t, club_radio_on, club_station;
@@ -2599,7 +2601,7 @@ static void shop_update(u16 keys, u16 pressed, int dt)
     const ShopItem *it = items[menu_sel];
     if (it->kind == K_ROB) {
         shop_rob = 1; shop_take = 0; shop_loose = 0;
-        static const s16 goal[6] = { 1200, 450, 900, 2000, 700, 600 };
+        static const s16 goal[NSHOP_TYPES] = { 1200, 450, 900, 2000, 700, 600, 600, 1500 };
         shop_goal = goal[h->type] + (int)(rnd() % (u32)(goal[h->type] / 2));
         shop_say("HANDS UP! EMPTY THE REGISTER!");
         g_snd.sfx |= SFX_PUMP;
@@ -3878,7 +3880,7 @@ static void meta_update(u16 keys, u16 pressed, int dt)
             if ((pressed & KEY_A) && mini_sel == 1) { radio_step(1); g_hud.radio_t = 0; }
             if ((pressed & KEY_A) && mini_sel == 2) {        /* quit: back to the counter, the stake stays with the house */
                 g_snd.door = 1; mini_paused = 0; g_hud.menu_n = 0; g_hud.menu_note = 0;
-                gstate = GS_SHOP; g_hud.mini = 0; menu_sel = 0;
+                gstate = GS_SHOP; g_hud.mini = 0; mini_end(); menu_sel = 0;
                 q = note;
                 if (mini_bet) { for (a = "YOU QUIT. THE $"; *a; ) *q++ = *a++; q = num_str(q, mini_bet); for (a = " BET IS GONE"; *a; ) *q++ = *a++; *q = 0; }
                 else for (a = "YOU QUIT THE GAME"; (*q++ = *a++); ) ;
@@ -3893,9 +3895,9 @@ static void meta_update(u16 keys, u16 pressed, int dt)
         g_hud.menu_n = 0;
         int r = mini_update(keys, pressed, dt);
         if (r) {
-            gstate = GS_SHOP; g_hud.mini = 0;
+            gstate = GS_SHOP; g_hud.mini = 0; mini_end();
             if (r == 1) {                                /* the stake back plus the same again */
-                if (shop_cur >= 0 && shops[shop_cur].type == SHOP_POOL) st.pool_wins++; else st.bowl_wins++;
+                if (shop_cur >= 0 && shops[shop_cur].type == SHOP_POOL) st.pool_wins++; else if (shop_cur < 0 || shops[shop_cur].type != SHOP_GOLF) st.bowl_wins++;
                 if (mini_bet) {
                     pl.money += mini_bet * 2; g_snd.sfx |= SFX_PASS | SFX_CASH;
                     for (a = "YOU WON! BET $"; *a; ) *q++ = *a++;
@@ -3903,6 +3905,9 @@ static void meta_update(u16 keys, u16 pressed, int dt)
                     q = bigt; *q++ = '+'; *q++ = '$'; num_str(q, mini_bet * 2);
                     shop_big = bigt; shop_big_t = 3 * TICKS;
                 } else { g_snd.sfx |= SFX_PASS; for (a = "YOU WON THE FRIENDLY GAME!"; (*q++ = *a++); ) ; }
+            } else if (r == 3) {                         /* a tie (golf): the stake comes back */
+                pl.money += mini_bet;
+                for (a = mini_bet ? "ALL SQUARE: YOUR STAKE IS BACK" : "ALL SQUARE!"; (*q++ = *a++); ) ;
             } else if (mini_bet) {
                 for (a = "YOU LOST THE $"; *a; ) *q++ = *a++;
                 q = num_str(q, mini_bet); for (a = " BET"; *a; ) *q++ = *a++; *q = 0;

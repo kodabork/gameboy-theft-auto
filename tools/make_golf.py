@@ -3,14 +3,14 @@
 # space, MAP_SCALE larger than the map draws it (the park is about 500 x 360 m; nine real holes need
 # about twice that). Course frame: metres, u along the park's long axis (east), v across it (south),
 # origin at the park's centre.
-# Usage: python3 tools/make_golf.py build/golf      (writes preview.png and course.json)
+# Usage: python3 tools/make_golf.py build/golf [src/golf_course.h]   (preview.png and course.json; the game's course data)
 import math, json, os, sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 
-MAP_SCALE = 0.7               # map metres per course metre
-PARK_C = (440 + 36.0, 2435 + 36.0)     # gen_map: ellipse centre + OFS
-PARK_ROT = -0.15
+MAP_SCALE = 0.6               # map metres per course metre
+PARK_C = (468.0, 2472.0)      # map position of the course origin (fitted inside the park's ring road)
+PARK_ROT = -0.2
 
 # per hole: par, tee, the fairway's centre line (tee to green, with dogleg points), green centre and
 # radius, bunkers (centre, rx, ry), water (polygon). Course metres.
@@ -42,12 +42,25 @@ WATER = [   # ponds in play: (centre, rx, ry, angle)
 FAIRWAY_W = 30
 CLUBHOUSE = (330, -40)
 
-def park_poly():
-    sys.path.insert(0, os.path.dirname(__file__))
-    import gen_map                       # only the park's outline is used
+def to_map(u, v):
+    c, s = math.cos(PARK_ROT), math.sin(PARK_ROT)
+    return PARK_C[0] + (u * c - v * s) * MAP_SCALE, PARK_C[1] + (u * s + v * c) * MAP_SCALE
+
+def to_course(x, y):
+    c, s = math.cos(-PARK_ROT), math.sin(-PARK_ROT)
+    dx, dy = x - PARK_C[0], y - PARK_C[1]
+    return (dx * c - dy * s) / MAP_SCALE, (dx * s + dy * c) / MAP_SCALE
+
+def park_poly(mp=None):
+    """the park's outline in course metres (mp: the map outline; gen_map passes its own, since importing
+    gen_map from inside its own run would start it again)"""
+    if mp is None:
+        sys.path.insert(0, os.path.dirname(__file__))
+        import gen_map
+        mp = gen_map.PARKS['golf']
     c, s = math.cos(-PARK_ROT), math.sin(-PARK_ROT)
     out = []
-    for x, y in gen_map.PARKS['golf']:
+    for x, y in mp:
         dx, dy = x - PARK_C[0], y - PARK_C[1]
         out.append(((dx * c - dy * s) / MAP_SCALE, (dx * s + dy * c) / MAP_SCALE))
     return out
@@ -65,8 +78,8 @@ OUT, ROUGH, FAIR, GREEN, TEE, SAND, WATER_, TREE, HOUSE = range(9)
 COL = {OUT: (70, 110, 60), ROUGH: (64, 128, 52), FAIR: (104, 172, 70), GREEN: (128, 200, 92), TEE: (118, 186, 80),
        SAND: (226, 210, 150), WATER_: (60, 120, 190), TREE: (34, 80, 34), HOUSE: (150, 110, 80)}
 
-def build(px=0.5):
-    poly = park_poly()
+def build(px=0.5, mp=None):
+    poly = park_poly(mp)
     P = np.array(poly)
     u0, v0 = P.min(0) - 10; u1, v1 = P.max(0) + 10
     W, H = int((u1 - u0) / px), int((v1 - v0) / px)
@@ -162,5 +175,105 @@ def main(out):
     for h in info: print('hole %d  par %d  %d yd' % (h['hole'], h['par'], h['yards']))
     print('par', sum(h['par'] for h in info), 'yards', sum(h['yards'] for h in info), 'trees', len(trees))
 
+# ------------------------------------------------------------------ the game's course data
+GPX = 0.5                               # raster cell (m)
+TILE = 8                                # raster tiles of 8 x 8 cells, identical tiles stored once
+def emit(path):
+    """src/golf_course.h: the raster (codes 0 out of bounds, 1 rough, 2 fairway, 3 green, 4 tee, 5 sand,
+    6 water) in deduplicated 8 x 8 tiles of 4-bit cells, the holes, the green slopes and the trees.
+    Out of bounds: outside the park, or past the ring road round the course (the road and beyond)."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import gen_map
+    poly, S, (u0, v0, px), trees = build(GPX, gen_map.PARKS['golf'])
+    H, W = S.shape
+    code = np.zeros((H, W), np.uint8)
+    for k, c in ((ROUGH, 1), (FAIR, 2), (GREEN, 3), (TEE, 4), (SAND, 5), (WATER_, 6)): code[S == k] = c
+    # the ring road: cells within a road's asphalt and sidewalk are out of bounds, then keep only the
+    # region round the course's middle (flood fill)
+    uu, vv = np.meshgrid(u0 + (np.arange(W) + 0.5) * px, v0 + (np.arange(H) + 0.5) * px)
+    c_, s_ = math.cos(PARK_ROT), math.sin(PARK_ROT)
+    mx = PARK_C[0] + (uu * c_ - vv * s_) * MAP_SCALE; my = PARK_C[1] + (uu * s_ + vv * c_) * MAP_SCALE
+    x0, x1, y0, y1 = mx.min() - 20, mx.max() + 20, my.min() - 20, my.max() + 20
+    road = np.zeros((H, W), bool)
+    for pts, cls in gen_map.roads:
+        w = gen_map.W[cls] / 2 + 3.5
+        for (ax, ay), (bx, by) in zip(pts[:-1], pts[1:]):
+            if max(ax, bx) < x0 or min(ax, bx) > x1 or max(ay, by) < y0 or min(ay, by) > y1: continue
+            L = math.hypot(bx - ax, by - ay)
+            if L < 1e-6: continue
+            tx, ty = (bx - ax) / L, (by - ay) / L
+            qx, qy = mx - ax, my - ay
+            t = np.clip(qx * tx + qy * ty, 0, L)
+            road |= np.hypot(qx - t * tx, qy - t * ty) < w
+    code[road] = 0
+    mk = Image.fromarray(np.where(code > 0, 128, 0).astype(np.uint8)).copy()
+    sj, si = int((0 - u0) / px), int((0 - v0) / px)
+    while code[si, sj] == 0: sj += 1
+    ImageDraw.floodfill(mk, (sj, si), 255)
+    code[np.asarray(mk) != 255] = 0
+    # tiles
+    TH, TW = (H + TILE - 1) // TILE, (W + TILE - 1) // TILE
+    pad = np.zeros((TH * TILE, TW * TILE), np.uint8); pad[:H, :W] = code
+    tiles, index, tmap = [], {}, []
+    for tj in range(TH):
+        for ti in range(TW):
+            t = pad[tj * TILE:(tj + 1) * TILE, ti * TILE:(ti + 1) * TILE]
+            k = t.tobytes()
+            if k not in index: index[k] = len(tiles); tiles.append(t)
+            tmap.append(index[k])
+    U8 = 8                                                   # positions in 1/8 m from the raster's corner
+    P = lambda u, v: (int(round((u - u0) * U8)), int(round((v - v0) * U8)))
+    rng = np.random.default_rng(5)
+    holes = []
+    for n, h in enumerate(HOLES):
+        line = h['line']; g = line[-1]
+        a = rng.uniform(0, 2 * math.pi); off = h['green'] * 0.35
+        pin = (g[0] + math.cos(a) * off, g[1] + math.sin(a) * off)
+        sl = rng.uniform(8, 22); sa = rng.uniform(0, 2 * math.pi)          # green slope: mm per m
+        crown = int(rng.uniform(0, 3))                                       # mm per m^2 (domed greens)
+        aim = line[1]
+        def clear(q):                                        # no out of bounds within 18 m of q
+            for r in (6, 12, 18):
+                for k in range(24):
+                    x, y = q[0] + r * math.cos(k * math.pi / 12), q[1] + r * math.sin(k * math.pi / 12)
+                    i, j = int((y - v0) / px), int((x - u0) / px)
+                    if not (0 <= i < code.shape[0] and 0 <= j < code.shape[1]) or code[i, j] == 0: return False
+            return True
+        if len(line) > 2 and not clear(aim):                 # move the tee shot's aim point away from trouble
+            cand = [(aim[0] + dx, aim[1] + dy) for dx in range(-24, 25, 2) for dy in range(-24, 25, 2)]
+            ok = [q for q in cand if clear(q)]
+            if ok: aim = min(ok, key=lambda q: math.hypot(q[0] - aim[0], q[1] - aim[1]))
+        holes.append((h['par'], P(*line[0]), P(*aim), P(*g), P(*pin), int(h['green'] * U8),
+                      int(round(sl * math.cos(sa))), int(round(sl * math.sin(sa))), crown, round(length(line) * 1.0936)))
+    tr = [P(u, v) for u, v in trees if code[int((v - v0) / px), int((u - u0) / px)] == 1]
+    tr.sort(key=lambda t: (t[1] // 256, t[0] // 256, t))
+    L = ['/* generated by tools/make_golf.py: Gull Island Golf Links (9 holes) */',
+         '#define GC_PX_M 2           /* raster cells per metre */',
+         '#define GC_W %d' % W, '#define GC_H %d' % H, '#define GC_TW %d' % TW, '#define GC_TH %d' % TH,
+         '#define GC_NTILES %d' % len(tiles), '#define GC_NHOLES %d' % len(holes), '#define GC_NTREES %d' % len(tr)]
+    L.append('static const u8 gc_tiles[GC_NTILES][32] = {')
+    for t in tiles:
+        b = [int(t[y, x]) | int(t[y, x + 1]) << 4 for y in range(TILE) for x in range(0, TILE, 2)]
+        L.append('{' + ','.join(map(str, b)) + '},')
+    L.append('};')
+    L.append('static const u16 gc_map[GC_TH * GC_TW] = {')
+    for k in range(0, len(tmap), 32): L.append(','.join(map(str, tmap[k:k + 32])) + ',')
+    L.append('};')
+    L.append('/* par, tee, aim point (the first bend), green centre, pin (1/8 m); green radius (1/8 m); slope x, y (mm/m); crown; yards */')
+    L.append('typedef struct { u8 par; u16 tx, ty, ax, ay, gx, gy, px, py, gr; s8 sx, sy; u8 crown; u16 yards; } GolfHole;')
+    L.append('static const GolfHole gc_holes[GC_NHOLES] = {')
+    for (par, t, a, g, pn, gr, sx, sy, cr, yd) in holes:
+        L.append('{%d, %d,%d, %d,%d, %d,%d, %d,%d, %d, %d,%d, %d, %d},' % (par, *t, *a, *g, *pn, gr, sx, sy, cr, yd))
+    L.append('};')
+    L.append('/* trees (1/8 m), sorted by 32 m row then column */')
+    L.append('static const u16 gc_trees[GC_NTREES][2] = {')
+    for k in range(0, len(tr), 12): L.append(','.join('{%d,%d}' % t for t in tr[k:k + 12]) + ',')
+    L.append('};')
+    open(path, 'w').write('\n'.join(L) + '\n')
+    print('golf raster %dx%d, %d tiles of %d, %d trees -> %s' % (W, H, len(tiles), TW * TH, len(tr), path))
+    Image.fromarray((np.array([(30, 30, 30), (64, 128, 52), (104, 172, 70), (128, 200, 92), (118, 186, 80), (226, 210, 150), (60, 120, 190)], np.uint8))[code]).save(
+        os.path.join(os.path.dirname(path) if False else 'build/golf', 'code.png'))
+
 if __name__ == '__main__':
     main(sys.argv[1] if len(sys.argv) > 1 else 'build/golf')
+    if len(sys.argv) > 2: emit(sys.argv[2])
