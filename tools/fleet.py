@@ -229,7 +229,7 @@ PALETTE = {'red': (0.74, 0.15, 0.12), 'yellow': (0.96, 0.78, 0.12), 'green': (0.
            'orange': (0.97, 0.46, 0.09), 'purple': (0.48, 0.22, 0.66), 'teal': (0.08, 0.58, 0.60)}
 PAL_SAT = float(os.environ.get('FLEET_PAL_SAT', '0.70'))
 RECOLOR = {} if os.environ.get('FLEET_RECOLOR', '1') == '0' else {
-    28: 'green', 10: 'blue', 31: 'yellow', 35: 'yellow', 33: 'red', 27: 'red', 29: 'green',
+    28: ('green', 0.42, 0.27), 10: 'blue', 31: 'yellow', 35: 'yellow', 33: 'red', 27: 'red', 29: 'green',
     25: 'orange', 16: 'green', 18: 'red', 19: 'orange', 24: 'blue', 12: 'yellow'}
 KEEP_PAINT = {4, 36, 37}          # the owner's favourites (SWAT van, taxi, off-roader): paint exactly as Codex drew it
 TONE_SD = float(os.environ.get('FLEET_TONE_SD', '0.42'))     # shading spread flat cars are brought up to (the taxi has 0.45)
@@ -295,9 +295,10 @@ def restyle(rgb, msk, parts, alb, refl=None, recol=None, keep=False):
         hi = 1 + TONE_H * np.tanh((sr - 1) * k / TONE_H)
         st = np.where(sr < 1, lo, hi)
         if recol is not None:
-            T = np.array(PALETTE[recol], np.float32)
-            T = float(T @ Wl) + (T - float(T @ Wl)) * PAL_SAT
-            T = T * (RECOL_L / max(float(T @ Wl), 1e-3))
+            name, ps, rl = recol if isinstance(recol, tuple) else (recol, PAL_SAT, RECOL_L)
+            T = np.array(PALETTE[name], np.float32)
+            T = float(T @ Wl) + (T - float(T @ Wl)) * ps
+            T = T * (rl / max(float(T @ Wl), 1e-3))
             new = T[None, None] * st[..., None]
             w = np.clip((sr - 0.15) / 0.15, 0, 1)[..., None]
             cp = rgb * (st / np.maximum(sr, 1e-3))[..., None] * (1 - w) + new * w
