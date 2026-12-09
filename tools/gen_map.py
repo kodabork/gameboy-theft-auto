@@ -1168,10 +1168,12 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
         flags = int(mat != MATN['GLASS'] and 12 <= h <= 36 and min(lens) >= 9 * U and b['d'] in ('oldtown', 'heights', 'brookside', 'downtown') and r.random() < 0.3)
         bb += struct.pack('<8H4H8h4HHhBBBB', *[v for p in ci for v in p][0::2], *[v for p in ci for v in p][1::2], min(xs), min(ys), max(xs), max(ys),
                           *[n[0] for n in nrm], *[n[1] for n in nrm], *lens, int(round(h * U)), int(round(base * U)) - 4, mat, wmat, style, flags)
-        if flags & 1: towers[bk].append((sum(p[0] for p in ci) >> 2, sum(p[1] for p in ci) >> 2, int(round(h * U)) + int(round(base * U)) - 4))
+        # the tower stands on its building's roof: height over the building's base, and the building's index, so the
+        # renderer can stand it on the same base it draws the walls on (on a hill that is not the ground under the tower)
+        if flags & 1: towers[bk].append((sum(p[0] for p in ci) >> 2, sum(p[1] for p in ci) >> 2, int(round(h * U)), bi_))
     wst = [0]; wb = bytearray()
     for l in towers:
-        for x, y, hh in l: wb += struct.pack('<HHhH', x, y, hh, 0)
+        for x, y, hh, bi in l: wb += struct.pack('<HHhH', x, y, hh, bi)
         wst.append(wst[-1] + len(l))
     wstart = struct.pack('<%dH' % len(wst), *wst)
     tflat, tstart = bucket(trees, lambda t: (t[0], t[1]))
@@ -1249,6 +1251,19 @@ if __name__ == '__main__':
     print('segments', len(segs), 'unique chunks', len(chunks), 'segment refs', nsl,
           'bytes ~', len(chunks) * 1024 + nsl * 2 + len(segs) * 16 + len(table) * 2, 'max segs/chunk', max(len(i) for i, _ in chunks))
     trees = place_trees(M, occ); lamps = place_lamps(M)
+    # no tree in a junction: the game gives junction asphalt the whole 2 m cell (two or more roads cover it)
+    nt = len(trees)
+    def on_asphalt(x, y):                     # the renderer's rule (nm_surface): the cell's segment, asphalt within w of its line
+        cj, ci = min(int(y // CELL), MW // 2 - 1), min(int(x // CELL), MW // 2 - 1)
+        if inside_n[cj, ci] >= 2: return True
+        k = sid[cj, ci]
+        if k < 0: return False
+        ax, ay, bx, by, w, cls = segs[k]
+        L = math.hypot(bx - ax, by - ay)
+        lat = abs((x - (ax + bx) / 2) * -(by - ay) / L + (y - (ay + by) / 2) * (bx - ax) / L)
+        return lat <= w + 0.6                 # and a little margin: a trunk on the kerb line looks wrong too
+    trees = [t for t in trees if not on_asphalt(t[0], t[1])]
+    print('trees in junctions dropped', nt - len(trees))
     # where a new game starts: the right-hand lane of the Old Town street nearest the Act One corner
     global START, START_HEAD
     tx_, ty_ = 1180 + OFS, 2010 + OFS

@@ -33,7 +33,7 @@ typedef struct { u16 x, y; } NmPt;
 typedef struct { u16 e, k; } NmSegRef;                         /* a ground segment's edge and the first edge point at or past its midpoint */
 typedef struct { u16 x, y; s16 head; u16 pad; } NmLamp;
 typedef struct { u16 x, y; s8 ex, ey; u8 type, pad; } NmShop;
-typedef struct { u16 x, y; s16 h; u16 pad; } NmTower;          /* a roof water tower: roof centre, roof height (h + base) */    /* door on the sidewalk, step out toward the street (units), SHOP_* */
+typedef struct { u16 x, y; s16 h; u16 bld; } NmTower;          /* a roof water tower: roof centre, building height, building index */    /* door on the sidewalk, step out toward the street (units), SHOP_* */
 _Static_assert(sizeof(NmNode) == 8 && sizeof(NmEdge) == 16 && sizeof(NmSegRef) == 4, "gen_map.py nav records");
 _Static_assert(sizeof(NmSeg) == 16 && sizeof(NmChunk) == 8 && sizeof(NmBld) == 56 && sizeof(NmLamp) == 8 && sizeof(NmShop) == 8, "gen_map.py record layouts");
 

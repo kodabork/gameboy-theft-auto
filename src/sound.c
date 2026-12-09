@@ -464,7 +464,7 @@ static __attribute__((noinline, section(".romcode"), THUMB_FN)) void mix_nitro(v
 }
 /* a body being hit: a dull low thump (sine falling from about 115 to 65 Hz) under a short muffled slap
    (low-passed noise for the first ~15 ms), decaying over about 150 ms; hit_vol scales it by distance */
-static __attribute__((noinline)) void mix_hit(void)
+static __attribute__((noinline, section(".romcode"), THUMB_FN)) void mix_hit(void)   /* about 0.1 s per hit, and hits are rare: ROM */
 {
     int i;
     for (i = 0; i < SAMPLES && hit_env > 0; i++) {

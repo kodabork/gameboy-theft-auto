@@ -1518,6 +1518,24 @@ void sprcol2c(u16 *p, int n, const u8 *sa, const u8 *sb, u32 v, u32 inv, u32 rng
 #endif
 #ifdef HILLS
 static int spr_ylim = SCR_H;                     /* rows from here down are nearer ground (hills) */
+#ifdef NEWMAP
+/* a roof water tower stands on its building's base as draw_buildings draws it: the lowest profile height
+   under its corners (rare: compact Thumb in ROM) */
+__attribute__((noinline, section(".romcode"), THUMB_FN)) static int tower_base(int bi, int gz)
+{
+    if (!hills_frame) return gz;
+    const NmBld *b = &nm_blds[bi];
+    gz = 0x7fff;
+    for (int q = 0; q < 4; q++) {
+        int zz = ((b->x[q] - C->x) * C->c + (b->y[q] - C->y) * C->s) >> 14;
+        if (zz < 0) zz = 0; if (zz > 4095) zz = 4095;
+        const s16 *hp = hp_tab + (zz >> 8);
+        int hh = hp[0] + (((hp[1] - hp[0]) * (zz & 255)) >> 8);
+        if (hh < gz) gz = hh;
+    }
+    return gz;
+}
+#endif
 static inline int spr_ground(int z)               /* hills: ground height at depth z; spr_ylim: where nearer ground starts */
 {
     if (z > 4095) z = 4095;
@@ -1687,9 +1705,14 @@ static void draw_sprites(const Sprite *spr, int n)
         int sx8 = (60 << 8) + (int)(((s64)x * recip_z[z]) >> 9);
 #ifdef HILLS
         /* s->h is the height over the sprite's own ground (game.c push_h): stand it on the drawn ground */
-        int gz = href;
+        int gz = href, sh = s->h;
         if (hills_frame) gz = spr_ground(z);          /* also sets spr_ylim */
-        int sb8 = (HORIZON << 8) + (int)(((s64)(C->h - s->h - gz) * recip_z[z]) >> 8);
+#ifdef NEWMAP
+        if ((s->frame & 0x7FFF) == PROP_WATERTOWER) {  /* a roof tower (h = its building's index): on the roof as drawn */
+            gz = tower_base(sh, gz); sh = nm_blds[sh].h;
+        }
+#endif
+        int sb8 = (HORIZON << 8) + (int)(((s64)(C->h - sh - gz) * recip_z[z]) >> 8);
 #else
         int sb8 = (HORIZON << 8) + (int)(((s64)(C->h - s->h) * recip_z[z]) >> 8);
 #endif

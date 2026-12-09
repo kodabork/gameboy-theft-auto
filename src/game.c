@@ -4744,7 +4744,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
             int rx = w->x, ry = w->y;
             if (iabs(rx - cm->x) > M(170) || iabs(ry - cm->y) > M(170)) continue;
             if (view_dist(rx, ry, 0) < 0) continue;
-            push_h(rx, ry, PROP_WATERTOWER, w->h);
+            push_h(rx, ry, PROP_WATERTOWER, w->bld);   /* h carries the building: the renderer stands it on that roof */
         }
     }
     *nout = nsp;
