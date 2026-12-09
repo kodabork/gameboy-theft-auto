@@ -25,7 +25,7 @@ EWRAM_BSS static s8 mixbuf[2][SAMPLES] __attribute__((aligned(4)));
 static int cur;
 EWRAM_BSS static s8 engine_wave[256];
 static u32 eng_phase, horn_phase1, horn_phase2, skid_phase, rng = 0x9E3779B9;
-static int crash_env, crash_lp, step_env, step_lp, door_env, hit_env, nitro_lp, hit_ph, siren_vol;
+static int crash_env, crash_lp, step_env, step_lp, door_env, hit_env, nitro_lp, hit_ph, siren_vol, hit_lp, hit_vol;
 static u32 siren_ph, siren_lfo;
 static int eng_vol_s;
 
@@ -462,13 +462,19 @@ static __attribute__((noinline, section(".romcode"), THUMB_FN)) void mix_nitro(v
     int i;
     for (i = 0; i < SAMPLES; i++) { nitro_lp += (noise() - nitro_lp) >> 1; acc[i] += (nitro_lp * 22) >> 6; }
 }
+/* a body being hit: a dull low thump (sine falling from about 115 to 65 Hz) under a short muffled slap
+   (low-passed noise for the first ~15 ms), decaying over about 150 ms; hit_vol scales it by distance */
 static __attribute__((noinline)) void mix_hit(void)
 {
     int i;
     for (i = 0; i < SAMPLES && hit_env > 0; i++) {
-        hit_ph += 1 + (hit_env >> 12);
-        acc[i] += (sin_tab[(hit_ph * 40) & 4095] * (hit_env >> 8)) >> 15;
-        hit_env -= 14;
+        int e = hit_env >> 8;                                   /* 64 .. 0 */
+        hit_ph += 25 + (e >> 2);
+        int v = (sin_tab[hit_ph & 4095] * e) >> 13;
+        hit_lp += (noise() - hit_lp) >> 2;
+        if (e > 52) v += (hit_lp * (e - 52)) >> 3;
+        acc[i] += (v * hit_vol) >> 6;
+        hit_env -= 8 + (hit_env >> 9);
     }
 }
 static __attribute__((noinline, section(".romcode"), THUMB_FN)) void mix_door(void)
@@ -489,7 +495,7 @@ static void mix(s8 *out)
     if (g_snd.crash) { crash_env = g_snd.crash * 256; g_snd.crash = 0; }
     if (g_snd.step) { step_env = 40 * 256; g_snd.step = 0; }
     if (g_snd.door) { door_env = 60 * 256; g_snd.door = 0; }
-    if (g_snd.hit) { hit_env = 64 * 256; g_snd.hit = 0; hit_ph = 0; }
+    if (g_snd.hit) { hit_env = 64 * 256; hit_vol = g_snd.hit > 64 ? 64 : g_snd.hit; if (hit_vol < 8) hit_vol = 64; g_snd.hit = 0; hit_ph = 0; }
     int nit = g_snd.nitro;
     if (g_snd.shot) { int vol = g_snd.shot_vol ? g_snd.shot_vol : 64; gun_trigger(g_snd.shot > 6 ? 1 : g_snd.shot, vol); g_snd.shot = 0; g_snd.shot_vol = 0; }
     siren_vol += (g_snd.siren - siren_vol) / 4;

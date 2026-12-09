@@ -358,6 +358,16 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
   - Tried and dropped: a row-by-row sky fill (STM-style runs plus a cloud pass). It was slower (cloud pixels dominate) and used about 800 bytes more IWRAM.
   - Division calls: draw_wall makes about 60 a frame (dx16 per wall), worth about 1%.
 
+## Handedness, traffic side and the maps (after v1.4)
+- The 3D view and the radar put the right of heading (c, s) at (s, -c) (`to_cam` in render.c). So with +x to the right of a map, **+y is north (up)**. Lane and kerb code must use (s, -c) for "right": `nav_target`, `nav_place_seg`, `park_spot`, `mpos` (MP_KERB/MP_LANE), `kerb_row`, the shop car and the debug teleport do. Until this fix, new-map traffic drove on the left. The host `game_debug` prints `SIDE right N left N`.
+- Pause map (`map_draw`, hud.c): drawn +y up, like the 3D view. Opens zoomed in on you (4 zoom steps: L out, R in), the D-pad pans, SELECT re-centres. The view is `g_hud.map_cx/cy/upp`, set in game.c `meta_update`. It samples the radar map every frame (no EWRAM copy). Arrow for your heading, N marker, shop storefront icons in the radar's colours.
+- Radar: N/E/S/W letters on the rim (`radar_compass`); shop colours per type `shop_col = {14, 7, 6, 5, 8, 9, 15}`. Radar palette entries 5 (car lot lilac) and 15 (club magenta) were spare whites; `map_marker_rgb` uses the same colours.
+
+## Traffic and people (after v1.4)
+- `ped_ahead` (game.c): traffic brakes for people in its lane or about to step into it (walkers are predicted 1 s ahead), within 5 m + 0.44 s of travel. After the deadlock wait it creeps at 1.5 m/s. Skipped for fleeing cars (gunfire or explosions), the mission car and a carjacker. Traffic kills a person only on closing speed > 4 m/s (not a brush along its side). Host counter `NPCKILLS`; `KILLDBG=1` logs each kill. Over 8 test drives: 55 kills before, 0 after; still 3-4 while the player is shooting.
+- Sound: the body hit is a short low thud (`mix_hit`), with volume by distance (`hit_sound`, silent past 45 m); it used to play a zap for every person knocked down anywhere. Police gunfire fades with distance and is silent past 80 m; far explosions are quieter.
+- `tools/mission_test.c` `go()` moves ordinary traffic off a teleport spot first (a teleport on top of a stopped car shoved the player's car into the person waiting there).
+
 ## Ideas not done yet
 - Boats (the yacht model exists; needs water driving).
 - Golf course and an 18-hole golf minigame, part of the new, less grid-like map (owner's request): a course on the map with a clubhouse door, and a full minigame with driving (power/accuracy swing), fairway and rough play with club choice and wind, and putting on sloped greens.

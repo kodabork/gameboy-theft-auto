@@ -48,5 +48,18 @@ int main(int argc, char **argv)
         wav(path, pcm, (frames + 6) * SAMPLES);
         printf("%-11s %5.2f s  peak %3d/127\n", k < 0 ? gnames[gk] : names[k], frames / 59.73, peak);
     }
+    /* the body-hit thud (close, and far away) */
+    for (int v = 64; v >= 16; v -= 48) {
+        memset(&g_snd, 0, sizeof g_snd);
+        g_snd.hit = v;
+        int peak = 0, frames = 0;
+        for (int fr = 0; fr < 60; fr++) {
+            mix(pcm + fr * SAMPLES);
+            for (int i = 0; i < SAMPLES; i++) { int a = pcm[fr * SAMPLES + i]; if (a < 0) a = -a; if (a > peak) peak = a; if (a > 2) frames = fr + 1; }
+        }
+        char path[256]; snprintf(path, sizeof path, "%shit_%d.wav", pre, v);
+        wav(path, pcm, (frames + 6) * SAMPLES);
+        printf("hit_%-7d %5.2f s  peak %3d/127\n", v, frames / 59.73, peak);
+    }
     return 0;
 }

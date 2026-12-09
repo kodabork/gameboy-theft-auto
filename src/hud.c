@@ -285,7 +285,7 @@ void hud_px(int x, int y, int c) { put_px(x, y, c); }
 #define MM_ORIGIN TMAP_ORIGIN
 #endif
 #define MAP_PX 160
-static const u16 radar_rgb[16] = { 0, 0x1484, 0x318C, 0x5145, 0x7FFF, 0x7FFF, 0x13FF, 0x13E4, 0x033F, 0x7D08, 0x2529, 0x1A46, 0x3ED8, 0x7FE4, 0x0C7F, 0x7FFF };
+static const u16 radar_rgb[16] = { 0, 0x1484, 0x318C, 0x5145, 0x7FFF, 0x7EBA, 0x13FF, 0x13E4, 0x033F, 0x7D08, 0x2529, 0x1A46, 0x3ED8, 0x7FE4, 0x0C7F, 0x7C1F };
 static int pal_near(const u16 *pal, int r, int g, int b)    /* closest day-palette entry, 5-bit channels */
 {
     int best = 255, bd = 1 << 30;
@@ -296,54 +296,99 @@ static int pal_near(const u16 *pal, int r, int g, int b)    /* closest day-palet
     }
     return best;
 }
-EWRAM_BSS static u16 map_img[MAP_PX * (MAP_PX / 2)];
-/* bowling orange, pool cyan, guns red, store green, pawn gold, car lot lilac, club magenta (BGR555) */
-const u16 map_marker_rgb[7] = { 0x025F, 0x7F40, 0x10DF, 0x1BE6, 0x0F7E, 0x7EBA, 0x7C1F };
+/* bowling orange, pool blue, guns red, store green, pawn gold, car lot lilac, club magenta (BGR555):
+   the same colours as the shop icons on the radar (radar palette entries 8, 9, 14, 7, 6, 5, 15) */
+const u16 map_marker_rgb[7] = { 0x033F, 0x7D08, 0x0C7F, 0x13E4, 0x13FF, 0x7EBA, 0x7C1F };
 static u8 map_icol[9];          /* you, job, bowling, pool, guns, store, pawn, cars, clubs */
+static u8 map_lut[16];          /* radar colour -> day palette entry */
 static int map_ready;
+int hud_map_span(void) { return MM_W * 32; }
+int hud_map_origin(void) { return MM_ORIGIN; }
 static void map_build(void)
 {
     u16 pal[256]; palette_build(pal);
-    u8 lut[16];
-    for (int i = 0; i < 16; i++) { int c = radar_rgb[i]; lut[i] = (u8)pal_near(pal, c & 31, (c >> 5) & 31, (c >> 10) & 31); }
-    lut[0] = lut[3];                                        /* outside the map: sea */
-    /* marker colours: you white, job yellow (HUD colours), the shops in sky entries 1..6, which the map
+    for (int i = 0; i < 16; i++) { int c = radar_rgb[i]; map_lut[i] = (u8)pal_near(pal, c & 31, (c >> 5) & 31, (c >> 10) & 31); }
+    map_lut[0] = map_lut[3];                                /* outside the map: sea */
+    /* marker colours: you white, job yellow (HUD colours), the shops in sky entries 1..7, which the map
        screen does not use and gba_main loads with map_marker_rgb while the map is up */
     static const u8 icol[9] = { COL_WHITE, COL_YELLOW, 1, 2, 3, 4, 5, 6, 7 };
     for (int i = 0; i < 9; i++) map_icol[i] = icol[i];
-    for (int y = 0; y < MAP_PX; y++) {
-        int ty = y * MM_W / MAP_PX;
-        for (int x = 0; x < MAP_PX; x += 2) {
-            int a = MM_PX(x * MM_W / MAP_PX, ty) & 15;
-            int b = MM_PX((x + 1) * MM_W / MAP_PX, ty) & 15;
-            map_img[y * (MAP_PX / 2) + (x >> 1)] = (u16)(lut[a] | (lut[b] << 8));
-        }
-    }
     map_ready = 1;
 }
+static int map_px(int tx, int ty)                          /* radar colour at a map texel, sea outside */
+{
+    if ((unsigned)tx >= MM_W || (unsigned)ty >= MM_W) return 3;
+    return MM_PX(tx, ty) & 15;
+}
+/* The view is drawn as the city is seen from the street: +y up the screen (the 3D view and the radar
+   both have the right of heading (c, s) at (s, -c), so with +x to the right, +y must point up) */
 static void map_to_screen(int wx, int wy, int *sx, int *sy)
 {
-    *sx = MAP_X0 + (wx - MM_ORIGIN) * (MAP_PX / 32) / MM_W;
-    *sy = (wy - MM_ORIGIN) * (MAP_PX / 32) / MM_W;
+    *sx = MAP_X0 + MAP_PX / 2 + (wx - g_hud.map_cx) / g_hud.map_upp;
+    *sy = MAP_PX / 2 - (wy - g_hud.map_cy) / g_hud.map_upp;
+}
+static void map_put(int x, int y, int col)
+{
+    if (x >= MAP_X0 && x < MAP_X0 + MAP_PX && y >= 0 && y < MAP_PX) put_px(x, y, col);
 }
 static void map_mark(int x, int y, int r, int col)        /* square of radius r with a black rim */
 {
     for (int j = -r - 1; j <= r + 1; j++)
         for (int i = -r - 1; i <= r + 1; i++) {
             int rim = j < -r || j > r || i < -r || i > r;
-            int px = x + i, py = y + j;
-            if (px < MAP_X0 || px >= MAP_X0 + MAP_PX) continue;
-            put_px(px, py, rim ? COL_BLACK : col);
+            map_put(x + i, y + j, rim ? COL_BLACK : col);
         }
+}
+static void map_store(int x, int y, int col)              /* the radar's shop icon: a storefront with an awning */
+{
+    static const char store[7][10] = { "kkkkkkkkk", "koooooook", "ko#o#o#ok", "koooooook", "ko#ooo#ok", "ko#ooo#ok", "kkkkkkkkk" };
+    for (int j = 0; j < 7; j++) for (int i = 0; i < 9; i++) {
+        char ch = store[j][i];
+        map_put(x - 4 + i, y - 3 + j, ch == 'o' ? col : COL_BLACK);
+    }
+}
+static int arrow_in(int f, int l)                           /* inside the arrow? f along the heading, l across (1/16 px) */
+{
+    /* tip (6, 0), back corners (-4, +-4.5), notch (-1.5, 0): two triangles either side of the spine */
+    if (l < 0) l = -l;
+    const int tf = 96, bf = -64, bl = 72, nf = -24;
+    int e1 = (bf - tf) * (l - 0) - (bl - 0) * (f - tf);      /* the outer edge, tip to corner */
+    int e2 = (nf - bf) * (l - bl) - (0 - bl) * (f - bf);     /* the back edge, corner to notch */
+    return f <= tf && l <= bl && e1 >= 0 && e2 >= 0;
+}
+static void map_arrow(int x, int y, int ang)               /* you: an arrow pointing the way you face, black rim */
+{
+    int c = icos(ang), s = -isin(ang);                     /* on screen: +y is up, so the heading's y flips */
+    static u8 m[17][17];
+    for (int j = -8; j <= 8; j++) for (int i = -8; i <= 8; i++) {
+        int f = (i * c + j * s) >> 10, l = (i * s - j * c) >> 10;   /* 1/16 px */
+        m[j + 8][i + 8] = (u8)arrow_in(f, l);
+    }
+    for (int j = 0; j < 17; j++) for (int i = 0; i < 17; i++) {
+        int in = m[j][i], near = 0;
+        for (int b = -1; b <= 1 && !near; b++) for (int a = -1; a <= 1; a++) {
+            int u = i + a, v = j + b;
+            if (u >= 0 && u < 17 && v >= 0 && v < 17 && m[v][u]) { near = 1; break; }
+        }
+        if (in) map_put(x + i - 8, y + j - 8, COL_WHITE);
+        else if (near) map_put(x + i - 8, y + j - 8, COL_BLACK);
+    }
 }
 static void map_draw(void)
 {
     if (!map_ready) map_build();
+    const int upp = g_hud.map_upp;
+    /* texel steps in 16.16: one texel is 32 units */
+    const int step = upp << 11;
+    const int tx0 = ((g_hud.map_cx - MM_ORIGIN) << 11) - (MAP_PX / 2) * step;
     for (int y = 0; y < 160; y++) {
         u16 *r = FBH + y * 120;
         for (int x = 0; x < MAP_X0 / 2; x++) { r[x] = (u16)(COL_BLACK * 0x0101); r[x + (MAP_X0 + MAP_PX) / 2] = (u16)(COL_BLACK * 0x0101); }
-        const u16 *src = map_img + y * (MAP_PX / 2);
-        for (int x = 0; x < MAP_PX / 2; x++) r[MAP_X0 / 2 + x] = src[x];
+        int ty = (((g_hud.map_cy - MM_ORIGIN) << 11) + (MAP_PX / 2 - y) * step) >> 16;
+        int tx = tx0;
+        u16 *d = r + MAP_X0 / 2;
+        for (int x = 0; x < MAP_PX / 2; x++, tx += 2 * step)
+            d[x] = (u16)(map_lut[map_px(tx >> 16, ty)] | (map_lut[map_px((tx + step) >> 16, ty)] << 8));
     }
     static const u8 shop_icon[7] = { 4, 5, 6, 7, 2, 3, 8 };   /* SHOP_GUN, STORE, PAWN, CARS, BOWL, POOL, CLUB -> colour slot */
     static int tick; tick++;
@@ -351,24 +396,34 @@ static void map_draw(void)
     for (int i = 0; i < g_hud.map_n; i++) {
         int x, y; map_to_screen(g_hud.map_x[i], g_hud.map_y[i], &x, &y);
         int t = g_hud.map_t[i];
-        if (t >= 10) { int k = shop_icon[(t - 10) % 7]; map_mark(x, y, k <= 3 || k == 8 ? 2 : 1, map_icol[k]); }
-        else if (t == 1 || t == 2) { if (blink) map_mark(x, y, 2, map_icol[1]); }
+        if (t >= 10) map_store(x, y, map_icol[shop_icon[(t - 10) % 7]]);
     }
-    {   /* you: a blinking marker with a short line for your heading */
-        int x, y; map_to_screen(g_hud.px, g_hud.py, &x, &y);
-        map_mark(x, y, 1, blink ? map_icol[0] : COL_RED);
-        int c = icos(g_hud.pang), s = isin(g_hud.pang);
-        for (int k = 3; k <= 6; k++) put_px(x + ((c * k) >> 14), y + ((s * k) >> 14), COL_WHITE);
+    for (int i = 0; i < g_hud.map_n; i++) {                  /* jobs on top */
+        int x, y; map_to_screen(g_hud.map_x[i], g_hud.map_y[i], &x, &y);
+        int t = g_hud.map_t[i];
+        if (t == 1 || t == 2) map_mark(x, y, 2, blink ? map_icol[1] : COL_RED);
     }
-    /* legend down the two side panels */
+    {   int x, y; map_to_screen(g_hud.px, g_hud.py, &x, &y);
+        if (x < MAP_X0 + 4) x = MAP_X0 + 4; if (x > MAP_X0 + MAP_PX - 5) x = MAP_X0 + MAP_PX - 5;   /* off the view: at its edge */
+        if (y < 4) y = 4; if (y > MAP_PX - 5) y = MAP_PX - 5;
+        map_arrow(x, y, g_hud.pang);
+    }
+    /* north marker in the view's top right corner */
+    for (int j = 0; j < 13; j++) for (int i = 0; i < 9; i++) put_px(MAP_X0 + MAP_PX - 12 + i, 2 + j, COL_BLACK);
+    for (int j = 0; j < 3; j++) for (int i = -j; i <= j; i++) put_px(MAP_X0 + MAP_PX - 8 + i, 3 + j, COL_RED);
+    text(MAP_X0 + MAP_PX - 10, 7, "N", COL_RED, 1);
+    /* legend down the two side panels, controls at the bottom */
     static const char *names[9] = { "YOU", "JOB", "BOWL", "POOL", "GUNS", "STORE", "PAWN", "CARS", "CLUBS" };
     text(4, 4, "MAP", COL_YELLOW, 1);
     for (int i = 0; i < 9; i++) {
-        int px = i < 4 ? 4 : MAP_X0 + MAP_PX + 4, py = 22 + (i < 4 ? i : i - 4) * 14;
+        int px = i < 4 ? 2 : MAP_X0 + MAP_PX + 2, py = 22 + (i < 4 ? i : i - 4) * 14;
         rect(px, py, 5, 5, i == 0 ? COL_WHITE : map_icol[i]);
-        text(px + 8, py, names[i], COL_WHITE, 1);
+        text(px + 7, py, names[i], COL_WHITE, 1);
     }
-    text(4, 150, "A:BACK", COL_WHITE, 1);
+    text(2, 120, "PAD", COL_WHITE, 1); text(2, 130, "MOVE", COL_WHITE, 1);
+    text(MAP_X0 + MAP_PX + 2, 120, "L/R", COL_WHITE, 1); text(MAP_X0 + MAP_PX + 2, 130, "ZOOM", COL_WHITE, 1);
+    text(MAP_X0 + MAP_PX + 2, 142, "SEL", COL_WHITE, 1); text(MAP_X0 + MAP_PX + 2, 151, "YOU", COL_WHITE, 1);
+    text(2, 151, "B:BACK", COL_WHITE, 1);
 }
 
 void hud_draw(u16 *fb)
@@ -562,13 +617,13 @@ static void radar_icons(u32 *t, int c, int s, int px0, int py0)
             int health = g_hud.pk_t[i] == 2, shop = g_hud.pk_t[i] >= 10;
             /* shops: a storefront with an awning, coloured by type (gun red, store green, pawn yellow, cars white) */
             static const char store[5][8] = { "ooooooo", "o#o#o#o", "ooooooo", "o#ooo#o", "o#ooo#o" };
-            static const u8 shop_col[8] = { 14, 7, 6, 4, 8, 9, 4, 4 };
+            static const u8 shop_col[8] = { 14, 7, 6, 5, 8, 9, 15, 4 };   /* = the pause map colours */
             const char (*ic)[8] = shop ? store : health ? aid : gun;
             for (int j = 0; j < 5; j++) for (int k = 0; k < 7; k++) {
                 char ch = ic[j][k];
                 if (ch == ' ') continue;
                 int col = shop ? (ch == '#' ? 1 : shop_col[(g_hud.pk_t[i] - 10) & 7])
-                        : ch == '#' ? (health ? 14 : g_hud.pk_t[i] == 5 ? 8 : 13) : (health ? 4 : 15);   /* rockets: orange */
+                        : ch == '#' ? (health ? 14 : g_hud.pk_t[i] == 5 ? 8 : 13) : 4;   /* rockets: orange */
                 rpx(t, 32 + x - 3 + k, 32 + y - 2 + j, col);
             }
         }
@@ -582,6 +637,32 @@ static void radar_icons(u32 *t, int c, int s, int px0, int py0)
         if (d2 > lim * lim) { int d = isqrt((u32)d2); x = x * lim / d; y = y * lim / d; }
         int col = 5 + g_hud.bc[i];
         for (int j = -1; j <= 1; j++) for (int k = -1; k <= 1; k++) rpx(t, 32 + x + k, 32 + y + j, col);
+    }
+}
+
+/* N (red), E, S, W just inside the rim, turning with the radar (the player always faces up) */
+static __attribute__((noinline)) void radar_compass(u32 *t, int c, int s)
+{
+    static const char let[4][5][6] = {
+        { "#...#", "##..#", "#.#.#", "#..##", "#...#" },    /* N */
+        { "####",  "#...",  "###.",  "#...",  "####"  },    /* E */
+        { ".###",  "#...",  ".##.",  "...#",  "###."  },    /* S */
+        { "#...#", "#...#", "#.#.#", "##.##", "#...#" } };  /* W */
+    const int RL = 23;
+    for (int k = 0; k < 4; k++) {
+        /* world direction k as radar x, y. North is +y: the 3D view and this radar put the right of
+           heading (c, s) at (s, -c), so with east = +x to the right of the map, north = +y is up.
+           A world offset (dx, dy) lands at radar (dx*s - dy*c, -(dx*c + dy*s)) */
+        int ux = k == 0 ? -c : k == 1 ? s : k == 2 ? c : -s;
+        int uy = k == 0 ? -s : k == 1 ? -c : k == 2 ? s : c;
+        int w = k == 0 || k == 3 ? 5 : 4;
+        int x0 = 32 + ((ux * RL) >> 14) - w / 2, y0 = 32 + ((uy * RL) >> 14) - 2;
+        for (int pass = 0; pass < 2; pass++)                 /* a dark outline, then the letter */
+            for (int j = 0; j < 5; j++) for (int i = 0; i < w; i++) {
+                if (let[k][j][i] != '#') continue;
+                if (pass) rpx(t, x0 + i, y0 + j, k == 0 ? 14 : 4);
+                else for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) rpx(t, x0 + i + dx, y0 + j + dy, 1);
+            }
     }
 }
 
@@ -648,8 +729,9 @@ IWRAM_ARM void radar_build(u32 *t, int part)
         }
     }
     if (part != 3) return;
+    radar_compass(t, c, s);
     radar_icons(t, c, s, px0, py0);
     /* player arrow */
     static const s8 arrow[][2] = { {0,-3},{0,-2},{-1,-1},{0,-1},{1,-1},{-1,0},{0,0},{1,0},{-2,1},{-1,1},{0,1},{1,1},{2,1} };
-    for (unsigned i = 0; i < sizeof arrow / 2; i++) rpx(t, 32 + arrow[i][0], 32 + arrow[i][1], 5);
+    for (unsigned i = 0; i < sizeof arrow / 2; i++) rpx(t, 32 + arrow[i][0], 32 + arrow[i][1], 4);
 }

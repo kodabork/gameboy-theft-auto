@@ -46,8 +46,11 @@ typedef struct {
 #define MAX_MAP_ICONS 64
     int map;                                     /* pause menu > MAP: the whole city on screen */
     wpos16 map_x[MAX_MAP_ICONS], map_y[MAX_MAP_ICONS]; u8 map_t[MAX_MAP_ICONS]; int map_n;   /* 10 + shop type, 1 job */
+    int map_cx, map_cy, map_upp;                 /* the map view: centre (units) and units per screen pixel */
 } GameHud;
 void hud_draw(u16 *fb);
+int hud_map_span(void);                          /* the map's width (units) and its first unit */
+int hud_map_origin(void);
 typedef struct { s16 x, y; u16 tile; u8 bank, scale, shape, pad; } TxtObj;   /* shape: 0 8x8, 1 8x16, 2 32x16 */
 #define MAX_TXT 96
 extern TxtObj g_txt[MAX_TXT]; extern int g_ntxt;

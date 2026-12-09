@@ -3,7 +3,11 @@ const unsigned char spr_pixels[1 << 25];
 unsigned char tex_pixels[1 << 24];
 unsigned char terrain_m[TMAP_W * TMAP_W], terrain_r[TMAP_W * TMAP_W], radar_map[RADAR_MAP_W * RADAR_MAP_W];
 static void tick(int n, u16 keys) { for (int i = 0; i < n; i++) game_update(keys, TICKS / 20); }
-static void go(int x, int y) { if (pl.in_car >= 0) { Car *c = &cars[pl.in_car]; c->x = Q8(x); c->y = Q8(y); c->vx = c->vy = 0; c->speed = 0; } pl.x = Q8(x); pl.y = Q8(y); }
+/* teleport the player (and car) to x, y; traffic standing right there is moved off first, since a
+   teleport on top of a car (a thing no player can do) shoves the player's car into whoever is waiting */
+static void go(int x, int y) {
+    for (int i = SLOT_TRAFFIC0; i < SLOT_TRAFFIC0 + NTRAFFIC; i++) { Car *c = &cars[i]; if (c->active && c->ai == AI_TRAFFIC && i != pl.in_car && i != crim_car && dist_approx((c->x >> 8) - x, (c->y >> 8) - y) < M(10)) c->active = 0; }
+    if (pl.in_car >= 0) { Car *c = &cars[pl.in_car]; c->x = Q8(x); c->y = Q8(y); c->vx = c->vy = 0; c->speed = 0; } pl.x = Q8(x); pl.y = Q8(y); }
 static void skip_dialog(void) { for (int k = 0; k < 12 && gstate == GS_DIALOG; k++) { tick(1, KEY_A); tick(1, 0); } }
 static void kill_all(int k0, int k1) { for (int k = k0; k < k1; k++) { Ped *p = &peds[PED_MISSION0 + k]; if (p->active) { p->down = 1; p->timer = 30 * 256; } } }
 int main(void)

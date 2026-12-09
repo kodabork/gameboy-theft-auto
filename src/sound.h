@@ -7,7 +7,7 @@ typedef struct {
     volatile int crash, step, door;        /* one-shot triggers */
     volatile int radio_on;
     volatile int station;                  /* radio station 0..NSTATIONS-1 */
-    volatile int nitro, hit, siren;        /* nitro whoosh on/off, body-hit thud trigger */
+    volatile int nitro, hit, siren;        /* nitro whoosh on/off, body-hit thud (volume 8..64; 1 = full), siren */
     volatile int sfx;                      /* one-shot effects: OR in SFX_* bits */
     volatile int shot, shot_vol;           /* shot: 1 pistol 2 SMG 3 shotgun 4 rifle 5 explosion 6 rocket launch; vol 0..64 (0 = full) */
 } SoundState;
