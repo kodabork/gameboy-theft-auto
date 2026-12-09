@@ -9,6 +9,7 @@ from sprites_sdf import nrm, f32
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 LOOK = bool(os.environ.get('LOOK'))                 # test switch for the look pass
+LOOK2 = bool(os.environ.get('LOOK2'))               # look pass 2 (photo comparison): bigger rims in tighter arches, sculpted sides, low spoiler
 PR = bool(os.environ.get('CAR_PR'))                  # photoreal path: image-based lighting with real shadows
 RASTER = os.path.join(HERE, 'raster')
 
@@ -24,7 +25,7 @@ class MeshCar:
         self.paint = np.array(paint, f32)
         self.L, self.hw = S['L'], S['W'] / 2
         L2 = self.L / 2
-        self.wx = (S['xf'], S['xf'] - S['wb']); self.wr, self.tw = S['wr'], S['tw']
+        self.wx = (S['xf'], S['xf'] - S['wb']); self.wr, self.tw = S['wr'] * (1.05 if LOOK2 else 1.0), S['tw']
         self.body = curve(S['body']); self.bot = curve(S['bot'])
         self.roof = curve(S['roof']) if 'roof' in S else None
         self.cowl, self.blx = S['roof'][0][0], S['roof'][-1][0]
@@ -43,7 +44,7 @@ class MeshCar:
         """lower edge of the side panel: rises in an arc over each wheel"""
         z = self.bot(x) + 0.0 * x
         for wx in self.wx:
-            r = self.wr + self.S.get('arch_gap', 0.035)
+            r = self.wr + self.S.get('arch_gap', 0.018 if LOOK2 else 0.035)
             dx = x - wx
             a = np.where(np.abs(dx) < r, self.wr + np.sqrt(np.clip(r * r - dx * dx, 0, None)), -9)
             z = np.maximum(z, a)
@@ -53,8 +54,8 @@ class MeshCar:
         """lower body cross-section, half (y >= 0), bottom centre -> top centre. returns [(y, z, tag)]"""
         S = self.S
         hw = float(self.halfw(x)); zb = float(self.bot(x)); zt = float(self.body(x)); za = float(self.arch_z(x))
-        tuck = S.get('tuck', 0.05)
-        zsh = zb + (zt - zb) * S.get('shoulder', 0.78)
+        tuck = S.get('tuck', 0.10 if LOOK2 else 0.05)
+        zsh = zb + (zt - zb) * S.get('shoulder', 0.72 if LOOK2 else 0.78)
         well = hw - 0.30
         pts = [(0.0, zb, 'under'), (max(well, 0.02), zb, 'under')]
         za = max(za, zb)                                    # wheel arch: inner liner up to the arch, then out to the lip
@@ -63,8 +64,13 @@ class MeshCar:
         pts += [(well, za, 'liner'), (max(hw - tuck, well), za, 'liner' if za > zb + 0.005 else 'body')]
         zs0 = za
         lo = min(zsh - 0.02, max(zs0 + 0.06, zb + 0.10))
-        pts += [(hw - tuck * 0.2, lo, 'body'), (hw, max(zsh, lo + 0.02), 'body'),          # flank, shoulder crease
-                (hw - S.get('roll', 0.05), zt - 0.015, 'body')]
+        if LOOK2:                                       # flank curving out to a crisp shoulder line, then rolling in to the belt
+            zs_ = max(zsh, lo + 0.04)
+            pts += [(hw - tuck * 0.45, lo, 'body'), (hw - tuck * 0.12, (lo + zs_) / 2, 'body'), (hw, zs_ - 0.012, 'body'), (hw - 0.006, zs_ + 0.010, 'body'),
+                    (hw - S.get('roll', 0.07) * 0.55, (zs_ + zt) / 2 + 0.01, 'body'), (hw - S.get('roll', 0.07), zt - 0.015, 'body')]
+        else:
+            pts += [(hw - tuck * 0.2, lo, 'body'), (hw, max(zsh, lo + 0.02), 'body'),          # flank, shoulder crease
+                    (hw - S.get('roll', 0.05), zt - 0.015, 'body')]
         bed = S.get('bed')
         if bed and bed[0] <= x <= bed[1] and hw > 0.2:      # open pickup bed: thin side rails, floor lower down
             pts += [(hw - 0.075, zt, 'body'), (hw - 0.085, bed[2], 'bed'), (0.0, bed[2], 'bed')]
@@ -160,8 +166,12 @@ class MeshCar:
             boxm(self.L / 2 + 0.02, self.L / 2 + 0.10, -self.hw * 0.55, self.hw * 0.55, 0.30, 0.75, 'trim')
         if S.get('wing'):
             dz = float(self.body(-self.L / 2 + 0.25))
-            boxm(-self.L / 2 + 0.08, -self.L / 2 + 0.30, -self.hw + 0.06, self.hw - 0.06, dz + 0.20, dz + 0.24, 'trim')
-            for sg in (1, -1): boxm(-self.L / 2 + 0.15, -self.L / 2 + 0.22, sg * self.hw * 0.62 - 0.02, sg * self.hw * 0.62 + 0.02, dz - 0.02, dz + 0.21, 'trim')
+            if LOOK2:                                     # a low spoiler on the boot lid, as real tuners have
+                boxm(-self.L / 2 + 0.06, -self.L / 2 + 0.26, -self.hw + 0.10, self.hw - 0.10, dz + 0.07, dz + 0.10, 'body')
+                for sg in (1, -1): boxm(-self.L / 2 + 0.12, -self.L / 2 + 0.20, sg * self.hw * 0.62 - 0.02, sg * self.hw * 0.62 + 0.02, dz - 0.02, dz + 0.08, 'body')
+            else:
+                boxm(-self.L / 2 + 0.08, -self.L / 2 + 0.30, -self.hw + 0.06, self.hw - 0.06, dz + 0.20, dz + 0.24, 'trim')
+                for sg in (1, -1): boxm(-self.L / 2 + 0.15, -self.L / 2 + 0.22, sg * self.hw * 0.62 - 0.02, sg * self.hw * 0.62 + 0.02, dz - 0.02, dz + 0.21, 'trim')
         if self.S.get('box'):                              # cargo box (box truck / ambulance body)
             (xa, xb), (za, zb) = self.S['box']; ya, yb = -self.hw + 0.01, self.hw - 0.01
             q = [(xa, ya, za), (xb, ya, za), (xb, yb, za), (xa, yb, za), (xa, ya, zb), (xb, ya, zb), (xb, yb, zb), (xa, yb, zb)]
@@ -421,7 +431,7 @@ class MeshCar:
         dx = x - wxs[k]; dz = z - self.wr; rad = np.sqrt(dx ** 2 + dz ** 2)
         face = tag == 'wheel'
         whs = S.get('wh', 'spoke5')
-        rim_r = self.wr * S.get('rim', {'steel': 0.62, 'hubcap': 0.64, 'dish': 0.74, 'truck': 0.62}.get(whs, 0.70))
+        rim_r = self.wr * S.get('rim', {'steel': 0.62, 'hubcap': 0.64, 'dish': 0.74, 'truck': 0.62}.get(whs, 0.70)) * (1.09 if LOOK2 and whs not in ('steel', 'hubcap', 'truck') else 1.0)
         rim = face & (rad < rim_r)
         ang = np.arctan2(dz, dx)
         def spokes(n_, w_): return np.abs(((ang * n_ / (2 * np.pi)) % 1.0) - 0.5) < (w_ * 1.4 if LOOK else w_)

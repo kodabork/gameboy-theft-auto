@@ -74,6 +74,9 @@ M['ambulance'] = make(6.60, 2.20, 2.30, 3.90, 0.95, 0.38, 1.05, 1.00, 1.20, 1.55
 PAINT = {'white': (0.80, 0.80, 0.79), 'black': (0.035, 0.035, 0.04), 'grey': (0.32, 0.33, 0.35), 'silver': (0.56, 0.57, 0.59),
          'blue': (0.06, 0.10, 0.22), 'red': (0.42, 0.04, 0.05), 'green': (0.10, 0.18, 0.13), 'beige': (0.55, 0.50, 0.40),
          'yellow': (0.88, 0.66, 0.05), 'orange': (0.80, 0.30, 0.03), 'brown': (0.30, 0.20, 0.12), 'lime': (0.30, 0.60, 0.15)}
+import os as _os
+if _os.environ.get('LOOK2'):                        # brighter, cleaner colours: real paint in sunlight
+    PAINT.update({'red': (0.62, 0.035, 0.04), 'blue': (0.07, 0.15, 0.40), 'green': (0.10, 0.28, 0.16), 'grey': (0.38, 0.39, 0.41)})
 
 # ---------------------------------------------------------------- details: every car gets its own face, tail and wheels
 DARKCLAD = (0.07, 0.07, 0.075)
