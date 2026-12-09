@@ -84,7 +84,20 @@ def group(): group_of.append(len(frames))
 # frames per car set: 64 view angles at the two nearest elevations, 32 at the two far ones
 CAR_ANGLES = (64, 64, 32, 32)
 car_dims = []
-for name, car in CARS:
+# the owner's fleet (tools/fleet.py, art/fleet): pre-rendered frames replace the mesh cars (FLEET=0: old cars)
+FLEET_DIR = os.path.join(os.path.dirname(__file__), '..', 'art', 'fleet')
+FLEET = NEXT and os.environ.get('FLEET', '1') != '0' and os.path.exists(os.path.join(FLEET_DIR, 'fleet.json'))
+if FLEET:
+    import fleet
+    FL = fleet.load(FLEET_DIR)
+    assert [s_['slot'] for s_ in FL['slots']] == [n for n, _ in CARS]
+    assert [tuple(x[:2]) for x in FL['elev']] == [(e, s_) for e, s_, *_ in ELEV] and tuple(FL['angles']) == CAR_ANGLES
+    for sl in FL['slots']:
+        begin(sl['slot'])
+        for f in fleet.frames(FLEET_DIR, sl): add_image(*f)
+        car_dims.append(fleet.dims(sl))
+    print('fleet cars', round(time.time() - t0, 1), flush=True)
+for name, car in ([] if FLEET else CARS):
     begin(name)
     tall = max(0, car.top_z() - 2.2) if hasattr(car, 'top_z') else (max(0, max([z for _, z in car.S['top']] + [car.S.get('box_z', (0, 0))[1]]) - 2.2) if hasattr(car, 'S') else 0)
     for (e, s_, w, up, dn), na in zip(ELEV, CAR_ANGLES):
@@ -268,7 +281,8 @@ def lamp_info(self):
     roof = self.top_z()
     q = lambda v: int(round(v * 16))
     return [q(fh), q(rh), q(flat), q(rlat), q(roof)]
-car_lamps = [lamp_info(car) if hasattr(car, 'top_z') else [10, 13, 11, 12, 24] for _, car in CARS]
+car_lamps = [fleet.lamps(sl) for sl in FL['slots']] if FLEET else \
+            [lamp_info(car) if hasattr(car, 'top_z') else [10, 13, 11, 12, 24] for _, car in CARS]
 L.append('const unsigned char car_lamps[%d][5] = {' % len(car_lamps))
 L.append('  ' + ' '.join('{%s},' % ','.join(str(v) for v in c) for c in car_lamps))
 L.append('};')

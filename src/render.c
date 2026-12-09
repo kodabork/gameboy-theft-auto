@@ -1651,9 +1651,10 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip)
 __attribute__((noinline, section(".romcode"), THUMB_FN)) static void lamp_dot(int sx8, int sb8, int z, int tail)   /* ROM (Thumb): night only, a few dots */
 {
     int izs = recip_z[z];
-    /* tail: 0 headlight, 1 tail light, 2 street lamp head (bigger, a warm rim) */
-    int d = ((tail == 1 ? M(0.20) : tail == 2 ? M(0.40) : M(0.28)) * izs) >> 16;
-    if (d < 1) d = 1; if (d > (tail == 1 ? 3 : tail == 2 ? 6 : 5)) d = tail == 1 ? 3 : tail == 2 ? 6 : 5;
+    /* tail: 0 headlight, 1 tail light, 2 street lamp head (bigger, a warm rim), 3 brake light (bigger red) */
+    static const u8 sz[4] = { M(0.28), M(0.20), M(0.40), M(0.30) }, dmax[4] = { 5, 3, 6, 4 }, dmin[4] = { 1, 1, 1, 2 };
+    int d = (sz[tail] * izs) >> 16;
+    if (d < dmin[tail]) d = dmin[tail]; if (d > dmax[tail]) d = dmax[tail];
     int px0 = (sx8 >> 7) - (d >> 1), py0 = (sb8 >> 8) - (d >> 1);
     for (int yy = 0; yy < d; yy++) {
         int y = py0 + yy;
@@ -1672,7 +1673,7 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) static void lamp_dot(in
 #ifdef HILLS
             if (y >= spr_ylim) continue;
 #endif
-            int col = tail == 1 ? 252 : ((d >= 4 || tail == 2) && (ex || ey)) ? 253 : 254;   /* HUD red / yellow / white: never night-tinted */
+            int col = (tail & 1) ? 252 : ((d >= 4 || tail == 2) && (ex || ey)) ? 253 : 254;   /* HUD red / yellow / white: never night-tinted */
             u16 *p = FB + y * SCR_W + c;
             { volatile u16 *q = p; *q = (x & 1) ? (u16)((*q & 0x00FF) | (col << 8)) : (u16)((*q & 0xFF00) | col); }
         }

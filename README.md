@@ -22,6 +22,21 @@ This project is under the **PolyForm Noncommercial License 1.0.0** (see `LICENSE
 read and learn from the code, change it and share it for free. You may **not** sell it, sell
 cartridges or ROMs of it, or use it in anything commercial without written permission from the
 copyright holder (kodabork).
+The vehicle sprites are made from CC BY 4.0 models; their creators are credited in `art/fleet/CREDITS.md`.
+
+## What's new in v1.6
+- **A whole new fleet of 39 vehicles** (the owner's set, made from 3D models with Codex): patrol cars,
+  a tactical van, two ambulances, panel and delivery vans, classic muscle cars, exotics, sports cars,
+  everyday hatchbacks, sedans and wagons, a city taxi, off-roaders and a crew pickup. Each is drawn from
+  64 directions at 4 camera heights, with a ground shadow, and colour-graded to match the streets.
+- Every vehicle **drives like itself**: new top speed, acceleration, grip, turning circle, weight and
+  engine note for each one. Everyday traffic is mostly sedans, taxis, vans and hatchbacks; the exotics
+  and muscle cars turn up parked. Police use two patrol sedans and, now and then, a retro patrol coupe.
+- **Brake lights**: cars light up red at the back when they brake or wait in traffic, by day as well;
+  your own car too. Headlights and tail lights still come on after dark, placed for each new vehicle.
+- Burnt-out wrecks are made from the new family sedan. The car lot sells the new pickup and the red
+  mid-engine coupe.
+- Vehicle model credits (CC BY 4.0): see `art/fleet/CREDITS.md`.
 
 ## What's new in v1.5
 - **Traffic drives on the right** and **stops for people** in or stepping into its lane (unless the

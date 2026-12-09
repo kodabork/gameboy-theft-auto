@@ -79,8 +79,24 @@ def burnt(rgb):
     out = np.where(nn > 0.70, out * 0.4 + rust * (0.5 + lum), out)
     out = np.where(nn < 0.10, out * 0.5 + ash * 0.6, out)
     return out.astype(np.float32)
-for (e, s_, w, up, dn), na in zip(ELEV, (64, 64, 32, 32)):
-    for i in range(na // 2 + 1): add(wreck, i * 2 * np.pi / na, e, s_, w, up, dn, post=burnt)
+FLEET_DIR = os.path.join(os.path.dirname(__file__), '..', 'art', 'fleet')
+if os.environ.get('FLEET', '1') != '0' and os.path.exists(os.path.join(FLEET_DIR, 'fleet.json')):
+    import fleet                          # the owner's fleet: burn the family sedan's frames
+    sl = [x for x in fleet.load(FLEET_DIR)['slots'] if x['slot'] == 'CAR_SEDAN_SILVER'][0]
+    for rgb, m, sm, ox, oy, upx in fleet.frames(FLEET_DIR, sl):
+        rgb = burnt(rgb)
+        lab = np.zeros(m.shape, np.uint8)
+        L_ = tolab(rgb[m])
+        for k in range(0, len(L_), 20000):
+            idx = ((L_[k:k + 20000, None, :] - pal_lab[None, :NCOL - 1]) ** 2).sum(-1).argmin(1) + 1
+            lab.reshape(-1)[np.flatnonzero(m.reshape(-1))[k:k + 20000]] = idx
+        lab[sm] = NCOL
+        off = len(blob); blob.extend(lab.T.tobytes())
+        while len(blob) % 4: blob.append(0)
+        table.append((m.shape[1], m.shape[0], ox, oy, upx, off))
+else:
+    for (e, s_, w, up, dn), na in zip(ELEV, (64, 64, 32, 32)):
+        for i in range(na // 2 + 1): add(wreck, i * 2 * np.pi / na, e, s_, w, up, dn, post=burnt)
 print('wreck done', flush=True)
 
 rng = np.random.default_rng(5)

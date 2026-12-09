@@ -1,0 +1,186 @@
+# The owner's vehicle fleet (39 vehicles from 3D models, made with Codex; the owner chose to use them
+# as they are, see CLAUDE.md "Fleet cars"). The source atlases (64 headings x 4 camera elevations,
+# 28 px/m, ground pivot (128, 113) per 256x160 cell) are big, so `prep` resamples only the frames the
+# game stores to the game's sprite scale and keeps them in art/fleet/ (one indexed PNG sheet per
+# vehicle plus fleet.json). make_assets.py reads them back with `frames()`.
+#
+#   python3 -I tools/fleet.py prep art/fleet <atlas dir> [<atlas dir> ...]
+#
+# Each atlas dir holds Fleet-Manifest.json and atlases/<NN-name>/elevation-EE.png.
+import sys, os, json, math, numpy as np
+
+# camera elevation levels and frames per level: must match make_assets.py (ELEV, CAR_ANGLES)
+ELEV = [(16, 0.040), (11, 0.050), (7, 0.065), (4, 0.090)]
+CAR_ANGLES = (64, 64, 32, 32)
+SRC_PPM, CELL_W, CELL_H, PIV_X, PIV_Y = 28.0, 256, 160, 128.0, 113.0
+
+# game car slot (names kept for the game code) -> fleet vehicle id
+SLOTS = [('CAR_COUPE_BLUE', 32), ('CAR_COUPE_BLACK', 14), ('CAR_MUSCLE_ORANGE', 17), ('CAR_MUSCLE_SILVER', 10),
+         ('CAR_HATCH_LIME', 31), ('CAR_HATCH_WHITE', 35), ('CAR_SUPER_RED', 23), ('CAR_SUPER_YELLOW', 22),
+         ('CAR_SEDAN_SILVER', 33), ('CAR_SEDAN_BLUE', 34), ('CAR_TAXI', 36), ('CAR_SUV_BLACK', 37),
+         ('CAR_SUV_WHITE', 38), ('CAR_POLICE', 1), ('CAR_HATCH5_RED', 27), ('CAR_HATCH5_GREEN', 29),
+         ('CAR_PICKUP_WHITE', 39), ('CAR_PICKUP_BLUE', 11), ('CAR_VAN_WHITE', 9), ('CAR_WAGON_BROWN', 21),
+         ('CAR_TUNER_GREEN', 25), ('CAR_LUXURY_BLACK', 15), ('CAR_MINIVAN_SILVER', 8), ('CAR_BOXTRUCK_WHITE', 4),
+         ('CAR_YACHT_MAROON', 12), ('CAR_AMBULANCE', 5), ('CAR_SEDAN00', 13), ('CAR_SUV00', 16),
+         ('CAR_PICKUP00', 18), ('CAR_WAGON00', 19), ('CAR_TAXI90', 7), ('CAR_SUV90', 20),
+         ('CAR_MINIVAN90', 26), ('CAR_SEDAN80', 30), ('CAR_WEDGE80', 28), ('CAR_VAN80', 6),
+         ('CAR_CLASSIC_PICKUP', 24), ('CAR_LIMO', 3), ('CAR_POLICE_SUV', 2)]
+
+def headings():
+    """(level, stored index i, our yaw, atlas heading j) for every stored frame of a car set, in order.
+    Our yaw 0 shows the rear and yaw 90 degrees has the nose to the left; atlas heading 0 is the front
+    and 16 the side with the nose to the left."""
+    out = []
+    for lv, na in enumerate(CAR_ANGLES):
+        for i in range(na // 2 + 1):
+            out.append((lv, i, i * 2 * math.pi / na, (32 - i * 64 // na) % 64))
+    return out
+
+def resample(cell, s):
+    """cell: 160x256x4 uint8 RGBA. Returns (rgb float, alpha float, px, py) at s metres per pixel,
+    with the atlas ground pivot exactly at output pixel (px, py)."""
+    from PIL import Image
+    P = 8
+    a = np.zeros((CELL_H + 2 * P, CELL_W + 2 * P, 4), np.float32)
+    a[P:P + CELL_H, P:P + CELL_W] = cell / 255.0
+    k = (1.0 / s) / SRC_PPM
+    cx, cy = PIV_X + P, PIV_Y + P
+    px, py = int(math.floor(cx * k)), int(math.floor(cy * k))
+    W = int(math.floor(px + (a.shape[1] - cx) * k)); H = int(math.floor(py + (a.shape[0] - cy) * k))
+    box = (cx - px / k, cy - py / k, cx + (W - px) / k, cy + (H - py) / k)
+    al = a[..., 3]
+    chans = [a[..., c] * al for c in range(3)] + [al]
+    out = [np.asarray(Image.fromarray(ch, 'F').resize((W, H), Image.LANCZOS, box=box)) for ch in chans]
+    alpha = np.clip(out[3], 0, 1)
+    rgb = np.stack([np.clip(out[c] / np.maximum(out[3], 1e-4), 0, 1) for c in range(3)], -1)
+    return rgb, alpha, px, py
+
+def prep(out_dir, src_dirs):
+    from PIL import Image
+    man = {}
+    paths = {}
+    for d in src_dirs:
+        m = json.load(open(os.path.join(d, 'Fleet-Manifest.json')))
+        vl = [v for v in m.values() if isinstance(v, list)][0]
+        for v in vl:
+            man[v['id']] = v
+            paths[v['id']] = {a['elevation_deg']: os.path.join(d, a['file']) for a in v['atlases']}
+    os.makedirs(out_dir, exist_ok=True)
+    meta = {'slots': [], 'elev': ELEV, 'angles': CAR_ANGLES}
+    for name, vid in SLOTS:
+        v = man[vid]
+        W_m, H_m, L_m = v['dimensions_m']
+        base = os.path.splitext(os.path.basename(v['model']))[0]
+        atl = {e: np.asarray(Image.open(p).convert('RGBA')) for e, p in paths[vid].items()}
+        frames = []
+        for lv, i, yaw, j in headings():
+            e, s = ELEV[lv]
+            cell = atl[e][(j // 8) * CELL_H:(j // 8 + 1) * CELL_H, (j % 8) * CELL_W:(j % 8 + 1) * CELL_W]
+            rgb, al, px, py = resample(cell, s)
+            m = al >= 0.5
+            if not m.any(): m[py, px] = True
+            ys, xs = np.nonzero(m)
+            y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+            frames.append((rgb[y0:y1, x0:x1], m[y0:y1, x0:x1], int(x0 - px), int(y0 - py)))
+        # shelf-pack the frames into one sheet
+        SW = 512; x = y = rh = 0; rects = []
+        for rgb, m, ox, oy in frames:
+            h, w = m.shape
+            if x + w > SW: x, y, rh = 0, y + rh + 1, 0
+            rects.append((x, y, w, h, ox, oy)); x += w + 1; rh = max(rh, h)
+        SH = y + rh
+        sheet = np.zeros((SH, SW, 3), np.float32); msk = np.zeros((SH, SW), bool)
+        for (x, y, w, h, ox, oy), (rgb, m, _, _) in zip(rects, frames):
+            sheet[y:y + h, x:x + w][m] = rgb[m]; msk[y:y + h, x:x + w] |= m
+        # indexed PNG: 255 colours per vehicle (the game's shared palette has far fewer), index 0 = clear
+        im = Image.fromarray((sheet * 255 + 0.5).astype(np.uint8), 'RGB')
+        q = im.quantize(255, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+        idx = np.asarray(q).astype(np.uint8) + 1
+        idx[~msk] = 0
+        pal = [0, 0, 0] + q.getpalette()[:255 * 3]
+        out = Image.fromarray(idx, 'P'); out.putpalette(pal + [0] * (768 - len(pal)))
+        fn = '%02d-%s.png' % (vid, base.split('-', 1)[1] if base[:2].isdigit() else base)
+        out.save(os.path.join(out_dir, fn), optimize=True, transparency=0)
+        meta['slots'].append({'slot': name, 'id': vid, 'vehicle': v['vehicle'], 'category': v.get('category', ''),
+                              'dims_m': [W_m, H_m, L_m], 'sheet': fn, 'rects': rects})
+        print(name, vid, v['vehicle'], 'sheet', SW, 'x', SH, flush=True)
+    json.dump(meta, open(os.path.join(out_dir, 'fleet.json'), 'w'), indent=0)
+
+def load(art_dir):
+    return json.load(open(os.path.join(art_dir, 'fleet.json')))
+
+def body_w(slot):
+    return slot['dims_m'][0] * 0.92              # the listed width includes the mirrors
+
+def shadow(w, h, ox, oy, s, e_deg, yaw, L, Wb):
+    """ground shadow masks under the car (no sun direction: a soft dithered rim round a solid core)"""
+    yy, xx = np.mgrid[0:h, 0:w]
+    sx = (xx + ox + 0.5) * s
+    depth = -(yy + oy + 0.5) * s / math.sin(math.radians(e_deg))
+    f = -sx * math.sin(yaw) + depth * math.cos(yaw)
+    l = sx * math.cos(yaw) + depth * math.sin(yaw)
+    def box(gl, gw, r):
+        qx = np.maximum(np.abs(f) - (gl / 2 - r), 0); qy = np.maximum(np.abs(l) - (gw / 2 - r), 0)
+        return qx * qx + qy * qy <= r * r
+    core = box(L - 0.30, Wb - 0.25, 0.35)
+    soft = box(L + 0.25, Wb + 0.30, 0.5)
+    return core, soft
+
+# colour grade so the studio-lit renders sit with the game's punchy photo-textured streets (owner: the cars
+# looked bland): more saturation and contrast, a touch warmer. Applied to each vehicle's 255-colour palette.
+GRADE_SAT, GRADE_CON, GRADE_PIVOT, GRADE_WARM = 1.45, 1.15, 0.42, 0.03
+def grade(c):
+    c = np.asarray(c, np.float32)
+    lum = (c * np.array((0.30, 0.59, 0.11), np.float32)).sum(-1, keepdims=True)
+    c = lum + (c - lum) * GRADE_SAT
+    c = GRADE_PIVOT + (c - GRADE_PIVOT) * GRADE_CON
+    c = c * np.array((1 + GRADE_WARM, 1.0, 1 - GRADE_WARM), np.float32)
+    return np.clip(c, 0, 1)
+
+def frames(art_dir, slot):
+    """(rgb, mask, smask, ox, oy, upx) for every stored frame of one car set, in the game's order"""
+    from PIL import Image
+    im = Image.open(os.path.join(art_dir, slot['sheet']))
+    idx = np.asarray(im)
+    pal = np.array(im.getpalette()[:768], np.float32).reshape(-1, 3) / 255.0
+    if os.environ.get('FLEET_GRADE', '1') != '0': pal = grade(pal)
+    W_m, H_m, L_m = slot['dims_m']
+    out = []
+    for (lv, i, yaw, j), (x, y, w, h, ox, oy) in zip(headings(), slot['rects']):
+        e, s = ELEV[lv]
+        ix = idx[y:y + h, x:x + w]
+        m = ix > 0
+        rgb = pal[ix]
+        # grow the box so the shadow fits round the body
+        g = int(math.ceil(0.6 / s)) + 2
+        H2, W2 = h + 2 * g, w + 2 * g
+        rgb2 = np.zeros((H2, W2, 3), np.float32); rgb2[g:g + h, g:g + w] = rgb
+        m2 = np.zeros((H2, W2), bool); m2[g:g + h, g:g + w] = m
+        core, soft = shadow(W2, H2, ox - g, oy - g, s, e, yaw, L_m, body_w(slot))
+        yy, xx = np.mgrid[0:H2, 0:W2]
+        smask = ((soft & (((xx + yy) & 1) == 0)) | core) & ~m2
+        any_ = m2 | smask
+        ys, xs = np.nonzero(any_)
+        y0, y1, x0, x1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+        out.append((rgb2[y0:y1, x0:x1], m2[y0:y1, x0:x1], smask[y0:y1, x0:x1],
+                    int(ox - g + x0), int(oy - g + y0), int(round(s * 16 * 256))))
+    return out
+
+def dims(slot):
+    """(half length, half width) in 1/16 m, as make_assets.py writes car_dims"""
+    W_m, H_m, L_m = slot['dims_m']
+    return (int(round((L_m / 2 - 0.05) * 16)), int(round(body_w(slot) / 2 * 16)))
+
+def lamps(slot):
+    """front lamp height, rear lamp height, front and rear half spacing, roof height (1/16 m)"""
+    W_m, H_m, L_m = slot['dims_m']
+    Wb = body_w(slot)
+    fh = min(1.0, 0.33 * H_m + 0.15)
+    q = lambda v: int(round(v * 16))
+    return [q(fh), q(min(fh + 0.10, 1.15)), q(0.36 * Wb), q(0.37 * Wb), q(H_m)]
+
+if __name__ == '__main__':
+    if len(sys.argv) >= 4 and sys.argv[1] == 'prep':
+        prep(sys.argv[2], sys.argv[3:])
+    else:
+        print(__doc__ or 'usage: fleet.py prep out_dir atlas_dir...')

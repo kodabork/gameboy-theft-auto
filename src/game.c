@@ -10,6 +10,7 @@
 #include "assets.h"
 #include "sound.h"
 #include "minigames.h"
+static u16 cop_model(void);
 
 #define TICKS 16384                 /* dt units per second */
 #define Q8(x) ((x) * 256)
@@ -574,7 +575,7 @@ static void spawn_police(void)
         Car *c = &cars[SLOT_POLICE0 + i];
         if (c->active) continue;
         spawn_traffic_near(c);
-        c->model = (rnd() & 1) ? CAR_POLICE_SUV : CAR_POLICE; c->police = 1; c->ai = AI_POLICE; c->crew = 1; c->speed = Q8(M(15)); c->dmg = 0; c->burn = 0;
+        c->model = cop_model(); c->police = 1; c->ai = AI_POLICE; c->crew = 1; c->speed = Q8(M(15)); c->dmg = 0; c->burn = 0;
         c->stuck = 0; c->rev = 0;
         return;
     }
@@ -604,48 +605,57 @@ static void radio_step(int d)
    1/10 m; rk: how much it widens with speed (16 = 0.5 m per m/s); mass: 16 = an average car (crashes);
    note: engine pitch, 16 = normal. Indexed by sprite set (car_set_of). */
 typedef struct { u8 top, acc, brk, glo, ghi, r0, rk, mass, note; } Handling;
-static const Handling handling[CAR_NSETS] = {
-    /*  0 tuner 00s (starter)  */ { 55, 102, 28, 11, 8, 42, 15, 15, 19 },
-    /*  1 modern pony car      */ { 60, 115, 28,  9, 6, 48, 16, 19, 14 },
-    /*  2 muscle coupe         */ { 59, 112, 22,  8, 5, 52, 18, 21, 12 },
-    /*  3 muscle fastback      */ { 59, 112, 22,  8, 5, 52, 18, 21, 12 },
-    /*  4 modern hatch         */ { 50,  87, 30, 11, 8, 40, 14, 14, 19 },
-    /*  5 90s hatch            */ { 45,  74, 24, 10, 7, 40, 14, 13, 20 },
-    /*  6 supercar             */ { 69, 142, 34, 12, 9, 46, 15, 18, 18 },
-    /*  7 90s tuner            */ { 57, 107, 28, 11, 8, 43, 15, 15, 20 },
-    /*  8 mid sedan            */ { 50,  83, 28, 10, 7, 48, 16, 17, 16 },
-    /*  9 90s sedan            */ { 47,  77, 26,  9, 6, 50, 17, 17, 15 },
-    /* 10 taxi                 */ { 48,  77, 26,  9, 6, 50, 17, 19, 15 },
-    /* 11 large SUV            */ { 47,  73, 24,  8, 5, 56, 19, 26, 13 },
-    /* 12 crossover            */ { 49,  79, 26,  9, 6, 52, 17, 21, 15 },
-    /* 13 police cruiser       */ { 59,  99, 30, 10, 7, 48, 16, 21, 14 },
-    /* 14 compact sedan        */ { 49,  84, 30, 11, 8, 42, 14, 14, 18 },
-    /* 15 00s hatch            */ { 46,  81, 28, 10, 7, 41, 14, 14, 19 },
-    /* 16 crew-cab pickup      */ { 46,  76, 22,  7, 5, 60, 20, 29, 12 },
-    /* 17 80s pickup           */ { 42,  64, 20,  7, 5, 58, 20, 26, 12 },
-    /* 18 cargo van            */ { 40,  59, 20,  7, 5, 62, 21, 30, 13 },
-    /* 19 90s wagon            */ { 44,  70, 22,  8, 6, 56, 18, 21, 14 },
-    /* 20 electric fastback    */ { 62, 138, 32, 11, 8, 46, 15, 21, 26 },
-    /* 21 luxury sedan         */ { 59,  95, 30, 10, 7, 50, 16, 24, 14 },
-    /* 22 minivan              */ { 44,  65, 24,  8, 6, 56, 18, 24, 15 },
-    /* 23 box truck            */ { 36,  52, 16,  6, 4, 70, 24, 48, 10 },
-    /* 24 land yacht           */ { 47,  72, 18,  6, 4, 64, 22, 29, 11 },
-    /* 25 ambulance            */ { 44,  62, 22,  7, 5, 62, 21, 32, 12 },
-    /* 26 00s sedan            */ { 47,  77, 26,  9, 7, 49, 16, 17, 15 },
-    /* 27 00s SUV              */ { 45,  74, 24,  8, 5, 56, 19, 26, 13 },
-    /* 28 00s pickup           */ { 45,  71, 22,  7, 5, 59, 20, 27, 12 },
-    /* 29 00s wagon            */ { 47,  77, 26,  9, 7, 50, 17, 19, 15 },
-    /* 30 90s taxi             */ { 46,  73, 24,  8, 6, 52, 17, 21, 14 },
-    /* 31 90s SUV              */ { 42,  64, 20,  7, 5, 58, 20, 26, 12 },
-    /* 32 90s minivan          */ { 42,  60, 22,  8, 6, 56, 18, 22, 15 },
-    /* 33 80s sedan            */ { 44,  65, 22,  8, 6, 54, 18, 19, 13 },
-    /* 34 80s wedge coupe      */ { 52,  86, 24,  9, 6, 46, 16, 16, 17 },
-    /* 35 80s van              */ { 40,  53, 18,  7, 5, 62, 21, 27, 12 },
-    /* 36 classic pickup       */ { 40,  56, 16,  6, 4, 62, 21, 24, 11 },
-    /* 37 limousine            */ { 45,  57, 20,  7, 5, 74, 24, 35, 12 },
-    /* 38 police SUV           */ { 55,  93, 28,  9, 6, 54, 18, 27, 13 },
+static const Handling handling[CAR_NSETS] = {     /* the owner's fleet (tools/fleet.py SLOTS) */
+    /*  0 retro liftback (starter) */ { 52,  90, 28, 11, 8, 42, 15, 15, 19 },
+    /*  1 modern muscle coupe  */ { 60, 115, 28,  9, 6, 48, 16, 19, 14 },
+    /*  2 vintage longnose     */ { 59, 112, 22,  8, 5, 52, 18, 21, 12 },
+    /*  3 classic fastback     */ { 59, 112, 22,  8, 5, 52, 18, 21, 12 },
+    /*  4 performance hatch    */ { 56, 105, 30, 11, 8, 42, 14, 15, 20 },
+    /*  5 vintage city car     */ { 38,  50, 22,  9, 7, 38, 13, 11, 22 },
+    /*  6 aero hypercar        */ { 69, 150, 36, 12, 9, 46, 15, 17, 19 },
+    /*  7 endurance coupe      */ { 68, 146, 36, 13,10, 46, 15, 17, 19 },
+    /*  8 family sedan         */ { 50,  83, 28, 10, 7, 48, 16, 17, 16 },
+    /*  9 commuter wagon       */ { 50,  82, 28, 10, 7, 50, 17, 18, 16 },
+    /* 10 city taxi            */ { 48,  77, 26,  9, 6, 50, 17, 19, 15 },
+    /* 11 short off-roader     */ { 44,  70, 24,  8, 5, 48, 17, 21, 13 },
+    /* 12 expedition utility   */ { 40,  60, 22,  7, 5, 56, 19, 25, 12 },
+    /* 13 patrol sedan         */ { 59,  99, 30, 10, 7, 48, 16, 21, 14 },
+    /* 14 classic mid-engine   */ { 62, 120, 32, 12, 9, 44, 15, 16, 18 },
+    /* 15 mid-engine compact   */ { 58, 108, 30, 12, 9, 42, 14, 14, 18 },
+    /* 16 crew pickup          */ { 46,  76, 22,  7, 5, 60, 20, 29, 12 },
+    /* 17 classic pony coupe   */ { 58, 108, 22,  8, 5, 50, 17, 20, 12 },
+    /* 18 compact minivan      */ { 38,  52, 22,  8, 6, 44, 15, 14, 18 },
+    /* 19 two-tone hypercar    */ { 70, 148, 36, 12, 9, 48, 16, 22, 18 },
+    /* 20 widebody sports      */ { 64, 132, 32, 12, 9, 46, 15, 19, 17 },
+    /* 21 classic full-size    */ { 50,  80, 22,  8, 5, 56, 19, 22, 12 },
+    /* 22 compact delivery van */ { 42,  62, 22,  8, 6, 52, 17, 20, 15 },
+    /* 23 tactical van         */ { 38,  54, 18,  6, 4, 70, 24, 50, 10 },
+    /* 24 classic muscle coupe */ { 59, 112, 22,  8, 5, 52, 18, 21, 12 },
+    /* 25 high-roof ambulance  */ { 44,  62, 22,  7, 5, 62, 21, 32, 12 },
+    /* 26 classic sport hardtop*/ { 58, 110, 22,  8, 5, 52, 18, 21, 12 },
+    /* 27 vintage touring      */ { 59, 110, 24,  9, 6, 50, 17, 19, 12 },
+    /* 28 mid-engine sports    */ { 67, 138, 34, 12, 9, 46, 15, 18, 17 },
+    /* 29 classic wedge        */ { 64, 120, 30, 11, 8, 48, 16, 18, 16 },
+    /* 30 classic panel van    */ { 36,  46, 18,  7, 5, 50, 17, 16, 20 },
+    /* 31 track supercar       */ { 69, 150, 36, 13,10, 48, 16, 19, 16 },
+    /* 32 widebody roadster    */ { 54, 100, 30, 12, 9, 40, 14, 13, 19 },
+    /* 33 hybrid hatch         */ { 48,  80, 28, 10, 7, 42, 14, 15, 24 },
+    /* 34 rear-engine sports   */ { 62, 120, 32, 11, 8, 44, 15, 16, 18 },
+    /* 35 box ambulance        */ { 42,  58, 20,  7, 5, 64, 22, 36, 11 },
+    /* 36 touring supercar     */ { 67, 140, 34, 12, 9, 46, 15, 18, 17 },
+    /* 37 retro patrol coupe   */ { 58, 100, 30, 10, 7, 46, 15, 17, 16 },
+    /* 38 highway patrol sedan */ { 60, 104, 30, 10, 7, 48, 16, 20, 14 },
 };
 static int car_set_of(int model);
+/* police cars: two patrol sedans and, now and then, the retro patrol coupe (in the CAR_LIMO slot) */
+static u16 cop_model(void)
+{
+    static const u16 m[4] = { CAR_POLICE, CAR_POLICE_SUV, CAR_POLICE, CAR_LIMO };
+    return m[rnd() & 3];
+}
+/* brake lights: brk_t[i] > 0 while car i is braking (game_update), shown by game_build_scene */
+EWRAM_BSS static int brk_prev[MAX_CARS];
+EWRAM_BSS static u8 brk_t[MAX_CARS];
 static const Handling *handling_of(int model)
 {
     int k = car_set_of(model);
@@ -1576,7 +1586,7 @@ static void dispatch_police(int x, int y)
         Car *c = &cars[SLOT_POLICE0 + i];
         if (c->active) continue;
         spawn_traffic_near(c);
-        c->model = (rnd() & 1) ? CAR_POLICE_SUV : CAR_POLICE; c->police = 1; c->ai = AI_POLICE; c->crew = 1; c->speed = Q8(M(15)); c->dmg = 0; c->burn = 0;
+        c->model = cop_model(); c->police = 1; c->ai = AI_POLICE; c->crew = 1; c->speed = Q8(M(15)); c->dmg = 0; c->burn = 0;
         c->stuck = 0; c->rev = 0;
         crim_police = SLOT_POLICE0 + i;
         return;
@@ -2396,8 +2406,8 @@ static const ShopItem store_items[] = {
 static const ShopItem pawn_items[] = {
     { "USED PISTOL + 24", 120, K_GUN, 1, 24 }, { "USED SHOTGUN + 8", 450, K_GUN, 3, 8 }, { "SELL YOUR GUNS", 0, K_SELL, 0, 0 } };
 static const ShopItem car_items[] = {
-    { "HATCHBACK", 1500, K_CAR, 0, CAR_HATCH_WHITE }, { "PICKUP", 3000, K_CAR, 0, CAR_PICKUP_BLUE },
-    { "MUSCLE CAR", 6000, K_CAR, 0, CAR_MUSCLE_ORANGE }, { "SPORTS COUPE", 12000, K_CAR, 0, CAR_COUPE_BLACK },
+    { "HATCHBACK", 1500, K_CAR, 0, CAR_HATCH_WHITE }, { "PICKUP", 3000, K_CAR, 0, CAR_PICKUP_WHITE },
+    { "MUSCLE CAR", 6000, K_CAR, 0, CAR_MUSCLE_ORANGE }, { "SPORTS COUPE", 12000, K_CAR, 0, CAR_HATCH5_RED },
     { "SUPERCAR", 25000, K_CAR, 0, CAR_SUPER_RED } };
 static const ShopItem bowl_items[] = { { "FRIENDLY GAME      FREE", 0, K_PLAY, MINI_BOWL, 0 },
                                        { "BOWL A GAME", 100, K_PLAY, MINI_BOWL, 0 }, { "HIGH STAKES GAME", 500, K_PLAY, MINI_BOWL, 0 } };
@@ -3424,9 +3434,9 @@ static void respawn_player(void)
 static const u16 park_models[32] = { CAR_SEDAN_SILVER, CAR_COUPE_BLACK, CAR_SUV_BLACK, CAR_MUSCLE_ORANGE, CAR_HATCH_WHITE,
                                      CAR_SEDAN_BLUE, CAR_MUSCLE_SILVER, CAR_HATCH_LIME, CAR_SUPER_RED, CAR_HATCH5_RED,
                                      CAR_PICKUP_WHITE, CAR_PICKUP_BLUE, CAR_VAN_WHITE, CAR_HATCH5_GREEN,
-                                     CAR_WAGON_BROWN, CAR_TUNER_GREEN, CAR_LUXURY_BLACK, CAR_MINIVAN_SILVER, CAR_YACHT_MAROON, CAR_BOXTRUCK_WHITE,
+                                     CAR_WAGON_BROWN, CAR_TUNER_GREEN, CAR_LUXURY_BLACK, CAR_MINIVAN_SILVER, CAR_YACHT_MAROON, CAR_SUPER_YELLOW,
                                      CAR_SEDAN00, CAR_SUV00, CAR_PICKUP00, CAR_WAGON00, CAR_SUV90, CAR_MINIVAN90, CAR_SEDAN80, CAR_WEDGE80,
-                                     CAR_VAN80, CAR_CLASSIC_PICKUP, CAR_LIMO, CAR_SUPER_YELLOW };
+                                     CAR_TAXI90, CAR_CLASSIC_PICKUP, CAR_SUV_WHITE, CAR_TAXI };
 static int park_spot(Car *c, int dmin, int dmax)
 {
 #ifdef NEWMAP
@@ -3617,10 +3627,10 @@ void game_init(void)
 #ifdef NEWMAP
     p->head = Q8(NM_START_HEAD);
 #endif
-    static const u16 tm[32] = { CAR_TAXI, CAR_HATCH_WHITE, CAR_PICKUP_WHITE, CAR_SUV_BLACK, CAR_SEDAN_BLUE, CAR_VAN_WHITE, CAR_TAXI, CAR_HATCH5_GREEN,
-                                CAR_WAGON_BROWN, CAR_MINIVAN_SILVER, CAR_BOXTRUCK_WHITE, CAR_LUXURY_BLACK, CAR_TUNER_GREEN, CAR_YACHT_MAROON, CAR_AMBULANCE, CAR_SEDAN_SILVER,
-                                CAR_SEDAN00, CAR_SUV00, CAR_PICKUP00, CAR_TAXI90, CAR_WAGON00, CAR_SUV90, CAR_MINIVAN90, CAR_SEDAN80,
-                                CAR_WEDGE80, CAR_VAN80, CAR_CLASSIC_PICKUP, CAR_LIMO, CAR_SUV_WHITE, CAR_HATCH5_RED, CAR_COUPE_BLACK, CAR_TAXI90 };
+    static const u16 tm[32] = { CAR_TAXI, CAR_SEDAN_SILVER, CAR_SEDAN80, CAR_SEDAN_BLUE, CAR_MINIVAN_SILVER, CAR_PICKUP_WHITE, CAR_VAN_WHITE, CAR_SUV_BLACK,
+                                CAR_TAXI, CAR_SEDAN_SILVER, CAR_SEDAN80, CAR_HATCH_WHITE, CAR_TAXI90, CAR_SUV_WHITE, CAR_AMBULANCE, CAR_LUXURY_BLACK,
+                                CAR_TAXI, CAR_HATCH_LIME, CAR_SEDAN_BLUE, CAR_VAN_WHITE, CAR_MINIVAN_SILVER, CAR_COUPE_BLACK, CAR_PICKUP_WHITE, CAR_SEDAN80,
+                                CAR_TAXI, CAR_SEDAN_SILVER, CAR_YACHT_MAROON, CAR_VAN80, CAR_HATCH5_GREEN, CAR_SEDAN00, CAR_PICKUP_BLUE, CAR_SUV_BLACK };
     for (int i = 0; i < NTRAFFIC; i++) {
         Car *c = &cars[SLOT_TRAFFIC0 + i];
         spawn_traffic_near(c);
@@ -3747,7 +3757,7 @@ static void new_game_state(void)
     for (int i = 0; i < 6; i++) pl.ammo[i] = 0;
     for (int i = 0; i < MAX_ROCKETS; i++) rockets[i].active = 0;
     Car *p = &cars[0];
-    p->model = CAR_COUPE_BLUE; p->ai = AI_NONE; p->speed = 0; p->vx = p->vy = 0; p->active = 1; p->kx = p->ky = p->spin = 0; p->dmg = 0; p->burn = 0;   /* starter car: the lime 2000s tuner */
+    p->model = CAR_COUPE_BLUE; p->ai = AI_NONE; p->speed = 0; p->vx = p->vy = 0; p->active = 1; p->kx = p->ky = p->spin = 0; p->dmg = 0; p->burn = 0;   /* starter car: the retro liftback */
 #ifdef DEBUG_RX                                /* test builds: start the car on road DEBUG_RY at cross street DEBUG_RX */
     p->x = Q8(ROAD_C(DEBUG_RX) + M(18)); p->y = Q8(ROAD_C(DEBUG_RY) - LANE_OFS); p->head = 0;
 #else
@@ -4058,9 +4068,9 @@ void game_update(u16 keys, int dt)
             int dts = far ? dt * 2 : dt;
             if (i >= SLOT_TRAFFIC0 && i < SLOT_TRAFFIC0 + NTRAFFIC && dist_approx((c->x >> 8) - pbx, (c->y >> 8) - pby) > M(150)) {
                 u16 m = c->model; spawn_traffic_near(c);
-                static const u16 fresh[16] = { CAR_TAXI, CAR_HATCH_WHITE, CAR_SEDAN_BLUE, CAR_PICKUP_WHITE, CAR_HATCH5_RED, CAR_SUV_WHITE,
-                                               CAR_WAGON_BROWN, CAR_MINIVAN_SILVER, CAR_LUXURY_BLACK, CAR_BOXTRUCK_WHITE,
-                                               CAR_SEDAN00, CAR_TAXI90, CAR_SUV90, CAR_SEDAN80, CAR_VAN80, CAR_PICKUP00 };
+                static const u16 fresh[16] = { CAR_TAXI, CAR_SEDAN_SILVER, CAR_SEDAN80, CAR_SEDAN_BLUE, CAR_MINIVAN_SILVER, CAR_PICKUP_WHITE,
+                                               CAR_VAN_WHITE, CAR_SUV_BLACK, CAR_TAXI, CAR_HATCH_WHITE, CAR_TAXI90, CAR_SUV_WHITE,
+                                               CAR_LUXURY_BLACK, CAR_HATCH_LIME, CAR_COUPE_BLACK, CAR_SEDAN00 };
                 c->model = m == CAR_WRECK ? fresh[rnd() & 15] : m;
             }
             update_traffic(i, dts);
@@ -4075,6 +4085,16 @@ void game_update(u16 keys, int dt)
                 dist_approx((c->x >> 8) - pbx, (c->y >> 8) - pby) > M(120)) c->active = 0;
         }
         mdt[i] = dt;
+    }
+    /* brake lights: lit while a car slows harder than 2.5 m/s^2 (and a moment after), and while traffic waits */
+    for (int i = 0; i < ncars; i++) {
+        Car *c = &cars[i];
+        int cur = c->speed, drop = brk_prev[i] - cur;
+        brk_prev[i] = cur;
+        if (!c->active || mdt[i] == 0) continue;
+        if (cur > 0 && drop > ((Q8(M(2.5)) >> 6) * (mdt[i] >> 2) >> 6)) brk_t[i] = 6;       /* Q8(M(2.5)) * dt / TICKS */
+        else if (c->ai != AI_NONE && i != pl.in_car && cur >= 0 && cur < Q8(M(0.5))) brk_t[i] = 2;
+        else if (brk_t[i]) brk_t[i]--;
     }
     /* move in sub-steps short enough that a fast car can't jump through another one between checks */
     {
@@ -4700,10 +4720,12 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         if (dd < 0 || dd > M(110)) continue;
         int rel = ((cars[i].head >> 8) - view) & 4095;
         push(x, y, car_frame(cars[i].model, elev_level(dd), rel) | (i == crim_car && (frame_no & 8) ? SPR_OUTLINE : 0));   /* carjacker */
-        if (lights && dd < M(90) && cars[i].model != CAR_WRECK && (cars[i].ai != AI_NONE || i == pl.in_car)) {
-            /* after dark: headlight dots when the car faces the camera, red tail lights when it faces away */
+        int brk = brk_t[i] != 0;
+        if ((lights || brk) && dd < M(90) && cars[i].model != CAR_WRECK && (cars[i].ai != AI_NONE || i == pl.in_car)) {
+            /* after dark: headlight dots when the car faces the camera, red tail lights when it faces away;
+               brake lights (bigger, any time of day) while the car brakes or waits in traffic */
             int cr = icos(rel);
-            if (iabs(cr) > 4096) {
+            if (iabs(cr) > 4096 && (lights || cr > 0)) {
                 int hl, hw; dims_of(cars[i].model, &hl, &hw);
                 int a = cars[i].head >> 8, fx = icos(a), fy = isin(a);
                 int back = cr > 0, fwd = back ? -(hl - M(0.2)) : hl - M(0.2);   /* on the lamp, not the bumper tip */
@@ -4712,7 +4734,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
                 int lat = back ? lp[3] : lp[2];
                 int cx = x + ((fx * fwd) >> 14), cy = y + ((fy * fwd) >> 14);
                 int lx = (-fy * lat) >> 14, ly = (fx * lat) >> 14;
-                int f = SPR_LIGHT + back, hgt = back ? lp[1] : lp[0];
+                int f = SPR_LIGHT + (back ? (brk ? 3 : 1) : 0), hgt = back ? lp[1] : lp[0];
                 /* the car sprite is drawn at the depth of its centre, so put each dot at that depth too and
                    turn its depth offset into height, as the pre-rendered view (elevation e) does */
                 static const s16 sin_e[4] = { 4516, 3126, 1997, 1143 };
