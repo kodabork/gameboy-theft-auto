@@ -1389,6 +1389,14 @@ static void street_mug(Ped *p, int i, int dt);
 static void street_copchase(Ped *p, int dt);
 static void update_peds(int dt0)
 {
+    {   /* a street person who could not be placed (no sidewalk within reach: a bridge, the sea, a highway)
+           tries again, one slot a frame, so the streets fill back up once there are streets nearby */
+        static u8 retry;
+        for (int k = 0; k < PED_CIV_END; k++) {
+            if (++retry >= PED_CIV_END) retry = 0;
+            if (!peds[retry].active) { place_ped_near(&peds[retry], M(50)); break; }
+        }
+    }
     for (int i = 0; i < MAX_PEDS; i++) {
         Ped *p = &peds[i];
         if (!p->active) continue;
