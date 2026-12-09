@@ -24,6 +24,21 @@ cartridges or ROMs of it, or use it in anything commercial without written permi
 copyright holder (kodabork).
 The vehicle sprites are made from CC BY 4.0 models; their creators are credited in `art/fleet/CREDITS.md`.
 
+## What's new in v1.7
+- **Cleaner junctions.** The map's roads were rebuilt so a junction never joins more than four
+  roads, no two roads meet at a sliver angle, there are no short stubs between junctions, no road
+  runs right beside another one, and every street still ends at another street. Each district is
+  ringed by an edge street, and the shore highways run on those rings.
+- **The whole fleet on the road.** Traffic used to keep the same 20 vehicles forever. Now each
+  traffic car picks a new one of the 36 civilian vehicles whenever it respawns out of sight, and
+  parked cars draw from 35 (police cars come with the police).
+- **Calmer car shading.** Highlights roll off smoothly (cars no longer wash out to white), white
+  glare on coloured cars takes the paint colour, flat-looking cars get the same shading contrast
+  as the rest, and the two clay-grey cars got paint (the round classic is pale blue, the widebody
+  coupe deep blue).
+- **Tall vehicles:** vans, trucks and ambulances get a higher, further camera, so you can see the
+  road over the roof.
+
 ## What's new in v1.6
 - **A whole new fleet of 39 vehicles** (the owner's set, made from 3D models with Codex): patrol cars,
   a tactical van, two ambulances, panel and delivery vans, classic muscle cars, exotics, sports cars,

@@ -128,7 +128,56 @@ def shadow(w, h, ox, oy, s, e_deg, yaw, L, Wb):
 
 # colour grade so the studio-lit renders sit with the game's punchy photo-textured streets (owner: the cars
 # looked bland): more saturation and contrast, a touch warmer. Applied to each vehicle's 255-colour palette.
-GRADE_SAT, GRADE_CON, GRADE_PIVOT, GRADE_WARM = 1.45, 1.15, 0.42, 0.03
+GRADE_SAT, GRADE_CON, GRADE_PIVOT, GRADE_WARM = 1.45, 1.06, 0.42, 0.03
+KNEE, ROLL = 0.60, 0.30        # highlight shoulder: brightness 1.0 ends at KNEE + ROLL * 0.74 = 0.82
+
+# Unpainted renders in the source fleet (flat grey, clay-like): give them paint, by slot name
+PAINT = {'CAR_HATCH_WHITE': ((0.46, 0.62, 0.78), 0.15, 1.0, 0.30, 0.55),     # paint, max saturation repainted,
+         'CAR_TUNER_GREEN': ((0.16, 0.34, 0.74), 0.40, 1.45, 0.05, 0.25)}     # gamma, light range painted
+LSD_T = 0.25                   # shading contrast every car is brought up to (brightness std. dev.)
+
+def even(pal, counts, slot):
+    """Make the fleet look homogeneous: paint the clay-grey renders, and raise the shading
+    contrast of flat-looking cars to LSD_T (cars already above it are left alone)."""
+    c = np.asarray(pal, np.float32).copy()
+    W = np.array((0.30, 0.59, 0.11), np.float32)
+    w = counts.astype(np.float32); w[0] = 0; w /= max(w.sum(), 1)
+    L = c @ W
+    if slot in PAINT:
+        P, smax, gam, lo, hi = PAINT[slot]; P = np.array(P, np.float32); Lp = float(P @ W)
+        sat = c.max(1) - c.min(1)
+        if gam != 1.0:                       # deepen a washed-out render: darker glass and shade
+            Lg = L ** gam / max(L.max(), 1e-3) ** (gam - 1)
+            c = c * (Lg / np.maximum(L, 1e-4))[:, None]; L = Lg
+        a = np.clip((L - lo) / (hi - lo), 0, 1) * np.clip(1 - sat / smax, 0, 1)
+        tgt = np.clip(P[None, :] * (L / Lp)[:, None], 0, 1)
+        c = c + (tgt - c) * a[:, None]
+        L = c @ W
+    mu = float((L * w).sum()); sd = float(np.sqrt(((L - mu) ** 2 * w).sum()))
+    k = min(max(LSD_T / max(sd, 1e-3), 1.0), 1.4)
+    Ln = np.clip(mu + (L - mu) * k, 0.02, 1.2)
+    return np.clip(c * (Ln / np.maximum(L, 1e-4))[:, None], 0, 1.2)
+
+def tame(pal, counts):
+    """Calm the atlas renders' glare (owner: too many highlights, the cars end up looking white).
+    The white sky reflections on a coloured car take on its paint colour, then every colour's
+    brightness rolls off smoothly above KNEE (buildings top out near 0.74)."""
+    c = np.asarray(pal, np.float32).copy()
+    W = np.array((0.30, 0.59, 0.11), np.float32)
+    L = c @ W
+    sat = c.max(1) - c.min(1)
+    w = counts.astype(np.float32); w[0] = 0
+    body = (sat > 0.15) & (L > 0.12) & (L < 0.8)
+    if w[body].sum() > 0.25 * w.sum():                    # a coloured car: its paint colour
+        B = (c[body] * w[body, None]).sum(0) / w[body].sum()
+        Lb = float(B @ W)
+        tgt = np.clip(B[None, :] * (L / max(Lb, 1e-3))[:, None], 0, 1)
+        a = 0.5 * np.clip((L - 0.6) / 0.3, 0, 1) * np.clip(1 - sat / 0.12, 0, 1)
+        c = c + (tgt - c) * a[:, None]
+        L = c @ W
+    Ln = np.where(L > KNEE, KNEE + ROLL * (1 - np.exp(-(L - KNEE) / ROLL)), L)
+    c = c * (Ln / np.maximum(L, 1e-4))[:, None]
+    return np.clip(c, 0, 1)
 def grade(c):
     c = np.asarray(c, np.float32)
     lum = (c * np.array((0.30, 0.59, 0.11), np.float32)).sum(-1, keepdims=True)
@@ -143,7 +192,9 @@ def frames(art_dir, slot):
     im = Image.open(os.path.join(art_dir, slot['sheet']))
     idx = np.asarray(im)
     pal = np.array(im.getpalette()[:768], np.float32).reshape(-1, 3) / 255.0
-    if os.environ.get('FLEET_GRADE', '1') != '0': pal = grade(pal)
+    if os.environ.get('FLEET_GRADE', '1') != '0':
+        cnt = np.bincount(idx.ravel(), minlength=len(pal))[:len(pal)]
+        pal = grade(tame(even(pal, cnt, slot['slot']), cnt))
     W_m, H_m, L_m = slot['dims_m']
     out = []
     for (lv, i, yaw, j), (x, y, w, h, ox, oy) in zip(headings(), slot['rects']):

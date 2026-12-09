@@ -569,6 +569,22 @@ static int active_police(void)
     return n;
 }
 
+/* Traffic vehicles: every civilian vehicle at least once, everyday ones more often. A traffic car
+   picks a new one each time it respawns out of sight, so the whole fleet turns up on the road. */
+static const u16 traffic_models[64] = {
+    CAR_COUPE_BLUE, CAR_COUPE_BLACK, CAR_MUSCLE_ORANGE, CAR_MUSCLE_SILVER, CAR_HATCH_LIME, CAR_HATCH_WHITE,
+    CAR_SUPER_RED, CAR_SUPER_YELLOW, CAR_SEDAN_SILVER, CAR_SEDAN_BLUE, CAR_TAXI, CAR_SUV_BLACK,
+    CAR_SUV_WHITE, CAR_HATCH5_RED, CAR_HATCH5_GREEN, CAR_PICKUP_WHITE, CAR_PICKUP_BLUE, CAR_VAN_WHITE,
+    CAR_WAGON_BROWN, CAR_TUNER_GREEN, CAR_LUXURY_BLACK, CAR_MINIVAN_SILVER, CAR_BOXTRUCK_WHITE, CAR_YACHT_MAROON,
+    CAR_AMBULANCE, CAR_SEDAN00, CAR_SUV00, CAR_PICKUP00, CAR_WAGON00, CAR_TAXI90,
+    CAR_SUV90, CAR_MINIVAN90, CAR_SEDAN80, CAR_WEDGE80, CAR_VAN80, CAR_CLASSIC_PICKUP,
+    CAR_TAXI, CAR_TAXI, CAR_TAXI, CAR_TAXI, CAR_TAXI, CAR_TAXI,
+    CAR_SEDAN_SILVER, CAR_SEDAN_SILVER, CAR_SEDAN_SILVER, CAR_SEDAN80, CAR_SEDAN80, CAR_SEDAN80,
+    CAR_SEDAN_BLUE, CAR_SEDAN_BLUE, CAR_MINIVAN_SILVER, CAR_MINIVAN_SILVER, CAR_PICKUP_WHITE, CAR_PICKUP_WHITE,
+    CAR_VAN_WHITE, CAR_VAN_WHITE, CAR_SUV_BLACK, CAR_SUV_BLACK, CAR_HATCH_WHITE, CAR_TAXI90,
+    CAR_SUV_WHITE, CAR_SEDAN00, CAR_SUV00, CAR_WAGON00 };
+static u16 traffic_model(void) { return traffic_models[rnd() & 63]; }
+
 static void spawn_police(void)
 {
     for (int i = 0; i < NPOLICE; i++) {
@@ -3431,12 +3447,18 @@ static void respawn_player(void)
 /* ------------------------------------------------------------ init */
 /* Parked cars: a fixed pool of slots that follows the player. A parked car that is left far
    behind (and nobody is using) is moved to a free kerb 80-140 m ahead of you, out of sight. */
-static const u16 park_models[32] = { CAR_SEDAN_SILVER, CAR_COUPE_BLACK, CAR_SUV_BLACK, CAR_MUSCLE_ORANGE, CAR_HATCH_WHITE,
-                                     CAR_SEDAN_BLUE, CAR_MUSCLE_SILVER, CAR_HATCH_LIME, CAR_SUPER_RED, CAR_HATCH5_RED,
-                                     CAR_PICKUP_WHITE, CAR_PICKUP_BLUE, CAR_VAN_WHITE, CAR_HATCH5_GREEN,
-                                     CAR_WAGON_BROWN, CAR_TUNER_GREEN, CAR_LUXURY_BLACK, CAR_MINIVAN_SILVER, CAR_YACHT_MAROON, CAR_SUPER_YELLOW,
-                                     CAR_SEDAN00, CAR_SUV00, CAR_PICKUP00, CAR_WAGON00, CAR_SUV90, CAR_MINIVAN90, CAR_SEDAN80, CAR_WEDGE80,
-                                     CAR_TAXI90, CAR_CLASSIC_PICKUP, CAR_SUV_WHITE, CAR_TAXI };
+static const u16 park_models[64] = {
+    CAR_COUPE_BLUE, CAR_COUPE_BLACK, CAR_MUSCLE_ORANGE, CAR_MUSCLE_SILVER, CAR_HATCH_LIME, CAR_HATCH_WHITE,
+    CAR_SUPER_RED, CAR_SUPER_YELLOW, CAR_SEDAN_SILVER, CAR_SEDAN_BLUE, CAR_TAXI, CAR_SUV_BLACK,
+    CAR_SUV_WHITE, CAR_HATCH5_RED, CAR_HATCH5_GREEN, CAR_PICKUP_WHITE, CAR_PICKUP_BLUE, CAR_VAN_WHITE,
+    CAR_WAGON_BROWN, CAR_TUNER_GREEN, CAR_LUXURY_BLACK, CAR_MINIVAN_SILVER, CAR_BOXTRUCK_WHITE, CAR_YACHT_MAROON,
+    CAR_SEDAN00, CAR_SUV00, CAR_PICKUP00, CAR_WAGON00, CAR_TAXI90, CAR_SUV90,
+    CAR_MINIVAN90, CAR_SEDAN80, CAR_WEDGE80, CAR_VAN80, CAR_CLASSIC_PICKUP, CAR_SEDAN_SILVER,
+    CAR_SEDAN_BLUE, CAR_SEDAN80, CAR_SEDAN00, CAR_SUV_BLACK, CAR_SUV_WHITE, CAR_SUV00,
+    CAR_SUV90, CAR_MINIVAN_SILVER, CAR_MINIVAN90, CAR_PICKUP_WHITE, CAR_PICKUP00, CAR_HATCH_WHITE,
+    CAR_HATCH5_RED, CAR_HATCH5_GREEN, CAR_WAGON00, CAR_WAGON_BROWN, CAR_TAXI, CAR_TAXI90,
+    CAR_VAN_WHITE, CAR_COUPE_BLACK, CAR_MUSCLE_ORANGE, CAR_MUSCLE_SILVER, CAR_SUPER_RED, CAR_SUPER_YELLOW,
+    CAR_TUNER_GREEN, CAR_LUXURY_BLACK, CAR_WEDGE80, CAR_CLASSIC_PICKUP };
 static int park_spot(Car *c, int dmin, int dmax)
 {
 #ifdef NEWMAP
@@ -3462,7 +3484,7 @@ static int park_spot(Car *c, int dmin, int dmax)
         if (busy) continue;
         int a = iatan2(sg->ty, sg->tx);
         c->x = Q8(x); c->y = Q8(y); c->head = Q8(side > 0 ? (a + 2048) & 4095 : a);   /* parked facing that side's traffic */
-        c->model = park_models[rnd() & 31]; c->ai = AI_NONE; c->speed = 0; c->vx = c->vy = 0; c->active = 1; c->police = 0;
+        c->model = park_models[rnd() & 63]; c->ai = AI_NONE; c->speed = 0; c->vx = c->vy = 0; c->active = 1; c->police = 0;
         c->kx = c->ky = c->spin = 0; c->dmg = 0; c->burn = 0;
         return 1;
     }
@@ -3485,7 +3507,7 @@ static int park_spot(Car *c, int dmin, int dmax)
         if (busy) continue;
         c->x = Q8(x); c->y = Q8(y);
         if (axis == 0) c->head = Q8(side < 0 ? 0 : 2048); else c->head = Q8(side > 0 ? 1024 : 3072);
-        c->model = park_models[rnd() & 31]; c->ai = AI_NONE; c->speed = 0; c->vx = c->vy = 0; c->active = 1; c->police = 0;
+        c->model = park_models[rnd() & 63]; c->ai = AI_NONE; c->speed = 0; c->vx = c->vy = 0; c->active = 1; c->police = 0;
         c->kx = c->ky = c->spin = 0; c->dmg = 0; c->burn = 0;
         return 1;
     }
@@ -3627,14 +3649,10 @@ void game_init(void)
 #ifdef NEWMAP
     p->head = Q8(NM_START_HEAD);
 #endif
-    static const u16 tm[32] = { CAR_TAXI, CAR_SEDAN_SILVER, CAR_SEDAN80, CAR_SEDAN_BLUE, CAR_MINIVAN_SILVER, CAR_PICKUP_WHITE, CAR_VAN_WHITE, CAR_SUV_BLACK,
-                                CAR_TAXI, CAR_SEDAN_SILVER, CAR_SEDAN80, CAR_HATCH_WHITE, CAR_TAXI90, CAR_SUV_WHITE, CAR_AMBULANCE, CAR_LUXURY_BLACK,
-                                CAR_TAXI, CAR_HATCH_LIME, CAR_SEDAN_BLUE, CAR_VAN_WHITE, CAR_MINIVAN_SILVER, CAR_COUPE_BLACK, CAR_PICKUP_WHITE, CAR_SEDAN80,
-                                CAR_TAXI, CAR_SEDAN_SILVER, CAR_YACHT_MAROON, CAR_VAN80, CAR_HATCH5_GREEN, CAR_SEDAN00, CAR_PICKUP_BLUE, CAR_SUV_BLACK };
     for (int i = 0; i < NTRAFFIC; i++) {
         Car *c = &cars[SLOT_TRAFFIC0 + i];
         spawn_traffic_near(c);
-        c->model = tm[i & 31];
+        c->model = traffic_model();
     }
     /* a few cars on the starting street */
 #ifndef NEWMAP
@@ -4051,8 +4069,8 @@ void game_update(u16 keys, int dt)
         rs = (rs + 1) % NTRAFFIC;
         Car *c = &cars[SLOT_TRAFFIC0 + rs];
         if (!c->active && SLOT_TRAFFIC0 + rs != pl.in_car) {
-            u16 m = c->model; spawn_traffic_near(c);
-            c->model = m == CAR_WRECK ? CAR_TAXI : m;
+            spawn_traffic_near(c);
+            c->model = traffic_model();
         }
     }
 #endif
@@ -4067,11 +4085,8 @@ void game_update(u16 keys, int dt)
             if (far && ((frame_no + i) & 1)) continue;          /* distant traffic: half rate */
             int dts = far ? dt * 2 : dt;
             if (i >= SLOT_TRAFFIC0 && i < SLOT_TRAFFIC0 + NTRAFFIC && dist_approx((c->x >> 8) - pbx, (c->y >> 8) - pby) > M(150)) {
-                u16 m = c->model; spawn_traffic_near(c);
-                static const u16 fresh[16] = { CAR_TAXI, CAR_SEDAN_SILVER, CAR_SEDAN80, CAR_SEDAN_BLUE, CAR_MINIVAN_SILVER, CAR_PICKUP_WHITE,
-                                               CAR_VAN_WHITE, CAR_SUV_BLACK, CAR_TAXI, CAR_HATCH_WHITE, CAR_TAXI90, CAR_SUV_WHITE,
-                                               CAR_LUXURY_BLACK, CAR_HATCH_LIME, CAR_COUPE_BLACK, CAR_SEDAN00 };
-                c->model = m == CAR_WRECK ? fresh[rnd() & 15] : m;
+                spawn_traffic_near(c);
+                c->model = traffic_model();
             }
             update_traffic(i, dts);
             mdt[i] = dts;
@@ -4610,6 +4625,13 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         tx = cars[pl.in_car].x >> 8; ty = cars[pl.in_car].y >> 8; camh = M(2.6);
         int v = cars[pl.in_car].speed / 4096; if (v < 0) v = 0; if (v > 70) v = 70;
         want = M(6.4) + v * M(2) / 70;
+        {   /* tall or long vehicles (vans, trucks, ambulances): a higher, further camera sees over the roof */
+            int set = car_set_of(cars[pl.in_car].model), hl, hw;
+            int ex = car_lamps[set < 0 ? 0 : set][4] - M(1.5);
+            dims_of(cars[pl.in_car].model, &hl, &hw); (void)hw;
+            if (ex > 0) { camh += ex * 5 / 4; want += ex * 3 / 2; }
+            if (2 * hl > M(4.8)) want += (2 * hl - M(4.8)) / 2;
+        }
     } else { tx = plx(); ty = ply(); camh = M(2.1); want = M(3.8); }
     int a = cam_ang >> 8;
     int c = icos(a), s = isin(a);

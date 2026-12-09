@@ -167,8 +167,20 @@ roads = []                  # (polyline [(x, y)...], class)
 def add_road(pts, cls):
     if len(pts) >= 2: roads.append(([tuple(map(float, p)) for p in pts], cls))
 
+# Districts that share a land border (the island's three bands, Brookside and Seaside) are split by ONE
+# street on the border line, not two edge streets 14 m apart: their street patterns are clipped to a ring
+# that reaches the border line (the polygon is grown by EDGE_IN across the border before the inset).
+SHARED = {'heights': ('island', None, 640), 'downtown': ('island', 640, 1760), 'oldtown': ('island', 1760, None),
+          'brookside': ('east', CREEK_Y + 22, 2430), 'seaside': ('east', 2430, None)}
+SHARED_LINES = [('island', 640), ('island', 1760), ('east', 2430)]
+def _clip_ring(dname):
+    if dname not in SHARED: return inset(DIST[dname], EDGE_IN)
+    land, y0, y1 = SHARED[dname]
+    grow = lambda y, sg: None if y is None else (y if (land, y) not in SHARED_LINES else y + sg * EDGE_IN)
+    return inset(band(LAND[land], grow(y0, -1), grow(y1, 1)), EDGE_IN)
+CLIP_RING = {d: _clip_ring(d) for d in DIST}
 def edge_ring(dname):
-    return inset(DIST[dname], EDGE_IN)
+    return CLIP_RING[dname]
 
 def grid_district(dname, ox, oy, ang, sx, sy, cls_a='avenue', cls_s='street', broken=0.0, seed=0, ring=None):
     """streets in a (rotated) grid, clipped to the district's edge street so each one ends on it"""
@@ -188,6 +200,7 @@ def grid_district(dname, ox, oy, ang, sx, sy, cls_a='avenue', cls_s='street', br
         else:
             for a, b in clip_line(Wp(-E, v), Wp(E, v), ring): add_road([a, b], cls_s)
 
+DIAG = 0.0                  # diagonal lanes made 5- and 6-way junctions (owner: junctions must make sense)
 def organic_district(dname, x0, y0, x1, y1, sp, jit, drop, seed, ring=None, cls='lane'):
     """crooked old lanes: a jittered lattice with some links dropped; lanes that would dead-end inside the
     district are removed, lanes ending near the edge run on to the edge street"""
@@ -198,7 +211,7 @@ def organic_district(dname, x0, y0, x1, y1, sp, jit, drop, seed, ring=None, cls=
     P = {k: p for k, p in P.items() if inside(ring, *p)}
     E = []
     for (i, j), p in P.items():
-        for di, dj in ((1, 0), (0, 1), (1, 1) if r.random() < 0.18 else (0, 0)):
+        for di, dj in ((1, 0), (0, 1), (1, 1) if r.random() < DIAG else (0, 0)):
             if (di, dj) == (0, 0) or (i + di, j + dj) not in P or r.random() < drop: continue
             E.append(((i, j), (i + di, j + dj), r.uniform(-jit, jit) * 0.5, r.uniform(-jit, jit) * 0.5))
     def dist_edge(p):
@@ -252,7 +265,11 @@ def hill_district(dname, cx, cy, radii, spokes, seed, sq=1.0, ring=None, cls='st
         if pieces: add_road(pieces[0], cls)
 
 # ------------------------------------------------------------------ the street network
-for d in DIST: add_road(edge_ring(d) + [edge_ring(d)[0]], 'edge')        # every district closed off by a street
+# Edge streets: one ring round each piece of land (the east borough's two halves each get their own, along
+# the creek), plus one street on each shared district border. Stretches of a ring that run beside a planned
+# highway route become the highway (the old at-grade highways ran 20-40 m inside the shore streets).
+EDGE_RINGS = [inset(LAND['island'], EDGE_IN), inset(LAND['main'], EDGE_IN), inset(LAND['gull'], EDGE_IN),
+              CLIP_RING['industrial'], inset(band(LAND['east'], CREEK_Y + 22, None), EDGE_IN)]
 grid_district('downtown', 1160 + OFS, 1200 + OFS, AX, 150, 62)
 hill_district('heights', 1150, 380, [80, 150, 230, 320], [0.3, 1.9, 3.4, 4.6], 11)
 grid_district('industrial', 2200 + OFS, 600 + OFS, math.radians(12), 120, 92, broken=0.25, seed=8)
@@ -264,9 +281,9 @@ organic_district('gull', 650, 2300, 830, 2560, 45, 12, 0.3, 33)
 hill_district('gull', 470, 2430, [255], [], 31, sq=0.72)
 # Broadway and the Brookside diagonal (avenues), highways and bridges
 def P_(pts): return [(x + OFS, y + OFS) for x, y in pts]
-for piece in clip_polyline(spline(P_([(1320, 640), (1255, 950), (1135, 1300), (1010, 1640), (975, 1800), (1000, 2000), (1050, 2200), (1045, 2335)])), edge_ring('downtown') + []): add_road(piece, 'avenue')
+# (Broadway across the downtown grid and the Brookside diagonal were dropped: crossing a grid at a slant,
+# they made 6-way junctions and sliver corners. Old Town keeps its avenue.)
 for piece in clip_polyline(spline(P_([(975, 1790), (1000, 2000), (1050, 2200), (1045, 2335)])), edge_ring('oldtown')): add_road(piece, 'avenue')
-for piece in clip_polyline(spline(P_([(1712, 2010), (1950, 2150), (2250, 2300), (2650, 2420), (2845, 2440)])), edge_ring('brookside')): add_road(piece, 'avenue')
 HIGHWAYS = [
     [(912, 380), (915, 560), (873, 850), (856, 1150), (866, 1450), (887, 1750), (917, 2050), (968, 2285), (1030, 2340)],
     [(1330, 200), (1375, 380), (1400, 600), (1437, 900), (1468, 1200), (1438, 1500), (1370, 1800), (1268, 2050), (1125, 2290), (1030, 2340)],
@@ -274,7 +291,44 @@ HIGHWAYS = [
     [(1760, 2500), (2000, 2565), (2400, 2545), (2700, 2560), (2840, 2420), (2850, 1900), (2810, 1300), (2830, 700), (2790, 230), (2500, 150), (2100, 150), (1760, 200)],
     [(470, 160), (455, 560), (505, 880), (470, 1150), (380, 1420), (250, 1620), (150, 1610), (130, 1200), (165, 800), (140, 420), (250, 175), (470, 160), (455, 560)],
 ]
-for h in HIGHWAYS: add_road(spline(P_(h)), 'highway')
+HW_NEAR = 60.0
+_hwp = np.array([p for h in HIGHWAYS for p in spline(P_(h))])
+def _dist_poly(poly, x, y):
+    best = 1e9
+    for i in range(len(poly)):
+        a, b = poly[i], poly[(i + 1) % len(poly)]
+        ex, ey = b[0] - a[0], b[1] - a[1]; L2 = ex * ex + ey * ey or 1e-9
+        t = max(0.0, min(1.0, ((x - a[0]) * ex + (y - a[1]) * ey) / L2))
+        best = min(best, math.hypot(x - a[0] - ex * t, y - a[1] - ey * t))
+    return best
+for ring in EDGE_RINGS:
+    # densify, classify each point, then cut the closed ring into runs of one class
+    pts = []
+    for a, b in zip(ring, ring[1:] + ring[:1]):
+        n = max(1, int(math.hypot(b[0] - a[0], b[1] - a[1]) / 8))
+        pts += [(a[0] + (b[0] - a[0]) * t / n, a[1] + (b[1] - a[1]) * t / n) for t in range(n)]
+    hw = [bool(np.min(np.hypot(_hwp[:, 0] - x, _hwp[:, 1] - y)) < HW_NEAR) and min(_dist_poly(LAND[k], x, y) for k in LAND) < EDGE_IN + 4 for x, y in pts]
+    # runs shorter than 160 m take their neighbours' class
+    n = len(pts)
+    for _ in range(3):
+        k = 0
+        while k < n:
+            j = k
+            while j < n and hw[j] == hw[k]: j += 1
+            if (j - k) * 8 < 160 and not (k == 0 and j == n):
+                for q in range(k, j): hw[q] = not hw[q]
+            k = j
+    if all(hw) or not any(hw):
+        add_road(pts + [pts[0]], 'highway' if hw[0] else 'edge'); continue
+    s0 = next(i for i in range(n) if hw[i] != hw[i - 1])          # start at a class change
+    run = [pts[s0]]; cur = hw[s0]
+    for q in range(1, n + 1):
+        i = (s0 + q) % n
+        run.append(pts[i])
+        if q == n or hw[i] != cur:
+            add_road(run, 'highway' if cur else 'edge'); run = [pts[i]]; cur = hw[i]
+for land, y in SHARED_LINES:                                     # one street on each shared border
+    for a, b in clip_line((0, y + OFS), (MW, y + OFS), inset(LAND[land], EDGE_IN)): add_road([a, b], 'edge')
 BRIDGES = [((560, 380), (912, 380)), ((1440, 520), (1640, 520)), ((1495, 1300), (1680, 1300)), ((1365, 1980), (1690, 1990)), ((1330, 200), (1665, 180)), ((1750, 2505), (780, 2465))]
 for a, b in BRIDGES: add_road(P_([a, b]), 'highway')
 for x in (1840, 2050, 2250): add_road(P_([(x, CREEK_Y - 40), (x, CREEK_Y + 40)]), 'street')     # over the creek
@@ -946,8 +1000,9 @@ U = 16                                                    # world units per metr
 # (merged within NAV_MERGE m). Edges: the pieces of each road between two nodes. Cars follow an edge's
 # points in the right-hand lane (offset (-ty, tx) of the travel direction) and pick a new edge at a node.
 NAV_MERGE = 5.0
-def build_nav():
-    segs = segments()
+def planarize(roads, merge=NAV_MERGE):
+    """nodes [(x, y)], edges [(node a, node b, points, cls, road, arc0, arc1)] and per-road arc tables"""
+    NAV_MERGE = merge
     # all road pieces in a 32 m spatial hash
     G = 32.0; grid = {}
     cum = []
@@ -1056,6 +1111,11 @@ def build_nav():
         if dmax < tol: return [a, b]
         return dp(P[:im + 1], tol)[:-1] + dp(P[im:], tol)
     edges = [(a, b, dp(P), cls, ri, a0, a1) for a, b, P, cls, ri, a0, a1 in edges]
+    return nodes, edges, cum
+
+def build_nav():
+    segs = segments()
+    nodes, edges, cum = planarize(roads)
     adj = [[] for _ in nodes]
     for ei, (a, b, P, cls, ri, a0, a1) in enumerate(edges):
         adj[a].append(ei * 2); adj[b].append(ei * 2 + 1)
@@ -1081,6 +1141,171 @@ def build_nav():
     print('nav: nodes', len(nodes), 'edges', len(edges), 'points', sum(len(e[2]) for e in edges), 'dead ends', sum(1 for d in deg if d == 1),
           'unmapped segments', sum(1 for e, _ in segref if e == 0xFFFF))
     return nodes, edges, adj, segref
+
+# ------------------------------------------------------------------ junction clean-up (owner: "roads need to only
+# connect to other roads", junctions must make sense). On the planar road graph:
+#  1. junctions closer than JUNC_SEP along a road are merged into one (the short piece between them goes);
+#  2. a junction keeps at most 4 arms, and no two arms leave it closer than JUNC_ANG degrees: the lowest
+#     class arm of the tightest pair (or of all arms) is dropped, but only if that leaves no dead end and the
+#     whole network still connected;
+#  3. pieces that end nowhere are removed, and roads are re-joined through 2-way joints.
+JUNC_SEP, JUNC_ANG = 22.0, 38.0
+CLS_RANK = {'lane': 0, 'street': 1, 'edge': 2, 'avenue': 3, 'highway': 4}
+def _arm_dir(P, n_at_start, look=12.0):
+    Q = P if n_at_start else P[::-1]
+    acc = 0.0; x0, y0 = Q[0]
+    for a, b in zip(Q[:-1], Q[1:]):
+        L = math.hypot(b[0] - a[0], b[1] - a[1]); 
+        if acc + L >= look:
+            t = (look - acc) / (L or 1e-9); return math.atan2(a[1] + (b[1] - a[1]) * t - y0, a[0] + (b[0] - a[0]) * t - x0)
+        acc += L
+    return math.atan2(Q[-1][1] - y0, Q[-1][0] - x0)
+
+def _move_end(P, at_start, nx, ny):
+    """move one end of a polyline to (nx, ny), easing the shift out over the first 25 m"""
+    Q = list(P) if at_start else list(P[::-1])
+    dx, dy = nx - Q[0][0], ny - Q[0][1]
+    Lf = min(25.0, 0.5 * pl_len(Q)) or 1.0
+    acc = 0.0; out = [(nx, ny)]
+    for i in range(1, len(Q)):
+        acc += math.hypot(Q[i][0] - Q[i - 1][0], Q[i][1] - Q[i - 1][1])
+        f = max(0.0, 1.0 - acc / Lf)
+        out.append((Q[i][0] + dx * f, Q[i][1] + dy * f))
+    return out if at_start else out[::-1]
+
+def clean_roads(verbose=True):
+    nodes, edges, _ = planarize(roads)
+    pos = {i: tuple(p) for i, p in enumerate(nodes)}
+    E = {i: [a, b, list(P), cls] for i, (a, b, P, cls, ri, a0, a1) in enumerate(edges)}
+    def adjacency():
+        adj = {n: [] for n in pos}
+        for ei, (a, b, P, c) in E.items(): adj[a].append((ei, 0)); adj[b].append((ei, 1))
+        return adj
+    stats = dict(merged=0, dropped=0, pruned=0, failed=0)
+    # 1. merge close junctions
+    while True:
+        adj = adjacency()
+        short = sorted((pl_len(e[2]), ei) for ei, e in E.items() if e[0] != e[1] and pl_len(e[2]) < JUNC_SEP)
+        if not short: break
+        _, ei = short[0]
+        a, b, P, c = E.pop(ei)
+        wa, wb = len(adj[a]), len(adj[b])
+        # the merged junction sits nearer the busier node, on the higher class road
+        ra = max([CLS_RANK[E[x][3]] for x, _ in adj[a] if x in E] or [0]); rb = max([CLS_RANK[E[x][3]] for x, _ in adj[b] if x in E] or [0])
+        t = 0.5 if ra == rb else (0.0 if ra > rb else 1.0)
+        nx, ny = pos[a][0] + (pos[b][0] - pos[a][0]) * t, pos[a][1] + (pos[b][1] - pos[a][1]) * t
+        for x, e in E.items():
+            for end in (0, 1):
+                if e[end] in (a, b):
+                    e[end] = a; e[2] = _move_end(e[2], end == 0, nx, ny)
+        pos[a] = (nx, ny); del pos[b]
+        stats['merged'] += 1
+    # tiny loops and doubled pieces left by the merge
+    for ei in [ei for ei, e in E.items() if e[0] == e[1] and pl_len(e[2]) < 60]: del E[ei]
+    seen = {}
+    for ei in sorted(E, key=lambda x: (-CLS_RANK[E[x][3]], pl_len(E[x][2]))):
+        a, b, P, c = E[ei]; k = (min(a, b), max(a, b))
+        if a == b: continue
+        if k in seen and pl_len(P) < 1.6 * pl_len(E[seen[k]][2]): del E[ei]; stats['dropped'] += 1
+        else: seen.setdefault(k, ei)
+    def side_by_side():
+        """pairs of pieces whose asphalt comes within 3 m of each other away from their own junctions:
+        (samples, lower piece, other piece), worst first"""
+        G = 16.0; grid = {}
+        for ei, (a, b, P, c) in E.items():
+            for p, q in zip(P[:-1], P[1:]):
+                for gx in range(int(min(p[0], q[0]) // G) - 1, int(max(p[0], q[0]) // G) + 2):
+                    for gy in range(int(min(p[1], q[1]) // G) - 1, int(max(p[1], q[1]) // G) + 2):
+                        grid.setdefault((gx, gy), set()).add(ei)
+        def dseg(x, y, p, q):
+            ex, ey = q[0] - p[0], q[1] - p[1]; L2 = ex * ex + ey * ey or 1e-9
+            t = max(0, min(1, ((x - p[0]) * ex + (y - p[1]) * ey) / L2)); return math.hypot(x - p[0] - ex * t, y - p[1] - ey * t)
+        cnt = {}
+        for ei, (a, b, P, c) in E.items():
+            for p, q in zip(P[:-1], P[1:]):
+                Ls = math.hypot(q[0] - p[0], q[1] - p[1]); st = 0.0
+                while st < Ls:
+                    x, y = p[0] + (q[0] - p[0]) * st / Ls, p[1] + (q[1] - p[1]) * st / Ls; st += 4.0
+                    for ej in grid.get((int(x // G), int(y // G)), ()):
+                        if ej == ei: continue
+                        a2, b2, P2, c2 = E[ej]
+                        if any(math.hypot(x - pos[nn][0], y - pos[nn][1]) < 22 for nn in (a, b, a2, b2)): continue
+                        lim = W[c] / 2 + W[c2] / 2 + 3
+                        if min(dseg(x, y, u, v) for u, v in zip(P2[:-1], P2[1:])) < lim:
+                            k = (ei, ej) if (CLS_RANK[c], pl_len(P)) <= (CLS_RANK[c2], pl_len(P2)) else (ej, ei)
+                            cnt[k] = cnt.get(k, 0) + 1
+        return sorted(((n, a, b) for (a, b), n in cnt.items() if n >= 2), reverse=True)
+    def connected(skip):
+        adj = adjacency(); start = next(n for n in pos if adj[n])
+        st, vis = [start], {start}
+        while st:
+            n = st.pop()
+            for x, end in adj[n]:
+                if x == skip: continue
+                m = E[x][1 - end]
+                if m not in vis: vis.add(m); st.append(m)
+        return vis
+    base = len(connected(None))
+    # side-by-side pieces: drop the lower one (keeping every junction at 2+ roads and the network whole)
+    tried = set()
+    while True:
+        pairs = [t for t in side_by_side() if (t[1], t[2]) not in tried]
+        if not pairs: break
+        n_, lo, hi = pairs[0]; tried.add((lo, hi))
+        adj = adjacency()
+        for x in (lo, hi):
+            a, b = E[x][0], E[x][1]
+            if a == b or len(adj[a]) < 3 or len(adj[b]) < 3: continue
+            if len(connected(x)) < base: continue
+            del E[x]; stats['side'] = stats.get('side', 0) + 1; break
+        else: stats['side_failed'] = stats.get('side_failed', 0) + 1
+    # 2. at most 4 arms, no shallow pairs
+    bad = set()
+    while True:
+        adj = adjacency(); work = None
+        for n, arms in adj.items():
+            if n in bad or len(arms) < 2: continue
+            ang = sorted((_arm_dir(E[x][2], end == 0), x, end) for x, end in arms)
+            gaps = [((ang[(i + 1) % len(ang)][0] - ang[i][0]) % (2 * math.pi), i) for i in range(len(ang))]
+            g, i = min(gaps)
+            if len(arms) > 4 or math.degrees(g) < JUNC_ANG:
+                cand = [ang[i], ang[(i + 1) % len(ang)]] if math.degrees(g) < JUNC_ANG else ang
+                work = (n, cand); break
+        if work is None: break
+        n, cand = work
+        cand.sort(key=lambda t: (CLS_RANK[E[t[1]][3]], pl_len(E[t[1]][2])))
+        done = False
+        for _, x, end in cand:
+            far = E[x][1 - end]
+            if far != n and len(adj[far]) <= 2: continue                 # would leave a dead end
+            if len(adj[n]) <= 2: continue
+            if len(connected(x)) < base: continue                      # would cut the network
+            del E[x]; stats['dropped'] += 1; done = True; break
+        if not done: bad.add(n); stats['failed'] += 1
+    # 3. no piece may end nowhere
+    while True:
+        adj = adjacency()
+        dead = [x for n, arms in adj.items() if len(arms) == 1 for x, _ in arms]
+        if not dead: break
+        for x in set(dead): E.pop(x, None); stats['pruned'] += 1
+    # rebuild the road list, joining pieces of one class through 2-way joints
+    adj = adjacency(); used = set(); out = []
+    for ei in sorted(E, key=lambda x: -CLS_RANK[E[x][3]]):
+        if ei in used: continue
+        used.add(ei); a, b, P, c = E[ei]; line = list(P)
+        for direction in (1, 0):                                       # grow from the b end, then the a end
+            cur_node = b if direction else a
+            while len(adj[cur_node]) == 2:
+                nxt = [(x, end) for x, end in adj[cur_node] if x not in used]
+                if not nxt or E[nxt[0][0]][3] != c: break
+                x, end = nxt[0]; used.add(x); Q = E[x][2] if end == 0 else E[x][2][::-1]
+                line = line + Q[1:] if direction else Q[::-1][:-1] + line
+                cur_node = E[x][1 - end]
+                if cur_node == (a if direction else b): break
+        out.append((line, c))
+    roads[:] = out
+    if verbose: print('junction clean-up', stats, 'roads', len(roads))
+    return stats
 
 def nav_pack(nodes, edges, adj, segref):
     import struct
@@ -1236,6 +1461,8 @@ def stats(M):
             key = t.tobytes()
             uniq.setdefault(key, 0); uniq[key] += 1
     return len(uniq)
+
+CLEAN = clean_roads()
 
 if __name__ == '__main__':
     out = sys.argv[1] if len(sys.argv) > 1 else 'build/newmap'
