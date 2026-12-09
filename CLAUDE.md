@@ -69,7 +69,7 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
 - Test builds: `EXTRA_CF="-DDEBUG_MINI=1" ./build.sh` (2 = pool) boots straight into a minigame, for `gbaprof` frame-rate checks and screenshots. `mini_test g` reports how often throws find the gutter.
 
 ## Street crime (v0.34)
-- `street_life` (game.c, "street crime" section) starts one crime at a time near the player, 18-38 s apart, never during a job or while wanted: `S_MUG` (a civilian runs at a victim, or at a traffic car for a carjacking: `tgt` = ped, or 100 + car), then flees (criminals run 4.4 m/s, cops 5.0). `dispatch_police` sends the nearest beat cop (`S_COPCHASE`) or a patrol car (`crim_police`, which `update_police` aims at the criminal while `wanted == 0`). Armed criminals (`crim == 2`) get shot. `kill_ped` turns a player kill of a criminal into a $100 reward.
+- `street_life` (game.c, "street crime" section) starts one crime at a time near the player, 70-140 s apart by day (v1.5), never during a job or while wanted: `S_MUG` (a civilian runs at a victim, or at a traffic car for a carjacking: `tgt` = ped, or 100 + car), then flees (criminals run 4.4 m/s, cops 5.0). `dispatch_police` sends the nearest beat cop (`S_COPCHASE`) or a patrol car (`crim_police`, which `update_police` aims at the criminal while `wanted == 0`). Armed criminals (`crim == 2`) get shot. `kill_ped` turns a player kill of a criminal into a $100 reward.
 - `tools/street_test.c` stands the player in free roam for 10 game minutes and prints the counts (and fails if the player ever gets wanted).
 
 ## Stats (v0.40)
@@ -367,6 +367,17 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - `ped_ahead` (game.c): traffic brakes for people in its lane or about to step into it (walkers are predicted 1 s ahead), within 5 m + 0.44 s of travel. After the deadlock wait it creeps at 1.5 m/s. Skipped for fleeing cars (gunfire or explosions), the mission car and a carjacker. Traffic kills a person only on closing speed > 4 m/s (not a brush along its side). Host counter `NPCKILLS`; `KILLDBG=1` logs each kill. Over 8 test drives: 55 kills before, 0 after; still 3-4 while the player is shooting.
 - Sound: the body hit is a short low thud (`mix_hit`), with volume by distance (`hit_sound`, silent past 45 m); it used to play a zap for every person knocked down anywhere. Police gunfire fades with distance and is silent past 80 m; far explosions are quieter.
 - `tools/mission_test.c` `go()` moves ordinary traffic off a teleport spot first (a teleport on top of a stopped car shoved the player's car into the person waiting there).
+
+## Night lights, handbrake, criminals (v1.5)
+- **Light pools** (`game_lights`, game.c, ROM): `game_build_scene` collects ground lights in `glow[]` (`add_glow`: street lamps via `lamp_glow` under the lamp head, burning cars, explosions; only after dark, `glow_night` 0..200). After `render_frame` (it needs `col_wiz` through `render_ground_hidden`), the nearest 10 in view become ellipses on the ground drawn with **WIN1** (the high half of `beam_tab`, fed by the beam's HBlank DMA 0) and the beam's per-row BLDY raised to each light's level (brightest across its middle, ragged rim on alternate rows). One span per row: pools that nearly touch merge, otherwise the nearer wins. gba_main turns the beam path on when only lights are lit (on foot too). The host build applies both windows in `dump`; `NOLIGHTS=1` leaves them out.
+- **Tried and dropped:** OBJ-window affine quarter discs. Real hardware (mGBA) cut them off with hard vertical edges: affine double-size OBJs cost 266 cycles per scanline each and the 1210-cycle line budget runs out with two pools on the same rows.
+- Lamp heads: `SPR_LIGHT + 2` (`lamp_dot` kind 2: bigger, yellow rim, white core). Lamp head position is `sprites_sdf.Lamp` (arm 1.85 m along the lamp's heading, 6.72 m up).
+- Headlight beam: top level `(200 - dl) * 9 / 200 + 2`, far end 2, fan +-25 degrees, reach 52 m.
+- NPC lamp dots: placed `M(0.2)` behind the bumper tip; the far-side lamp is skipped when `|cos(rel)| < 12500/16384` (it floated beside long hoods and tall bodies). Host `LAMPCAR=model,dist_m,angle_deg,lat_m` parks a traffic car in front of you for lamp checks.
+- **Handbrake:** `drive()` `rbrake` = A and R held: no throttle, 6 m/s^2 of braking, grip 2 (slides). The car exit on R is skipped while A is held in a car.
+- **Criminal outline:** frame flag `SPR_OUTLINE` (0x4000; `_Static_assert` keeps `SPR_NFRAMES` below it). `blit_outline` (render.c, ROM Thumb) saves the frame buffer under the sprite's box to `ol_buf` (EWRAM), blits, turns the saved copy into a drawn-pixel mask and rings it in HUD red 252. Set every other 8 frames on the crime's ped (`crim_ped` with `p->crim`) and the carjacked car (`crim_car`). Street crime waits 70-140 s by day and 50-100 s at night (`street_end`; first one after 60 s).
+- Water tower (`props.WaterTower`): legs 0.15 m with X braces and a deck, tank lowered to 1.75-4.75 m, so it reads as standing when small.
+- Bench (v1.5): day 19.78 fps (unchanged), night 17.86 (17.91 before the lights). IWRAM `__bss_end` 0x76A8.
 
 ## Ideas not done yet
 - Boats (the yacht model exists; needs water driving).

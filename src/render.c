@@ -1651,8 +1651,9 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip)
 __attribute__((noinline, section(".romcode"), THUMB_FN)) static void lamp_dot(int sx8, int sb8, int z, int tail)   /* ROM (Thumb): night only, a few dots */
 {
     int izs = recip_z[z];
-    int d = ((tail ? M(0.20) : M(0.28)) * izs) >> 16;
-    if (d < 1) d = 1; if (d > (tail ? 3 : 5)) d = tail ? 3 : 5;
+    /* tail: 0 headlight, 1 tail light, 2 street lamp head (bigger, a warm rim) */
+    int d = ((tail == 1 ? M(0.20) : tail == 2 ? M(0.40) : M(0.28)) * izs) >> 16;
+    if (d < 1) d = 1; if (d > (tail == 1 ? 3 : tail == 2 ? 6 : 5)) d = tail == 1 ? 3 : tail == 2 ? 6 : 5;
     int px0 = (sx8 >> 7) - (d >> 1), py0 = (sb8 >> 8) - (d >> 1);
     for (int yy = 0; yy < d; yy++) {
         int y = py0 + yy;
@@ -1671,13 +1672,60 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) static void lamp_dot(in
 #ifdef HILLS
             if (y >= spr_ylim) continue;
 #endif
-            int col = tail ? 252 : (d >= 4 && (ex || ey)) ? 253 : 254;   /* HUD red / yellow / white: never night-tinted */
+            int col = tail == 1 ? 252 : ((d >= 4 || tail == 2) && (ex || ey)) ? 253 : 254;   /* HUD red / yellow / white: never night-tinted */
             u16 *p = FB + y * SCR_W + c;
             { volatile u16 *q = p; *q = (x & 1) ? (u16)((*q & 0x00FF) | (col << 8)) : (u16)((*q & 0xFF00) | col); }
         }
     }
 }
 
+/* a street criminal: the sprite as usual, then a ring of HUD red (never night-tinted) on the pixels round
+   the ones it drew. The frame buffer under the sprite's box is saved first, so "drawn" also respects
+   walls and nearer ground. Rare (one person, while the outline is lit): compact Thumb in ROM. */
+_Static_assert(SPR_NFRAMES <= SPR_OUTLINE, "sprite frame numbers must stay below the outline flag");
+EWRAM_BSS static u16 ol_buf[SCR_W * SCR_H];
+__attribute__((noinline, section(".romcode"), THUMB_FN)) static void blit_outline(const SprFrame *f, int sx8, int sb8, int z, int flip)
+{
+    int inv = (int)(((u32)z << 16) / f->upx) * 64 / 43;
+    if (inv < 4096) inv = 4096;
+    int i4 = inv >> 4;
+    int ox = flip ? -(f->ox + f->w) : f->ox;
+    int xl = (sx8 << 1) + (ox << 20) / i4, xr = xl + (f->w << 20) / i4;   /* physical px, 8.8 (as blit) */
+    int yt = sb8 + (f->oy << 20) / i4, yb = yt + (f->h << 20) / i4;
+    int h0 = ((xl >> 8) - 3) >> 1, h1 = ((xr >> 8) + 4) >> 1, y0 = (yt >> 8) - 2, y1 = (yb >> 8) + 3;
+    if (h0 < 0) h0 = 0; if (h1 > SCR_W) h1 = SCR_W; if (y0 < 0) y0 = 0; if (y1 > SCR_H) y1 = SCR_H;
+    if (h0 >= h1 || y0 >= y1) { blit(f, sx8, sb8, z, flip); return; }
+    int w = h1 - h0;
+    for (int y = y0; y < y1; y++) { const u16 *p = FB + y * SCR_W + h0; u16 *q = ol_buf + y * SCR_W + h0; for (int x = 0; x < w; x++) q[x] = p[x]; }
+    blit(f, sx8, sb8, z, flip);
+    for (int y = y0; y < y1; y++) {                    /* the buffer becomes a mask: 0x0001 left / 0x0100 right pixel drawn */
+        const u16 *p = FB + y * SCR_W + h0; u16 *q = ol_buf + y * SCR_W + h0;
+        for (int x = 0; x < w; x++) { u32 d = p[x] ^ q[x]; q[x] = (u16)((d & 0xFF ? 1 : 0) | (d & 0xFF00 ? 0x100 : 0)); }
+    }
+    for (int y = y0; y < y1; y++) {
+        const u16 *q = ol_buf + y * SCR_W;
+        const u16 *qu = y > y0 ? q - SCR_W : 0, *qd = y + 1 < y1 ? q + SCR_W : 0;
+        u16 *p = FB + y * SCR_W;
+        for (int x = h0; x < h1; x++) {
+            u32 m = q[x];
+            if (m == 0x101) continue;                  /* both pixels are the sprite's */
+            u32 l = x > h0 ? q[x - 1] : 0, r = x + 1 < h1 ? q[x + 1] : 0;
+            u32 v = (qu ? qu[x] : 0) | (qd ? qd[x] : 0);
+            u32 set = 0;
+            if (!(m & 1) && ((m & 0x100) || (l & 0x100) || (v & 1))) set |= 0x00FF;   /* left pixel */
+            if (!(m & 0x100) && ((m & 1) || (r & 1) || (v & 0x100))) set |= 0xFF00;   /* right pixel */
+            if (set) { volatile u16 *pp = p + x; *pp = (u16)((*pp & ~set) | (252 * 0x0101 & set)); }
+        }
+    }
+}
+
+/* game_lights: is the ground point at physical column px, row y, depth z hidden by a nearer wall? */
+__attribute__((noinline, section(".romcode"), THUMB_FN)) int render_ground_hidden(int px, int y, int z)
+{
+    if ((unsigned)px >= SCR_W * 2 || (unsigned)y >= SCR_H) return 0;
+    int c = px >> 1, izs = recip_z[z > 4095 ? 4095 : z];
+    return col_wiz[c] > izs && y >= col_wtop[c];
+}
 #define IS_DECAL(f) ((unsigned)(((f) & 0x7FFF) - BLOOD_POOL) < 12u)
 static void draw_sprites(const Sprite *spr, int n)
 {
@@ -1717,6 +1765,7 @@ static void draw_sprites(const Sprite *spr, int n)
         int sb8 = (HORIZON << 8) + (int)(((s64)(C->h - s->h) * recip_z[z]) >> 8);
 #endif
         if ((s->frame & 0x7FFF) >= SPR_LIGHT) { lamp_dot(sx8, sb8, z, (s->frame & 0x7FFF) - SPR_LIGHT); continue; }
+        if (s->frame & SPR_OUTLINE) { blit_outline(&spr_frames[s->frame & 0x3FFF], sx8, sb8, z, s->frame >> 15); continue; }
         blit(&spr_frames[s->frame & 0x7FFF], sx8, sb8, z, s->frame >> 15);
     }
 }

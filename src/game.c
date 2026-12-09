@@ -58,7 +58,7 @@ typedef struct {
     u16 model; u8 ai, dir, road, cross; s16 wait;
     int tx, ty;      /* AI target (units) */
     int vx, vy;      /* player physics velocity */
-    u8 active, police, crew;
+    u8 active, police, crew, pstop;   /* pstop: a person in the lane, as of the last look (every 4th frame) */
     u16 cp;          /* coast-road traffic: next waypoint (0..NCOAST_WP-1, more than a byte holds) */
     s16 flee;        /* traffic scared by gunfire or an explosion: time left (1/256 s); tx, ty = the danger */
     s16 stuck, rev;
@@ -380,7 +380,7 @@ static int ped_ahead(const Car *c)
     int hx = icos(c->head >> 8), hy = isin(c->head >> 8);
     int cx = c->x >> 8, cy = c->y >> 8;
     int sp = c->speed >> 8; if (sp < 0) sp = 0;
-    int look = M(5) + (sp * 7 >> 4);                        /* 5 m + 0.44 s of travel */
+    int look = M(5) + (sp * 10 >> 4);                       /* 5 m + 0.62 s of travel (looks come every 4th frame) */
     for (int k = 0; k < n_ped_near; k++) {
         const Ped *p = &peds[ped_near[k]];
         int dx = (p->x >> 8) - cx, dy = (p->y >> 8) - cy;
@@ -517,8 +517,10 @@ static void update_traffic(int i, int dt)
     int nearp = dist_approx(x - plx(), y - ply()) < M(70);
     if (nearp && c->wait > 0 && obstacle_ahead(i, c)) target = 0;
     /* people in the lane: stop (after a wait, creep at walking pace so a person standing in the road can't jam traffic) */
-    if (!NO_PEDSTOP && i != SLOT_MISSION && i != crim_car && dist_approx(x - plx(), y - ply()) < M(90) && ped_ahead(c))
-        target = c->wait >= 0 ? 0 : Q8(M(1.5));
+    if (!NO_PEDSTOP && i != SLOT_MISSION && i != crim_car) {
+        if (((frame_no + i) & 3) == 0) c->pstop = (u8)(nearp && ped_ahead(c));   /* look every 4th frame (people are slow) */
+        if (c->pstop) target = c->wait >= 0 ? 0 : Q8(M(1.5));
+    }
     if (target == 0 && c->speed == 0) { if (++c->wait > 50) c->wait = -25; }
     else if (c->wait < 0) c->wait++;
     else if (c->wait == 0) c->wait = 1;
@@ -657,11 +659,17 @@ static void drive(Car *c, u16 keys, int dt)
     int fwd = ((c->vx >> 4) * ca + (c->vy >> 4) * sa) >> 10;
     int lat = ((c->vx >> 4) * sa - (c->vy >> 4) * ca) >> 10;
     int steer = (keys & KEY_LEFT) ? 1 : (keys & KEY_RIGHT) ? -1 : 0;
-    int handbrake = (keys & KEY_B) && steer && fwd > Q8(M(9));
+    /* R while holding A pulls the handbrake (R alone still gets out); B + steer at speed too */
+    int rbrake = (keys & (KEY_A | KEY_R)) == (KEY_A | KEY_R);
+    int handbrake = ((keys & KEY_B) && steer && fwd > Q8(M(9))) || (rbrake && fwd > Q8(M(4)));
     const Handling *hd = handling_of(c->model);
     boosting = (keys & KEY_L) && nitro > 0 && fwd > 0;
     int vmax = Q8(M(1)) * (hd->top + (boosting ? 18 : 0));
-    if (keys & KEY_A) {
+    if (rbrake) {                                   /* rear wheels locked: slide and slow down */
+        if (fwd > Q8(M(1))) fwd -= Q8(M(6)) / 64 * dt / (TICKS / 64);
+        else if (fwd < -Q8(M(1))) fwd += Q8(M(6)) / 64 * dt / (TICKS / 64);
+        else fwd = 0;
+    } else if (keys & KEY_A) {
         int acc = Q8(M(1)) * hd->acc / 10;
         if (fwd > 0) { int ratio = ((vmax - fwd) >> 8) * 256 / (vmax >> 8); if (ratio < 0) ratio = 0; acc = acc * ratio >> 8; }
         if (boosting) acc += Q8(M(14));
@@ -1392,7 +1400,7 @@ static void update_peds(int dt0)
     {   /* a street person who could not be placed (no sidewalk within reach: a bridge, the sea, a highway)
            tries again, one slot a frame, so the streets fill back up once there are streets nearby */
         static u8 retry;
-        for (int k = 0; k < PED_CIV_END; k++) {
+        if (frame_no & 1) for (int k = 0; k < PED_CIV_END; k++) {
             if (++retry >= PED_CIV_END) retry = 0;
             if (!peds[retry].active) { place_ped_near(&peds[retry], M(50)); break; }
         }
@@ -1534,7 +1542,7 @@ static void crew_exit(Car *c)
    chase criminals on foot and arrest them (armed ones get shot); if no cop is near, a patrol car
    comes, and it runs carjackers down. Only one crime at a time and only a few people involved, so
    it costs next to nothing. Take a criminal down yourself and it's a reward, not a crime. */
-static int crime_t = 20 * TICKS, crim_kind, crim_age;
+static int crime_t = 60 * TICKS, crim_kind, crim_age;
 static int st_crimes, st_arrests, st_shot, st_carjacks, st_carstops;   /* counters for tools/street_test.c */
 enum { CR_MUG, CR_FIGHT, CR_CARJACK };
 static void crim_target(int *tx, int *ty, int *spd)
@@ -1551,7 +1559,7 @@ static void street_end(void)
     if (crim_police >= 0) { Car *c = &cars[crim_police]; if (c->ai == AI_POLICE && wanted == 0) c->ai = AI_NONE; }
     if (crim_car >= 0 && cars[crim_car].active && cars[crim_car].ai == AI_TRAFFIC) cars[crim_car].ai = AI_TRAFFIC;
     crim_ped = -1; crim_car = -1; crim_police = -1;
-    crime_t = (tod_daylight(game_tod()) < 128 ? 12 + (int)(rnd() % 14) : 18 + (int)(rnd() % 20)) * TICKS;   /* busier after dark */
+    crime_t = (tod_daylight(game_tod()) < 128 ? 50 + (int)(rnd() % 50) : 70 + (int)(rnd() % 70)) * TICKS;   /* now and then; busier after dark */
 }
 static void dispatch_police(int x, int y)
 {
@@ -3986,7 +3994,7 @@ void game_update(u16 keys, int dt)
     if (gstate != GS_PLAY) { meta_update(keys, pressed, dt); return; }
     if ((pressed & KEY_START) && !(keys & KEY_SELECT)) { gstate = GS_PAUSE; menu_sel = 0; menu_note = 0; return; }
     g_hud.menu_n = 0; g_hud.dlg_l1 = 0; g_hud.title = 0; g_hud.shop = 0; g_hud.mini = 0; g_hud.stats_n = 0; stats_page = 0; map_page = 0; g_hud.map = 0;
-    if (pressed & KEY_R) toggle_car();
+    if ((pressed & KEY_R) && !(pl.in_car >= 0 && (keys & KEY_A))) toggle_car();   /* A + R in a car = handbrake */
     {   /* stats: time played, distance driven / walked, highest wanted level */
         static int lx, ly;
         st.play_frac += dt; while (st.play_frac >= TICKS) { st.play_frac -= TICKS; st.play_s++; }
@@ -4194,6 +4202,7 @@ void game_update(u16 keys, int dt)
         int skid = 0;
         if (drifting) skid = 34 + av / 3;
         if ((keys & KEY_B) && v > 12) skid = 40;
+        if ((keys & (KEY_A | KEY_R)) == (KEY_A | KEY_R) && v > 6) skid = 44;
         g_snd.skid = skid > 48 ? 48 : skid;
         int dv = iabs(pspeed_before - c->speed) / 4096;
         if (impact > dv) dv = impact;
@@ -4280,6 +4289,16 @@ static int view_dist(int x, int y, int *rel_view)
     return d;
 }
 
+/* night lights on the ground (street lamps, fires, explosions): collected while the scene is built,
+   turned into OBJ-window shapes by game_lights */
+typedef struct { int x, y, r, lv; } Glow;          /* ground centre, radius (units), brightness 1..16 */
+#define MAX_GLOW 24
+EWRAM_BSS static Glow glow[MAX_GLOW];
+static int nglow, glow_night;                      /* glow_night: 0 by day .. 200 darkest */
+static void add_glow(int x, int y, int r, int lv)
+{
+    if (nglow < MAX_GLOW && lv > 0) { Glow *g = &glow[nglow++]; g->x = x; g->y = y; g->r = r; g->lv = lv; }
+}
 static void push_h(int x, int y, int frame, int h)
 {
     if (nsp >= MAX_SPRITES) return;
@@ -4288,6 +4307,13 @@ static void push_h(int x, int y, int frame, int h)
 }
 static void push(int x, int y, int frame) { push_h(x, y, frame, 0); }
 
+/* a street lamp after dark: the lamp head glows and its light lands on the ground under it */
+static void lamp_glow(int x, int y, int head)
+{
+    int a = head & 4095, hx = x + ((icos(a) * M(1.85)) >> 14), hy = y + ((isin(a) * M(1.85)) >> 14);   /* sprites_sdf.Lamp */
+    push_h(hx, hy, SPR_LIGHT + 2, M(6.72));
+    add_glow(hx, hy, M(7), 1 + glow_night * 4 / 200);
+}
 /* frame within a person set: idle / walk / run / aim, 18 per view direction */
 /* frame within a person set from the view-relative heading (4096 per turn): 16 directions, of which
    0..8 are stored and 9..15 drawn mirrored (bit 15); walk and run cycles have PED_CYCLE frames */
@@ -4327,6 +4353,77 @@ static int elev_level(int d)
    a brightness per scanline (lv[y]: BLDY), bright near the car and fading with distance. The VBlank handler
    feeds both tables to the hardware by HBlank DMA and the hardware brightens the picture inside the window,
    so the beam costs no drawing time. Returns 1 when the beam is on. */
+/* Night lights (street lamps, fires, explosions): ellipses of light on the ground, drawn with the second
+   hardware window (WIN1, one span per scanline, fed by the same HBlank DMA as the headlight beam's WIN0)
+   and the beam's per-scanline BLDY, raised to each light's level on its rows (brightest at its middle).
+   Where two pools share rows the nearer one wins, or both when they nearly touch. Lights whose centre is
+   behind a wall are left out. Returns 1 when anything is lit. */
+int render_ground_hidden(int px, int y, int z);    /* render.c: is a ground point behind a nearer wall? */
+__attribute__((section(".romcode"))) int game_lights(u32 *tab, u16 *lv, int beam, const Camera *cm)
+{
+    if (!nglow || gstate != GS_PLAY || g_hud.menu_n) return 0;
+    if (!beam) for (int y = 0; y < SCR_H; y++) { tab[y] = 0; lv[y] = 0; }
+    enum { NL = 10 };
+    int pick[NL], pz[NL], np = 0;
+    for (int i = 0; i < nglow; i++) {                  /* the nearest few in front of the camera */
+        int dx = glow[i].x - cm->x, dy = glow[i].y - cm->y;
+        int z = (dx * cm->c + dy * cm->s) >> 14;
+        if (z < M(1) - glow[i].r || z > M(70)) continue;
+        int x = (dx * cm->s - dy * cm->c) >> 14;
+        if (iabs(x) > z + glow[i].r + M(4)) continue;  /* well outside the view */
+        int k = np < NL ? np++ : NL;
+        if (k == NL) { if (z >= pz[NL - 1]) continue; k = NL - 1; }
+        while (k > 0 && pz[k - 1] > z) { pick[k] = pick[k - 1]; pz[k] = pz[k - 1]; k--; }
+        pick[k] = i; pz[k] = z;
+    }
+    static const u8 oval[17] = { 255, 254, 251, 247, 241, 234, 225, 214, 201, 187, 170, 151, 128, 102, 72, 50, 30 };   /* sqrt(1-t^2) */
+    u8 sl[SCR_H], sr[SCR_H], sv[SCR_H];               /* this frame's WIN1 span and its light level per row */
+    for (int y = 0; y < SCR_H; y++) sv[y] = 0;
+    int any = 0;
+    for (int q = 0; q < np; q++) {                     /* nearest first */
+        const Glow *g = &glow[pick[q]];
+        int dx = g->x - cm->x, dy = g->y - cm->y;
+        int z = pz[q], x = (dx * cm->s - dy * cm->c) >> 14;
+        int e = cm->h - ground_h(g->x, g->y);           /* eye over the lit ground */
+        if (e < M(0.5)) continue;
+        int zc = z < M(1.5) ? M(1.5) : z;
+        int xc = 120 + x * 2 * FX / zc, yc = HORIZON + e * FY / zc;
+        if (z >= M(1.5) && render_ground_hidden(xc, yc, z)) continue;
+        int zf = z + g->r, zn = z - g->r;
+        int hw = g->r * 2 * FX / zc;
+        int hT = yc - (HORIZON + e * FY / zf);
+        int hB = zn < M(0.6) ? 400 : HORIZON + e * FY / zn - yc;
+        if (hw < 2 || hT < 1) continue;
+        int L = g->lv - (z > M(25) ? (z - M(25)) * g->lv / M(50) : 0);   /* fades with distance */
+        if (L < 1) L = 1; if (L > 16) L = 16;
+        int y0 = yc - hT, y1 = yc + hB;
+        if (y0 < 0) y0 = 0; if (y1 > SCR_H) y1 = SCR_H;
+        int rT = (16 << 12) / hT, rB = (16 << 12) / (hB < 1 ? 1 : hB);
+        for (int y = y0; y < y1; y++) {
+            int t = y < yc ? ((yc - y) * rT) >> 12 : ((y - yc) * rB) >> 12;
+            if (t > 16) t = 16;
+            int w = (hw * oval[t]) >> 8;
+            int a = xc - w, b = xc + w;
+            if (t >= 12 && (y & 1)) { a += 2; b -= 2; }  /* a ragged rim */
+            if (a < 0) a = 0; if (b > 240) b = 240;
+            if (a >= b) continue;
+            int lr = 1 + (((L - 1) * oval[t]) >> 8);  /* brightest across the middle */
+            if (!sv[y]) { sl[y] = (u8)a; sr[y] = (u8)b; sv[y] = (u8)lr; }
+            else if (a <= sr[y] + 6 && b >= sl[y] - 6) {   /* touching a nearer pool: one span over both */
+                if (a < sl[y]) sl[y] = (u8)a;
+                if (b > sr[y]) sr[y] = (u8)b;
+                if (lr > sv[y]) sv[y] = (u8)lr;
+            }
+            any = 1;
+        }
+    }
+    if (!any) return 0;
+    for (int y = 0; y < SCR_H; y++) if (sv[y]) {
+        tab[y] = (tab[y] & 0xFFFF) | ((u32)sl[y] << 24) | ((u32)sr[y] << 16);
+        if (lv[y] < sv[y]) lv[y] = sv[y];
+    }
+    return 1;
+}
 __attribute__((section(".romcode"))) int game_beam(u32 *tab, u16 *lv, const Camera *cm)
 {
     if (pl.in_car < 0 || gstate != GS_PLAY || g_hud.menu_n) return 0;
@@ -4337,7 +4434,7 @@ __attribute__((section(".romcode"))) int game_beam(u32 *tab, u16 *lv, const Came
     int hl, hw; dims_of(c->model, &hl, &hw);
     int a = c->head >> 8, fx = icos(a), fy = isin(a);
     int gx = c->x >> 8, gy = c->y >> 8, eye = cm->h - ground_h(gx, gy);
-    int top = (200 - dl) * 6 / 200 + 1;                        /* brightness right in front of the car */
+    int top = (200 - dl) * 9 / 200 + 2;                        /* brightness right in front of the car */
     for (int y = HORIZON - 40; y < SCR_H; y++) { tab[y] = 0; lv[y] = 0; }     /* rows above are never lit */
     /* outline of Nick's car on screen: roof line, then the body widening below it (the sprite is drawn
        at the depth of the car's centre) */
@@ -4353,13 +4450,13 @@ __attribute__((section(".romcode"))) int game_beam(u32 *tab, u16 *lv, const Came
         roof_w = (hw * 3 >> 2) * 2 * FX / cz; body_w = (hw + M(0.15)) * 2 * FX / cz;
     }
     /* the beam stops at the first wall straight ahead and splashes on it */
-    int reach = M(40), wall = 0, wx0 = 0, wy0 = 0;
-    for (int d = M(1); d <= M(40); d += M(1)) {
+    int reach = M(52), wall = 0, wx0 = 0, wy0 = 0;
+    for (int d = M(1); d <= M(52); d += M(1)) {
         int qx = gx + ((fx * (hl + d)) >> 14), qy = gy + ((fy * (hl + d)) >> 14);
         if (world_point_blocked(qx, qy, 0)) { reach = d; wall = ground_mat(qx, qy) != TM_WATER; wx0 = qx; wy0 = qy; break; }
     }
     /* polygon on the ground: left lamp, a fan of far points, right lamp */
-    static const s16 fan[5] = { -200, -100, 0, 100, 200 };       /* about +-17 degrees */
+    static const s16 fan[5] = { -290, -145, 0, 145, 290 };       /* about +-25 degrees */
     enum { NP = 7 };
     int px[NP], pz[NP], pe[NP];                                 /* pe: eye height over the ground at the point */
     for (int k = 0; k < NP; k++) {
@@ -4426,7 +4523,7 @@ __attribute__((section(".romcode"))) int game_beam(u32 *tab, u16 *lv, const Came
                 if (r <= l) continue;
             }
             int f = y >= near_y ? 4096 : (y - ylo) * rs;            /* 0 far .. 4096 near */
-            int b = 1 + (((top - 1) * f) >> 12);
+            int b = 2 + (((top - 2) * f) >> 12);
             if (y >= car_top) b = top - ((top * (y - car_top)) >> 6);    /* beside the car: a little dimmer as it nears the camera */
             if (b < 1) b = 1;
             tab[y] = ((u32)l << 8) | (u32)r;
@@ -4595,20 +4692,21 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     }
     view_lim = M(110);
     const int lights = tod_daylight(game_tod()) < 200;
+    nglow = 0; glow_night = lights ? 200 - tod_daylight(game_tod()) : 0;
     for (int i = 0; i < ncars; i++) {
         if (!cars[i].active) continue;
         int x = cars[i].x >> 8, y = cars[i].y >> 8;
         int dd = view_dist(x, y, &view);
         if (dd < 0 || dd > M(110)) continue;
         int rel = ((cars[i].head >> 8) - view) & 4095;
-        push(x, y, car_frame(cars[i].model, elev_level(dd), rel));
+        push(x, y, car_frame(cars[i].model, elev_level(dd), rel) | (i == crim_car && (frame_no & 8) ? SPR_OUTLINE : 0));   /* carjacker */
         if (lights && dd < M(90) && cars[i].model != CAR_WRECK && (cars[i].ai != AI_NONE || i == pl.in_car)) {
             /* after dark: headlight dots when the car faces the camera, red tail lights when it faces away */
             int cr = icos(rel);
             if (iabs(cr) > 4096) {
                 int hl, hw; dims_of(cars[i].model, &hl, &hw);
                 int a = cars[i].head >> 8, fx = icos(a), fy = isin(a);
-                int back = cr > 0, fwd = back ? -(hl - 1) : hl - 1;
+                int back = cr > 0, fwd = back ? -(hl - M(0.2)) : hl - M(0.2);   /* on the lamp, not the bumper tip */
                 int set = car_set_of(cars[i].model);
                 const u8 *lp = car_lamps[set < 0 ? 0 : set];          /* each model's real lamp positions */
                 int lat = back ? lp[3] : lp[2];
@@ -4620,6 +4718,9 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
                 static const s16 sin_e[4] = { 4516, 3126, 1997, 1143 };
                 int se = sin_e[elev_level(dd)];
                 for (int k = 0; k < 2; k++, lx = -lx, ly = -ly) {
+                    /* seen at an angle, the lamp on the far side is behind the car's own nose (or tail):
+                       drawn, it floated beside the body */
+                    if (iabs(cr) < 12500 && ((lx * cm->c + ly * cm->s) >> 14) > 0) continue;
                     int ox = cx + lx - x, oy = cy + ly - y;
                     int dz = ((ox * cm->c + oy * cm->s) >> 14) + 2;          /* just in front of the car sprite */
                     push_h(cx + lx - ((dz * cm->c) >> 14), cy + ly - ((dz * cm->s) >> 14), f, hgt + ((dz * se) >> 14));
@@ -4650,7 +4751,9 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
             push(x, y, base + PED_DOWN + dir);
         } else {
             int moving = p->state != S_IDLE && !p->aim;
-            push(x, y, ped_frame(base, rel, moving, p->run, p->aim, p->phase, (int)(frame_time >> 13) + i));
+            int f = ped_frame(base, rel, moving, p->run, p->aim, p->phase, (int)(frame_time >> 13) + i);
+            if (p->crim && i == crim_ped && (frame_no & 8)) f |= SPR_OUTLINE;   /* a street criminal at work: flashing red outline */
+            push(x, y, f);
         }
     }
     view_lim = M(40);
@@ -4696,7 +4799,10 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
             int tx = cm->x - cx, ty = cm->y - cy, l = dist_approx(tx, ty);
             int ex = cx, ey = cy;
             if (l > 0) { ex += tx * (hw + M(0.3)) / l; ey += ty * (hw + M(0.3)) / l; }
-            if (!IS_WRECK(c) || c->burn > 12 * TICKS) push_h(ex, ey, FX_FIRE + (ph & 3), M(0.6));
+            if (!IS_WRECK(c) || c->burn > 12 * TICKS) {
+                push_h(ex, ey, FX_FIRE + (ph & 3), M(0.6));
+                if (glow_night) add_glow(cx, cy, M(5.5) + ((ph & 3) << 3), 1 + glow_night * (4 + (ph & 1)) / 200);   /* flickers */
+            }
             push_h(fx, fy, FX_SMOKE + 2 + ((ph >> 2) & 1), M(2.2) + ((ph & 7) << 2));
         } else push_h(fx, fy, FX_SMOKE + ((ph >> 1) & 3), M(1.0) + ((ph & 7) << 3));
     }
@@ -4704,6 +4810,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         if (booms[i].t <= 0 || booms[i].t >= BOOM_LEN) continue;
         if (view_dist(booms[i].x, booms[i].y, 0) < 0) continue;
         push_h(booms[i].x, booms[i].y, FX_EXPL + booms[i].t * 6 / BOOM_LEN, M(0.5) + booms[i].t * M(2) / BOOM_LEN);
+        if (glow_night) add_glow(booms[i].x, booms[i].y, M(14) - booms[i].t * M(6) / BOOM_LEN, 2 + glow_night * 9 / 200 * (BOOM_LEN - booms[i].t) / BOOM_LEN);
     }
     EWRAM_BSS static pkix_t pkl[MAX_PICKUPS]; int npl = pk_near(cm->x, cm->y, M(51), pkl);
     for (int q = 0; q < npl; q++) {
@@ -4736,6 +4843,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
             if (dd < 0) continue;
             int rel = (l->head - view) & 4095;
             push(l->x, l->y, LAMP + (((rel + 256) >> 9) & 7));
+            if (lights) lamp_glow(l->x, l->y, l->head);
         }
         view_lim = M(170);
         for (int j = clampi(ccy - 3, 0, NM_NC - 1); j <= clampi(ccy + 3, 0, NM_NC - 1); j++)
@@ -4804,6 +4912,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
                 if (dd < 0) continue;
                 int rel = (lamps[i].head - view) & 4095;
                 push(lamps[i].x, lamps[i].y, LAMP + (((rel + 256) >> 9) & 7));
+                if (lights) lamp_glow(lamps[i].x, lamps[i].y, lamps[i].head);
             }
         }
     }
@@ -5024,6 +5133,15 @@ void game_debug_mission(int m)         /* jump to mission m, standing next to it
 #else
     pl.x = Q8(x - M(5)); pl.y = Q8(y); pl.head = 0; cam_ang = 0;
 #endif
+}
+void game_debug_lampcar(int model, int dist, int ang, int lat)   /* lamp test: a parked traffic car ahead of you (m, degrees) */
+{
+    if (pl.in_car < 0) return;
+    Car *p = &cars[pl.in_car], *c = &cars[SLOT_TRAFFIC0];
+    int a = p->head >> 8, fx = icos(a), fy = isin(a);
+    c->active = 1; c->model = model; c->ai = AI_TRAFFIC; c->speed = 0; c->vx = c->vy = 0; c->dmg = 0; c->burn = 0;
+    c->x = p->x + Q8((fx * M(dist) + fy * M(lat)) >> 14); c->y = p->y + Q8((fy * M(dist) - fx * M(lat)) >> 14);
+    c->head = Q8((a + ang * 4096 / 360) & 4095);
 }
 void game_debug_time(int hour)          /* set the clock to hour:00 */
 {

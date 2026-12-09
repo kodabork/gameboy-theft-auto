@@ -110,27 +110,35 @@ class WaterTower(Base):
     cols = [(0.38, 0.27, 0.18), (0.20, 0.20, 0.21), (0.14, 0.14, 0.15), (0.30, 0.22, 0.15), (0.12, 0.12, 0.12)]
     kinds = [5, 3, 3, 5, 3]
     def parts(self, p):
-        tank = sd_zcyl(p, 0, 0, 1.55, 2.2, 5.2)
+        # Sturdy steel frame (legs, X braces and a deck under the tank) so the tower still reads as
+        # standing on the roof when the sprite is drawn small; thin stilts vanished and the tank
+        # seemed to float.
+        tank = sd_zcyl(p, 0, 0, 1.55, 1.75, 4.75)
         hoops = np.full(p.shape[:-1], 9, f32)
-        for hz in (2.6, 3.4, 4.2, 4.9):
+        for hz in (2.15, 2.95, 3.75, 4.45):
             hoops = np.minimum(hoops, sd_zcyl(p, 0, 0, 1.59, hz - 0.035, hz + 0.035))
         legs = np.full(p.shape[:-1], 9, f32)
+        feet = []
         for a in range(4):
             ang = a * np.pi / 2 + np.pi / 4
-            lx, ly = np.cos(ang) * 1.2, np.sin(ang) * 1.2
-            legs = np.minimum(legs, sd_capsule(p, (lx * 1.1, ly * 1.1, 0), (lx, ly, 2.25), 0.07))
-        brace = np.minimum(sd_round_box(p, (0, 0, 1.1), (1.3, 0.03, 0.03), 0.01), sd_round_box(p, (0, 0, 1.1), (0.03, 1.3, 0.03), 0.01))
-        legs = np.minimum(legs, brace)
+            lx, ly = np.cos(ang) * 1.25, np.sin(ang) * 1.25
+            feet.append((lx * 1.08, ly * 1.08))
+            legs = np.minimum(legs, sd_capsule(p, (lx * 1.08, ly * 1.08, 0), (lx, ly, 1.7), 0.15))
+        for a in range(4):                      # X braces on each side of the frame
+            (x0, y0), (x1, y1) = feet[a], feet[(a + 1) % 4]
+            legs = np.minimum(legs, sd_capsule(p, (x0, y0, 0.1), (x1 * 0.93, y1 * 0.93, 1.55), 0.06))
+            legs = np.minimum(legs, sd_capsule(p, (x1, y1, 0.1), (x0 * 0.93, y0 * 0.93, 1.55), 0.06))
+        legs = np.minimum(legs, sd_zcyl(p, 0, 0, 1.75, 1.55, 1.75))   # deck
         r = np.sqrt(p[..., 0] ** 2 + p[..., 1] ** 2)
-        roof = np.maximum((r * 0.55 + (p[..., 2] - 6.1)) / np.sqrt(1 + 0.55 ** 2), 5.15 - p[..., 2])
+        roof = np.maximum((r * 0.55 + (p[..., 2] - 5.65)) / np.sqrt(1 + 0.55 ** 2), 4.7 - p[..., 2])
         roof = np.maximum(roof, r - 1.65)
-        ladder = sd_round_box(p, (1.62, 0, 3.2), (0.02, 0.18, 2.4), 0.01)
+        ladder = sd_round_box(p, (1.62, 0, 3.2), (0.03, 0.2, 1.55), 0.01)
         return [tank, hoops, legs, roof, ladder]
     def shade(self, p, n, view):
         col = Base.shade(self, p, n, view)
         # vertical wood staves
         ang = np.arctan2(p[..., 1], p[..., 0])
-        stave = (np.sin(ang * 40) > 0.85) & (np.sqrt(p[..., 0] ** 2 + p[..., 1] ** 2) > 1.5) & (p[..., 2] > 2.2) & (p[..., 2] < 5.2)
+        stave = (np.sin(ang * 40) > 0.85) & (np.sqrt(p[..., 0] ** 2 + p[..., 1] ** 2) > 1.5) & (p[..., 2] > 1.75) & (p[..., 2] < 4.75)
         col[stave] *= 0.7
         return col
     def footprint(self, gx, gy): return np.sqrt(gx ** 2 + gy ** 2) - 1.7

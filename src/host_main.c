@@ -69,11 +69,14 @@ int main(int argc, char **argv)
             game_update((u16)keys, 16384 / 20);
             { int game_tod(void), game_daylight_screen(void); palette_tod(pal, day_pal, game_daylight_screen() ? 720 : game_tod()); if (g_hud.map) for (int i = 0; i < 7; i++) pal[1 + i] = map_marker_rgb[i]; }
             Camera cam; int no;
+            if (getenv("LAMPCAR")) { void game_debug_lampcar(int, int, int, int); int m, d, an, la; sscanf(getenv("LAMPCAR"), "%d,%d,%d,%d", &m, &d, &an, &la); game_debug_lampcar(m, d, an, la); }
             game_build_scene(&cam, objs, &no);   /* every frame, as on the GBA (camera smoothing) */
             for (int k = 0; k < nd; k++) if (dumpat[k] == frame) {
                 memset(fb, 0xEE, sizeof fb);   /* garbage colour to catch unfilled pixels */
                 render_prep(&cam); render_frame(fb, &cam, objs, no);
+                memset(beam_tab, 0, sizeof beam_tab); memset(beam_lv, 0, sizeof beam_lv);
                 beam_lvl = game_beam(beam_tab, beam_lv, &cam);
+                if (!getenv("NOLIGHTS") && game_lights(beam_tab, beam_lv, beam_lvl, &cam)) beam_lvl = 1;
                 if (getenv("BDBG")) { for (int y = 0; y < 160; y++) if (beam_tab[y]) printf("y%d %08x ", y, beam_tab[y]); for (int k = 0; k < no; k++) if ((objs[k].frame & 0x7fff) >= SPR_LIGHT) printf("L%d %d,%d h%d ", objs[k].frame & 15, objs[k].x, objs[k].y, objs[k].h); printf("\n"); }
                 hud_draw(fb);
                 char name[64]; sprintf(name, "../build/f%04d.ppm", frame); dump(name);

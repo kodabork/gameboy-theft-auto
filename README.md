@@ -8,10 +8,11 @@ written from scratch in C. It's inspired by the GTA IV look but has no Rockstar 
 |---|---|---|
 | A | Gas | Fire (auto-aims at the nearest person in front) |
 | B | Brake / reverse; B + steer at speed = handbrake drift | Run (hold with Up) |
+| A + R | Handbrake (hold A, press R): the back end slides | |
 | L | Nitro | Switch weapon (fists, pistol, SMG, shotgun, rifle, rockets) |
 | Left / Right | Steer | Turn |
 | Up / Down | Change radio station | Walk forward / back |
-| R | Get out (when slow, or any speed if the car is burning) | Get in the nearest car (any car) |
+| R | Get out (when slow, or any speed if the car is burning); with A held it is the handbrake | Get in the nearest car (any car) |
 | SELECT | Horn | |
 | START | Pause menu (resume, save, radio station, quit) | |
 | SELECT + START | Toggle FPS counter | |
@@ -21,6 +22,29 @@ This project is under the **PolyForm Noncommercial License 1.0.0** (see `LICENSE
 read and learn from the code, change it and share it for free. You may **not** sell it, sell
 cartridges or ROMs of it, or use it in anything commercial without written permission from the
 copyright holder (kodabork).
+
+## What's new in v1.5
+- **Traffic drives on the right** and **stops for people** in or stepping into its lane (unless the
+  driver is fleeing gunfire or an explosion). Cars no longer mow people down by themselves.
+- **People come back.** Streets refill with people after you cross a bridge or drive along the sea.
+- **Sound:** the constant pistol-like "zap" is gone. Hitting someone is now a short thud, quieter the
+  further away it happens; far police gunfire and explosions are quieter too.
+- **Pause map:** opens zoomed in on you, with L/R to zoom, the D-pad to move around and SELECT to come
+  back to you. An arrow shows which way you face, and the colours match the radar. North is up, the
+  same way the street view turns (so it looks flipped compared with before).
+- **Radar compass:** N, E, S and W letters on the radar's rim.
+- **Floating "trees" fixed:** those were the rooftop water towers. Their thin legs vanished at a
+  distance, so the tank seemed to float. They now stand on a sturdy steel frame and sit on the roof.
+- **Handbrake on R:** in a car, hold A and press R to pull the handbrake and slide the back end round.
+  R on its own still gets you out.
+- **Street criminals flash red** while they mug someone, pick a fight or steal a car, so you can tell
+  them from everyone else. Street crime is also rarer now: about once every one to two minutes.
+- **Night lights:**
+  - Headlights are brighter, reach further (52 m) and spread wider.
+  - Street lamps work: the lamp heads glow and each one throws a soft pool of light on the street.
+  - Fires and explosions light up the street around them, and the flames glow.
+  - The lamp dots on other cars stay on the car: seen side-on, the far lamp no longer floats in the air
+    beside a long hood or tall body.
 
 ## What's new in v1.4
 - **A brand-new, much bigger New York.** The city is now about three times bigger, laid out like a

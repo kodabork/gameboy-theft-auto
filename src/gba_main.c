@@ -296,8 +296,12 @@ int main(void)
         while (flip_req) ;
         u16 *back = (REG_DISPCNT & 0x0010) ? PAGE0 : PAGE1;
         {   int pg = back == PAGE0 ? 0 : 1;              /* this page shows with frame-select = pg */
-            beam_on[pg] = (!g_hud.shop && !g_hud.mini && !g_hud.map) ? (u8)game_beam(beam_tab[pg], beam_lv[pg], &cam) : 0; }
-        if (!g_hud.shop && !g_hud.mini && !g_hud.map) render_frame(back, &cam, sprs, nobj);   /* full-screen 2D screens skip the 3D view */
+            beam_on[pg] = (!g_hud.shop && !g_hud.mini && !g_hud.map) ? (u8)game_beam(beam_tab[pg], beam_lv[pg], &cam) : 0;
+            if (!g_hud.shop && !g_hud.mini && !g_hud.map) {
+                render_frame(back, &cam, sprs, nobj);   /* full-screen 2D screens skip the 3D view */
+                if (game_lights(beam_tab[pg], beam_lv[pg], beam_on[pg], &cam)) beam_on[pg] = 1;   /* after the walls are known */
+            }
+        }
         hud_draw(back);
 
         flip_req = 1;                             /* the VBlank interrupt flips the page */

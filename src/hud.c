@@ -359,7 +359,7 @@ static int arrow_in(int f, int l)                           /* inside the arrow?
 static void map_arrow(int x, int y, int ang)               /* you: an arrow pointing the way you face, black rim */
 {
     int c = icos(ang), s = -isin(ang);                     /* on screen: +y is up, so the heading's y flips */
-    static u8 m[17][17];
+    EWRAM_BSS static u8 m[17][17];
     for (int j = -8; j <= 8; j++) for (int i = -8; i <= 8; i++) {
         int f = (i * c + j * s) >> 10, l = (i * s - j * c) >> 10;   /* 1/16 px */
         m[j + 8][i + 8] = (u8)arrow_in(f, l);
@@ -640,14 +640,33 @@ static void radar_icons(u32 *t, int c, int s, int px0, int py0)
     }
 }
 
-/* N (red), E, S, W just inside the rim, turning with the radar (the player always faces up) */
-static __attribute__((noinline)) void radar_compass(u32 *t, int c, int s)
+/* N (red), E, S, W just inside the rim, turning with the radar (the player always faces up). Each letter,
+   with its dark outline, is a list of pixels worked out once (cheap to draw every 4th frame) */
+static u8 cmp_n[4]; EWRAM_BSS static s8 cmp_px[4][64][2]; EWRAM_BSS static u8 cmp_col[4][64];
+static void compass_init(void)
 {
     static const char let[4][5][6] = {
         { "#...#", "##..#", "#.#.#", "#..##", "#...#" },    /* N */
         { "####",  "#...",  "###.",  "#...",  "####"  },    /* E */
         { ".###",  "#...",  ".##.",  "...#",  "###."  },    /* S */
         { "#...#", "#...#", "#.#.#", "##.##", "#...#" } };  /* W */
+    for (int k = 0; k < 4; k++) {
+        int w = k == 0 || k == 3 ? 5 : 4, n = 0;
+        for (int y = -1; y <= 5; y++) for (int x = -1; x <= w; x++) {
+            int on = y >= 0 && y < 5 && x >= 0 && x < w && let[k][y][x] == '#', near = 0;
+            for (int b = -1; b <= 1; b++) for (int a = -1; a <= 1; a++) {
+                int u = x + a, v = y + b;
+                if (v >= 0 && v < 5 && u >= 0 && u < w && let[k][v][u] == '#') near = 1;
+            }
+            if (!on && !near) continue;
+            cmp_px[k][n][0] = (s8)(x - w / 2); cmp_px[k][n][1] = (s8)(y - 2); cmp_col[k][n] = on ? (k == 0 ? 14 : 4) : 1; n++;
+        }
+        cmp_n[k] = (u8)n;
+    }
+}
+static __attribute__((noinline)) void radar_compass(u32 *t, int c, int s)
+{
+    if (!cmp_n[0]) compass_init();
     const int RL = 23;
     for (int k = 0; k < 4; k++) {
         /* world direction k as radar x, y. North is +y: the 3D view and this radar put the right of
@@ -655,14 +674,8 @@ static __attribute__((noinline)) void radar_compass(u32 *t, int c, int s)
            A world offset (dx, dy) lands at radar (dx*s - dy*c, -(dx*c + dy*s)) */
         int ux = k == 0 ? -c : k == 1 ? s : k == 2 ? c : -s;
         int uy = k == 0 ? -s : k == 1 ? -c : k == 2 ? s : c;
-        int w = k == 0 || k == 3 ? 5 : 4;
-        int x0 = 32 + ((ux * RL) >> 14) - w / 2, y0 = 32 + ((uy * RL) >> 14) - 2;
-        for (int pass = 0; pass < 2; pass++)                 /* a dark outline, then the letter */
-            for (int j = 0; j < 5; j++) for (int i = 0; i < w; i++) {
-                if (let[k][j][i] != '#') continue;
-                if (pass) rpx(t, x0 + i, y0 + j, k == 0 ? 14 : 4);
-                else for (int dy = -1; dy <= 1; dy++) for (int dx = -1; dx <= 1; dx++) rpx(t, x0 + i + dx, y0 + j + dy, 1);
-            }
+        int x0 = 32 + ((ux * RL) >> 14), y0 = 32 + ((uy * RL) >> 14);
+        for (int q = 0; q < cmp_n[k]; q++) rpx(t, x0 + cmp_px[k][q][0], y0 + cmp_px[k][q][1], cmp_col[k][q]);
     }
 }
 
