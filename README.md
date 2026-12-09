@@ -29,12 +29,13 @@ The vehicle sprites are made from CC BY 4.0 models; their creators are credited 
   Codex picture, so every pixel knows whether it is paint, glass, tyre, wheel, chrome, lamp or trim.
   - **Glass:** every car's windows get the same dark tint, including cars whose windows were open
     or missing in the model.
-  - **Paint:** keeps Codex's own shading, with a soft clear-coat gloss that mirrors the same street
-    and sky the game lights its cars with, so no car looks like clay.
-  - **Colours:** a dozen white, grey or dull cars were repainted in brighter colours that suit the
-    game's palette (red, yellow, green, blue, sky blue, orange, purple, teal), toned down a notch.
-    The AE86-style tuner you start in stays white and black.
-  - **Highlights:** much softer, never blown out.
+  - **Paint:** keeps Codex's own shading, evened out so every car has the deep, natural shading
+    of the SWAT van, taxi and Jeep (those three are left as they were). No shine layer, so no
+    white roofs or clay look.
+  - **Colours:** thirteen white, grey or dull cars were repainted in green, yellow, blue, red or
+    orange, toned down to suit the game. Cars share the same few shades, so the game's colour set
+    has more steps for each and they shade smoothly. The AE86-style tuner you start in stays white.
+  - **Highlights:** much softer, never blown out; grey glare on the green 911 is gone.
   - **Fixes:** tyres are black on every car, the compact van's bonnet is body colour, the
     ambulance's stripes are clean, and the stray speck beside the white van is gone.
 
