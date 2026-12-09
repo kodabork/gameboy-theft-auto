@@ -4746,10 +4746,13 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         if ((lights || brk) && dd < M(90) && cars[i].model != CAR_WRECK && (cars[i].ai != AI_NONE || i == pl.in_car)) {
             /* after dark: headlight dots when the car faces the camera, red tail lights when it faces away;
                brake lights (bigger, any time of day) while the car brakes or waits in traffic */
-            int cr = icos(rel);
+            /* the sprite only has 64 (near) or 32 (far) headings: snap the lamps to the heading it shows,
+               or they slide round the body between steps */
+            int sh = elev_level(dd) < 2 ? 6 : 7, relq = (((rel + (1 << (sh - 1))) >> sh) << sh) & 4095;
+            int cr = icos(relq);
             if (iabs(cr) > 4096 && (lights || cr > 0)) {
                 int hl, hw; dims_of(cars[i].model, &hl, &hw);
-                int a = cars[i].head >> 8, fx = icos(a), fy = isin(a);
+                int a = (view + relq) & 4095, fx = icos(a), fy = isin(a);
                 int back = cr > 0, fwd = back ? -(hl - M(0.2)) : hl - M(0.2);   /* on the lamp, not the bumper tip */
                 int set = car_set_of(cars[i].model);
                 const u8 *lp = car_lamps[set < 0 ? 0 : set];          /* each model's real lamp positions */
@@ -4766,7 +4769,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
                        drawn, it floated beside the body */
                     if (iabs(cr) < 12500 && ((lx * cm->c + ly * cm->s) >> 14) > 0) continue;
                     int ox = cx + lx - x, oy = cy + ly - y;
-                    int dz = ((ox * cm->c + oy * cm->s) >> 14) + 2;          /* just in front of the car sprite */
+                    int dz = ((ox * cm->c + oy * cm->s) >> 14) + 8;          /* in front of the car sprite (at +2 one dot of a pair could sort behind it) */
                     push_h(cx + lx - ((dz * cm->c) >> 14), cy + ly - ((dz * cm->s) >> 14), f, hgt + ((dz * se) >> 14));
                 }
             }

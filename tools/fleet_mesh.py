@@ -22,7 +22,8 @@ OVERRIDE = {38: {3: 5},          # expedition utility: the black roof rack is tr
 # per vehicle id: windows painted into a texture: (materials or None for the one-texture body,
 # darkest-glass brightness limit, lowest glass height / H, steepest |normal z|)
 TEXGLASS = {24: (None, 0.20, 0.50, 0.95),         # touring supercar: one texture, black glass
-            33: (None, 0.40, 0.55, 0.98)}         # family sedan: one texture, grey glass (about 0.22 against 0.7+ paint)
+            33: (None, 0.40, 0.55, 0.98),         # family sedan: one texture, grey glass (about 0.22 against 0.7+ paint)
+            11: (None, 1.10, 0.55, 0.92)}         # classic pony coupe: one texture, light grey glass against blue paint (flat white stripes excluded by the slope)
 # per vehicle id: open windows or empty window holes (no glass in the model). The cabin's outer hull
 # (per 5 cm slice, set 2 cm inside) is added as glass over x from..to and above the belt z0, so a hole
 # shows glass while solid body on the hull stays in front. Metres: (x from, x to, z0 belt, z1 roof).

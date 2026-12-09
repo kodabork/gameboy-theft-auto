@@ -231,7 +231,7 @@ PAL_SAT = float(os.environ.get('FLEET_PAL_SAT', '0.70'))
 RECOLOR = {} if os.environ.get('FLEET_RECOLOR', '1') == '0' else {
     28: ('green', 0.42, 0.27), 10: 'blue', 31: 'yellow', 35: 'yellow', 33: 'red', 27: 'red', 29: 'green',
     25: 'orange', 16: 'green', 18: 'red', 19: 'orange', 24: 'blue', 12: 'yellow'}
-KEEP_PAINT = {4, 36, 37}          # the owner's favourites (SWAT van, taxi, off-roader): paint exactly as Codex drew it
+KEEP_PAINT = {1, 2, 3, 4, 36, 37}          # the owner's favourites (SWAT van, taxi, off-roader) and the police cars (two-tone: the tone pass greyed the white): paint exactly as Codex drew it
 TONE_SD = float(os.environ.get('FLEET_TONE_SD', '0.42'))     # shading spread flat cars are brought up to (the taxi has 0.45)
 TONE_KMAX = 2.6
 TONE_H = float(os.environ.get('FLEET_TONE_H', '0.40'))       # highlights roll off toward 1.4x the body's median brightness
