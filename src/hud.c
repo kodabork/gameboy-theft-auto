@@ -300,7 +300,7 @@ static int pal_near(const u16 *pal, int r, int g, int b)    /* closest day-palet
 /* bowling orange, pool blue, guns red, store green, pawn gold, car lot lilac, club magenta (BGR555):
    the same colours as the shop icons on the radar (radar palette entries 8, 9, 14, 7, 6, 5, 15) */
 const u16 map_marker_rgb[7] = { 0x033F, 0x7D08, 0x0C7F, 0x13E4, 0x13FF, 0x7EBA, 0x7C1F };
-static u8 map_icol[9];          /* you, job, bowling, pool, guns, store, pawn, cars, clubs */
+static u8 map_icol[10];         /* you, job, bowling, pool, guns, store, pawn, cars, clubs, golf */
 static u8 map_lut[16];          /* radar colour -> day palette entry */
 static int map_ready;
 int hud_map_span(void) { return MM_W * 32; }
@@ -312,8 +312,8 @@ static void map_build(void)
     map_lut[0] = map_lut[3];                                /* outside the map: sea */
     /* marker colours: you white, job yellow (HUD colours), the shops in sky entries 1..7, which the map
        screen does not use and gba_main loads with map_marker_rgb while the map is up */
-    static const u8 icol[9] = { COL_WHITE, COL_YELLOW, 1, 2, 3, 4, 5, 6, 7 };
-    for (int i = 0; i < 9; i++) map_icol[i] = icol[i];
+    static const u8 icol[10] = { COL_WHITE, COL_YELLOW, 1, 2, 3, 4, 5, 6, 7, COL_WHITE };   /* golf: white, as on the radar */
+    for (int i = 0; i < 10; i++) map_icol[i] = icol[i];
     map_ready = 1;
 }
 static int map_px(int tx, int ty)                          /* radar colour at a map texel, sea outside */
@@ -391,13 +391,13 @@ static void map_draw(void)
         for (int x = 0; x < MAP_PX / 2; x++, tx += 2 * step)
             d[x] = (u16)(map_lut[map_px(tx >> 16, ty)] | (map_lut[map_px((tx + step) >> 16, ty)] << 8));
     }
-    static const u8 shop_icon[7] = { 4, 5, 6, 7, 2, 3, 8 };   /* SHOP_GUN, STORE, PAWN, CARS, BOWL, POOL, CLUB -> colour slot */
+    static const u8 shop_icon[8] = { 4, 5, 6, 7, 2, 3, 8, 9 };   /* SHOP_GUN, STORE, PAWN, CARS, BOWL, POOL, CLUB, GOLF -> colour slot */
     static int tick; tick++;
     int blink = (tick >> 3) & 1;
     for (int i = 0; i < g_hud.map_n; i++) {
         int x, y; map_to_screen(g_hud.map_x[i], g_hud.map_y[i], &x, &y);
         int t = g_hud.map_t[i];
-        if (t >= 10) map_store(x, y, map_icol[shop_icon[(t - 10) % 7]]);
+        if (t >= 10) map_store(x, y, map_icol[shop_icon[(t - 10) & 7]]);
     }
     for (int i = 0; i < g_hud.map_n; i++) {                  /* jobs on top */
         int x, y; map_to_screen(g_hud.map_x[i], g_hud.map_y[i], &x, &y);
@@ -414,9 +414,9 @@ static void map_draw(void)
     for (int j = 0; j < 3; j++) for (int i = -j; i <= j; i++) put_px(MAP_X0 + MAP_PX - 8 + i, 3 + j, COL_RED);
     text(MAP_X0 + MAP_PX - 10, 7, "N", COL_RED, 1);
     /* legend down the two side panels, controls at the bottom */
-    static const char *names[9] = { "YOU", "JOB", "BOWL", "POOL", "GUNS", "STORE", "PAWN", "CARS", "CLUBS" };
+    static const char *names[10] = { "YOU", "JOB", "BOWL", "POOL", "GUNS", "STORE", "PAWN", "CARS", "CLUBS", "GOLF" };
     text(4, 4, "MAP", COL_YELLOW, 1);
-    for (int i = 0; i < 9; i++) {
+    for (int i = 0; i < 10; i++) {
         int px = i < 4 ? 2 : MAP_X0 + MAP_PX + 2, py = 22 + (i < 4 ? i : i - 4) * 14;
         rect(px, py, 5, 5, i == 0 ? COL_WHITE : map_icol[i]);
         text(px + 7, py, names[i], COL_WHITE, 1);

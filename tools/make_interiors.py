@@ -670,6 +670,42 @@ if NEXTP:
             if mat is not None: mat[c] = 8; return alb, mat
             return alb
 
+# The golfer on the MakeHuman (CC0) body, posed by skinning (tools/mh_pose.py), when its files are in
+# build/dl/mh (tools/fetch_cc0.py); otherwise the lofted MeshHuman body above.
+MH_DIR = _os.path.join(_os.path.dirname(_os.path.abspath(__file__)), '..', 'build', 'dl', 'mh')
+MH_GOLF = NEXTP and _os.environ.get('MH_GOLFER', '1') != '0' and _os.path.exists(_os.path.join(MH_DIR, 'base.obj'))
+MH_GOLF_BODY = [('caucasian-male-young', 1.0), ('universal-male-young-maxmuscle-averageweight', 0.3)]
+if MH_GOLF:
+    from mh_pose import MHPosed
+    class GolferMH(MHPosed):
+        def build(self):
+            MHPosed.build(self)
+            H = self.hum
+            if getattr(H, 'no_club', False): return
+            z = np.array((0, 0, self.z0))
+            a, b = self.M(H.club_a) - z, self.M(H.club_b) - z           # the club, moved onto this body's hands
+            S = (b - a) / np.linalg.norm(b - a)
+            u = np.cross(S, (0, 0, 1.0)); u = u / max(np.linalg.norm(u), 1e-6); v = np.cross(S, u)
+            T = []
+            def tube(p0, p1, r, n=6):
+                for k in range(n):
+                    a0, a1 = 2 * math.pi * k / n, 2 * math.pi * (k + 1) / n
+                    o0 = (u * math.cos(a0) + v * math.sin(a0)) * r; o1 = (u * math.cos(a1) + v * math.sin(a1)) * r
+                    T.append((p0 + o0, p1 + o0, p1 + o1)); T.append((p0 + o0, p1 + o1, p0 + o1))
+            tube(a, b, 0.013)
+            fw = np.array((1.0, 0, 0)); fw = fw - (fw @ S) * S; fw /= max(np.linalg.norm(fw), 1e-6)
+            tube(b - S * 0.01, b + fw * 0.11, 0.030)
+            tri = np.array(T, np.float32)
+            self.tris = np.concatenate([self.tris, tri]); self.tags = np.concatenate([self.tags, np.array(['club'] * len(T))])
+            fn = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0]); fn /= np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-9)
+            self.fn = np.concatenate([self.fn, fn]); self.vn = np.concatenate([self.vn, np.repeat(fn[:, None], 3, 1)])
+        shade = GolferMesh.shade
+else:
+    print('make_interiors: golfer drawn with the older body (MakeHuman files not in build/dl/mh; run tools/fetch_cc0.py)', file=sys.stderr)
+def golfer_model(g):
+    if MH_GOLF: return GolferMH('player', MH_GOLF_BODY, g)
+    return GolferMesh('player', human=g) if NEXTP else g
+
 GOLF_PX = 62
 def golfer_head(px_h):
     """the club head at address, in pixels from the feet: render frame 0 with and without the club"""
@@ -677,7 +713,7 @@ def golfer_head(px_h):
     out = []
     for nc in (False, True):
         g = Golfer('player', th, psd); g.no_club = nc
-        who = GolferMesh('player', human=g) if NEXTP else g
+        who = golfer_model(g)
         rgb, m, ox, oy = sprite_img(who, GOLF_YAW, GOLF_ELEV, 1.75 / px_h, 160, 110, 10)
         full = np.zeros((200, 200), bool); full[150 + oy:150 + oy + m.shape[0], 100 + ox:100 + ox + m.shape[1]] = m
         out.append(full)
@@ -692,7 +728,7 @@ def golfer_frames(px_h=64):
     s = 1.75 / px_h
     for th, psd in GOLF_SWING:
         g = Golfer('player', th, psd)
-        who = GolferMesh('player', human=g) if NEXTP else g
+        who = golfer_model(g)
         rgb, m, ox, oy = sprite_img(who, GOLF_YAW, GOLF_ELEV, s, 160, 110, 10)
         out.append((rgb, m, ox, oy))
     return out

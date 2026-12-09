@@ -56,25 +56,29 @@ class MHBody(MeshHuman):
         MeshHuman.__init__(self, outfit, 0.0, mode='idle')
         self.targets = targets; self.sleeves = sleeves
         self.key = repr(('mh', outfit, targets, sleeves))
-    def build(self):
+    def points(self):
         V = body(self.targets)
-        P = np.stack([V[:, 2], V[:, 0], V[:, 1]], 1) * 0.1      # x forward, y side, z up; dm -> m
-        P[:, 2] -= P[:, 2].min()
-        T, G = [], []
+        return np.stack([V[:, 2], V[:, 0], V[:, 1]], 1) * 0.1      # x forward, y side, z up; dm -> m
+    def build(self):
+        Pr = MHBody.points(self); Pr = Pr - np.array((0.0, 0.0, Pr[:, 2].min()))   # standing: tags are found here
+        P = self.points()
+        self.z0 = P[:, 2].min()
+        P = P - np.array((0.0, 0.0, self.z0))
+        T, Tr, G = [], [], []
         for f in F0:
             rs = [REG[i] for i in f]
             r = max(set(rs), key=rs.count)
             if r == 'sleeve': r = 'top' if self.sleeves == 'long' else 'skin'
             if r == 'skin':
-                zc = np.mean([P[i, 2] for i in f])
+                zc = np.mean([Pr[i, 2] for i in f])
                 r = 'face' if zc > 1.35 else 'skin'
             for k in range(1, len(f) - 1):
-                T.append((P[f[0]], P[f[k]], P[f[k + 1]])); G.append(r)
+                T.append((P[f[0]], P[f[k]], P[f[k + 1]])); Tr.append((Pr[f[0]], Pr[f[k]], Pr[f[k + 1]])); G.append(r)
         self.H.J['head'] = np.array((0.0, 0.0, P[:, 2].max() - 0.12))
         self.tris = np.array(T, np.float32); self.tags = np.array(G)
         # hair cap: faces of the scalp (top and back of the head)
-        c = self.tris.mean(1)
-        top = P[:, 2].max()
+        c = np.array(Tr, np.float32).mean(1)
+        top = Pr[:, 2].max()
         hair = (self.tags == 'face') & (c[:, 2] > top - 0.10) & (c[:, 0] < 0.06)
         hair |= (self.tags == 'face') & (c[:, 2] > top - 0.17) & (c[:, 0] < -0.02)
         self.tags[hair] = 'hair'

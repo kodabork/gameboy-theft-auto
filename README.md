@@ -24,6 +24,29 @@ cartridges or ROMs of it, or use it in anything commercial without written permi
 copyright holder (kodabork).
 The vehicle sprites are made from CC BY 4.0 models; their creators are credited in `art/fleet/CREDITS.md`.
 
+## What's new in v1.9
+- **Golf: Gull Island Golf Links.** A 9-hole course (par 33) laid out in the park on Gull Island, with
+  a clubhouse by the road (a flag on the radar and the pause map). Walk in and pick a round:
+  - **Practice round:** free.
+  - **9 holes vs Buck, $200** or the **high-stakes round, $1000:** beat Buck's score to double your
+    money; a tie gives your stake back.
+- **How a shot works:**
+  - **Aim** from above: Left/Right turns the aim line, Up/Down picks the club (driver to sand wedge),
+    and the line shows how far that club carries. A starts the shot.
+  - **Swing** in a 3D view from behind your golfer: A starts the meter, A again sets the power, and a
+    third A in the yellow zone hits it straight. Early hooks left, late slices right. Past full power
+    you hit further but less straight.
+  - **Watch** the ball fly and roll from above. Wind, rough, bunkers, trees, water (one-stroke drop)
+    and out of bounds (play again, plus one) all count.
+  - **Putt** on sloped greens: arrows show which way the green falls. The putt meter fits the
+    distance, so short putts are as easy to judge as long ones. From the fringe you can putt (Down
+    past the sand wedge) or chip (Up).
+  - **Scorecard** after every hole.
+- **Your golfer has the new realistic body** (the MakeHuman people you picked as the direction),
+  bent and turned through the swing by a real skeleton, with a jacket, trousers and closed hands.
+- **Car fixes:** the pony coupe has its rear glass back, the police cars are bright again (black
+  and white show clearly), and tail lights stay on the cars' lamps.
+
 ## What's new in v1.8
 - **Cars that look like part of the same world.** Each car's 3D model is now lined up with its
   Codex picture, so every pixel knows whether it is paint, glass, tyre, wheel, chrome, lamp or trim.

@@ -105,6 +105,8 @@ static void ov_w2s(s32 x, s32 y, int *sx, int *sy)
 {
     s32 dx = (x - ov_x) >> 4, dy = (y - ov_y) >> 4;          /* 1/16 m */
     s32 f = (dx * ov_c + dy * ov_s) >> 14, r = (-dx * ov_s + dy * ov_c) >> 14;
+    if (f > 2000) f = 2000; if (f < -2000) f = -2000;        /* far off screen anyway; ov_inv is at most 2^24 / 18 */
+    if (r > 2000) r = 2000; if (r < -2000) r = -2000;
     *sx = 120 + (int)((r * ov_inv) >> 16);
     *sy = 80 - (int)((f * ov_inv) >> 16);
 }
