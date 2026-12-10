@@ -43,7 +43,7 @@ for f in render collide sound; do clang $CF -marm -c src/$f.c -o build/$f.o; don
 for f in crt0 divmod assets_bin; do :; done
 clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/crt0.s -o build/crt0.o
 clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/divmod.s -o build/divmod.o
-clang --target=arm-none-eabi -mcpu=arm7tdmi $HILLS_AS -c src/vfill.s -o build/vfill.o
+clang --target=arm-none-eabi -mcpu=arm7tdmi $HILLS_AS -c src/vfill.s -o build/vfill.o && clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/wallcol.s -o build/wallcol.o
 HILLS_O=build/hills.o                                   # hills are on unless EXTRA_CF has -DNO_HILLS
 case "$EXTRA_CF" in *NO_HILLS*) HILLS_O= ;; *) clang --target=arm-none-eabi -mcpu=arm7tdmi $HILLS_AS -c src/hills.s -o build/hills.o ;; esac
 clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/terrain.s -o build/terrain_bin.o
@@ -51,7 +51,7 @@ clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/lanez.s -o build/lanez_bin.o
 clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/tring.s -o build/tring_bin.o
 clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/textures.s -o build/textures_bin.o
 clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/sprpack.s -o build/sprpack_bin.o
-ld.lld -T src/gba.ld -o build/steelharbor.elf build/crt0.o build/vfill.o $HILLS_O build/gba_main.o build/game.o build/world.o \
+ld.lld -T src/gba.ld -o build/steelharbor.elf build/crt0.o build/vfill.o build/wallcol.o $HILLS_O build/gba_main.o build/game.o build/world.o \
     build/render.o build/tables.o build/divmod.o build/libc.o build/assets.o build/sound.o build/hud.o build/collide.o build/terrain.o build/terrain_bin.o build/lanez_bin.o build/tring_bin.o build/logo.o build/portraits.o build/interiors.o build/minigames.o build/minigame_art.o build/club_art.o build/textures.o build/textures_bin.o build/hudart.o build/sprpack_bin.o $NM_O
 llvm-objcopy -O binary build/steelharbor.elf build/steelharbor.gba
 python3 tools/fixrom.py build/steelharbor.gba "$LOGO_ROM"

@@ -340,6 +340,12 @@ static inline __attribute__((always_inline)) u16 *tex_run(u16 *p, int cr, int r1
 }
 /* the textured part of one wall column: parapet, storeys and ground floor (rows rs..re) */
 typedef struct { const TexStyle *TS; int H, camh, seed; int bay, shu, kmax; const TexTile *Tst; int gb; const TexTile *Tgr; } WallK;   /* bay..Tst: storey tile of the last bay */
+#ifndef HOST
+_Static_assert(offsetof(WallK, H) == 4 && offsetof(WallK, bay) == 16 && offsetof(WallK, Tst) == 28 && offsetof(WallK, Tgr) == 36
+               && sizeof(TexTile) == 132 && offsetof(TexTile, off) == 4 && offsetof(TexStyle, st) == 2 && offsetof(TexStyle, gr) == 6
+               && offsetof(TexStyle, co) == 14 && TEX_PAD == 6 && HORIZON == 80, "wallcol.s");
+void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt, u32 dvt0, int mv, int tu);   /* wallcol.s */
+#else
 static __attribute__((noinline)) void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt, u32 dvt0, int mv, int tu)
 {
     const TexStyle *TS = K->TS;
@@ -399,6 +405,7 @@ static __attribute__((noinline)) void tex_column(WallK *K, u16 *p, int rs, int r
         }
         #undef MODW
 }
+#endif
 static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
                       int L, int H, int B, int mat, int wmat, int light, int seed, int style)
 {
@@ -530,11 +537,15 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
     }
 }
 
+#ifndef NEWMAP
 typedef struct { s16 idx; s16 key; } SortEnt;
 EWRAM_BSS static SortEnt vis[MAX_BUILDINGS];
+#endif
 
 #ifdef NEWMAP
-static int bld_reach = 1 << 14;   /* how far any building reaches from its chunk's centre (+ margin), set in render_init */
+static int bld_reach = 1 << 14;
+EWRAM_BSS static u32 visk[MAX_BUILDINGS];   /* the buildings in view: distance << 20 | index, ascending */
+_Static_assert(FARZ < 4096, "visk keys");   /* how far any building reaches from its chunk's centre (+ margin), set in render_init */
 /* new map: convex quads from ROM, near to far; a face is drawn when the camera is on its outer side */
 /* the buildings in view, near to far, into vis */
 static inline int bld_list(void)
@@ -544,8 +555,13 @@ static inline int bld_list(void)
     int bx0 = (cx - FARZ) >> 10, bx1 = (cx + FARZ) >> 10, by0 = (cy - FARZ) >> 10, by1 = (cy + FARZ) >> 10;
     if (bx0 < 0) bx0 = 0; if (by0 < 0) by0 = 0; if (bx1 > NM_NC - 1) bx1 = NM_NC - 1; if (by1 > NM_NC - 1) by1 = NM_NC - 1;
     const int cr = bld_reach;
-    for (int bj = by0; bj <= by1; bj++)
-    for (int bi_ = bx0; bi_ <= bx1; bi_++) {
+    /* chunks near to far (rows and columns from the camera's side), so most entries go in at the end;
+       the order itself does not depend on it: keys are distance << 20 | building index (unique) */
+    const int dj = C->s >= 0 ? 1 : -1, di = C->c >= 0 ? 1 : -1;
+    const int bjs = dj > 0 ? by0 : by1, bje = dj > 0 ? by1 + 1 : by0 - 1;
+    const int bis = di > 0 ? bx0 : bx1, bie = di > 0 ? bx1 + 1 : bx0 - 1;
+    for (int bj = bjs; bj != bje; bj += dj)
+    for (int bi_ = bis; bi_ != bie; bi_ += di) {
     int i = nm_bstart[bj * NM_NC + bi_], ie = nm_bstart[bj * NM_NC + bi_ + 1];
     if (i == ie) continue;
     {   /* the whole chunk out of view? Its buildings all lie within cr of its centre (bld_reach, render_init) */
@@ -579,9 +595,10 @@ static inline int bld_list(void)
         }
         if (behind == 4 || right == 4 || left == 4) continue;
         if (nv >= MAX_BUILDINGS) goto listed;
-        int j = nv++;                                    /* near to far, ties in the order found */
-        while (j > 0 && vis[j - 1].key > d) { vis[j] = vis[j - 1]; j--; }
-        vis[j].idx = (s16)i; vis[j].key = (s16)d;
+        int j = nv++;                                    /* near to far, ties by building index */
+        const u32 key = ((u32)d << 20) | (u32)i;
+        while (j > 0 && visk[j - 1] > key) { visk[j] = visk[j - 1]; j--; }
+        visk[j] = key;
     }
     }
 listed:
@@ -591,9 +608,9 @@ static void draw_buildings(void)
 {
     const int cx = C->x, cy = C->y;
     int nv = bld_list();
-    {   const SortEnt *vs = vis;
+    {   const u32 *vs = visk;
     for (int k = 0; k < nv && cols_left > 0; k++) {
-        int bi = vs[k].idx;
+        int bi = (int)(vs[k] & 0xFFFFF);
         const NmBld *b = &nm_blds[bi];
 #ifdef HILLS
         int BB = href;                                   /* hills: the lowest profile height under its corners */
