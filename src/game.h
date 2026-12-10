@@ -30,7 +30,8 @@ typedef struct {
     int px, py, pang;                            /* radar centre + heading */
     int bx[12], by[12], bc[12], nblips;          /* radar blips: 1 job, 2 goal, 3 target, 4 police */
     int timer_s, pressure, car_hp;              /* car_hp: 0..100, -1 on foot */                       /* mission clock (s, -1 none), chase pressure % (-1 none) */
-    int title;                                   /* title screen */
+    int title;                                   /* title screen: 1 main menu, 2 the minigames list */
+    u8 title_id[8];                              /* which label each title item shows (TITLE_*) */
     const char *menu_title, *menu_item[8], *menu_note; int menu_n, menu_sel;
     int shop, shop_pose, shop_cash, mini;
     int club_fr, club_booth, club_dancer;        /* the club: dance frame, private booth on, which dancer */        /* mini: a minigame is on screen */

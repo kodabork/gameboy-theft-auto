@@ -2395,7 +2395,8 @@ static int gstate = 0;                        /* GS_* */
 typedef struct { u32 magic; u16 ver, mission; s32 money; s16 hp; u8 owned, weapon; s16 ammo[5]; u16 car; s32 x, y; u32 sum; } SaveData;
 static int save_read(SaveData *d);
 static void save_write(void);
-static int menu_sel, menu_note, title_t, has_save;
+static int menu_sel, menu_note, title_t, has_save, title_sub, title_mini;   /* title_mini: a minigame started from the title */
+static void title_back(void);
 enum { GS_TITLE, GS_PLAY, GS_PAUSE, GS_DIALOG, GS_SHOP, GS_MINI };
 
 /* ------------------------------------------------------------ shops */
@@ -3880,6 +3881,7 @@ static void meta_update(u16 keys, u16 pressed, int dt)
             if ((pressed & KEY_A) && mini_sel == 1) { radio_step(1); g_hud.radio_t = 0; }
             if ((pressed & KEY_A) && mini_sel == 2) {        /* quit: back to the counter, the stake stays with the house */
                 g_snd.door = 1; mini_paused = 0; g_hud.menu_n = 0; g_hud.menu_note = 0;
+                if (title_mini) { title_back(); return; }
                 gstate = GS_SHOP; g_hud.mini = 0; mini_end(); menu_sel = 0;
                 q = note;
                 if (mini_bet) { for (a = "YOU QUIT. THE $"; *a; ) *q++ = *a++; q = num_str(q, mini_bet); for (a = " BET IS GONE"; *a; ) *q++ = *a++; *q = 0; }
@@ -3894,6 +3896,7 @@ static void meta_update(u16 keys, u16 pressed, int dt)
         if (pressed & KEY_START) { mini_paused = 1; mini_sel = 0; g_snd.door = 1; return; }
         g_hud.menu_n = 0;
         int r = mini_update(keys, pressed, dt);
+        if (r && title_mini) { title_back(); return; }
         if (r) {
             gstate = GS_SHOP; g_hud.mini = 0; mini_end();
             if (r == 1) {                                /* the stake back plus the same again */
@@ -3920,19 +3923,32 @@ static void meta_update(u16 keys, u16 pressed, int dt)
     if (gstate == GS_TITLE) {
         title_t += dt;
         g_hud.title = 1;
-        static const char *items[2] = { "NEW GAME", "CONTINUE" };
-        int n = has_save ? 2 : 1;
-        for (int i = 0; i < n; i++) g_hud.menu_item[i] = items[i];
+        /* main menu: NEW GAME, CONTINUE (with a save), MINIGAMES; the minigames list: bowling, pool, golf, back */
+        u8 ids[4]; int n = 0;
+        if (title_sub) { ids[0] = 3; ids[1] = 4; ids[2] = 5; ids[3] = 6; n = 4; }
+        else { ids[n++] = 0; if (has_save) ids[n++] = 1; ids[n++] = 2; }
+        for (int i = 0; i < n; i++) { g_hud.title_id[i] = ids[i]; g_hud.menu_item[i] = ""; }
+        g_hud.title = title_sub ? 2 : 1;
         g_hud.menu_n = n; g_hud.menu_title = 0;
+        if (menu_sel >= n) menu_sel = n - 1;
         if (up && menu_sel > 0) { menu_sel--; g_snd.step = 1; }
         if (down && menu_sel < n - 1) { menu_sel++; g_snd.step = 1; }
         g_hud.menu_sel = menu_sel;
+        if (title_sub && (pressed & KEY_B)) { title_sub = 0; menu_sel = n == 4 ? (has_save ? 2 : 1) : 0; g_snd.door = 1; return; }
         if (ok) {
             g_snd.door = 1;
-            if (menu_sel == 1) {
+            int id = ids[menu_sel];
+            if (id == 1) {
                 SaveData d;
                 if (save_read(&d)) { load_game(&d); gstate = GS_PLAY; msg("GAME LOADED", mission < NMISSIONS ? mission_name(mission) : "FREE ROAM", 3); }
-            } else { new_game_state(); cutscene(st_intro, NPAGES(st_intro), 0, PED_MARTA); }
+            } else if (id == 0) { new_game_state(); cutscene(st_intro, NPAGES(st_intro), 0, PED_MARTA); }
+            else if (id == 2) { title_sub = 1; menu_sel = 0; }
+            else if (id == 6) { title_sub = 0; menu_sel = has_save ? 2 : 1; }
+            else {                                       /* a friendly game straight from the title: no money on it */
+                static const u8 kind[3] = { MINI_BOWL, MINI_POOL, MINI_GOLF };
+                mini_bet = 0; title_mini = 1; mini_paused = 0; g_hud.title = 0; g_hud.menu_n = 0;
+                gstate = GS_MINI; mini_start(kind[id - 3]);
+            }
         }
         return;
     }
@@ -3984,7 +4000,7 @@ static void meta_update(u16 keys, u16 pressed, int dt)
             case 2: if (mstate == 1 || wanted > 0 || pl.dead_t > 0) menu_note = 2; else { save_write(); has_save = 1; menu_note = 1; } break;
             case 3: radio_step(1); g_hud.radio_t = 0; break;
             case 4: stats_page = 1; break;
-            case 5: gstate = GS_TITLE; menu_sel = has_save ? 1 : 0; g_snd.radio_on = 0; break;
+            case 5: gstate = GS_TITLE; title_sub = 0; menu_sel = has_save ? 1 : 0; g_snd.radio_on = 0; break;
             }
         }
         return;
@@ -4008,6 +4024,13 @@ int game_title_active(void) { return gstate == GS_TITLE; }
 /* time of day in minutes (0..1439): one game minute per real second of play, starting at 9:00 */
 int game_tod(void) { return (9 * 60 + st.play_s) % 1440; }
 int game_daylight_screen(void) { return gstate == GS_TITLE || gstate == GS_SHOP || gstate == GS_MINI || (gstate == GS_PAUSE && map_page); }
+
+/* back to the title's minigames list after a game played from the title */
+static void title_back(void)
+{
+    g_hud.mini = 0; mini_end(); title_mini = 0; mini_paused = 0;
+    gstate = GS_TITLE; title_sub = 1; menu_sel = 0;
+}
 
 void game_update(u16 keys, int dt)
 {

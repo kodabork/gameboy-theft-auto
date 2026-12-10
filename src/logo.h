@@ -9,4 +9,15 @@ extern const Img img_new_s;
 extern const Img img_cont;
 extern const Img img_cont_s;
 extern const Img img_press;
+extern const Img img_mini;
+extern const Img img_mini_s;
+extern const Img img_bowl;
+extern const Img img_bowl_s;
+extern const Img img_pool;
+extern const Img img_pool_s;
+extern const Img img_golf;
+extern const Img img_golf_s;
+extern const Img img_back;
+extern const Img img_back_s;
+extern const Img img_mtitle;
 #endif

@@ -436,12 +436,24 @@ void hud_draw(u16 *fb)
 #endif
     char buf[32], *p;
     if (g_hud.title) {                           /* title screen: pre-drawn artwork */
-        blit_img(&img_logo, (240 - img_logo.w) / 2, 2);         /* the owner's logo, "New York" included */
-        for (int i = 0; i < g_hud.menu_n; i++) {
-            int sel = i == g_hud.menu_sel;
-            const Img *im = i == 0 ? (sel ? &img_new_s : &img_new) : (sel ? &img_cont_s : &img_cont);
-            blit_img(im, (240 - im->w) / 2, img_logo.h + 3 + i * 19);   /* just under the logo */
+        static const Img *const lab[7][2] = { { &img_new, &img_new_s }, { &img_cont, &img_cont_s }, { &img_mini, &img_mini_s },
+            { &img_bowl, &img_bowl_s }, { &img_pool, &img_pool_s }, { &img_golf, &img_golf_s }, { &img_back, &img_back_s } };
+        if (g_hud.title == 2) {                  /* the minigames list: a heading instead of the logo */
+            shade_band(14, 150);
+            blit_img(&img_mtitle, (240 - img_mtitle.w) / 2, 22);
+            for (int i = 0; i < g_hud.menu_n; i++) {
+                const Img *im = lab[g_hud.title_id[i]][i == g_hud.menu_sel];
+                blit_img(im, (240 - im->w) / 2, 58 + i * 22);
+            }
+            return;
         }
+        blit_img(&img_logo, (240 - img_logo.w) / 2, 2);         /* the owner's logo, "New York" included */
+        int step = g_hud.menu_n > 2 ? 17 : 19;
+        for (int i = 0; i < g_hud.menu_n; i++) {
+            const Img *im = lab[g_hud.title_id[i]][i == g_hud.menu_sel];
+            blit_img(im, (240 - im->w) / 2, img_logo.h + 3 + i * step);   /* just under the logo */
+        }
+        if (g_hud.menu_n > 2) return;            /* three items fill the space of the hint */
         blit_img(&img_press, (240 - img_press.w) / 2, 143);
         return;
     }
