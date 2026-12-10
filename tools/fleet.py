@@ -229,9 +229,14 @@ PALETTE = {'red': (0.74, 0.15, 0.12), 'yellow': (0.96, 0.78, 0.12), 'green': (0.
            'orange': (0.97, 0.46, 0.09), 'purple': (0.48, 0.22, 0.66), 'teal': (0.08, 0.58, 0.60)}
 PAL_SAT = float(os.environ.get('FLEET_PAL_SAT', '0.70'))
 RECOLOR = {} if os.environ.get('FLEET_RECOLOR', '1') == '0' else {
-    28: ('green', 0.42, 0.27), 10: 'blue', 31: 'yellow', 35: 'yellow', 33: 'red', 27: 'red', 29: 'green',
-    25: 'orange', 16: 'green', 18: 'red', 19: 'orange', 24: 'blue', 12: 'yellow'}
-KEEP_PAINT = {1, 2, 3, 4, 11, 36, 37}          # the owner's favourites (SWAT van, taxi, off-roader) and the police cars (two-tone: the tone pass greyed the white): paint exactly as Codex drew it
+    28: ('green', 0.42, 0.27), 10: 'blue', 31: 'blue', 35: 'yellow', 33: 'red', 27: 'red', 29: 'green',
+    25: 'orange', 16: 'green', 18: 'red', 19: 'red', 24: 'blue', 12: 'yellow', 14: 'red'}
+# v2.2 (owner: compare every car with its real counterpart): the Countach in its classic red, the Civic
+# Type R in a real Type R blue (it was yellow), the Hellcat in red (its faded salmon came out rust brown)
+# a repaint's brightness at the median, per hue: yellow and orange are light colours (the native yellow
+# Chevelle reads 0.71, the orange Charger 0.45); at RECOL_L they came out mustard and brown
+RECOL_LH = {'yellow': 0.62, 'orange': 0.46}
+KEEP_PAINT = {1, 2, 3, 4, 5, 7, 11, 36, 37}   # 5 ambulance livery, 7 the VW bus's white top (the tone pass tinted both toward the body colour)          # the owner's favourites (SWAT van, taxi, off-roader) and the police cars (two-tone: the tone pass greyed the white): paint exactly as Codex drew it
 IMG_GLASS = set()                  # windows taken from the render itself (unsaturated pixels near the model's glass), where a model's glass is offset
 HUE = {11: 'blue'}                 # keep the render's shading and stripes, palette hue (the pony coupe was purple-blue)
 HUE_SAT = 0.80
@@ -298,7 +303,7 @@ def restyle(rgb, msk, parts, alb, refl=None, recol=None, keep=False, img_glass=F
         hi = 1 + TONE_H * np.tanh((sr - 1) * k / TONE_H)
         st = np.where(sr < 1, lo, hi)
         if recol is not None:
-            name, ps, rl = recol if isinstance(recol, tuple) else (recol, PAL_SAT, RECOL_L)
+            name, ps, rl = recol if isinstance(recol, tuple) else (recol, PAL_SAT, RECOL_LH.get(recol, RECOL_L))
             T = np.array(PALETTE[name], np.float32)
             T = float(T @ Wl) + (T - float(T @ Wl)) * ps
             T = T * (rl / max(float(T @ Wl), 1e-3))
