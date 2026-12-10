@@ -419,6 +419,13 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - `frame_render.job_key` hashes `mh_pose.py`, `mh_body.py` and `humanmesh.py` for `mh_*` models (car keys unchanged). The people render is about 9,200 frames, about 40 min on 4 cores.
 - Skirts follow each leg (the skinned leg region), so they read a little like culottes up close.
 
+## Title minigames and speed (v2.1)
+- Title menu (game.c, `GS_TITLE`): NEW GAME, CONTINUE (with a save), MINIGAMES. `title_sub` shows the list (BOWLING, POOL, GOLF, BACK; B goes back); `g_hud.title` is 1 or 2 and `g_hud.title_id[]` picks each label image (`make_logo.py`: `img_mini`, `img_bowl`, `img_pool`, `img_golf`, `img_back` and `_s` selected versions, `img_mtitle`). A game from the list is a friendly game (`mini_bet` 0, `title_mini` 1); when it ends or is quit, `title_back()` returns to the list (no shop, no stats). With three main items the PRESS A hint is left out (rows 17 px apart).
+- Speed (bench 16.04 -> 16.35 fps, 3D view pixel-identical with `cmpdump.sh`): `bld_list` (render.c, NEWMAP) skips whole 64 m chunks out of view before testing their buildings (`bld_reach`: farthest building corner from its chunk's centre, worked out in `render_init`); `update_peds` reads the near cars' positions from `ncx/ncy` with a one-compare box test; `ped_move`'s phase uses exact reciprocals (Thumb-1 has no long multiply, so even a constant divisor calls `__aeabi_idiv`; checked for 0..32767).
+- Tried and dropped: a radix sort for the building list (slower than the insertion sort in ROM, too big for IWRAM), the building list in ROM Thumb (-0.8 fps, frees 1.3 KB of IWRAM), `ROMOPT=-Os` (15.80) and `-O3` (16.10).
+- Profile now (bench drive): ground `nm_run_a` 12%, wall texels `texcol1` 7.5%, `draw_wall` 6%, `tex_column` 5.6%, sprites (`blit`, `sprcol2`) 7%, division 2.7% (about 150 a frame from `draw_wall`'s per-4-column u and texel-step divisions, 50 from `blit`), radar 2.8%, people 2.5%, sound 3.5%. No single hotspot is left: 30 fps needs a structural change, not more trimming.
+- IWRAM `__bss_end` 0x779C, deepest stack on the bench drive 0x79A0 (golf 0x7904).
+
 ## Ideas not done yet
 - Boats (the yacht model exists; needs water driving).
 - Car jumps on hills (owner asked to list it, not build yet): vertical speed, leave the ground when a crest drops faster than gravity, no steering in the air, bounce and capped damage on landing, a ground shadow under the car (`Sprite.h` is already height over the sprite's own ground). Player car first; maybe a few steeper crests on purpose.

@@ -24,6 +24,15 @@ cartridges or ROMs of it, or use it in anything commercial without written permi
 copyright holder (kodabork).
 The vehicle sprites are made from CC BY 4.0 models; their creators are credited in `art/fleet/CREDITS.md`.
 
+## What's new in v2.1
+- **Minigames from the title screen.** The main menu has a new **MINIGAMES** entry: pick bowling, pool
+  or golf and play a friendly game straight away, without starting or loading a story game. When the
+  game ends (or you quit it from its pause menu) you're back at the minigames list; B or BACK returns
+  to the main menu.
+- **A little faster.** The standard test drive went from 16.0 to 16.35 fps with exactly the same picture:
+  the renderer now skips whole blocks of the city that are behind or beside the camera before testing
+  their buildings, and the people's logic does less work per frame.
+
 ## What's new in v2.0
 - **Realistic people on the street.** Everyone you meet now has the new MakeHuman body that the golfer
   got in v1.9: pedestrians, cops, the story characters and you. Each has their own build, skin tone and
