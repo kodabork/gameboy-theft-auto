@@ -534,15 +534,27 @@ typedef struct { s16 idx; s16 key; } SortEnt;
 EWRAM_BSS static SortEnt vis[MAX_BUILDINGS];
 
 #ifdef NEWMAP
+static int bld_reach = 1 << 14;   /* how far any building reaches from its chunk's centre (+ margin), set in render_init */
 /* new map: convex quads from ROM, near to far; a face is drawn when the camera is on its outer side */
-static void draw_buildings(void)
+/* the buildings in view, near to far, into vis */
+static inline int bld_list(void)
 {
     int nv = 0;
     const int cx = C->x, cy = C->y;
     int bx0 = (cx - FARZ) >> 10, bx1 = (cx + FARZ) >> 10, by0 = (cy - FARZ) >> 10, by1 = (cy + FARZ) >> 10;
     if (bx0 < 0) bx0 = 0; if (by0 < 0) by0 = 0; if (bx1 > NM_NC - 1) bx1 = NM_NC - 1; if (by1 > NM_NC - 1) by1 = NM_NC - 1;
+    const int cr = bld_reach;
     for (int bj = by0; bj <= by1; bj++)
-    for (int i = nm_bstart[bj * NM_NC + bx0], ie = nm_bstart[bj * NM_NC + bx1 + 1]; i < ie; i++) {
+    for (int bi_ = bx0; bi_ <= bx1; bi_++) {
+    int i = nm_bstart[bj * NM_NC + bi_], ie = nm_bstart[bj * NM_NC + bi_ + 1];
+    if (i == ie) continue;
+    {   /* the whole chunk out of view? Its buildings all lie within cr of its centre (bld_reach, render_init) */
+        int xm, zm;
+        to_cam((bi_ << 10) + 512, (bj << 10) + 512, &xm, &zm);
+        if (zm + cr < NEARZ) continue;
+        if ((xm - cr) * FX > (zm + cr) * 62 || (-xm - cr) * FX > (zm + cr) * 62) continue;
+    }
+    for (; i < ie; i++) {
         const NmBld *b = &nm_blds[i];
         int qx = cx < b->x0 ? b->x0 : (cx > b->x1 ? b->x1 : cx);
         int qy = cy < b->y0 ? b->y0 : (cy > b->y1 ? b->y1 : cy);
@@ -558,6 +570,7 @@ static void draw_buildings(void)
             if ((xm - r) * FX > (zm + r) * 62 || (-xm - r) * FX > (zm + r) * 62) continue;   /* all right / all left */
         }
         int behind = 0, right = 0, left = 0;
+#pragma clang loop unroll(disable)
         for (int k = 0; k < 4; k++) {
             int xs, zs; to_cam(b->x[k], b->y[k], &xs, &zs);
             if (zs < NEARZ) behind++;
@@ -565,13 +578,22 @@ static void draw_buildings(void)
             if (-xs * FX > zs * 62) left++;
         }
         if (behind == 4 || right == 4 || left == 4) continue;
-        if (nv >= MAX_BUILDINGS) break;
-        int j = nv++;
+        if (nv >= MAX_BUILDINGS) goto listed;
+        int j = nv++;                                    /* near to far, ties in the order found */
         while (j > 0 && vis[j - 1].key > d) { vis[j] = vis[j - 1]; j--; }
         vis[j].idx = (s16)i; vis[j].key = (s16)d;
     }
+    }
+listed:
+    return nv;
+}
+static void draw_buildings(void)
+{
+    const int cx = C->x, cy = C->y;
+    int nv = bld_list();
+    {   const SortEnt *vs = vis;
     for (int k = 0; k < nv && cols_left > 0; k++) {
-        int bi = vis[k].idx;
+        int bi = vs[k].idx;
         const NmBld *b = &nm_blds[bi];
 #ifdef HILLS
         int BB = href;                                   /* hills: the lowest profile height under its corners */
@@ -598,6 +620,7 @@ static void draw_buildings(void)
             wall_low = b->flags & 2;
             draw_wall(xa, za, 0, xb, zb, L, L, b->h, BB, b->mat, b->wmat, ny > nx, bi * (3 + 2 * e), b->style);
         }
+    }
     }
     wall_low = 0;
 }
@@ -1786,6 +1809,20 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
 #ifdef NEWMAP
     nm_init();
     nm_zones_init();
+    {   int m2 = 0;                                  /* the farthest building corner from its own chunk's centre */
+        for (int c = 0; c < NM_NC * NM_NC; c++) {
+            int ccx = ((c % NM_NC) << 10) + 512, ccy = ((c / NM_NC) << 10) + 512;
+            for (int i = nm_bstart[c]; i < nm_bstart[c + 1]; i++) {
+                const NmBld *b = &nm_blds[i];
+                for (int k = 0; k < 4; k++) {
+                    int dx = b->x[k] - ccx, dy = b->y[k] - ccy;
+                    if (dx * dx + dy * dy > m2) m2 = dx * dx + dy * dy;
+                }
+            }
+        }
+        int m = 0; while (m * m < m2) m++;
+        bld_reach = m + 16;                          /* + the rounding of to_cam */
+    }
 #endif
 #ifdef HILLS
     for (int d = 1; d < 512; d++) rcp24[d] = (1u << 24) / (u32)d;

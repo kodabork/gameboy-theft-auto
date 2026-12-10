@@ -1393,7 +1393,11 @@ static void ped_move(Ped *p, int head_target, int speed, int dt, int collide)
     p->x += (dist * icos(a)) >> 14;
     p->y += (dist * isin(a)) >> 14;
     p->run = speed > Q8(M(3));
-    p->phase += p->run ? dist * 512 / Q8(M(2.6)) : dist * 512 / Q8(M(1.4));   /* two constant divisors: no division call */
+    _Static_assert(Q8(M(2.6)) == 10496 && Q8(M(1.4)) == 5632, "ped_move reciprocals");
+    if ((unsigned)dist < 32768)                  /* Thumb has no long multiply: a constant divisor still calls the
+                                                    division routine, so exact reciprocals (checked for 0..32767) */
+        p->phase += p->run ? (int)(((u32)dist * 102301u) >> 21) : (int)(((u32)dist * 2979u) >> 15);
+    else p->phase += p->run ? dist * 512 / Q8(M(2.6)) : dist * 512 / Q8(M(1.4));
     if (collide) {
         int x = p->x >> 8, y = p->y >> 8;
         if (world_collide(&x, &y, M(0.35))) { p->x = Q8(x); p->y = Q8(y); }
@@ -1431,6 +1435,8 @@ static void update_peds(int dt0)
             if (!peds[retry].active) { place_ped_near(&peds[retry], M(50)); break; }
         }
     }
+    EWRAM_BSS static int ncx[MAX_CARS], ncy[MAX_CARS];   /* near cars' positions: the people loop never moves a car */
+    for (int k = 0; k < n_near; k++) { ncx[k] = cars[near_cars[k]].x >> 8; ncy[k] = cars[near_cars[k]].y >> 8; }
     for (int i = 0; i < MAX_PEDS; i++) {
         Ped *p = &peds[i];
         if (!p->active) continue;
@@ -1520,10 +1526,11 @@ static void update_peds(int dt0)
         if (dpl > M(70)) continue;
         x = p->x >> 8; y = p->y >> 8;
         for (int k = 0; k < n_near; k++) {
+            if ((unsigned)(ncx[k] - x + M(4.5)) > (unsigned)(2 * M(4.5)) ||
+                (unsigned)(ncy[k] - y + M(4.5)) > (unsigned)(2 * M(4.5))) continue;   /* far apart: skip the full test */
             int c = near_cars[k];
             int ox, oy;
             int qx = (cars[c].x >> 8) - x, qy = (cars[c].y >> 8) - y;
-            if (qx > M(4.5) || qx < -M(4.5) || qy > M(4.5) || qy < -M(4.5)) continue;   /* far apart: skip the full test */
             if (!point_vs_car(&cars[c], x, y, M(0.3), &ox, &oy)) continue;
             int vx, vy; car_vel(&cars[c], &vx, &vy);
             int sp = dist_approx(vx, vy);
