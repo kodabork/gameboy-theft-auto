@@ -4367,7 +4367,7 @@ EWRAM_BSS static Glow glow[MAX_GLOW];
 static int nglow, glow_night;                      /* glow_night: 0 by day .. 200 darkest */
 static void add_glow(int x, int y, int r, int lv)
 {
-    if (nglow < MAX_GLOW && lv > 0) { Glow *g = &glow[nglow++]; g->x = x; g->y = y; g->r = r; g->lv = lv; }
+    if (GROUND_LIGHTS && nglow < MAX_GLOW && lv > 0) { Glow *g = &glow[nglow++]; g->x = x; g->y = y; g->r = r; g->lv = lv; }
 }
 static void push_h(int x, int y, int frame, int h)
 {

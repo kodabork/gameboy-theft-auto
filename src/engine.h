@@ -8,6 +8,12 @@
 #ifndef NO_HILLS
 #define HILLS            /* rolling hills (render.c hill_prep, ground.h); -DNO_HILLS builds the flat city */
 #endif
+/* light on the ground after dark (headlight beam, street lamp and fire pools: game_beam, game_lights).
+   Off since v2.2: they are screen-space brightening (window + BLDY), which also lit the cars and people
+   standing in them with hard edges. -DGROUND_LIGHTS=1 brings them back. */
+#ifndef GROUND_LIGHTS
+#define GROUND_LIGHTS 0
+#endif
 
 #ifdef HOST
 #define EWRAM_BSS
