@@ -55,6 +55,13 @@ nm_run_a:
     str     r12, [sp, #RS_SEGS]
     mov     r10, #0                     @ floors 0: du, dv hold the whole u, v until the first cell entry
     mov     r11, #0
+    b       .Lcell
+
+.Lodd:                                  @ the next pixel takes the high half of pp
+    mov     r6, r6, ror #16
+.Lchk:                                  @ left the cell or reached the end of the row
+    cmp     r0, r1
+    bhs     .Ldone
 
 @ ---- a new cell at pixel r0 (r6 low half belongs to it)
 .Lcell:
@@ -100,43 +107,37 @@ nm_run_a:
     ldr     lr, [sp, #RS_LAT0]
     mla     r7, r12, r8, lr             @ lat at this pixel
 
-@ ---- segment pixels, unrolled by two for the fog phase
+@ ---- segment pixels, unrolled by two for the fog phase. Zone codes < 0x80 are palette bases, codes
+@ 0xF0.. (negative as signed bytes) are resolved by .Lspecial. The cell test and the end of the row
+@ share one flag test (carry: left the cell, or reached e).
 .Lseg0:
     mov     r12, r7, asr #17
-    ldrb    r12, [r9, r12]
-    cmp     r12, #0xF0
-    blhs    .Lspecial
-    orr     r12, r12, r12, lsl #8
+    ldrsb   r12, [r9, r12]
+    orrs    r12, r12, r12, lsl #8
+    blmi    .Lspecial
     add     r12, r12, r6
     strh    r12, [r0], #2
-    cmp     r0, r1
-    bhs     .Ldone
     add     r7, r7, r8
     add     r2, r2, r4
     add     r3, r3, r5
     cmp     r2, #CELL
     cmpcc   r3, #CELL
+    cmpcc   r0, r1
     bcs     .Lodd
     mov     r12, r7, asr #17
-    ldrb    r12, [r9, r12]
-    cmp     r12, #0xF0
-    blhs    .Lspecial
-    orr     r12, r12, r12, lsl #8
+    ldrsb   r12, [r9, r12]
+    orrs    r12, r12, r12, lsl #8
+    blmi    .Lspecial
     add     r12, r12, r6, ror #16
     strh    r12, [r0], #2
-    cmp     r0, r1
-    bhs     .Ldone
     add     r7, r7, r8
     add     r2, r2, r4
     add     r3, r3, r5
     cmp     r2, #CELL
     cmpcc   r3, #CELL
+    cmpcc   r0, r1
     bcc     .Lseg0
-    b       .Lcell
-
-.Lodd:                                  @ the next pixel takes the high half of pp
-    mov     r6, r6, ror #16
-    b       .Lcell
+    b       .Lchk
 
 @ ---- background or junction cell: code in r12
 .Lbg:
@@ -170,34 +171,34 @@ nm_run_a:
 .Lbg0:
     add     r12, r7, r6
     strh    r12, [r0], #2
-    cmp     r0, r1
-    bhs     .Ldone
     add     r2, r2, r4
     add     r3, r3, r5
     cmp     r2, #CELL
     cmpcc   r3, #CELL
+    cmpcc   r0, r1
     bcs     .Lodd
     add     r12, r7, r6, ror #16
     strh    r12, [r0], #2
-    cmp     r0, r1
-    bhs     .Ldone
     add     r2, r2, r4
     add     r3, r3, r5
     cmp     r2, #CELL
     cmpcc   r3, #CELL
+    cmpcc   r0, r1
     bcc     .Lbg0
-    b       .Lcell
+    b       .Lchk
 
 .Ldone:
     add     sp, sp, #FR
     pop     {r4-r11, lr}
     bx      lr
 
-@ ---- zone codes 0xF0.. : side surfaces and dashes (r12 in: code, out: palette base)
+@ ---- zone codes 0xF0.. : side surfaces and dashes (r12 in: code in the low byte, out: palette base * 0x0101)
 .Lspecial:
+    and     r12, r12, #0xFF
     cmp     r12, #0xF2
     addlo   r12, r12, sp
     ldrblo  r12, [r12, #RS_SB - 0xF0]
+    orrlo   r12, r12, r12, lsl #8
     bxlo    lr
     push    {r8, r9}
     ldr     r8, [sp, #8 + RS_P0]
@@ -212,6 +213,7 @@ nm_run_a:
     ldrbne  r12, [r9, #7]
     addeq   r12, r12, r9
     ldrbeq  r12, [r12, #8 - 0xF2]
+    orr     r12, r12, r12, lsl #8
     pop     {r8, r9}
     bx      lr
 
