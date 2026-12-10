@@ -418,25 +418,41 @@ __attribute__((section(".romcode"))) static void sfx_tick(void)
 
 /* the engine alone (or silence): mix and clip in one pass, four samples per word written; the same
    samples as the general path below */
+/* the engine alone: every sample is one of 256 values for the current volume, so they are worked out
+   once into a table (again only when the smoothed volume changes) and looked up per sample */
+EWRAM_BSS static u8 eng_tab[256];
+static int eng_tab_ve = 0x7fffffff;               /* no table yet */
 static __attribute__((noinline)) void mix_engine_only(s8 *out, u32 estep)
 {
     u32 ph = eng_phase; const int ve = eng_vol_s;
     u32 *o4 = (u32 *)out;
-    #pragma clang loop unroll(disable)
-    for (int i = 0; i < SAMPLES; i += 4) {
-        u32 w = 0;
+    if (!ve) {
         #pragma clang loop unroll(disable)
-        for (int j = 0; j < 32; j += 8) {
-            int v = 0;
-            if (ve) { ph += estep; v = (s16)((engine_wave[(ph >> 16) & 255] * ve) >> 6); }
+        for (int i = 0; i < SAMPLES; i += 4) *o4++ = 0;
+        return;
+    }
+    if (ve != eng_tab_ve) {
+        eng_tab_ve = ve;
+        #pragma clang loop unroll(disable)
+        for (int k = 0; k < 256; k++) {
+            int v = (s16)((engine_wave[k] * ve) >> 6);
             if (v > 96) v = 96 + ((v - 96) >> 2);
             else if (v < -96) v = -96 + ((v + 96) >> 2);
             if (v > 127) v = 127; else if (v < -128) v = -128;
-            w |= (u32)(u8)v << j;
+            eng_tab[k] = (u8)v;
         }
+    }
+    const u8 *t = eng_tab;
+    #pragma clang loop unroll(disable)
+    for (int i = 0; i < SAMPLES; i += 4) {
+        u32 w;
+        ph += estep; w = t[(ph >> 16) & 255];
+        ph += estep; w |= (u32)t[(ph >> 16) & 255] << 8;
+        ph += estep; w |= (u32)t[(ph >> 16) & 255] << 16;
+        ph += estep; w |= (u32)t[(ph >> 16) & 255] << 24;
         *o4++ = w;
     }
-    if (ve) eng_phase = ph;
+    eng_phase = ph;
 }
 /* separate effect loops: horn, nitro and door are rare and run from ROM (Thumb) to keep IWRAM free;
    crash and body hit (frequent while driving) stay in IWRAM */
