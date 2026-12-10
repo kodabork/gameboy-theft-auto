@@ -1871,6 +1871,19 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
         }
         int m = 0; while (m * m < m2) m++;
         bld_reach = m + 16;                          /* + the rounding of to_cam */
+        extern int nm_bout;                          /* collide.c: how far any building's box sticks out of its chunk, + 1 */
+        int out = 0;
+        for (int c = 0; c < NM_NC * NM_NC; c++) {
+            int x0 = (c % NM_NC) << 10, y0 = (c / NM_NC) << 10;
+            for (int i = nm_bstart[c]; i < nm_bstart[c + 1]; i++) {
+                const NmBld *b = &nm_blds[i];
+                if (x0 - b->x0 > out) out = x0 - b->x0;
+                if (y0 - b->y0 > out) out = y0 - b->y0;
+                if (b->x1 - (x0 + 1024) > out) out = b->x1 - (x0 + 1024);
+                if (b->y1 - (y0 + 1024) > out) out = b->y1 - (y0 + 1024);
+            }
+        }
+        nm_bout = out + 1;
     }
 #endif
 #ifdef HILLS

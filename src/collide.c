@@ -107,15 +107,21 @@ static int quad_dist(const NmBld *b, int x, int y, int *nx, int *ny)
     *nx = (dx << 14) / d; *ny = (dy << 14) / d;
     return d;
 }
-#define NM_NEAR_BLDS(px, py, ...) do { int cx_ = (px) >> 10, cy_ = (py) >> 10; \
-    for (int j_ = cy_ - 1; j_ <= cy_ + 1; j_++) { if ((unsigned)j_ >= NM_NC) continue; \
-        int i0_ = cx_ - 1 < 0 ? 0 : cx_ - 1, i1_ = cx_ + 1 >= NM_NC ? NM_NC - 1 : cx_ + 1; \
+/* the buildings of the chunks round (px, py) that can come within r of it: a building's box sticks out
+   of its own chunk by less than nm_bout (render_init), so chunks further away hold none of them. The
+   same buildings, in the same order, as a scan of all 3 x 3 chunks that skips the ones out of reach. */
+int nm_bout = 1 << 10;
+#define NM_NEAR_BLDS(px, py, r, ...) do { int cx_ = (px) >> 10, cy_ = (py) >> 10, rr_ = (r) + nm_bout; \
+    int j0_ = ((py) - rr_) >> 10, j1_ = ((py) + rr_) >> 10, i0_ = ((px) - rr_) >> 10, i1_ = ((px) + rr_) >> 10; \
+    if (j0_ < cy_ - 1) j0_ = cy_ - 1; if (j1_ > cy_ + 1) j1_ = cy_ + 1; if (j0_ < 0) j0_ = 0; if (j1_ > NM_NC - 1) j1_ = NM_NC - 1; \
+    if (i0_ < cx_ - 1) i0_ = cx_ - 1; if (i1_ > cx_ + 1) i1_ = cx_ + 1; if (i0_ < 0) i0_ = 0; if (i1_ > NM_NC - 1) i1_ = NM_NC - 1; \
+    if (i0_ <= i1_) for (int j_ = j0_; j_ <= j1_; j_++) { \
         for (int k_ = nm_bstart[j_ * NM_NC + i0_], e_ = nm_bstart[j_ * NM_NC + i1_ + 1]; k_ < e_; k_++) { const NmBld *b = &nm_blds[k_]; __VA_ARGS__ } } } while (0)
 
 ROM_THUMB int world_collide(int *px, int *py, int rad)
 {
     int x = *px, y = *py, hit = 0;
-    NM_NEAR_BLDS(x, y, {
+    NM_NEAR_BLDS(x, y, rad < 0 ? 0 : rad, {
         if (x < b->x0 - rad || x > b->x1 + rad || y < b->y0 - rad || y > b->y1 + rad) continue;
         int nx, ny, d = quad_dist(b, x, y, &nx, &ny);
         if (d < rad) { x += ((rad - d) * nx) >> 14; y += ((rad - d) * ny) >> 14; hit = 1; }
@@ -132,7 +138,7 @@ ROM_THUMB int world_collide(int *px, int *py, int rad)
 ROM_THUMB int world_point_blocked(int x, int y, int margin)
 {
     if (nm_is_water(x, y)) return 1;
-    NM_NEAR_BLDS(x, y, {
+    NM_NEAR_BLDS(x, y, margin < 0 ? 0 : margin, {
         if (x <= b->x0 - margin || x >= b->x1 + margin || y <= b->y0 - margin || y >= b->y1 + margin) continue;
         int e = 0;
         for (; e < 4; e++) if ((((x - b->x[e]) * b->nx[e] + (y - b->y[e]) * b->ny[e]) >> 14) >= margin) break;
@@ -185,7 +191,7 @@ int car_vs_world(int cx, int cy, int c, int s, int hl, int hw,
        inside the car lies within hl + hw of its centre) */
     const int reach = hl + hw;
     const NmBld *cand[8]; int nc = 0;
-    NM_NEAR_BLDS(cx, cy, {
+    NM_NEAR_BLDS(cx, cy, reach < 0 ? 0 : reach, {
         if (b->x1 < cx - reach || b->x0 > cx + reach || b->y1 < cy - reach || b->y0 > cy + reach) continue;
         if (nc < 8) cand[nc++] = b;
     });
