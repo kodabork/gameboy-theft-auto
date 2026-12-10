@@ -24,6 +24,13 @@ cartridges or ROMs of it, or use it in anything commercial without written permi
 copyright holder (kodabork).
 The vehicle sprites are made from CC BY 4.0 models; their creators are credited in `art/fleet/CREDITS.md`.
 
+## What's new in v2.0
+- **Realistic people on the street.** Everyone you meet now has the new MakeHuman body that the golfer
+  got in v1.9: pedestrians, cops, the story characters and you. Each has their own build, skin tone and
+  hairstyle, with real clothes hems, short or long sleeves, skirts and closed hands. Walking, running,
+  aiming every gun, lying on the ground and tumbling after a hit all use the new bodies; cops keep their
+  cap, and the older man is heavier, with a bald crown and grey sides.
+
 ## What's new in v1.9
 - **Golf: Gull Island Golf Links.** A 9-hole course (par 33) laid out in the park on Gull Island, with
   a clubhouse by the road (a flag on the radar and the pause map). Walk in and pick a round:

@@ -211,6 +211,7 @@ class MHPosed(MeshHuman):
         P2[sole, 2] = np.maximum(P2[sole, 2], 0.0) - 0.012 * (P[sole, 2] < 0.03)
         H0 = Human(self.name, 0.0, mode='idle')
         Q, (Rh, Hr_h, Hp_h) = pose(P2, self.H, H0)
+        self.Q = Q
         T, G, vid = [], [], []
         for f in F0:
             rs = [self.vtags[i] for i in f]

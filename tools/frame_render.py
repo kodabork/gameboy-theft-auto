@@ -17,6 +17,7 @@ def job_key(model, args):
     mod = type(model).__module__
     files = ['frame_render.py', 'sprites_sdf.py'] + ([mod + '.py'] if os.path.exists(os.path.join(HERE, mod + '.py')) else [])
     if hasattr(model, 'cache_key'): files += ['carmesh.py', 'sprites_people.py', 'car_models.py', 'raster.c']
+    if mod.startswith('mh_'): files += ['mh_pose.py', 'mh_body.py', 'humanmesh.py']
     h = hashlib.sha1()
     for f in files: h.update(_file_hash(f).encode())
     h.update(type(model).__name__.encode())

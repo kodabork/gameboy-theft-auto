@@ -49,6 +49,11 @@ if NEXT:
             ('CAR_VAN80', mc('van_80s', 'beige')), ('CAR_CLASSIC_PICKUP', mc('classic_pickup', 'red')), ('CAR_LIMO', mc('limo', 'black')),
             ('CAR_POLICE_SUV', mc('police_suv', 'black'))]
     HUMAN, PED_SS, CAR_SS, CAR_OUT = MeshHuman, 3, 4, False
+    # street people on MakeHuman bodies (v2.0) when the CC0 files are fetched (tools/fetch_cc0.py); MH_PEOPLE=0 keeps the lofted ones
+    if os.environ.get('MH_PEOPLE', '1') != '0' and os.path.exists(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'build', 'dl', 'mh', 'base.obj')):
+        import mh_street
+        HUMAN = mh_street.StreetMH
+    print('people:', HUMAN.__name__, flush=True)
 else:
     HUMAN, PED_SS, CAR_SS, CAR_OUT = Human, 1, 2, True
 if not NEXT: CARS = [('CAR_COUPE_BLUE', Car3('gt', (0.60, 0.04, 0.04))),

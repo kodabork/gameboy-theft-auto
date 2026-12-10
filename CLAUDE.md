@@ -230,7 +230,7 @@ See `STORY.md`. 40 missions: Act One is the nine hand-written jobs in `start_mis
     - `tools/ph_props.py` loads a glTF and colours each triangle from its texture, then renders it with `carmesh.render_pr`.
   - **MakeHuman** (`raw.githubusercontent.com/makehumancommunity/makehuman`, all assets CC0 since 2020): a realistic base body (`base.obj`, keep only group `body`), body-shape targets (`macrodetails/<race>-<gender>-young`, `universal-<gender>-young-<muscle>-<weight>`), the default skeleton (`default.mhskel`; joint positions are the means of the listed vertices) and skin weights (`default_weights.mhw`).
     - `tools/mh_body.py` renders it, with the clothing regions taken from the dominant bone.
-    - **Still to do:** posing by skinning from the `sprites_people` skeleton, garment shells with volume, and hair.
+    - Posing by skinning is done: `tools/mh_pose.py` (street), `tools/mh_golf.py` (golf, arm IK), `tools/mh_street.py` (the game's ped sprites, v2.0).
     - The clothes repo (makehuman-assets) was not found on raw GitHub.
   - **Kenney Car Kit** and **Quaternius / rgsdev low-poly cars** (OpenGameArt zips): toy-like. **The owner rejected them: never add or use them.**
   - The owner likes the MakeHuman people and the Poly Haven props as the direction.
@@ -412,6 +412,12 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - **MakeHuman posing for golf** (`tools/mh_golf.py`; the general street version with finger curl, skirts and hairstyles is `tools/mh_pose.py`, shown by `tools/mh_lineup.py`): `Rig` loads the body (targets), its skeleton joints (means of vertex groups) and skin weights; `pose_like(rig, human)` turns spine, neck, legs and feet to the directions of a `sprites_people` Human's joints, re-solves the arms by 2-bone IK with the MakeHuman arm lengths (hand targets scaled about the shoulders; `M` maps Human-frame props such as the club the same way), closes the hands (`FIST`: finger bones shrunk toward the knuckles) and skins with clothes pushed off the skin along the normals (`CLOTH`: jacket 2.2 cm, sleeves 1.6, trousers 1.4, shoes 1.0). Its `MHPosed` is an `MHBody` (mh_body.py, which now takes its points from `points()` and finds face and hair on the standing body). What golf adds over mh_pose.py is the arm IK, so hands land on a prop.
 - Memory: all golf, bowling and pool state is `EWRAM_BSS` (IWRAM `__bss_end` 0x76F8; golf's deepest stack 0x7904).
 - `tools/golf_test.c` (build line at its top): carry table, putt trace (`p hole dist dir power`), aim-point check (`a`), then 10 bot rounds at 4 skill levels and 10 random-key rounds that must all finish. Bot averages: perfect about 35, good 38, average 42, sloppy 50.
+
+## MakeHuman street people (v2.0)
+- `tools/mh_street.py` `StreetMH(outfit, phase, mode, **kw)` is `mh_pose.MHPosed` with the body per outfit from `CAST` (targets, sleeves, hairstyle incl. `bald`, height), plus: guns taken from `humanmesh.MeshHuman`'s gun triangles and moved by (MakeHuman hand - game hand) on the gun's side, the lying-down and tumble turns (same maps as MeshHuman; a mirror turn negates the normals), the cop's cap brim (anchored at the front of the hair cap, which `shade` colours as the cap), the bald crown.
+- make_assets.py uses it for every ped set and the player stances when `build/dl/mh/base.obj` exists (`tools/fetch_cc0.py`); `MH_PEOPLE=0` keeps the lofted `MeshHuman`. Without the MakeHuman files a fresh clone falls back to the lofted people, so keep the committed `src/assets.c/.h` (their frame tables match the MakeHuman frames) in step with `build/assets.bin` only from a machine that has them.
+- `frame_render.job_key` hashes `mh_pose.py`, `mh_body.py` and `humanmesh.py` for `mh_*` models (car keys unchanged). The people render is about 9,200 frames, about 40 min on 4 cores.
+- Skirts follow each leg (the skinned leg region), so they read a little like culottes up close.
 
 ## Ideas not done yet
 - Boats (the yacht model exists; needs water driving).
