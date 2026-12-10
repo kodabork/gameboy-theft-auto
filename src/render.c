@@ -543,7 +543,8 @@ EWRAM_BSS static SortEnt vis[MAX_BUILDINGS];
 #endif
 
 #ifdef NEWMAP
-static int bld_reach = 1 << 14;
+static int bld_reach = 1 << 14;            /* the largest chunk_reach (kept for reference) */
+EWRAM_BSS static u16 chunk_reach[NM_NC * NM_NC];   /* per chunk: its buildings all lie within this of its centre */
 EWRAM_BSS static u32 visk[MAX_BUILDINGS];   /* the buildings in view: distance << 20 | index, ascending */
 _Static_assert(FARZ < 4096, "visk keys");   /* how far any building reaches from its chunk's centre (+ margin), set in render_init */
 /* new map: convex quads from ROM, near to far; a face is drawn when the camera is on its outer side */
@@ -554,7 +555,6 @@ static inline int bld_list(void)
     const int cx = C->x, cy = C->y;
     int bx0 = (cx - FARZ) >> 10, bx1 = (cx + FARZ) >> 10, by0 = (cy - FARZ) >> 10, by1 = (cy + FARZ) >> 10;
     if (bx0 < 0) bx0 = 0; if (by0 < 0) by0 = 0; if (bx1 > NM_NC - 1) bx1 = NM_NC - 1; if (by1 > NM_NC - 1) by1 = NM_NC - 1;
-    const int cr = bld_reach;
     /* chunks near to far (rows and columns from the camera's side), so most entries go in at the end;
        the order itself does not depend on it: keys are distance << 20 | building index (unique) */
     const int dj = C->s >= 0 ? 1 : -1, di = C->c >= 0 ? 1 : -1;
@@ -564,8 +564,8 @@ static inline int bld_list(void)
     for (int bi_ = bis; bi_ != bie; bi_ += di) {
     int i = nm_bstart[bj * NM_NC + bi_], ie = nm_bstart[bj * NM_NC + bi_ + 1];
     if (i == ie) continue;
-    {   /* the whole chunk out of view? Its buildings all lie within cr of its centre (bld_reach, render_init) */
-        int xm, zm;
+    {   /* the whole chunk out of view? Its buildings all lie within cr of its centre (chunk_reach, render_init) */
+        int xm, zm; const int cr = chunk_reach[bj * NM_NC + bi_];
         to_cam((bi_ << 10) + 512, (bj << 10) + 512, &xm, &zm);
         if (zm + cr < NEARZ) continue;
         if ((xm - cr) * FX > (zm + cr) * 62 || (-xm - cr) * FX > (zm + cr) * 62) continue;
@@ -1860,14 +1860,17 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
     nm_zones_init();
     {   int m2 = 0;                                  /* the farthest building corner from its own chunk's centre */
         for (int c = 0; c < NM_NC * NM_NC; c++) {
-            int ccx = ((c % NM_NC) << 10) + 512, ccy = ((c / NM_NC) << 10) + 512;
+            int ccx = ((c % NM_NC) << 10) + 512, ccy = ((c / NM_NC) << 10) + 512, c2 = 0;
             for (int i = nm_bstart[c]; i < nm_bstart[c + 1]; i++) {
                 const NmBld *b = &nm_blds[i];
                 for (int k = 0; k < 4; k++) {
                     int dx = b->x[k] - ccx, dy = b->y[k] - ccy;
-                    if (dx * dx + dy * dy > m2) m2 = dx * dx + dy * dy;
+                    if (dx * dx + dy * dy > c2) c2 = dx * dx + dy * dy;
                 }
             }
+            int m = 0; while (m * m < c2) m++;
+            chunk_reach[c] = (u16)(m + 16);          /* this chunk's own (+ the rounding of to_cam) */
+            if (c2 > m2) m2 = c2;
         }
         int m = 0; while (m * m < m2) m++;
         bld_reach = m + 16;                          /* + the rounding of to_cam */
