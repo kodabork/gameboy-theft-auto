@@ -4165,15 +4165,24 @@ void game_update(u16 keys, int dt)
             nst[i] = (u8)ni;
             if (ni > n) n = ni;
         }
+        /* the cars that move this frame (mdt does not change below) and each one's step, worked out once */
+        EWRAM_BSS static u8 mv[MAX_CARS];
+        EWRAM_BSS static int mpart[MAX_CARS], mlast[MAX_CARS];
+        int nmv = 0;
+        for (int i = 0; i < ncars; i++) {
+            if (!mdt[i]) continue;
+            int ni = nst[i], part = ni == 1 ? mdt[i] : mdt[i] / ni;
+            mv[nmv++] = (u8)i; mpart[i] = part; mlast[i] = mdt[i] - part * (ni - 1);
+        }
         for (int st = 0; st < n; st++) {
-            for (int i = 0; i < ncars; i++) {
-                if (!mdt[i] || !cars[i].active) continue;
+            for (int k = 0; k < nmv; k++) {
+                int i = mv[k];
+                if (!cars[i].active) continue;
                 int ni = nst[i];
                 acc_[i] += ni;
                 if (acc_[i] < n) continue;
                 acc_[i] -= n;
-                int part = ni == 1 ? mdt[i] : mdt[i] / ni;
-                if (st == n - 1) part = mdt[i] - part * (ni - 1);
+                int part = st == n - 1 ? mlast[i] : mpart[i];
                 if (part > 0) move_car(&cars[i], part);
             }
             car_car_collisions();
