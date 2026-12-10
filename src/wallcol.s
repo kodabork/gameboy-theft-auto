@@ -314,3 +314,47 @@ tex_column:
     bne     3b
 4:  ldr     pc, [sp], #4
     .ltorg
+
+@ void radar_px_row(u8 *row, int n, u32 u, u32 v, int sxx, int sxy, const u16 *rtab, const u8 *rchunk)
+@ (hud.c, new map): n >= 1 radar pixels of a row inside the map, the same values as RADAR_PX. Radar
+@ chunks are 32 x 32 texels of 4 bits (rchunk + rtab[(v >> 21) * 48 + (u >> 21)] * 512); u, v are
+@ 16.16 texels; the chunk is looked up again only when the point leaves it.
+    .global radar_px_row
+radar_px_row:
+    push    {r4-r10, lr}
+    ldr     r4, [sp, #32]               @ sxx
+    ldr     r5, [sp, #36]               @ sxy
+    ldr     r10, [sp, #40]              @ rtab
+    mvn     r6, r2                      @ cu: forces a lookup first
+    mov     r7, r3                      @ cv
+    mov     r9, #0x1F0
+1:  eor     r12, r2, r6
+    eor     lr, r3, r7
+    orr     r12, r12, lr
+    cmp     r12, #0x200000
+    bhs     3f
+2:  and     r12, r9, r3, lsr #12        @ (my & 31) << 4
+    and     lr, r2, #0x1E0000
+    add     r12, r12, lr, lsr #17       @ + (mx & 31) >> 1
+    ldrb    r12, [r8, r12]
+    tst     r2, #0x10000
+    movne   r12, r12, lsr #4
+    and     r12, r12, #15
+    strb    r12, [r0], #1
+    add     r2, r2, r4
+    add     r3, r3, r5
+    subs    r1, r1, #1
+    bgt     1b
+    pop     {r4-r10, lr}
+    bx      lr
+3:  mov     r6, r2
+    mov     r7, r3
+    mov     r12, r3, lsr #21
+    add     r12, r12, r12, lsl #1
+    mov     r12, r12, lsl #4            @ * 48
+    add     r12, r12, r2, lsr #21
+    add     r12, r10, r12, lsl #1
+    ldrh    r12, [r12]
+    ldr     r8, [sp, #44]               @ rchunk
+    add     r8, r8, r12, lsl #9
+    b       2b

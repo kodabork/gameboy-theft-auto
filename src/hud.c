@@ -694,6 +694,26 @@ static __attribute__((noinline)) void radar_compass(u32 *t, int c, int s)
 
 /* Built a quarter of the disc per frame (part 0..3) from values latched at part 0, so the cost is
    spread evenly instead of landing on one frame; the finished picture is shown after part 3. */
+#ifdef NEWMAP
+_Static_assert(NM_RADAR_W / 32 == 48, "radar_px_row (wallcol.s) multiplies by 48");
+#ifdef HOST
+/* n radar pixels of a row that lies inside the map, stepped by (sxx, sxy) in 16.16 texels (wallcol.s on the GBA) */
+static void radar_px_row(u8 *row, int n, u32 u, u32 v, int sxx, int sxy, const u16 *rtab, const u8 *rchunk)
+{
+    u32 cu = ~u, cv = v;
+    const u8 *cp = 0;
+    do {
+        if (((u ^ cu) | (v ^ cv)) >= (1u << 21)) { cu = u; cv = v; cp = rchunk + rtab[(v >> 21) * (NM_RADAR_W / 32) + (u >> 21)] * 512; }
+        u32 b = cp[((v >> 12) & 0x1F0) + ((u >> 17) & 15)];
+        if (u & 0x10000) b >>= 4;
+        *row++ = (u8)(b & 15);
+        u += (u32)sxx; v += (u32)sxy;
+    } while (--n > 0);
+}
+#else
+void radar_px_row(u8 *row, int n, u32 u, u32 v, int sxx, int sxy, const u16 *rtab, const u8 *rchunk);
+#endif
+#endif
 IWRAM_ARM void radar_build(u32 *t, int part)
 {
     static int c, s, ox, oy, px0, py0;
@@ -739,7 +759,12 @@ IWRAM_ARM void radar_build(u32 *t, int part)
 #define RADAR_PX(mx, my) MM_PX(mx, my)
 #endif
             if ((unsigned)u >> 16 < MM_W && (unsigned)v >> 16 < MM_W && (unsigned)ue >> 16 < MM_W && (unsigned)ve >> 16 < MM_W) {
+#ifdef NEWMAP
+                radar_px_row(row + 32 + x, hi - x + 1, (u32)u, (u32)v, sxx, sxy, nm_rtab, nm_rchunk);
+                x = hi + 1;
+#else
                 for (; x <= hi; x++, u += sxx, v += sxy) row[32 + x] = RADAR_PX((unsigned)u >> 16, (unsigned)v >> 16);
+#endif
             } else {
                 for (; x <= hi; x++, u += sxx, v += sxy) {
                     unsigned mx = (unsigned)u >> 16, my = (unsigned)v >> 16;
