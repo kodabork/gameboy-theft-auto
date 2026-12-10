@@ -1026,7 +1026,7 @@ static void nm_run(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, int lan
 /* nmrun.s keeps this state on its stack and calls the two helpers below when the chunk or segment changes */
 typedef struct {
     u32 su, sv; s32 key; const u8 *cells; const u16 *list; const NmSeg *seg;
-    s32 lat0, dlat; u16 *p0; s32 lon0, dlon; const u8 *zt; u8 sb[2], pad0[3], lanes, pad1[2]; const NmSeg *segs;
+    s32 lat0, dlat; u16 *p0; s32 lon0, dlon; const u8 *zt; u8 sb[2], ok, pad0[2], lanes, pad1[2]; const NmSeg *segs;
 } NmRS;
 _Static_assert(offsetof(NmRS, key) == 8 && offsetof(NmRS, seg) == 20 && offsetof(NmRS, p0) == 32 && offsetof(NmRS, zt) == 44
                && offsetof(NmRS, sb) == 48 && offsetof(NmRS, lanes) == 53 && offsetof(NmRS, segs) == 56 && sizeof(NmRS) == 60, "nmrun.s NmRS");

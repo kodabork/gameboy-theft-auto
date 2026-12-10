@@ -29,6 +29,7 @@
     .equ RS_DLON, 40
     .equ RS_ZT, 44
     .equ RS_SB, 48
+    .equ RS_OK, 50                      @ pad0[0]: r7-r9 hold the current segment's lat, dlat, zone table
     .equ RS_LANES, 53
     .equ RS_SEGS, 56
     .equ FR, 60                         @ 9 pushed registers + 60 = 96 bytes: the stack stays 8-byte aligned
@@ -98,7 +99,13 @@ nm_run_a:
     add     r12, lr, r12, lsl #4        @ the segment
     ldr     lr, [sp, #RS_SEG]
     cmp     r12, lr
-    blne    .Lsegld
+    bne     .Lsegnew
+    ldrb    lr, [sp, #RS_OK]            @ same segment as the last cell, and no background cell since:
+    cmp     lr, #0                      @ r7 (stepped every pixel), r8 and r9 still hold its values
+    bne     .Lseg0
+.Lsegload:
+    mov     lr, #1
+    strb    lr, [sp, #RS_OK]
     ldr     r8, [sp, #RS_DLAT]
     ldr     r9, [sp, #RS_ZT]
     ldr     r12, [sp, #RS_P0]
@@ -140,7 +147,13 @@ nm_run_a:
     b       .Lchk
 
 @ ---- background or junction cell: code in r12
+.Lsegnew:
+    bl      .Lsegld
+    b       .Lsegload
+
 .Lbg:
+    mov     r8, #0                      @ r7-r9 are reused here: the next segment cell reloads them
+    strb    r8, [sp, #RS_OK]
     ldr     lr, =nm_pal8
     cmp     r12, #127
     ldrbeq  r7, [lr, #7]                @ junction asphalt: no shading
