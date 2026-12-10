@@ -584,6 +584,9 @@ static inline int bld_list(void)
             to_cam((b->x0 + b->x1) >> 1, (b->y0 + b->y1) >> 1, &xm, &zm);
             if (zm + r < NEARZ) continue;                                      /* every corner behind */
             if ((xm - r) * FX > (zm + r) * 62 || (-xm - r) * FX > (zm + r) * 62) continue;   /* all right / all left */
+            /* the whole box in front and inside the view: no corner is behind, right or left, so the
+               corner test below would pass */
+            if (zm - r >= NEARZ && (xm + r) * FX <= (zm - r) * 62 && (r - xm) * FX <= (zm - r) * 62) goto inview;
         }
         int behind = 0, right = 0, left = 0;
 #pragma clang loop unroll(disable)
@@ -594,6 +597,7 @@ static inline int bld_list(void)
             if (-xs * FX > zs * 62) left++;
         }
         if (behind == 4 || right == 4 || left == 4) continue;
+    inview:
         if (nv >= MAX_BUILDINGS) goto listed;
         int j = nv++;                                    /* near to far, ties by building index */
         const u32 key = ((u32)d << 20) | (u32)i;
@@ -612,13 +616,16 @@ static void draw_buildings(void)
     for (int k = 0; k < nv && cols_left > 0; k++) {
         int bi = (int)(vs[k] & 0xFFFFF);
         const NmBld *b = &nm_blds[bi];
+        int qx[4], qz[4];                                /* the corners in camera space (the faces' end points) */
+#pragma clang loop unroll(disable)
+        for (int q = 0; q < 4; q++) to_cam(b->x[q], b->y[q], &qx[q], &qz[q]);
 #ifdef HILLS
         int BB = href;                                   /* hills: the lowest profile height under its corners */
         if (hills_frame) {
             BB = 0x7fff;
 #pragma clang loop unroll(disable)
             for (int q = 0; q < 4; q++) {
-                int zz = ((b->x[q] - cx) * C->c + (b->y[q] - cy) * C->s) >> 14;
+                int zz = qz[q];
                 if (zz < 0) zz = 0; if (zz > 4095) zz = 4095;
                 const s16 *hp = hp_tab + (zz >> 8);
                 int h = hp[0] + (((hp[1] - hp[0]) * (zz & 255)) >> 8);
@@ -628,11 +635,36 @@ static void draw_buildings(void)
 #else
         const int BB = b->base;
 #endif
+        if (qz[0] >= NEARZ && qz[1] >= NEARZ && qz[2] >= NEARZ && qz[3] >= NEARZ) {
+            /* every corner in front: hidden in every column it spans? Each face's own test in draw_wall
+               looks at a part of these columns against a top no higher than the building's highest
+               corner top, with the same sums, so it would fail too */
+#ifdef HILLS
+            const int hc = b->h - (C->h - BB);
+#else
+            const int hc = b->h - C->h;
+#endif
+            int sl = 0x7fffffff, sr = -0x7fffffff, ytmin = 0x7fffffff;
+#pragma clang loop unroll(disable)
+            for (int q = 0; q < 4; q++) {
+                int z = qz[q] > 4095 ? 4095 : qz[q], iz = recip_z[z];
+                int sx = (60 << 8) + (int)(((s64)qx[q] * iz) >> 9);
+                if (sx < sl) sl = sx;
+                if (sx > sr) sr = sx;
+                int yt = HORIZON - ((hc * iz) >> 16);
+                if (yt < ytmin) ytmin = yt;
+            }
+            int c0 = (sl + 127) >> 8, c1 = (sr + 127) >> 8;
+            if (c0 < 0) c0 = 0;
+            if (c1 > SCR_W) c1 = SCR_W;
+            int c = c0;
+            while (c < c1 && col_ymax[c] < ytmin) c++;
+            if (c >= c1) continue;
+        }
         for (int e = 0; e < 4; e++) {
             if ((cx - b->x[e]) * b->nx[e] + (cy - b->y[e]) * b->ny[e] <= 0) continue;   /* camera behind this face */
             if (b->flags & (16 << e)) continue;                                        /* a guard rail's end where the next piece joins */
-            int e1 = (e + 1) & 3, xa, za, xb, zb, L = b->len[e];
-            to_cam(b->x[e], b->y[e], &xa, &za); to_cam(b->x[e1], b->y[e1], &xb, &zb);
+            int e1 = (e + 1) & 3, xa = qx[e], za = qz[e], xb = qx[e1], zb = qz[e1], L = b->len[e];
             int nx = b->nx[e] < 0 ? -b->nx[e] : b->nx[e], ny = b->ny[e] < 0 ? -b->ny[e] : b->ny[e];
             wall_low = b->flags & 2;
             draw_wall(xa, za, 0, xb, zb, L, L, b->h, BB, b->mat, b->wmat, ny > nx, bi * (3 + 2 * e), b->style);
