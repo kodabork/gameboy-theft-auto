@@ -221,24 +221,52 @@ print('rendered', round(time.time() - t0, 1), flush=True)
 rng = np.random.default_rng(1)
 bounds = [0] + group_of
 quota = {0: 110000, 1: 90000, 2: 25000}
+# v2.2: k-means in CIELAB, and every car set gets the same share of the car samples (by pixel count the
+# big vans and the near views took most of the colours; the blue Camaro and the navy wagon suffered).
+# PAL_LAB=0 brings back the old palette (sqrt-RGB, samples by pixel count).
+PAL_LAB = os.environ.get('PAL_LAB', '1') != '0'
+NSETF = sum(n // 2 + 1 for n in CAR_ANGLES)
 samp = []
 for gi in range(len(group_of)):
-    px = np.concatenate([f[0][f[1]] for f in frames[bounds[gi]:bounds[gi + 1]]]).astype(np.float32)
+    fr_g = frames[bounds[gi]:bounds[gi + 1]]
+    if PAL_LAB and gi == 0 and len(fr_g) % NSETF == 0:
+        nset = len(fr_g) // NSETF
+        for k in range(nset):
+            px = np.concatenate([f[0][f[1]] for f in fr_g[k * NSETF:(k + 1) * NSETF]]).astype(np.float32)
+            samp.append(px[rng.choice(len(px), min(quota[gi] // nset, len(px)), replace=False)])
+        continue
+    px = np.concatenate([f[0][f[1]] for f in fr_g]).astype(np.float32)
     samp.append(px[rng.choice(len(px), min(quota[gi], len(px)), replace=False)])
 samp = np.concatenate(samp)
-def tolab(c): return np.sqrt(np.clip(c, 0, 1)) * np.array((1.0, 1.25, 0.8), np.float32)  # rough perceptual
+def srgb2lab(c):
+    c = np.clip(c, 0, 1)
+    l = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    M = np.array([[0.4124, 0.3576, 0.1805], [0.2126, 0.7152, 0.0722], [0.0193, 0.1192, 0.9505]], np.float32)
+    xyz = l @ M.T / np.array((0.9505, 1.0, 1.089), np.float32)
+    f = np.where(xyz > 0.008856, np.cbrt(xyz), 7.787 * xyz + 16 / 116)
+    return np.stack([116 * f[..., 1] - 16, 500 * (f[..., 0] - f[..., 1]), 200 * (f[..., 1] - f[..., 2])], -1).astype(np.float32)
+if PAL_LAB:
+    tolab = srgb2lab
+else:
+    def tolab(c): return np.sqrt(np.clip(c, 0, 1)) * np.array((1.0, 1.25, 0.8), np.float32)  # rough perceptual
 S = tolab(samp)
 cent = S[rng.choice(len(S), NCOL - 1, replace=False)]
 for it in range(18):
-    d = ((S[:, None, :] - cent[None]) ** 2).sum(-1) if len(S) < 1 else None
     lab = np.empty(len(S), np.int32)
     for k in range(0, len(S), 20000):
         lab[k:k + 20000] = ((S[k:k + 20000, None, :] - cent[None]) ** 2).sum(-1).argmin(1)
     for c in range(len(cent)):
         m = lab == c
         cent[c] = S[m].mean(0) if m.any() else S[rng.integers(len(S))]
-pal_lab = np.concatenate([cent, tolab(SHADOW[None])])        # last = shadow colour
-pal_rgb = (pal_lab / np.array((1.0, 1.25, 0.8), np.float32)) ** 2
+if PAL_LAB:
+    for k in range(0, len(S), 20000):                         # each colour = the mean of its samples, in RGB
+        lab[k:k + 20000] = ((S[k:k + 20000, None, :] - cent[None]) ** 2).sum(-1).argmin(1)
+    pr = np.stack([samp[lab == c].mean(0) if (lab == c).any() else samp[0] for c in range(NCOL - 1)])
+    pal_rgb = np.concatenate([pr, SHADOW[None]]).astype(np.float32)
+    pal_lab = tolab(pal_rgb)
+else:
+    pal_lab = np.concatenate([cent, tolab(SHADOW[None])])        # last = shadow colour
+    pal_rgb = (pal_lab / np.array((1.0, 1.25, 0.8), np.float32)) ** 2
 SH_IDX = NCOL                                                # index of shadow colour (1-based)
 
 # ------------------------------------------------------------------- write
