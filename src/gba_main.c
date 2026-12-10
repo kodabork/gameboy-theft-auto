@@ -154,7 +154,7 @@ static void div_test(void)
     for (unsigned i = 0; i < 60000; i++) {
         x = x * 1664525u + 1013904223u; unsigned n = x;
         x = x * 1664525u + 1013904223u; unsigned d = x >> (x & 31);
-        if (i % 7 == 0) d = (x >> 8) & 0xFF; else if (i % 7 == 1) n >>= (x & 31); else if (i % 7 == 2) d = n - (x & 3);
+        if (i % 7 == 0) d = (x >> 8) & 0xFF; else if (i % 7 == 1) n >>= (x & 31); else if (i % 7 == 2) d = n - (x & 3); else if (i % 7 == 3) d = 1u << (x & 31); else if (i % 7 == 4) d = 0xFFFFFFFFu >> ((x >> 5) & 31);
         if (i < 64) { n = 0xFFFFFFFFu - i; d = i + 1; }
         if (d == 0) d = 1;
         UQR rf = ref_udiv(n, d);
