@@ -325,7 +325,12 @@ int main(void)
         if (g_hud.in_car && !hide) draw_number(4, 212, 148, g_hud.speed_mph, 3);
         else for (int i = 4; i < 7; i++) set_sprite(i, 0, 0, -1);
         set_sprite(7, 116, 120, g_hud.near_car && !hide ? 10 : -1);
-        if (radar_new) for (int i = 0; i < 64 * 8; i++) OBJ_TILES[16 * 8 + i] = radar_buf[i];    /* radar tiles 528.. */
+        if (radar_new) {                                                   /* radar tiles 528.. */
+            if (!(REG16(0x040000DE) & 0x8000)) {     /* DMA 3 idle (the beam's HBlank DMA is off): one block copy */
+                *(volatile u32 *)0x040000D4 = (u32)radar_buf; *(volatile u32 *)0x040000D8 = (u32)&OBJ_TILES[16 * 8];
+                *(volatile u32 *)0x040000DC = (64 * 8) | 0x84000000u;
+            } else for (int i = 0; i < 64 * 8; i++) OBJ_TILES[16 * 8 + i] = radar_buf[i];
+        }
         text_objs();
         {   /* cutscene portrait: a 64x64 8bpp sprite at tiles 896.., colours in OBJ palette 96..255 */
             static int face_loaded = -1;

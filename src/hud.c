@@ -655,7 +655,8 @@ static void radar_icons(u32 *t, int c, int s, int px0, int py0)
 
 /* N (red), E, S, W just inside the rim, turning with the radar (the player always faces up). Each letter,
    with its dark outline, is a list of pixels worked out once (cheap to draw every 4th frame) */
-static u8 cmp_n[4]; EWRAM_BSS static s8 cmp_px[4][64][2]; EWRAM_BSS static u8 cmp_col[4][64];
+static u8 cmp_n[4];                              /* per letter, rows dy = -3..3: nibble masks and colours of the */
+EWRAM_BSS static u32 cmp_m[4][7], cmp_v[4][7];   /* pixels dx = -3..3 (nibble dx + 3), drawn one row at a time */
 static void compass_init(void)
 {
     static const char let[4][5][6] = {
@@ -665,6 +666,7 @@ static void compass_init(void)
         { "#...#", "#...#", "#.#.#", "##.##", "#...#" } };  /* W */
     for (int k = 0; k < 4; k++) {
         int w = k == 0 || k == 3 ? 5 : 4, n = 0;
+        for (int r = 0; r < 7; r++) cmp_m[k][r] = cmp_v[k][r] = 0;
         for (int y = -1; y <= 5; y++) for (int x = -1; x <= w; x++) {
             int on = y >= 0 && y < 5 && x >= 0 && x < w && let[k][y][x] == '#', near = 0;
             for (int b = -1; b <= 1; b++) for (int a = -1; a <= 1; a++) {
@@ -672,7 +674,8 @@ static void compass_init(void)
                 if (v >= 0 && v < 5 && u >= 0 && u < w && let[k][v][u] == '#') near = 1;
             }
             if (!on && !near) continue;
-            cmp_px[k][n][0] = (s8)(x - w / 2); cmp_px[k][n][1] = (s8)(y - 2); cmp_col[k][n] = on ? (k == 0 ? 14 : 4) : 1; n++;
+            int dx = x - w / 2, dy = y - 2, sh = (dx + 3) * 4;
+            cmp_m[k][dy + 3] |= 15u << sh; cmp_v[k][dy + 3] |= (u32)(on ? (k == 0 ? 14 : 4) : 1) << sh; n++;
         }
         cmp_n[k] = (u8)n;
     }
@@ -688,7 +691,15 @@ static __attribute__((noinline)) void radar_compass(u32 *t, int c, int s)
         int ux = k == 0 ? -c : k == 1 ? s : k == 2 ? c : -s;
         int uy = k == 0 ? -s : k == 1 ? -c : k == 2 ? s : c;
         int x0 = 32 + ((ux * RL) >> 14), y0 = 32 + ((uy * RL) >> 14);
-        for (int q = 0; q < cmp_n[k]; q++) rpx(t, x0 + cmp_px[k][q][0], y0 + cmp_px[k][q][1], cmp_col[k][q]);
+        const int xl = x0 - 3, sh = (xl & 7) * 4;                     /* leftmost pixel of the 7-wide box */
+        for (int r = 0; r < 7; r++) {
+            u32 m = cmp_m[k][r], v = cmp_v[k][r];
+            if (!m) continue;
+            int y = y0 - 3 + r;
+            u32 *w = &t[((y >> 3) * 8 + (xl >> 3)) * 8 + (y & 7)];
+            w[0] = (w[0] & ~(m << sh)) | (v << sh);
+            if (sh) { u32 m1 = m >> (32 - sh); if (m1) w[8] = (w[8] & ~m1) | (v >> (32 - sh)); }
+        }
     }
 }
 
