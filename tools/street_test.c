@@ -13,7 +13,8 @@ int main(int argc, char **argv)
         /* Verify the broad phase against the exact tables, including bridge
            segments with water on just one side and inclusive rail bounds. */
         const u8 *grid = NM_T(u8, COLLISION);
-        int stride = NM_UNITS >> 6;
+        int stride = NM_UNITS >> 8;
+        assert(NM_LEN_COLLISION == stride*(NM_UNITS >> 6));
         for (int y = 0; y < NM_UNITS; y += 32)
             for (int x = 0; x < NM_UNITS; x += 32) {
                 int c = nm_cell(x, y), wet = c == NM_WATER;
@@ -21,13 +22,13 @@ int main(int argc, char **argv)
                     const NmSeg *s = nm_seg_of(x, y, c);
                     wet = s->side0 == NM_WATER || s->side1 == NM_WATER;
                 }
-                if (wet && !(grid[(y >> 6)*stride + (x >> 6)] & 1)) return 1;
+                if (wet && !(grid[(y >> 6)*stride + (x >> 8)] & (1 << ((x >> 6 & 3)*2)))) return 1;
             }
         for (int i = 0; i < NM_N_BLDS; i++) {
             const NmBld *b = &nm_blds[i];
             for (int y = b->y0 >> 6; y <= (b->y1 >> 6); y++)
                 for (int x = b->x0 >> 6; x <= (b->x1 >> 6); x++)
-                    if (!(grid[y*stride + x] & 2)) return 1;
+                    if (!(grid[y*stride + (x >> 2)] & (2 << ((x & 3)*2)))) return 1;
         }
         puts("Collision grid covers every water cell, building and rail");
         return 0;
@@ -47,6 +48,23 @@ int main(int argc, char **argv)
                 assert(!!(walk_id & 0x8000) == (d > 8));
             }
         }
+        for (int base = PED_GREY; base < BLOOD_POOL; base += PED_BLOCK) {
+            for (int d = 0; d < 4; d++)
+                for (int angle = 0; angle < 4096; angle += 64) {
+                    int id = ped_tumble_frame(base,d*1024,angle);
+                    assert((id & 0x7fff) >= base + PED_TUMBLE);
+                    assert((id & 0x7fff) < base + PED_BLOCK);
+                    assert(!!(id & 0x8000) == (d == 3));
+                }
+        }
+        for (int k = 0; k < 2; k++) {
+            Ped landing = {0};
+            landing.x = pl.x; landing.y = pl.y;
+            landing.rag = landing.down = 1;
+            landing.rang = k ? 3072 : 1024;
+            update_ragdoll(&landing,TICKS/20);
+            assert(!landing.rag && landing.down && landing.head == Q8(k*2048));
+        }
         Camera camera;
         Sprite scene[MAX_SPRITES];
         int count;
@@ -56,12 +74,15 @@ int main(int argc, char **argv)
                 pl.dead_t = down*TICKS; pl.dead_kind = 0;
                 game_build_scene(&camera, scene, &count);
                 assert(count > 0);
+                assert(camera.c == icos(cam_ang >> 8) && camera.s == isin(cam_ang >> 8));
+                int dx = plx() - camera.x, dy = ply() - camera.y;
+                assert(dx*camera.s - dy*camera.c < 0);  /* right shoulder, player left of centre */
                 int id = scene[0].frame & 0x7fff;
                 assert(id >= PED_PLAYER && id < PED_PLAYER + PED_TUMBLE);
                 assert((id >= PED_PLAYER + PED_DOWN) == down);
             }
         }
-        puts("Player walk, run and fallen poses passed across all camera modes");
+        puts("NPC tumbles, landing directions and all three player camera modes passed");
         return 0;
     }
     if (argc > 1 && argv[1][0] == 'b') {

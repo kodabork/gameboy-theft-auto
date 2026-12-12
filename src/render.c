@@ -1519,8 +1519,20 @@ const u8 *custom_pixels(int id, unsigned mods, const u8 *src)
     if (cached == key) return pixels;
     const u8 *ramps = mod_data + CAR_NSETS*CAR_SET_FRAMES*4;
     const u16 *meta = (const u16 *)(mod_data + ((const u32 *)mod_data)[id]);
-    const u8 *runs = (const u8 *)(meta + 2 + meta[1]);
-    const u8 *end = runs + meta[0];
+    /* Unpack only on a cosmetic cache miss. Distance copies may overlap. */
+    EWRAM_BSS static u8 decoded[2048];
+    const u8 *encoded = (const u8 *)(meta + 2 + meta[1]);
+    const u8 *runs = decoded, *end = decoded + meta[0];
+    u8 *write = decoded;
+    while (write < end) {
+        unsigned code = *encoded++;
+        if (code < 192) *write++ = code;
+        else {
+            const u8 *ref = write - (1 + *encoded++);
+            unsigned n = code - 192 + 3;
+            do { *write++ = *ref++; } while (--n);
+        }
+    }
     int paint = mods & 15, wheels = (mods >> 4) & 3, body = mods >> 6;
     const u8 *base = paint ? ramps + (paint-1)*256 : 0;
     const u8 *dark = ramps + 4*256;

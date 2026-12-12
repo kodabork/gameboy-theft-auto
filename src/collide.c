@@ -126,8 +126,9 @@ static ROM_THUMB __attribute__((noinline)) int collision_flags(int x0, int y0, i
     if (x0 < M(6) || y0 < M(6) || x1 > NM_UNITS - M(6) || y1 > NM_UNITS - M(6)) return 3;
     int flags = 0;
     for (int y = y0 >> 6; y <= (y1 >> 6); y++) {
-        const u8 *row = NM_T(u8, COLLISION) + y * (NM_UNITS >> 6);
-        for (int x = x0 >> 6; x <= (x1 >> 6); x++) flags |= row[x];
+        const u8 *row = NM_T(u8, COLLISION) + y * (NM_UNITS >> 8);
+        for (int x = x0 >> 6; x <= (x1 >> 6); x++)
+            flags |= (row[x >> 2] >> ((x & 3)*2)) & 3;
     }
     return flags;
 }

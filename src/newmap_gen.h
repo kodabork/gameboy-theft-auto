@@ -50,7 +50,7 @@
 #define NM_OFF_NAV_SEGREF 3040592
 #define NM_LEN_NAV_SEGREF 13788
 #define NM_OFF_COLLISION 3054380
-#define NM_LEN_COLLISION 589824
+#define NM_LEN_COLLISION 147456
 #define NM_N_SEGS 3447
 #define NM_N_CHUNKS 1490
 #define NM_N_BLDS 7264
@@ -61,7 +61,7 @@
 #define NM_N_NAV_NODES 651
 #define NM_N_NAV_EDGES 1143
 #define NM_N_NAV_PTS 4300
-#define NM_BLOB_SIZE 3644204
+#define NM_BLOB_SIZE 3201836
 #define NM_NC 48          /* 64 m chunks per side */
 #define NM_HMAP_W 384     /* height map: 8 m cells, (height + 1 m) * 4 */
 #define NM_RADAR_W 1536    /* radar: 2 m texels, chunks of 32 x 32 (4 bits) */

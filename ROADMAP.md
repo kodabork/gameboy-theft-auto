@@ -2,9 +2,9 @@
 
 ## Gameplay priorities
 
-Test 12 revises the street player’s build, outfit and stride. Check the walk and run cycles, foot contact
-on slopes and jacket contrast at night on a GBA. The next character pass should
-cover pedestrians and story characters. The golfer has a separate model.
+Test 13 revises the street cast, airborne and resting poses, and on-foot camera.
+Check the shoulder view near walls, foot contact on slopes, and clothing contrast
+at night on hardware. The golfer has a separate model.
 
 Test 10 added vehicle customization and three camera distances. Verify tuning,
 six-bay transfers and camera settings on hardware. Check wheel and wing placement

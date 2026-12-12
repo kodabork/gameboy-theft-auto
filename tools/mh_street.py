@@ -35,6 +35,7 @@ def _hand(J, s):
 class StreetMH(MHPosed):
     """a street person on the MakeHuman body, posed by sprites_people.Human"""
     def __init__(self, outfit, phase=0.0, mode='idle', **kw):
+        self.street = True
         tg, sl, hs, ht = CAST[outfit]
         MHPosed.__init__(self, outfit, tg, phase, mode=mode, sleeves=sl, height=ht,
                          hairstyle='short' if hs == 'bald' else hs, **kw)
@@ -53,11 +54,11 @@ class StreetMH(MHPosed):
             top = c[:, 2] > HD[2] + 0.07
             for i in np.nonzero(top & (np.array(G) == 'hair'))[0]: G[i] = 'face' if c[i, 0] > HD[0] + 0.04 else 'skin'
         extra_T, extra_G = [], []
-        if self.name == 'player':
+        if self.name in ('player','red','marta'):
             # Folded hood carried by the upper spine, including in side views.
             center = self.rest.mean(1)
-            anchor = (np.abs(center[:,1]) < .055) & (np.abs(center[:,2]-1.46) < .03)
-            neck = self.tris[anchor].mean((0,1))
+            anchor = (np.abs(center[:,1]) < .055) & (np.abs(center[:,2]-self.height*.82) < .03)
+            neck = self.tris[:len(center)][anchor].mean((0,1))
             forward, _, up = self._head_rot().T
             hood = Loft(extra_T, extra_G)
             hood.add([neck-.127*forward-.18*up, neck-.053*forward+.05*up],
@@ -94,6 +95,8 @@ class StreetMH(MHPosed):
         elif down:
             qx, qz = Tn[..., 0].copy(), Tn[..., 2].copy()
             Tn[..., 2] = qx + 0.115; Tn[..., 0] = qz - 0.90
+            # Seat the back and heels on the road instead of clipping through it.
+            Tn[...,2] = np.maximum(.003, Tn[...,2])
             L = np.array([[0, 0, 1.0], [0, 1, 0], [1.0, 0, 0]])
         else: L = np.eye(3)
         self.tris = Tn.astype(np.float32); self.tags = np.array(G)
@@ -111,17 +114,15 @@ class StreetMH(MHPosed):
         return np.stack([fw, np.cross(up, fw), up], 1)
 
     def render_mesh(self, yaw, elev, s, w_sq, rows_up, rows_down, shadow=True):
-        if self.name != 'player':
-            return super().render_mesh(yaw, elev, s, w_sq, rows_up, rows_down, shadow)
         if not self._built:
             self.build()
             self._built = True
         return self.render_studio(yaw, elev, s, w_sq, rows_up, rows_down, shadow)
 
     def shade(self, p, n, view, tag, ao):
-        if self.name != 'player':
-            return super().shade(p, n, view, tag, ao)
         rgb = super().shade(p, n, view, tag, ao)
+        if self.name != 'player':
+            return self.street_clothes(rgb, n, view, tag, ao)
         x, y, z = self.cloth_xyz.T
         side = np.abs(y)
         # Charcoal riding jacket over a brick-red sweatshirt.
@@ -150,6 +151,51 @@ class StreetMH(MHPosed):
         rgb[shoe & (x < -.046)] = (.67,.16,.09)
         rgb[tag == 'hair'] = (.115,.079,.058)
         rgb[(tag == 'face') & (z < 1.60) & (x > .055)] *= .67
+        return self.street_light(rgb, n, view, ao)
+
+    def street_clothes(self, rgb, n, view, tag, ao):
+        # Use rest coordinates so hems, stripes and lapels move with the cloth.
+        x, y, z = self.cloth_xyz.T
+        z = z * (1.78/self.height)
+        side = np.abs(y)
+        cloth = (tag == 'top') | (tag == 'legs')
+        top = cloth & (z > (.94 if self.sleeves == 'short' else .89))
+        leg = cloth & ~top
+        body = top & (side < .205)
+        front = body & (x > .04)
+        shoe = tag == 'shoes'
+        rgb[tag == 'hood'] = self.o['top']*.82
+        rgb[top] = self.o['top']*1.16
+        rgb[leg] = self.o['legs']*1.2 + .035
+        rgb[body & (z < .96)] *= .65
+        rgb[shoe] = self.o['shoes'] + .05
+        rgb[shoe & (z < .043)] = .12 if self.name in ('suit','cop','dee','bohdan') else .81
+        if self.name in ('grey','green','dee','bohdan','woman_b','suit'):
+            opening = np.clip((z-.94)*.18,.014,.084) if self.name == 'suit' else .065
+            rgb[front & (side < opening)] = self.o['shirt']
+            rgb[front & (np.abs(side-opening)<.013)] *= .56
+            if self.name == 'suit':
+                rgb[front & (side < .019)] = (.61,.09,.07)
+            if self.name == 'green':
+                rgb[top & (np.abs(z-1.3)<.022)] = (.76,.66,.42)
+            if self.name == 'bohdan':
+                rgb[front & (np.abs(side-.126)<.046) & (np.abs(z-1.25)<.055)] *= .72
+        elif self.name == 'cop':
+            rgb[top] = (.17,.23,.37)
+            rgb[body & (z < 1.01)] = (.07,.07,.095)
+            rgb[front & (np.abs(y-.103)<.034) & (np.abs(z-1.32)<.04)] = (.97,.77,.24)
+            rgb[top & (side>.205) & (np.abs(z-1.32)<.022)] = (.81,.66,.28)
+        elif self.name in ('red','marta'):
+            rgb[front & (side < .013)] = .73
+            rgb[body & (z<.98)] *= .72
+        elif self.name in ('navy','white'):
+            rgb[top & (np.abs(z-1.28)<.048)] = (.86,.78,.62) if self.name=='navy' else (.17,.33,.52)
+        rgb[leg & (side > .165)] *= .79
+        rgb[top] *= (1+.14*np.cos(53*z+12*y)*np.exp(-((z-1.06)/.13)**2))[top,None]
+        return self.street_light(rgb, n, view, ao)
+
+    @staticmethod
+    def street_light(rgb, n, view, ao):
         # Broad key light from upper left and a cool grazing highlight.
         vx, vy, _ = view[0]
         key = n @ np.array([-.58*vy-.4*vx, .58*vx-.4*vy, .72])

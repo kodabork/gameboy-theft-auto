@@ -26,6 +26,24 @@ The vehicle sprites are made from CC BY 4.0 models; their creators are credited 
 
 ## Codex preview (unreleased)
 
+### Test 13 • Street cast, falls and shoulder camera
+
+All 12 street NPC sets have new near and far sprites. Look for details like
+the officer's cap and badge, the suit and tie, and contrasting sleeve bands.
+During a tumble, the knees tuck and the arms move independently. A backward
+landing now keeps its direction through the slide and into the resting pose.
+
+On foot, **Start → Camera** still offers Close, Medium and Far. The camera
+sits higher and six degrees toward the right shoulder, with the player slightly
+left of center. The player sprites are rendered from 22° above instead of 17°.
+The driving camera and save format are unchanged.
+
+The preview ROM is 28.10 MiB. The sprite packer shares repeated columns,
+including the matching paint and trim tags for cars. Garage masks are decoded
+on a cache miss. The collision grid stores four cells per byte. After an art
+build, run `python3 tools/check_columns.py build` to compare every packed
+sprite and vehicle material against the unshared data.
+
 ### Test 12 • Street player redesign
 
 The new street model has broader shoulders, a longer torso and a wider stance.

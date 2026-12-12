@@ -1373,6 +1373,9 @@ static void update_ragdoll(Ped *p, int dt)
             if (d > step) d = step; else if (d < -step) d = -step;
             p->rang = (u16)((a + d) & 4095); p->rspin = 0;
             if (!p->rvx && !p->rvy && p->rang == target) {     /* at rest: lie down for good */
+                /* The down sprite points head-first. A backward landing
+                   has its head opposite the direction of travel. */
+                if (target == 3072) p->head = (p->head + Q8(2048)) & (Q8(4096)-1);
                 p->rag = 0; p->timer = 30 * 256; p->pool = 0;
                 return;
             }
@@ -4806,7 +4809,7 @@ static int ped_tumble_frame(int base, int rel, int ang)
 {
     int v = ((rel + 512) >> 10) & 3, flip = 0;
     if (v == 3) { v = 1; flip = 0x8000; }
-    return (base + PED_TUMBLE + v * 8 + ((ang >> 9) & 7)) | flip;
+    return (base + PED_TUMBLE + v * 8 + (((ang + 256) >> 9) & 7)) | flip;
 }
 
 /* camera elevation level for a car at this distance: 16, 11, 7 or 4 degrees */
@@ -5072,11 +5075,14 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         }
     } else {
         tx = plx(); ty = ply();
-        static const int distance[VIEW_COUNT] = { M(3), M(3.8), M(5.4) };
-        static const int height[VIEW_COUNT] = { M(1.2), M(1.5), M(2.13) };
+        static const int distance[VIEW_COUNT] = { M(3.125), M(3.9375), M(5.625) };
+        static const int height[VIEW_COUNT] = { M(1.3125), M(1.625), M(2.3125) };
         want = distance[camera_view]; camh = height[camera_view];
     }
-    int a = cam_ang >> 8;
+    /* Move the boom six degrees toward the right shoulder while looking
+       straight ahead. Trace the actual offset boom through walls and banks. */
+    int look = cam_ang >> 8;
+    int a = pl.in_car < 0 ? (look+68)&4095 : look;
     int c = icos(a), s = isin(a);
     int d = want;
     int glim = ground_h(tx, ty) + camh - M(0.7);       /* a bank behind pulls the camera in too */
@@ -5109,7 +5115,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         cam->h = cam_gh + camh; cam->gh = gc;
         cam_rel_h = cam->h - gt;
     }
-    cam->c = c; cam->s = s;
+    cam->c = icos(look); cam->s = isin(look);
     if (gstate == GS_DIALOG && cut_on && peds[PED_ACTOR].active) {
         /* cutscene: an establishing two-shot, then over-the-shoulder cuts to whoever is talking */
         const Ped *ap = &peds[PED_ACTOR];
@@ -5233,7 +5239,12 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         int dir = ((rel + 256) >> 9) & 7;
         int base = p->model + (dd > M(13) ? PED_BLOCK : 0);
         if (p->rag) {                                           /* tumbling through the air */
-            int c = icos(p->rang); if (c < 0) c = -c;
+            /* Once the roll has settled, keep the same pose through the slide. */
+            if (!p->rh && !p->rvz && (p->rang == 1024 || p->rang == 3072)) {
+                push(x, y, base + PED_DOWN + ((dir + (p->rang == 3072 ? 4 : 0)) & 7));
+                continue;
+            }
+            int c = icos((p->rang + 256) & 3584); if (c < 0) c = -c;
             int hc = (p->rh >> 8) + M(0.12) + ((c * M(0.83)) >> 14);              /* pelvis height */
             push_h(x, y, ped_tumble_frame(base, rel, p->rang), hc - M(1.0));
         } else if (p->down) {

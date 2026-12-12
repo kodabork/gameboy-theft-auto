@@ -143,18 +143,31 @@ class Human:
         for sg in (1, -1):                         # sg=+1 left side (y>0), -1 right
             if mode == 'down':
                 rng = np.random.default_rng(down_seed * 7 + (sg > 0))
-                th = rng.uniform(-0.15, 0.35); kn = rng.uniform(0.0, 0.9); push = 0.0
-                spread = 0.10 + rng.uniform(0, 0.12)
-                ar_out = rng.uniform(0.5, 1.3); ar_fwd = rng.uniform(-0.6, 0.6); eb = rng.uniform(0.1, 1.0)
+                # A raised knee with the heel resting back on the road.
+                kn = rng.uniform(.12,.73)
+                th = .49*kn
+                push = 0.0
+                spread = rng.uniform(.10,.26)
+                ar_out = rng.uniform(.54,1.21)
+                ar_fwd = -.09
+                eb = rng.uniform(.14,.32)
             elif mode == 'tumble':                    # flung through the air: limbs splayed and flailing
-                th = (0.55 if sg > 0 else -0.25); kn = (0.9 if sg > 0 else 0.35); push = 0.0
-                spread = 0.16 if sg > 0 else 0.22
-                ar_out = 1.35 if sg > 0 else 1.0; ar_fwd = (2.3 if sg > 0 else -0.9); eb = 0.5
+                # Offset the two sides as the knees tuck and the arms trail.
+                f = tumble + (np.pi if sg < 0 else 0)
+                th = .29 + .55*np.sin(f+.5)
+                kn = .73 + .48*np.sin(f-.35)
+                push = .13
+                spread = .16 + .07*np.cos(f)
+                ar_out = .86 + .31*np.cos(f-.47)
+                ar_fwd = .63 + 1.32*np.sin(f+1.1)
+                eb = .66 + .38*np.cos(f)
+                twist = .18*np.sin(tumble)
+                lean = .11 + .12*np.cos(tumble)
             elif mode in GAIT:
                 g = GAIT[mode]
                 f = phase + (0.0 if sg > 0 else np.pi)
                 th = g['hip'](f); kn = g['knee'](f); push = g['push'](f) * (1.8 if REALP else 1.0)   # realistic: a proper toe-off, heel up
-                if REALP and outfit == 'player':
+                if REALP:
                     # Shorten the airborne reach and ease into the supporting knee.
                     if mode == 'run':
                         th, kn = player_run(f)
@@ -167,7 +180,7 @@ class Human:
                     eb += 0.18 if mode == 'walk' else 0.30; ar_out = 0.16 if mode == 'walk' else 0.20
                     sway = 0.016 * np.sin(phase) if mode == 'walk' else 0.010 * np.sin(phase)
                 lean = g['lean'] + (0.08 if (REALP and mode == 'run') else 0.0); lift = g['lift'] * max(0.0, np.cos(2 * phase))
-                if REALP and outfit == 'player' and mode == 'run':
+                if REALP and mode == 'run':
                     lift = .043*max(0, -np.sin(2*phase))**2
                     lean = .25 + .018*np.sin(2*phase)
                 twist = g['tw'] * np.cos(phase) * (1.45 if REALP else 1.0)   # hips turn with the left leg, shoulders counter-turn
@@ -209,7 +222,7 @@ class Human:
             sha = th - kn
             ankle = knee + np.array((np.sin(sha), sg * spread * 0.5, -np.cos(sha)), f32) * 0.415
             fa = sha + np.pi / 2 - push                      # foot roughly perpendicular to the shin
-            if REALP and outfit == 'player' and mode in GAIT:
+            if REALP and mode in GAIT:
                 # Let the ankle flex under load. Keep the sole close to level
                 # through mid-stance and roll off the toes before recovery.
                 fa = np.pi/2 + np.clip(.58*sha - push, -1.25, .20)
@@ -244,6 +257,14 @@ class Human:
                         ar_fwd = .83*swing - .21
                         ar_out += .13*max(0, -swing)
                         eb = 1.31 + .24*swing
+                elif mode == 'run':
+                    ar_fwd = -.74*np.cos(f2+.34) - .19
+                    ar_out += .11
+                    eb = 1.29 - .22*np.cos(f2+.34)
+                else:
+                    ar_fwd -= .07
+                    ar_out += .073
+                    eb += .12
             arms_spec.append((sg, ar_fwd, ar_out, eb))
         self.twist = twist
         if sway:                                     # hips shift sideways over planted feet

@@ -1440,7 +1440,8 @@ def collision_grid(chunks, table, side, buildings):
     for off in range(0, len(buildings), 56):
         x0, y0, x1, y1 = struct.unpack_from('<4H', buildings, off+16)
         grid[y0//64:y1//64+1, x0//64:x1//64+1] |= 2
-    return grid.tobytes()
+    # Four consecutive 2-bit flags per byte, westernmost cell in bits 0..1.
+    return (grid[:,0::4] | (grid[:,1::4] << 2) | (grid[:,2::4] << 4) | (grid[:,3::4] << 6)).tobytes()
 
 def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs=(), navcounts=None, shops=(), dist=(b'', [])):
     import struct
