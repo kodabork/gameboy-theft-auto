@@ -1,6 +1,21 @@
 # Roadmap
 
-This is the plan the owner asked to queue up. Work goes down the **Next up** list in order.
+## Codex preview
+
+- Target 30 fps with a minimum of 23 while preserving image quality. The matched
+  preview-art drive improved from 17.97 to 18.23 fps. Recheck with the full sprite
+  build and verify boot, saves, play and timing on a physical GBA before tagging v2.2.
+- Review silhouettes and all viewing angles for all 39 cars, starting with the R8 and Raptor.
+- Playtest the new golf swing, course views, ball flight and putting across all nine holes.
+  Check bowling difficulty with human players. Improve combat feedback and city visuals.
+- Investigate pedestrian respawn away from the start. The isolated timeout and retry
+  test restored all 52 slots. Check Gull Island's shallow junction and add activity
+  to Industrial and Brookside.
+- Keep hill jumps on the ideas list only.
+
+## Historical notes
+
+The budgets and priorities below describe earlier builds.
 
 ## Where we stand (v0.30)
 | Budget | Used | Limit | Notes |

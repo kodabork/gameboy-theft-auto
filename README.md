@@ -24,6 +24,21 @@ cartridges or ROMs of it, or use it in anything commercial without written permi
 copyright holder (kodabork).
 The vehicle sprites are made from CC BY 4.0 models; their creators are credited in `art/fleet/CREDITS.md`.
 
+## Codex preview (unreleased)
+
+Choose **Minigames → Golf** at the title screen. Aim with left/right and select a club
+with up/down. Press A to address the ball, then A to start, A to set power and A in
+the yellow zone for accuracy. An early press locks the error while the club finishes
+the downswing. Each hole shows only its own playing surface.
+
+The preview also changes bowling aim and hook precision. Small lateral movements
+accumulate during the roll, so a slightly off-centre throw can miss the pocket.
+
+Run `tools/test_gameplay.sh` for the host gameplay tests. Use `tools/bench.sh path/to/game.gba`
+for the standard 460-frame drive. For a dedicated automatic drive on hardware, build with
+`EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
+for fps. Rebuild without those flags for normal play.
+
 ## What's new in v2.1
 - **Minigames from the title screen.** The main menu has a new **MINIGAMES** entry: pick bowling, pool
   or golf and play a friendly game straight away, without starting or loading a story game. When the

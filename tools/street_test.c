@@ -3,7 +3,7 @@
 const unsigned char spr_pixels[1 << 25];
 unsigned char tex_pixels[1 << 24];
 unsigned char terrain_m[TMAP_W * TMAP_W], terrain_r[TMAP_W * TMAP_W], radar_map[RADAR_MAP_W * RADAR_MAP_W];
-int main(void)
+int main(int argc, char **argv)
 {
     FILE *tf = fopen("../build/terrain.bin", "rb"); fread(terrain_m, 1, sizeof terrain_m, tf); fread(terrain_r, 1, sizeof terrain_r, tf); fread(radar_map, 1, sizeof radar_map, tf); fclose(tf);
 #ifdef NEWMAP
@@ -11,6 +11,28 @@ int main(void)
 #endif
     game_init(); new_game_state(); gstate = GS_PLAY; mission = NMISSIONS;      /* free roam */
     if (pl.in_car >= 0) { cars[pl.in_car].ai = AI_NONE; pl.in_car = -1; }
+    if (argc > 1 && argv[1][0] == 'r') {
+        /* Exercise both normal expiry and retry after a failed placement. */
+        int restored[PED_CIV_END] = {0}, count = 0;
+        for (int i = 0; i < PED_CIV_END; i++) {
+            Ped *p = &peds[i];
+            p->active = i & 1; p->down = 1; p->rag = 0;
+            p->timer = 30 * 256; p->hp = 0;
+            p->x = pl.x; p->y = pl.y;
+        }
+        for (int f = 0; f < 20 * 45 && count < PED_CIV_END; f++) {
+            frame_no++;
+            update_peds(TICKS / 20);
+            for (int i = 0; i < PED_CIV_END; i++) {
+                Ped *p = &peds[i];
+                if (!restored[i] && p->active && !p->down && p->hp == 100) {
+                    restored[i] = 1; count++;
+                }
+            }
+        }
+        printf("Street slots restored within 45 seconds: %d/%d\n", count, PED_CIV_END);
+        return count != PED_CIV_END;
+    }
     int wanted_seen = 0;
     for (int f = 0; f < 20 * 600; f++) {
         game_update(0, TICKS / 20);
