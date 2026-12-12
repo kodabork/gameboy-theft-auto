@@ -12,13 +12,17 @@ EWRAM_BSS static u8 govh[240 * 160] __attribute__((aligned(4)));   /* the overhe
 static const Img govh_img = { 240, 160, govh };
 static const Img g3d_img = { 240, 160, (const u8 *)ol_buf };
 
+EWRAM_BSS static int ghole;
 enum { C_OB, C_ROUGH, C_FAIR, C_GREEN, C_TEE, C_SAND, C_WATER };
 static inline int gc_code(s32 x, s32 y)          /* surface at (x, y), 1/256 m */
 {
     u32 cx = (u32)(x >> 7), cy = (u32)(y >> 7);
     if (cx >= GC_W || cy >= GC_H) return C_OB;
-    u8 b = gc_tiles[gc_map[(cy >> 3) * GC_TW + (cx >> 3)]][((cy & 7) << 2) | ((cx & 7) >> 1)];
-    return (cx & 1) ? b >> 4 : b & 15;
+    u16 tile = gc_map[(cy >> 3) * GC_TW + (cx >> 3)];
+    u8 b = gc_tiles[tile][((cy & 7) << 3) | (cx & 7)];
+    /* The same lie is used for the map, shot camera, bounce and roll. */
+    if ((b >> 4) && (b >> 4) != ghole + 1) return C_ROUGH;
+    return b & 15;
 }
 
 /* ------------------------------------------------------------ clubs */
@@ -35,8 +39,8 @@ static GCONST Club clubs[] = {        /* v0 fitted by tools/golf_test.c f: full 
 
 /* ------------------------------------------------------------ state */
 enum { G_AIM, G_SWING, G_FLY3, G_FLY, G_PUTT, G_ROLL, G_HOLE, G_CARD };
-enum { SW_READY, SW_UP, SW_DOWN, SW_HIT };
-EWRAM_BSS static int gst, ghole, gstroke, gtot, ctot;
+enum { SW_READY, SW_UP, SW_DOWN, SW_COMMIT, SW_HIT };
+EWRAM_BSS static int gst, gstroke, gtot, ctot;
 EWRAM_BSS static u8 gscore[GC_NHOLES], cscore[GC_NHOLES];
 EWRAM_BSS static s32 gbx, gby, last_x, last_y;            /* the ball at rest; where the last shot was played from */
 EWRAM_BSS static s32 bx_, by_, bz_, vx_, vy_, vz_;          /* the ball in play */
@@ -100,13 +104,14 @@ static int cpu_hole(int par)                     /* BUCK's score: mostly par, no
 }
 
 /* ------------------------------------------------------------ the overhead view */
-EWRAM_BSS static s32 ov_x, ov_y; EWRAM_BSS static int ov_c, ov_s, ov_mpp, ov_inv;   /* centre, up = (c, s); mpp: 1/256 m per pixel; inv = 2^24 / mpp */
+EWRAM_BSS static s32 ov_x, ov_y; EWRAM_BSS static int ov_c, ov_s, ov_mpp, ov_inv;   /* centre, up = (c, s); mpp: 1/256 m per pixel; inv = 2^20 / mpp */
 static void ov_w2s(s32 x, s32 y, int *sx, int *sy)
 {
     s32 dx = (x - ov_x) >> 4, dy = (y - ov_y) >> 4;          /* 1/16 m */
     s32 f = (dx * ov_c + dy * ov_s) >> 14, r = (-dx * ov_s + dy * ov_c) >> 14;
-    if (f > 2000) f = 2000; if (f < -2000) f = -2000;        /* far off screen anyway; ov_inv is at most 2^24 / 18 */
-    if (r > 2000) r = 2000; if (r < -2000) r = -2000;
+    /* f and r are sixteenths of a metre, mpp is in 256ths.
+       16 * 2^16 / mpp converts to pixels with a final 16-bit shift.
+       Even the course diagonal times the largest reciprocal fits in s32. */
     *sx = 120 + (int)((r * ov_inv) >> 16);
     *sy = 80 - (int)((f * ov_inv) >> 16);
 }
@@ -116,7 +121,7 @@ static void ov_setup(s32 ax, s32 ay, s32 bx, s32 by, int min_mpp)   /* show a an
     ov_c = icos(a); ov_s = isin(a);
     int d = dist_m(ax, ay, bx, by) * 256;
     ov_mpp = d * 10 / (128 * 8); if (ov_mpp < min_mpp) ov_mpp = min_mpp;
-    ov_inv = (1 << 24) / ov_mpp;
+    ov_inv = (1 << 20) / ov_mpp;
     ov_x = (ax + bx) / 2; ov_y = (ay + by) / 2;
 }
 static void ov_render(void)
@@ -133,7 +138,7 @@ static void ov_render(void)
             *p++ = gcol[c][0][c == C_FAIR ? st : (i ^ y) & 1 & (c == C_ROUGH || c == C_OB)];
         }
     }
-    int r = (2 << 8) * 1 + 160; r = (int)((r * ov_inv) >> 24); if (r < 1) r = 1;
+    int r = (2 << 8) * 1 + 160; r = (int)((r * ov_inv) >> 20); if (r < 1) r = 1;
     for (int t = 0; t < GC_NTREES; t++) {
         int sx, sy; ov_w2s(P8(gc_trees[t][0]), P8(gc_trees[t][1]), &sx, &sy);
         if (sx < -r || sx >= 240 + r || sy < -r || sy >= 160 + r) continue;
@@ -153,21 +158,34 @@ static void ov_ball(s32 x, s32 y, int z)          /* the ball and its shadow (z:
     hud_px(sx, sy, gshadow); hud_px(sx + 1, sy, gshadow);
     hud_rect(sx - 1, sy - 1 - up, 3, 3, COL_BLACK); hud_px(sx, sy - up, COL_WHITE);
 }
+/* Project the wind onto screen right. The pole stays fixed while the
+   free end ripples, with a shorter pennant in a headwind. */
+static void golf_flag(int x, int y, int w, int h, int c, int s, int color)
+{
+    int across = (isin(wind_a) * c - icos(wind_a) * s) >> 14;
+    int dir = across < 0 ? -1 : 1;
+    int phase = (g_t >> 8) * (40 + wind_s);
+    w = (w + 1) / 2 + ((w / 2) * iabs_(across) >> 14);
+    for (int i = 1; i <= w; i++) {
+        int wave = wind_s ? (isin((phase - i * 400) & 4095) * i / w) >> 14 : 0;
+        hud_rect(x + dir * i, y + wave, 1, h - (i > w / 2 && h > 2), color);
+    }
+}
 static void ov_pin(void)
 {
     int sx, sy; ov_w2s(P8(H_()->px), P8(H_()->py), &sx, &sy);
-    if (sx < 0 || sx > 233) return;
-    if (sy < 24) sy = 24; if (sy > 138) sy = 138;
-    hud_rect(sx - 1, sy, 3, 1, COL_BLACK);
-    hud_rect(sx, sy - 13, 1, 13, COL_WHITE);
-    hud_rect(sx + 1, sy - 13, 6, 4, gflag);
+    if (sx < 0 || sx >= 240 || sy < 12 || sy >= 140) return;
+    int h = sy < 35 ? sy - 22 : 13;
+    hud_rect(sx - 2, sy, 5, 2, COL_BLACK);
+    hud_rect(sx, sy - h, 1, h, COL_WHITE);
+    golf_flag(sx, sy - h, 8, 5, ov_c, ov_s, gflag);
 }
 
 /* ------------------------------------------------------------ the shot view: floor-cast ground, trees, the golfer */
 #define G_F 171                                   /* focal length (px) */
 #define G_HZ 58                                   /* horizon row */
-#define CAM_H 420                                 /* eye height 1.64 m */
-#define CAM_BACK 1100                             /* behind the ball, 4.3 m */
+#define CAM_H 512                                 /* eye height 2 m */
+#define CAM_BACK 1280                             /* behind the ball, 5 m */
 #define BALL_SY (G_HZ + CAM_H * G_F / CAM_BACK)
 EWRAM_BSS static int g3d_ok;                      /* ol_buf holds the shot view's ground and trees for this camera */
 static void cam_setup(void)
@@ -196,14 +214,15 @@ static void draw3d_ground(void)
     for (int y = G_HZ; y < 160; y++) {
         int z = CAM_H * G_F / (y - G_HZ + 1);                 /* depth of this row, 1/256 m */
         int fog = z < 40 * 256 ? 0 : z < 90 * 256 ? 1 : z < 170 * 256 ? 2 : 3;
-        s32 cx = (cam_x << 4) + (cam_c * (z >> 2) >> 10), cy = (cam_y << 4) + (cam_s * (z >> 2) >> 10);
+        s32 cx = (cam_x << 4) + (cam_c * z >> 10), cy = (cam_y << 4) + (cam_s * z >> 10);
         s32 w = (z << 4) / G_F;                                /* metres per pixel at this depth, 1/4096 m */
         s32 dx = rx * w >> 13, dy = ry * w >> 13;              /* two pixels */
         s32 x = cx - 60 * dx, yy = cy - 60 * dy;
         u16 *q = fb + y * 120;
         for (int i = 0; i < 120; i++, x += dx, yy += dy) {
             int c = gc_code(x >> 4, yy >> 4);
-            int st = c == C_FAIR ? (((x >> 15) + (yy >> 15)) & 1) : c == C_GREEN ? 0 : ((i ^ y) & 1);
+            int st = c == C_FAIR ? (((x >> 15) + (yy >> 15)) & 1) :
+                     c == C_GREEN ? 0 : ((x >> 11) ^ (yy >> 11)) & 1;
             u16 v = gcol[c][fog][st];
             *q++ = v | v << 8;
         }
@@ -238,6 +257,28 @@ static void draw3d_trees(void)
         hud_blit_to(ol_buf, gtree_img[g->k], g->x + gtree_pos[g->k][0], g->y + gtree_pos[g->k][1]);
     }
 }
+/* A short trail sampled at the physics rate, independent of display fps. */
+typedef struct { s32 x, y, z; } BallSample;
+EWRAM_BSS static BallSample flight[16];
+EWRAM_BSS static unsigned samples;
+static void trace_ball(void)
+{
+    for (unsigned i = 1; i < 16 && i < samples; i += 2) {
+        const BallSample *p = &flight[(samples - 1 - i) & 15];
+        int x, y;
+        if (gst == G_FLY3) {
+            s32 dx = p->x - cam_x, dy = p->y - cam_y;
+            int depth = (dx * cam_c + dy * cam_s) >> 14;
+            if (depth < 256) continue;
+            x = 120 + ((-dx * cam_s + dy * cam_c) >> 14) * G_F / depth;
+            y = G_HZ + (CAM_H - p->z) * G_F / depth;
+        } else {
+            ov_w2s(p->x, p->y, &x, &y);
+            y -= p->z / 512;
+        }
+        hud_px(x, y, i <= 5 ? COL_YELLOW : COL_WHITE);
+    }
+}
 static void draw3d_ball(s32 x, s32 y, s32 z)
 {
     s32 dx = x - cam_x, dy = y - cam_y;
@@ -246,7 +287,11 @@ static void draw3d_ball(s32 x, s32 y, s32 z)
     int sx = 120 + l * G_F / f, gy = G_HZ + CAM_H * G_F / f, sy = G_HZ + (CAM_H - z) * G_F / f;
     int r = 600 / (f >> 6 | 1); if (r > 2) r = 2;
     if (gy < 160) hud_rect(sx, gy, r + 1, 1, gshadow);
-    if (sy >= 0 && sy < 160) { hud_rect(sx, sy, r + 1, r + 1, COL_WHITE); }
+    if (sy >= 0 && sy < 160) {
+        if (z > 0 && r < 1) r = 1;
+        hud_rect(sx - 1, sy - 1, r + 3, r + 3, COL_BLACK);
+        hud_rect(sx, sy, r + 1, r + 1, COL_WHITE);
+    }
 }
 static void draw3d_pin(void)
 {
@@ -255,8 +300,9 @@ static void draw3d_pin(void)
     if (f < 1024) return;
     int sx = 120 + l * G_F / f, gy = G_HZ + CAM_H * G_F / f, h = 2 * 256 * G_F / f + 2;
     if (sx < 0 || sx > 236) return;
+    if (h < 8) h = 8;
     hud_rect(sx, gy - h, 1, h, gpin);
-    hud_rect(sx + 1, gy - h, h / 3 + 2, h / 5 + 1, gflag);
+    golf_flag(sx, gy - h, h / 3 + 4, h / 5 + 3, cam_c, cam_s, gflag);
 }
 
 /* ------------------------------------------------------------ the ball */
@@ -288,6 +334,7 @@ static int tree_hit(s32 x, s32 y, s32 z)
     return 0;
 }
 /* one 1/64 s step; returns 1 while the ball moves */
+EWRAM_BSS static int roll_ax, roll_ay, roll_x, roll_y;
 static int ball_step(void)
 {
     if (in_air) {
@@ -326,8 +373,14 @@ static int ball_step(void)
         if (c != C_GREEN || ax * ax + ay * ay < 90 * 90) { vx_ = vy_ = 0; return 0; }
         vx_ = vy_ = 0;
     } else { vx_ -= vx_ * fr / sp; vy_ -= vy_ * fr / sp; }
-    vx_ += ax / 64; vy_ += ay / 64;
-    bx_ += vx_ >> 6; by_ += vy_ >> 6;
+    /* Retain fractional acceleration and motion on the green. Truncating
+       each tick cancelled shallow breaks and biased slow rolls left. */
+    roll_ax += ax; roll_ay += ay;
+    vx_ += roll_ax / 64; vy_ += roll_ay / 64;
+    roll_ax %= 64; roll_ay %= 64;
+    roll_x += vx_; roll_y += vy_;
+    bx_ += roll_x / 64; by_ += roll_y / 64;
+    roll_x %= 64; roll_y %= 64;
     if (c == C_GREEN) {                                    /* the cup: 10.8 cm, the ball drops in below about 1.6 m/s */
         s32 dx = (bx_ - P8(H_()->px)) >> 2, dy = (by_ - P8(H_()->py)) >> 2;
         if (dx * dx + dy * dy < 5 * 5 && sp < 420) { holed = 1; vx_ = vy_ = 0; return 0; }
@@ -413,6 +466,8 @@ static void launch(void)
     int side = -err * cl->curve / 12;                       /* sideways pull while it flies: to the right of the aim when > 0 */
     spin_x = (-isin(gaim) * side) >> 14; spin_y = (icos(gaim) * side) >> 14;
     bx_ = gbx; by_ = gby; bz_ = 0; in_air = 1; holed = 0;
+    samples = 0;
+    roll_x = roll_y = roll_ax = roll_ay = 0;
     last_x = gbx; last_y = gby;
     gstroke++;
     g_snd.step = 1;
@@ -422,6 +477,8 @@ static void putt(int pw)                                   /* pw 0..100 of putt_
     int v = isqrt((u32)(2 * 192 * 16 * (putt_max * pw / 100)));   /* rolls putt_max * pw% on a flat green (192/256 m/s^2) */
     vx_ = icos(gaim) * v >> 14; vy_ = isin(gaim) * v >> 14; vz_ = 0;
     bx_ = gbx; by_ = gby; bz_ = 0; in_air = 0; holed = 0; spin_x = spin_y = 0;
+    samples = 0;
+    roll_x = roll_y = roll_ax = roll_ay = 0;
     last_x = gbx; last_y = gby;
     gstroke++;
     g_snd.step = 1;
@@ -462,6 +519,12 @@ static void ball_stopped(void)
     golf_new_shot();
 }
 
+static void follow_through(void)
+{
+    sw_fr = 7 + sw_t * 16 / TICKS;
+    if (sw_fr >= NGOLF_FR) sw_fr = NGOLF_FR - 1;
+}
+
 static int golf_update(u16 keys, u16 pressed, int dt)
 {
     g_t += dt;
@@ -478,31 +541,51 @@ static int golf_update(u16 keys, u16 pressed, int dt)
         if (pressed & KEY_A) { gst = G_SWING; cam_setup(); sw_st = SW_READY; sw_m = 0; sw_fr = 0; }
         break;
     case G_SWING: {
-        int sp = 118 * dt / TICKS + 1;                      /* the meter crosses in about 0.9 s */
         if (sw_st == SW_READY) {
             if (pressed & KEY_B) { gst = G_AIM; break; }
-            if (pressed & KEY_A) { sw_st = SW_UP; sw_m = 0; }
+            if (pressed & KEY_A) { sw_st = SW_UP; sw_m = sw_t = 0; }
         } else if (sw_st == SW_UP) {
-            sw_m += sp;
-            sw_fr = sw_m < 35 ? 0 : sw_m < 75 ? 1 : 2;
-            if ((pressed & KEY_A) || sw_m >= 110) { sw_pow = sw_m > 110 ? 110 : sw_m; sw_st = SW_DOWN; }
-        } else if (sw_st == SW_DOWN) {
-            sw_m -= sp * 3 / 2;
-            if ((pressed & KEY_A) || sw_m <= -15) {
-                sw_acc = sw_m < -15 ? -15 : sw_m; sw_st = SW_HIT; sw_t = 0; sw_fr = 3;
+            sw_t += dt;
+            sw_m = 118 * sw_t / TICKS;
+            sw_fr = (sw_m > 100 ? 100 : sw_m) * 6 / 100;
+            if ((pressed & KEY_A) || sw_m >= 110) {
+                sw_pow = sw_m > 110 ? 110 : sw_m;
+                sw_st = SW_DOWN;
+                sw_t = 0;
+            }
+        } else if (sw_st == SW_DOWN || sw_st == SW_COMMIT) {
+            sw_t += dt;
+            sw_m = sw_pow - 177 * sw_t / TICKS;
+            sw_fr = sw_m <= 0 ? 0 : (sw_m > 100 ? 100 : sw_m) * 6 / 100;
+            /* An early tap locks the error but the hands still travel to the ball. */
+            if (sw_st == SW_DOWN && ((pressed & KEY_A) || sw_m <= -15)) {
+                sw_acc = sw_m < -15 ? -15 : sw_m;
+                sw_st = SW_COMMIT;
+            }
+            if (sw_st == SW_COMMIT && sw_m <= 0) {
+                sw_st = SW_HIT; sw_t = 0; sw_fr = 7;
                 launch();
             }
         } else {
             sw_t += dt;
-            sw_fr = sw_t < TICKS / 12 ? 3 : sw_t < TICKS / 5 ? 4 : 5;
+            follow_through();
             if (sw_t > TICKS / 10) { gst = G_FLY3; g_t = 0; roll_t = 0; }
         }
         break; }
     case G_FLY3: case G_FLY: case G_ROLL: {
-        if (gst == G_FLY3) { sw_t += dt; sw_fr = sw_t < TICKS / 5 ? 4 : 5; }
+        if (gst == G_FLY3) {
+            sw_t += dt;
+            follow_through();
+        }
         roll_t += dt;
         int moving = 1;
-        while (roll_t >= TICKS / 64 && moving) { roll_t -= TICKS / 64; moving = ball_step(); if (holed) moving = 0; }
+        while (roll_t >= TICKS / 64 && moving) {
+            roll_t -= TICKS / 64;
+            moving = ball_step();
+            if (in_air) flight[samples++ & 15] = (BallSample){bx_, by_, bz_};
+            else samples = 0;
+            if (holed) moving = 0;
+        }
         if (gst == G_FLY3 && (!in_air || g_t > TICKS * 9 / 4 || (vz_ < -1500 && g_t > TICKS))) { gst = G_FLY; g_t = 0; }
         if (!moving) { roll_t = 0; ball_stopped(); }
         break; }
@@ -545,7 +628,8 @@ static void g_info(void)
     q = put_str(b, "HOLE "); q = put_int(q, ghole + 1); q = put_str(q, " PAR "); q = put_int(q, h->par);
     q = put_str(q, " "); q = put_int(q, h->yards); put_str(q, "YD");
     hud_text(3, 2, b, COL_WHITE, 1);
-    q = put_str(b, "STROKE "); put_int(q, gstroke + 1);
+    int pending = gst == G_AIM || gst == G_PUTT || (gst == G_SWING && sw_st != SW_HIT);
+    q = put_str(b, "STROKE "); put_int(q, gstroke + pending);
     hud_text(186, 2, b, COL_YELLOW, 1);
 }
 static void g_wind(int x, int y)
@@ -567,9 +651,11 @@ static void draw_meter(void)
     hud_rect(28, 140, 184, 9, COL_BLACK);
     hud_rect(MX(0), 141, MX(100) - MX(0), 7, gcol[C_FAIR][0][0]);
     hud_rect(MX(100), 141, MX(110) - MX(100), 7, COL_RED);
+    for (int k = 25; k <= 100; k += 25)
+        hud_rect(MX(k), 141, 1, 3, COL_BLACK);
     hud_rect(MX(-3), 141, MX(3) - MX(-3), 7, COL_YELLOW);
     if (sw_st >= SW_DOWN) hud_rect(MX(sw_pow), 139, 1, 11, COL_WHITE);
-    int m = sw_st == SW_READY ? 0 : sw_st == SW_HIT ? sw_acc : sw_m;
+    int m = sw_st == SW_READY ? 0 : sw_st >= SW_COMMIT ? sw_acc : sw_m;
     hud_rect(MX(m) - 1, 138, 3, 13, COL_WHITE);
     #undef MX
 }
@@ -582,15 +668,33 @@ static void golf_draw(void)
         hud_blit(&g3d_img, 0, 0);
         draw3d_pin();
         int f = sw_fr;
+        int feet = 120 - golfer_head[0];
+        for (int i = -3; i <= 3; i++) {
+            int half = 15 - i * i;
+            hud_rect(feet - half - 4, BALL_SY - golfer_head[1] + i, 2 * half, 1, gshadow);
+        }
         hud_blit(golfer_img[f], 120 - golfer_head[0] + golfer_pos[f][0], BALL_SY - golfer_head[1] + golfer_pos[f][1]);
+        if (gst == G_FLY3) trace_ball();
         if (gst == G_SWING && sw_st != SW_HIT) draw3d_ball(gbx, gby, 0);
         else draw3d_ball(bx_, by_, bz_);
         g_info();
         g_wind(222, 26);
-        q = put_str(b, clubs[gclub].name);
-        hud_rect(0, 128, 72, 10, COL_BLACK); hud_text(3, 130, b, COL_WHITE, 1);
+        if (gst == G_SWING) {
+            q = put_str(b, clubs[gclub].name);
+            q = put_str(q, "  "); q = put_int(q, to_yd(clubs[gclub].carry)); put_str(q, "YD");
+        } else {
+            q = put_int(b, to_yd(dist_m(last_x, last_y, bx_, by_))); put_str(q, "YD");
+        }
+        hud_rect(0, 128, 90, 10, COL_BLACK); hud_text(3, 130, b, COL_WHITE, 1);
         if (gst == G_SWING) {
             draw_meter();
+            if (sw_st != SW_READY) {
+                q = put_str(b, "POWER ");
+                q = put_int(q, sw_st == SW_UP ? sw_m : sw_pow);
+                put_str(q, "%");
+                hud_rect(170, 128, 70, 10, COL_BLACK);
+                hud_text(174, 130, b, COL_YELLOW, 1);
+            }
             hud_rect(0, 150, 240, 10, COL_BLACK);
             text_c(151, sw_st == SW_READY ? "A: SWING   B: BACK TO AIM" : sw_st == SW_UP ? "A: SET THE POWER" : sw_st == SW_DOWN ? "A: HIT IN THE YELLOW" : "", COL_WHITE, 1);
         }
@@ -624,7 +728,7 @@ static void golf_draw(void)
         return;
     } else {                                                   /* overhead: aim, putt, watch the ball */
         hud_blit(&govh_img, 0, 0);
-        ov_pin();
+
         if (gst == G_AIM || gst == G_PUTT) {
             int carry = gst == G_PUTT ? 0 : clubs[gclub].carry;
             if (gst == G_AIM && lie == C_ROUGH) carry = carry * (gclub >= 5 ? 92 : 82) / 100;
@@ -654,6 +758,8 @@ static void golf_draw(void)
                 hud_px(x + sx * n / L, y + sy * n / L, COL_WHITE);
             }
         }
+        ov_pin();
+        if (gst == G_FLY) trace_ball();
         if (gst == G_AIM || gst == G_PUTT) ov_ball(gbx, gby, 0); else ov_ball(bx_, by_, bz_);
         g_info();
         if (gst != G_PUTT && gst != G_ROLL) g_wind(222, 26);
@@ -679,7 +785,8 @@ static void golf_draw(void)
                 hud_text(4, 151, "A: HIT", COL_WHITE, 1);
             }
         } else {
-            q = put_int(b, to_yd(dm)); put_str(q, " YD TO THE PIN");
+            q = put_int(b, to_yd(dist_m(last_x, last_y, bx_, by_)));
+            q = put_str(q, "YD   "); q = put_int(q, to_yd(dm)); put_str(q, "YD TO PIN");
             text_c(146, b, COL_WHITE, 1);
         }
         if (gst == G_HOLE) {

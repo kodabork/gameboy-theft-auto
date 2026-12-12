@@ -107,6 +107,22 @@ int main(int argc, char **argv)
     { void nm_init(void); nm_init(); }
     game_init();
     golf_palette();
+    /* An early accuracy press must not teleport the club from the top to impact. */
+    golf_start();
+    int dt = TICKS / 30;
+    golf_update(KEY_A, KEY_A, dt);
+    golf_update(KEY_A, KEY_A, dt);
+    for (int i = 0; i < 24; i++) golf_update(0, 0, dt);
+    golf_update(KEY_A, KEY_A, dt);
+    golf_update(KEY_A, KEY_A, dt);
+    if (sw_st != SW_COMMIT || sw_fr < 4) return 1;
+    int locked = sw_acc;
+    for (int i = 0; i < 30 && sw_st == SW_COMMIT; i++) {
+        int prev = sw_fr;
+        golf_update(0, 0, dt);
+        if (sw_st == SW_COMMIT && (sw_fr > prev || prev - sw_fr > 1)) return 1;
+    }
+    if (sw_st != SW_HIT || sw_fr != 7 || sw_acc != locked) return 1;
     printf("club       carry  total  apex  air s   (full power, no wind, fairway)\n");
     for (int k = 0; k < PUTTER; k++) {
         int c, t, a, s; carry_of(k, 100, &c, &t, &a, &s);
@@ -143,6 +159,27 @@ int main(int argc, char **argv)
     if (argc > 1 && argv[1][0] == 'c') return 0;
 
     int fails = 0;
+    for (int i = 0; i < GC_NHOLES; i++) {
+        const GolfHole *h = &gc_holes[i];
+        ghole = i;
+        for (int j = 0; j < GC_NHOLES; j++) {
+            const GolfHole *other = &gc_holes[j];
+            int tee = gc_code(P8(other->tx), P8(other->ty));
+            int cup = gc_code(P8(other->px), P8(other->py));
+            if (tee != (j == i ? C_TEE : C_ROUGH) || cup != (j == i ? C_GREEN : C_ROUGH)) {
+                printf("hole %d, course %d has tee %d cup %d\n", i + 1, j + 1, tee, cup);
+                fails++;
+            }
+        }
+        ov_setup(P8(h->tx), P8(h->ty), P8(h->px), P8(h->py), 160);
+        int tx, ty, px, py;
+        ov_w2s(P8(h->tx), P8(h->ty), &tx, &ty);
+        ov_w2s(P8(h->px), P8(h->py), &px, &py);
+        if (abs(tx - 120) > 3 || abs(px - 120) > 3 || ty < 125 || ty >= 140 || py < 24 || py > 35) {
+            printf("hole %d misaligned tee %d,%d cup %d,%d\n", i + 1, tx, ty, px, py);
+            fails++;
+        }
+    }
     for (int err = 0; err <= 12; err += 4) {
         int tot = 0, best = 999, worst = 0, won = 0;
         for (int g = 0; g < 10; g++) {

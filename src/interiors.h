@@ -5,7 +5,7 @@
 #define NROOMS 8
 extern const Img *const room_img[NROOMS], *const front_img[NROOMS], *const clerk_img[NROOMS][2];
 extern const s16 clerk_pos[NROOMS][2][2];
-#define NGOLF_FR 6
+#define NGOLF_FR 13
 extern const Img *const golfer_img[NGOLF_FR];
 extern const s16 golfer_pos[NGOLF_FR][2], golfer_head[2];
 #define NGTREE 9
