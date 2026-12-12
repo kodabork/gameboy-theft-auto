@@ -29,11 +29,12 @@
     .equ RS_DLON, 40
     .equ RS_ZT, 44
     .equ RS_SB, 48
-    .equ RS_OK, 50                      @ pad0[0]: r7-r9 hold the current segment's lat, dlat, zone table
     .equ RS_LANES, 53
     .equ RS_SEGS, 56
     .equ RS_U, 60
-    .equ FR, 68                         @ 9 pushed registers + 68 = 104 bytes: the stack stays 8-byte aligned
+    .equ RS_SIDX, 68                    @ the segment index of the last segment cell; + 0x10000 once a
+                                        @ background cell has reused r7-r9 since (then reload them)
+    .equ FR, 76                         @ 9 pushed registers + 76 = 112 bytes: the stack stays 8-byte aligned
     .equ CELL, 0x200000
 
 nm_run_a:
@@ -50,6 +51,7 @@ nm_run_a:
     strb    r12, [sp, #RS_LANES]
     mvn     r12, #0
     str     r12, [sp, #RS_KEY]
+    str     r12, [sp, #RS_SIDX]             @ -1: no segment yet
     mov     r12, #0
     str     r12, [sp, #RS_SEG]
     ldr     r12, =nm_segs_p
@@ -95,18 +97,15 @@ nm_run_a:
     bhs     .Lbg
     ldr     lr, [sp, #RS_LIST]
     add     r12, lr, r12, lsl #1
-    ldrh    r12, [r12]
-    ldr     lr, [sp, #RS_SEGS]
-    add     r12, lr, r12, lsl #4        @ the segment
-    ldr     lr, [sp, #RS_SEG]
-    cmp     r12, lr
-    bne     .Lsegnew
-    ldrb    lr, [sp, #RS_OK]            @ same segment as the last cell, and no background cell since:
-    cmp     lr, #0                      @ r7 (stepped every pixel), r8 and r9 still hold its values
-    bne     .Lseg0
+    ldrh    r12, [r12]                  @ the segment's index
+    ldr     lr, [sp, #RS_SIDX]
+    cmp     r12, lr                     @ same segment as the last cell, and no background cell since:
+    beq     .Lseg0                      @ r7 (stepped every pixel), r8 and r9 still hold its values
+    eor     lr, lr, r12
+    cmp     lr, #0x10000
+    str     r12, [sp, #RS_SIDX]
+    bne     .Lsegnew                    @ another segment; else the same one after a background cell
 .Lsegload:
-    mov     lr, #1
-    strb    lr, [sp, #RS_OK]
     ldr     r8, [sp, #RS_DLAT]
     ldr     r9, [sp, #RS_ZT]
     ldr     r12, [sp, #RS_P0]
@@ -149,12 +148,15 @@ nm_run_a:
 
 @ ---- background or junction cell: code in r12
 .Lsegnew:
+    ldr     lr, [sp, #RS_SEGS]
+    add     r12, lr, r12, lsl #4        @ the segment
     bl      .Lsegld
     b       .Lsegload
 
 .Lbg:
-    mov     r8, #0                      @ r7-r9 are reused here: the next segment cell reloads them
-    strb    r8, [sp, #RS_OK]
+    ldr     r8, [sp, #RS_SIDX]          @ r7-r9 are reused here: the next segment cell reloads them
+    orr     r8, r8, #0x10000
+    str     r8, [sp, #RS_SIDX]
     ldr     lr, =nm_pal8
     cmp     r12, #127
     ldrbeq  r7, [lr, #7]                @ junction asphalt: no shading

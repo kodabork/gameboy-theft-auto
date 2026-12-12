@@ -1031,10 +1031,11 @@ typedef struct {
     u32 su, sv; s32 key; const u8 *cells; const u16 *list; const NmSeg *seg;
     s32 lat0, dlat; u16 *p0; s32 lon0, dlon; const u8 *zt; u8 sb[2], ok, pad0[2], lanes, pad1[2]; const NmSeg *segs;
     u32 u, v;                                       /* where the segment was set up: the side colours' cell */
+    u32 sidx, pad2;                                 /* nmrun.s: last segment index (+ 0x10000: reload r7-r9) */
 } NmRS;
 _Static_assert(offsetof(NmRS, key) == 8 && offsetof(NmRS, seg) == 20 && offsetof(NmRS, p0) == 32 && offsetof(NmRS, zt) == 44
                && offsetof(NmRS, sb) == 48 && offsetof(NmRS, lanes) == 53 && offsetof(NmRS, segs) == 56 && offsetof(NmRS, u) == 60
-               && sizeof(NmRS) == 68, "nmrun.s NmRS");
+               && offsetof(NmRS, sidx) == 68 && sizeof(NmRS) == 76, "nmrun.s NmRS");
 void nm_run_a(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, u32 lanes);
 void nm_chunk_ld(NmRS *rs, u32 key)
 {
