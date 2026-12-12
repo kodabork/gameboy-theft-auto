@@ -40,6 +40,7 @@ static const u8 font[][7] = {
     {17,17,10,4,4,4,4}, {31,1,2,4,8,16,31},
     /* '(' */ {2,4,8,8,8,4,2}, /* ')' */ {8,4,2,2,2,4,8}, /* ',' */ {0,0,0,0,12,4,8},
     /* ''' */ {4,4,8,0,0,0,0}, /* '>' */ {8,4,2,1,2,4,8},
+    /* '%' */ {17,17,2,4,8,17,17}, /* '<' */ {2,4,8,16,8,4,2},
 };
 
 static int glyph_index(char ch)
@@ -49,6 +50,7 @@ static int glyph_index(char ch)
     case '!': return 1; case '$': return 2; case '*': return 3; case '+': return 4;
     case '-': return 5; case '.': return 6; case '/': return 7; case ':': return 18; case '?': return 19;
     case '(': return 46; case ')': return 47; case ',': return 48; case '\'': return 49; case '>': return 50;
+    case '%': return 51; case '<': return 52;
     }
     if (ch >= '0' && ch <= '9') return 8 + ch - '0';
     if (ch >= 'A' && ch <= 'Z') return 20 + ch - 'A';

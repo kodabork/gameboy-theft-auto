@@ -147,11 +147,28 @@ static void pinpin(Pin *a, Pin *b)
     int push = (rr - d) / 2 + 1;
     a->x -= push * nx >> 10; a->y -= push * ny >> 10; b->x += push * nx >> 10; b->y += push * ny >> 10;
 }
+/* Preserve sub-mm travel between 4 ms steps. Otherwise all sideways
+   speeds under 250 mm/s vanish and many different releases go straight. */
+EWRAM_BSS static int bowl_dx, bowl_dy, hook_frac;
+static void bowl_launch(int pw, int direction)
+{
+    int sp = 5800 + pw * 38;
+    int a = direction * 26 / 60;
+    bvx = sp * isin(a) >> 14; bvy = sp * icos(a) >> 14;
+    bowl_dx = bowl_dy = hook_frac = 0;
+}
+
 static void bowl_physics(int ms)                 /* one step of 'ms' milliseconds */
 {
     if (by < PIT_Y + 400) {
-        if (!bgutter && by > 9000) bvx += bspin * 300 * ms / 1000;         /* the hook bites on the dry back end */
-        bx += bvx * ms / 1000; by += bvy * ms / 1000;
+        if (!bgutter && by > 9000) {
+            hook_frac += bspin * 300 * ms;
+            bvx += hook_frac / 1000;
+            hook_frac %= 1000;
+        }
+        bowl_dx += bvx * ms; bowl_dy += bvy * ms;
+        bx += bowl_dx / 1000; by += bowl_dy / 1000;
+        bowl_dx %= 1000; bowl_dy %= 1000;
         if (!bgutter && iabs_(bx) > LANE_HALF) { bgutter = 1; bx = bx > 0 ? 640 : -640; bvx = 0; g_snd.sfx |= SFX_DRY; }
         if (!bgutter) for (int i = 0; i < 10; i++) if (!pins[i].gone) ballpin(&pins[i]);
     }
@@ -222,10 +239,7 @@ static int bowl_update(u16 keys, u16 pressed, int dt)
         power += power_dir * 160 * dt / TICKS;
         if (power > 100) { power = 100; power_dir = -1; } if (power < 0) { power = 0; power_dir = 1; }
         if (pressed & KEY_A) {
-            int sp = 5800 + power * 38;                   /* 5.8 .. 9.6 m/s */
-            /* aim: -60..60 -> about +-3 degrees; isin/icos use 4096 per turn */
-            int a = aim * 26 / 60;                       /* about +-2.3 degrees: a late lock can find the gutter */
-            bvx = sp * isin(a) >> 14; bvy = sp * icos(a) >> 14;
+            bowl_launch(power, aim);
             standing_before = pins_standing(); bst = B_ROLL; roll_t = 0; g_snd.sfx |= SFX_PICKUP;
         }
         break;

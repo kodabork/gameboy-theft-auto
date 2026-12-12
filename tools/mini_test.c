@@ -7,6 +7,9 @@ int throw_once(int sx, int spin, int pw, int aimv);
 int main(int argc, char **argv)
 {
     FILE *tf = fopen("../build/terrain.bin", "rb"); fread(terrain_m, 1, sizeof terrain_m, tf); fread(terrain_r, 1, sizeof terrain_r, tf); fread(radar_map, 1, sizeof radar_map, tf); fclose(tf);
+#ifdef NEWMAP
+    nm_init();
+#endif
     game_init();
     if (argc > 1 && argv[1][0] == 'g') {   /* gutter check: how often throws find the gutter */
         int tot = 0, gut = 0;
@@ -28,6 +31,15 @@ int main(int argc, char **argv)
         return 0;
     }
     int fails = 0;
+    /* A slight aim error must move the ball, and mirrored shots should
+       arrive at opposite sides of the head pin before any impact. */
+    for (int dir = -1; dir <= 1; dir++) {
+        bowl_start();
+        bowl_launch(70, dir * 10);
+        while (by < HEAD_Y - 300) bowl_physics(4);
+        printf("aim %+d at rack: %+d mm\n", dir * 10, bx);
+        if (abs(bx - dir * 99) > 5) fails++;
+    }
     for (int kind = MINI_BOWL; kind <= MINI_POOL; kind++) {
         int wins = 0, losses = 0, longest = 0;
         for (int g = 0; g < 20; g++) {
@@ -53,8 +65,7 @@ int main(int argc, char **argv)
 int throw_once(int sx, int spin, int pw, int aimv)
 {
     pins_reset(); bx = sx; by = START_Y; bgutter = 0; bspin = spin;
-    int sp = 5800 + pw * 38, a = aimv * 26 / 60;
-    bvx = sp * isin(a) >> 14; bvy = sp * icos(a) >> 14;
+    bowl_launch(pw, aimv);
     for (int t = 0; t < 2000 && !(by > PIT_Y && !pins_moving()); t++) bowl_physics(4);
     int n = 0; for (int i = 0; i < 10; i++) n += pins[i].down || pins[i].gone;
     return n;
