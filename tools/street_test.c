@@ -76,7 +76,7 @@ int main(int argc, char **argv)
                 assert(count > 0);
                 assert(camera.c == icos(cam_ang >> 8) && camera.s == isin(cam_ang >> 8));
                 int dx = plx() - camera.x, dy = ply() - camera.y;
-                assert(dx*camera.s - dy*camera.c < 0);  /* right shoulder, player left of centre */
+                assert(iabs(dx*camera.s - dy*camera.c) < 2*16384);  /* Q14 rounding */
                 int id = scene[0].frame & 0x7fff;
                 assert(id >= PED_PLAYER && id < PED_PLAYER + PED_TUMBLE);
                 assert((id >= PED_PLAYER + PED_DOWN) == down);

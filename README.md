@@ -26,6 +26,12 @@ The vehicle sprites are made from CC BY 4.0 models; their creators are credited 
 
 ## Codex preview (unreleased)
 
+### Test 14 • Centered on-foot camera
+
+Close, Medium and Far now follow directly behind the player. The camera
+sits a little higher and farther back. The player is rendered from 26° above,
+with the rear view facing straight ahead. Driving is unchanged.
+
 ### Test 13 • Street cast, falls and shoulder camera
 
 All 12 street NPC sets have new near and far sprites. Look for details like

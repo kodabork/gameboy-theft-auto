@@ -3,7 +3,7 @@
 ## Gameplay priorities
 
 Test 13 revises the street cast, airborne and resting poses, and on-foot camera.
-Check the shoulder view near walls, foot contact on slopes, and clothing contrast
+Test 14 centers the player. Check the higher view near walls, foot contact on slopes, and clothing contrast
 at night on hardware. The golfer has a separate model.
 
 Test 10 added vehicle customization and three camera distances. Verify tuning,

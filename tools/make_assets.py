@@ -120,7 +120,6 @@ PED_DIR_FRAMES = PED_IDLE + 2 * PED_CYCLE + 1
 def ped_block(outfit, elev, s_, w, up, dn, samples=PED_SS):
     for d in range(PED_DIRS):
         yaw = d * 2 * np.pi / 16
-        if d == 0 and outfit == 'player': yaw = np.radians(-6)
         for f in range(PED_IDLE): add(HUMAN(outfit, f * 2 * np.pi / PED_IDLE, mode='idle'), yaw, np.radians(elev), s_, w, up, dn, ss=samples)
         for f in range(PED_CYCLE): add(HUMAN(outfit, f * 2 * np.pi / PED_CYCLE, mode='walk'), yaw, np.radians(elev), s_, w, up, dn, ss=samples)
         for f in range(PED_CYCLE): add(HUMAN(outfit, f * 2 * np.pi / PED_CYCLE, mode='run'), yaw, np.radians(elev), s_, w, up, dn, ss=samples)
@@ -136,13 +135,13 @@ PED_BLOCK = PED_TUMBLE + 24
 # The near camera projects the player at about 100 px. Keep a full stride
 # and the grounded shadow inside the source canvas at every heading.
 begin('PED_PLAYER')
-ped_block('player', 22, 0.016, 128, 132, 24, samples=2)
+ped_block('player', 26, 0.016, 128, 132, 24, samples=2)
 # the player's two-handed weapon stances, stored after the player's (only) block:
 # PED_PLAYER + PED_STANCE + direction * PED_NSTANCE + (SMG, shotgun, rifle, rocket launcher)
 STANCES = ('smg', 'shotgun', 'rifle', 'rocket')
 for d in range(PED_DIRS):
     for wpn in STANCES:
-        add(HUMAN('player', 0, mode='aim', weapon=wpn), d * 2 * np.pi / 16 if d else np.radians(-6), np.radians(22), 0.016, 156, 132, 24, ss=2)
+        add(HUMAN('player', 0, mode='aim', weapon=wpn), d * 2 * np.pi / 16, np.radians(26), 0.016, 156, 132, 24, ss=2)
 print('PED_PLAYER', round(time.time() - t0, 1), flush=True)
 for name, outfit in (('PED_GREY', 'grey'), ('PED_RED', 'red'), ('PED_NAVY', 'navy'), ('PED_SUIT', 'suit'),
                      ('PED_GREEN', 'green'), ('PED_WHITE', 'white'), ('PED_COP', 'cop'),

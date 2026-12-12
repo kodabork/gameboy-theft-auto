@@ -5075,14 +5075,11 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         }
     } else {
         tx = plx(); ty = ply();
-        static const int distance[VIEW_COUNT] = { M(3.125), M(3.9375), M(5.625) };
-        static const int height[VIEW_COUNT] = { M(1.3125), M(1.625), M(2.3125) };
+        static const int distance[VIEW_COUNT] = { M(3.375), M(4.25), M(6.0) };
+        static const int height[VIEW_COUNT] = { M(1.4375), M(1.8125), M(2.5625) };
         want = distance[camera_view]; camh = height[camera_view];
     }
-    /* Move the boom six degrees toward the right shoulder while looking
-       straight ahead. Trace the actual offset boom through walls and banks. */
-    int look = cam_ang >> 8;
-    int a = pl.in_car < 0 ? (look+68)&4095 : look;
+    int a = cam_ang >> 8;
     int c = icos(a), s = isin(a);
     int d = want;
     int glim = ground_h(tx, ty) + camh - M(0.7);       /* a bank behind pulls the camera in too */
@@ -5115,7 +5112,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         cam->h = cam_gh + camh; cam->gh = gc;
         cam_rel_h = cam->h - gt;
     }
-    cam->c = icos(look); cam->s = isin(look);
+    cam->c = c; cam->s = s;
     if (gstate == GS_DIALOG && cut_on && peds[PED_ACTOR].active) {
         /* cutscene: an establishing two-shot, then over-the-shoulder cuts to whoever is talking */
         const Ped *ap = &peds[PED_ACTOR];
@@ -5149,7 +5146,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
             for (int k = 0; k < 2; k++) {
                 int look = (a2 + (k ? -1024 : 1024)) & 4095;
                 cx = mx - ((icos(look) * d2) >> 14); cy = my - ((isin(look) * d2) >> 14);
-                cam->c = icos(look); cam->s = isin(look);
+                cam->c = c; cam->s = s;
                 if (!world_point_blocked(cx, cy, M(0.4))) break;
             }
         }
