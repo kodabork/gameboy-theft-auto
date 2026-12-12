@@ -32,7 +32,8 @@
     .equ RS_OK, 50                      @ pad0[0]: r7-r9 hold the current segment's lat, dlat, zone table
     .equ RS_LANES, 53
     .equ RS_SEGS, 56
-    .equ FR, 60                         @ 9 pushed registers + 60 = 96 bytes: the stack stays 8-byte aligned
+    .equ RS_U, 60
+    .equ FR, 68                         @ 9 pushed registers + 68 = 104 bytes: the stack stays 8-byte aligned
     .equ CELL, 0x200000
 
 nm_run_a:
@@ -206,13 +207,26 @@ nm_run_a:
     bx      lr
 
 @ ---- zone codes 0xF0.. : side surfaces and dashes (r12 in: code in the low byte, out: palette base * 0x0101)
+@ The side colours are worked out on first use (0 = not yet; nm_sb_get in render.c): the side is the sign of
+@ lat (r7), as in the zone table (0xF0: lat >= 0).
 .Lspecial:
     and     r12, r12, #0xFF
     cmp     r12, #0xF2
-    addlo   r12, r12, sp
-    ldrblo  r12, [r12, #RS_SB - 0xF0]
-    orrlo   r12, r12, r12, lsl #8
-    bxlo    lr
+    bhs     .Ldash
+    add     r12, r12, sp
+    ldrb    r12, [r12, #RS_SB - 0xF0]
+    cmp     r12, #0
+    orrne   r12, r12, r12, lsl #8
+    bxne    lr
+    push    {r0-r3, r12, lr}
+    add     r0, sp, #24
+    mov     r1, r7, lsr #31
+    bl      nm_sb_get
+    orr     r0, r0, r0, lsl #8
+    str     r0, [sp, #16]               @ comes back as r12
+    pop     {r0-r3, r12, lr}
+    bx      lr
+.Ldash:
     push    {r8, r9}
     ldr     r8, [sp, #8 + RS_P0]
     sub     r8, r0, r8

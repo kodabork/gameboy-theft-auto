@@ -972,6 +972,7 @@ static inline u32 nm_bg(int c, u32 u, u32 v)
 static __attribute__((noinline)) u32 nm_bg_f(int c, u32 u, u32 v) { return nm_bg(c, u, v); }   /* shared, out of line: IWRAM room */
 typedef struct { const NmSeg *s; s32 lat, lon, dlat, dlon; const u8 *zt; u8 sb[2]; } NmSegRun;
 /* set up a segment at map point (u, v) for steps (su, sv) */
+#if defined(HOST) || defined(NM_C)
 static __attribute__((noinline)) void nm_seg_setup(NmSegRun *R, const NmSeg *s, u32 u, u32 v, u32 su, u32 sv, int lanes)
 {
     s32 dx = (s32)(u - ((u32)s->mx << 16)), dy = (s32)(v - ((u32)s->my << 16));
@@ -984,6 +985,7 @@ static __attribute__((noinline)) void nm_seg_setup(NmSegRun *R, const NmSeg *s, 
     R->zt = nm_zs[lanes][s->cls] + 256;
     R->sb[0] = (u8)nm_bg_f(s->side1, u, v); R->sb[1] = (u8)nm_bg_f(s->side0, u, v);   /* [0]: lat >= 0, [1]: lat < 0 (side0) */
 }
+#endif
 static inline __attribute__((always_inline)) u32 nm_seg_px(const NmSegRun *R)
 {
     u32 z = R->zt[R->lat >> 17];
@@ -1028,20 +1030,39 @@ static void nm_run(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, int lan
 typedef struct {
     u32 su, sv; s32 key; const u8 *cells; const u16 *list; const NmSeg *seg;
     s32 lat0, dlat; u16 *p0; s32 lon0, dlon; const u8 *zt; u8 sb[2], ok, pad0[2], lanes, pad1[2]; const NmSeg *segs;
+    u32 u, v;                                       /* where the segment was set up: the side colours' cell */
 } NmRS;
 _Static_assert(offsetof(NmRS, key) == 8 && offsetof(NmRS, seg) == 20 && offsetof(NmRS, p0) == 32 && offsetof(NmRS, zt) == 44
-               && offsetof(NmRS, sb) == 48 && offsetof(NmRS, lanes) == 53 && offsetof(NmRS, segs) == 56 && sizeof(NmRS) == 60, "nmrun.s NmRS");
+               && offsetof(NmRS, sb) == 48 && offsetof(NmRS, lanes) == 53 && offsetof(NmRS, segs) == 56 && offsetof(NmRS, u) == 60
+               && sizeof(NmRS) == 68, "nmrun.s NmRS");
 void nm_run_a(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, u32 lanes);
 void nm_chunk_ld(NmRS *rs, u32 key)
 {
     const NmChunk *ch = &nm_crec[nm_ctab[key]];
     rs->key = (s32)key; rs->cells = nm_cells + ch->cells; rs->list = nm_refs + ch->list;
 }
+/* nm_seg_setup's sums, written straight into the state nmrun.s reads */
 void nm_seg_ld(NmRS *rs, const NmSeg *s, u32 u, u32 v)
 {
-    NmSegRun R; nm_seg_setup(&R, s, u, v, rs->su, rs->sv, rs->lanes);
-    rs->seg = s; rs->lat0 = R.lat; rs->dlat = R.dlat; rs->lon0 = R.lon; rs->dlon = R.dlon; rs->zt = R.zt;
-    rs->sb[0] = R.sb[0]; rs->sb[1] = R.sb[1];
+    s32 dx = (s32)(u - ((u32)s->mx << 16)), dy = (s32)(v - ((u32)s->my << 16));
+    const int tx = s->tx, ty = s->ty;
+    const s32 su = (s32)rs->su, sv = (s32)rs->sv;
+    rs->seg = s;
+    rs->lat0 = (s32)(((s64)dx * -ty + (s64)dy * tx) >> 14);
+    rs->lon0 = (s32)(((s64)dx * tx + (s64)dy * ty) >> 14) + ((s32)s->s0 << 16);
+    rs->dlat = (s32)(((s64)su * -ty + (s64)sv * tx) >> 14);
+    rs->dlon = (s32)(((s64)su * tx + (s64)sv * ty) >> 14);
+    rs->zt = nm_zs[rs->lanes][s->cls] + 256;
+    rs->sb[0] = rs->sb[1] = 0;                      /* side colours: worked out when first drawn (nm_sb_get) */
+    rs->u = u; rs->v = v;
+}
+/* the colour beyond the sidewalk on one side (0: lat >= 0, side1; 1: lat < 0, side0), as nm_seg_setup's sb */
+u32 nm_sb_get(NmRS *rs, int side)
+{
+    const NmSeg *s = rs->seg;
+    u32 b = nm_bg_f(side ? s->side0 : s->side1, rs->u, rs->v);
+    rs->sb[side] = (u8)b;
+    return b;
 }
 #ifndef NM_C
 #define nm_run(p, e, u, v, su, sv, pp, lanes) nm_run_a(p, e, u, v, su, sv, pp, lanes)
