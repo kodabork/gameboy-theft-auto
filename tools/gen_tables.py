@@ -50,21 +50,59 @@ for k in (40, 72, 104):
         for b in (k - 1, k, k + 1):
             t[b * 128 + a] = 10; t[a * 128 + b] = 10            # strips along both roads
             t[b * 128 + (a + 99)] = 10; t[(a + 99) * 128 + b] = 10
-# clouds: soft fbm-ish noise for the upper sky, 0 clear / 1 thin / 2 thick
-import math
-rnd = random.Random(5)
-ph = [(rnd.uniform(0, 6.28), rnd.uniform(0, 6.28)) for _ in range(6)]
-cl = []
-for row in range(64):
-    for col in range(256):
-        a = col * 2 * math.pi / 256
-        v = 0.0
-        for i, (p1, p2) in enumerate(ph):
-            f = 2 ** i
-            v += math.sin(a * f * 2 + p1 + math.sin(row * 0.08 * f + p2)) * math.cos(row * 0.11 * f + a * f + p2) / f
-        v += 0.35 - row / 110.0                             # thinner toward the horizon
-        cl.append(2 if v > 0.75 else 1 if v > 0.45 else 0)
-arr("unsigned char", "clouds", cl, 64)
+# Cylindrical sky panorama. Each angular sample is one ROM column so the
+# renderer can stop at the first roof without unpacking cloud coverage.
+def panorama():
+    width = 1024
+    rng = random.Random(71)
+    sky = [[min(5, (y+6)//14) for y in range(81)] for x in range(width)]
+
+    def rect(x, y, w, h, p):
+        for i in range(x,x+w):
+            for j in range(max(y,0),min(y+h,81)):
+                sky[i % width][j] = p
+
+    # Wind-swept banks with a bright upper rim and a blue-grey underside.
+    for k in range(28):
+        x = k*37+rng.randrange(-8,9)
+        y = rng.choice([13,21,31,42,50,56])+rng.randrange(-3,4)
+        w = rng.randrange(22,67)
+        lobes = [(rng.randrange(w), rng.randrange(4,13), rng.randrange(2,10)) for _ in range(7)]
+        for i in range(w):
+            top = max(h*(1-((i-c)/r)**2) for c,r,h in lobes)
+            h = round((max(0,top)+1)*math.sin(math.pi*i/w)**.5)
+            if h < 1: continue
+            base = y+round(math.sin(i*.17+k))
+            rect(x+i,base-h,1,h,7)
+            if h >= 2: rect(x+i,base-h,1,max(1,h*2//3),6)
+            if h > 4 and i % 3: rect(x+i,base,1,1,4)
+        rect(x+w+3,y-2,rng.randrange(3,10),1,7)
+
+    # Two depths of distant, stepped buildings with rooftop equipment.
+    # Indices 72..79 are the glass material, with four fog levels.
+    for layer in range(2):
+        x = 0
+        while x < width:
+            w = rng.randrange(4,11)
+            height = rng.randrange(4,13) if layer == 0 else rng.randrange(3,9)
+            if rng.random() < .14: height += rng.randrange(4,10)
+            y = 81-height
+            shade, sun = (78,79) if layer == 0 else (76,77)
+            rect(x,y,w,height,shade)
+            rect(x,y,max(1,w//3),height,sun)
+            if height >= 12:
+                rect(x+1,y-2,w-2,2,shade)
+                rect(x+w//2,y-5,1,3,shade)
+            elif rng.random() < .45:
+                rect(x+1,y-1,2,1,shade)
+            for j in range(y+2,80,3):
+                if rng.random() < .6: rect(x+w//2,j,1,1,sun)
+            x += w+rng.randrange(1,5)
+    # Four consecutive rows per aligned ARM load, with the last word padded.
+    return [int.from_bytes(bytes(column[y:y+4]), 'little')
+            for column in sky for y in range(0, 81, 4)]
+
+arr("unsigned int", "sky_panorama", panorama(), 10)
 arr("unsigned char", "ground_tile", t, 32)
 arr("int", "recip_atan", [0] + [round((256 << 16) / n) for n in range(1, 512)], 8)
 # PSG frequency register values per MIDI note

@@ -131,7 +131,19 @@ def tower(name):                                                # the photo-scan
 TOWERS = [tower('Facade018A'), tower('Facade019A'), tower('Facade020A'), tower('Facade006')]
 
 def shrink(f):
-    return MF.down(f.render(), TEX)
+    t = MF.down(f.render(), TEX)
+    h, w = t.shape[:2]
+    y, x = np.mgrid[:h, :w]
+    glass = glass_mask(f, w, h)
+    # Cool sky highlights across the panes, broken up by frames and blinds.
+    glint = ((2*x + y) % 37 < 6)
+    t[glass] += (0.05 + 0.14*glint[glass, None]) * np.array([0.46, 0.85, 1.0])
+    return np.clip(t, 0, 1)
+
+def glass_mask(f, w, h):
+    mask = Image.fromarray(f.glass.astype(np.uint8)*255)
+    return np.asarray(mask.resize((w, h), Image.BOX)) >= 160
+
 import signs
 def signed(f, key):
     t = shrink(f)
@@ -173,6 +185,9 @@ for m in range(12):
             v = [base_rgb[m][k] * (100 if l else dark_pct[m]) // 100 for k in range(3)]
             c = [v[k] + (hz[k] - v[k]) * fog_pct[fg] // 100 for k in range(3)]
             fixed[8 + m * 8 + fg * 2 + l] = (np.clip(np.array(c) // 8, 0, 31) * 8)
+# Reserve warm night colours for actual windows, keeping masonry unlit.
+for fg in range(4):
+    del fixed[73 + 2*fg]
 fix_idx = np.array(sorted(fixed)); fix_rgb = np.array([fixed[i] for i in fix_idx], np.float32) / 255
 W_ = np.array((1.0, 1.25, 0.8), np.float32)
 def lab(c): return np.sqrt(np.clip(c, 0, 1)) * W_
@@ -205,13 +220,24 @@ def quant(img, amp=0.035):
     return pal_idx[out].reshape(H, W)
 
 blob = bytearray(); meta = []
-for t in tiles:
+for tile, t in enumerate(tiles):
     ms = mips(t)
+    lights = []
+    for img in ms:
+        h, w = img.shape[:2]
+        if tile in (0, 2, 4, 7):
+            y, x = np.mgrid[:h, :w]
+            pane = x < w//2 if tile in (0, 7) else x >= w//2
+            lights.append(glass_mask(STOREY[tile], w, h) & pane & (y < h*0.62))
+        else:
+            lights.append(None)
     offs = []
     for l in (0, 1):
         for fg in range(4):
             for m, img in enumerate(ms):
                 q = quant(variant(img, l, fg))
+                if lights[m] is not None:
+                    q[lights[m]] = 73 + 2*fg
                 offs.append(len(blob))
                 assert q.shape[0] == t.shape[0] >> m and q.shape[1] == t.shape[1] >> m
                 qt = q.T.astype(np.uint8)                              # column-major, one column per row

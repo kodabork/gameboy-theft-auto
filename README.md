@@ -26,6 +26,11 @@ The vehicle sprites are made from CC BY 4.0 models; their creators are credited 
 
 ## Codex preview (unreleased)
 
+Test 06 moves the chase camera from 7.6 to 8.6 metres behind the car at rest
+and up to 10.3 metres at speed. Walls can still pull it closer. The driving
+view now has a distant skyline, layered clouds, worn lanes, cooler window
+reflections and selective apartment lights. Dawn and dusk use a warmer sky.
+
 Test 05 pulls the chase camera back, separates the boost gauge into eight cells,
 and makes lane markings and kerbs easier to see. The vehicle art uses baked
 window reflections. The starter liftback, Audi R8 and Ford Ranger Raptor also
@@ -34,7 +39,7 @@ get model-specific lamp positions.
 The renderer prepares building visibility and sprite order while it waits for
 the next video page. An extra 576 KiB in the map lets the game skip collision
 checks across open ground. On the same 460-frame emulator drive, Test 03 ran
-at 18.23 fps and Test 05 ran at 19.08 fps. Both previews use remapped v2.1
+at 18.23 fps, Test 05 at 19.08 fps and Test 06 at 19.23 fps. These previews use remapped v2.1
 people and props and car sprites generated from the current fleet sheets.
 A full asset rebuild and a hardware check are still needed before release.
 

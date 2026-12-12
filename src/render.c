@@ -71,7 +71,7 @@ static inline int fog_pick(int f16, int dither)
 /* Inverse depth (iz = FY*65536/z) is linear across a wall in screen space, so heights come
    from an add per column; texture u and depth z are divided out once every 4 columns. */
 static u8 fog_iz[128];
-static u8 col_ang[SCR_W];          /* view angle of each column, 256 per turn */                 /* fog16 indexed by iz >> 8 (only near-ish values matter) */
+static u16 col_ang[SCR_W];          /* view angle of each column, 1024 per turn */                 /* fog16 indexed by iz >> 8 (only near-ish values matter) */
 static inline int fog_from_iz(int iz) { return iz >= (127 << 8) ? 0 : fog_iz[iz >> 8]; }
 
 void vfill(u16 *dst, int rows, u16 c0, u16 c1);
@@ -935,7 +935,11 @@ __attribute__((section(".romcode"))) static void nm_zones_init(void)
         for (int a = 0; a < 128; a++) {
             int z;
             if (a < w) {
-                z = NB_ASPH;
+                /* A band of worn pavement down each lane. The shaded glass
+                   colour is a cooler asphalt tone and never glows at night. */
+                int lane = (c == NM_C_AVENUE || c == NM_C_HIGHWAY) ? w / 2 : w;
+                int offset = a >= lane ? a - lane : a;
+                z = (offset >= lane/2 - 4 && offset < lane/2 + 4) ? 8 + MAT_GLASS * 8 : NB_ASPH;
                 if (ln) {
                     if (c == NM_C_AVENUE || c == NM_C_HIGHWAY) {
                         if (a == 0) z = NB_YEL;                       /* double yellow centre line */
@@ -1448,7 +1452,6 @@ static void draw_ground(void)
 }
 
 #endif
-EWRAM_BSS static u32 cloud_bits[256][4];   /* clouds[y][a] packed 2 bits per row, per view angle a (built at start-up) */
 #ifdef HILLS
 #define SKY_B (ytop - 1)                             /* the sky ends where the ground starts */
 #else
@@ -1456,48 +1459,29 @@ EWRAM_BSS static u32 cloud_bits[256][4];   /* clouds[y][a] packed 2 bits per row
 #endif
 static void draw_sky(void)
 {
-    /* sky: 6-level gradient into the haze, with clouds (palette 6 = white, 7 = shade) that
-       scroll with the camera heading. Filled column-pair by column-pair, only down to each
-       column's first covered row, so hidden sky costs nothing. */
-    static u32 grad[HORIZON + 1];             /* gradient colour pair per row (IWRAM: read for every sky pixel) */
-    static u8 grad_ok;
-    if (!grad_ok) { grad_ok = 1;                     /* fixed palette entries: built once */
-    for (int y = 0; y <= HORIZON; y++) {
-        int g = (y * 5 * 16) / HORIZON;
-        int l = g >> 4, fr = g & 15;
-        int le = l + (fr > bayer[(y & 1) << 1] && l < 5);
-        int lo = l + (fr > bayer[1 | ((y & 1) << 1)] && l < 5);
-        grad[y] = PIX2(le) | ((u32)PIX2(lo) << 16);
-    }
-    }
-    int hang = iatan2(C->s, C->c) >> 4;                    /* 0..255 */
-    for (int x = 0; x < SCR_W; x += 2) {
-        int ya = col_ymax[x], yb = col_ymax[x + 1];
-        if (ya > SKY_B) ya = SKY_B;
-        if (yb > SKY_B) yb = SKY_B;
-        int ymin = ya < yb ? ya : yb, ymaxx = ya > yb ? ya : yb;
-        if (ymaxx < 0) continue;
-        const u32 *cb = cloud_bits[(hang + col_ang[x]) & 255];   /* 2 bits per row: 0 sky, 1 shade, 2 white */
-        u16 *p = FB + x;
+    int heading = iatan2(C->s, C->c) >> 2;
+    for (int x = 0; x < SCR_W; x++) {
+        int end = col_ymax[x];
+        if (end < 0) continue;
+        if (end > SKY_B) end = SKY_B;
+        const u32 *sky = sky_panorama + ((heading + col_ang[x]) & 1023) * 21;
+        u16 *dst = FB + x;
+        /* Read four rows at once. GBA bitmap VRAM duplicates byte stores. */
         int y = 0;
-        const int lim = ymin < 63 ? ymin : 63;                 /* rows where clouds can be */
-        while (y <= lim) {
-            int end = y | 15; if (end > lim) end = lim;
-            u32 w = cb[y >> 4] >> ((y & 15) * 2);
-            if (!w) { for (; y <= end; y++, p += SCR_W) *(u32 *)p = grad[y]; continue; }   /* clear sky */
-            for (; y <= end; y++, p += SCR_W, w >>= 2) {
-                u32 v = grad[y];
-                int k = w & 3;
-                if (k == 2) v = PIX2(6) * 0x10001u;
-                else if (k == 1) v = (y & 1) ? ((v & 0xFFFF0000u) | PIX2(7)) : ((v & 0xFFFFu) | ((u32)PIX2(7) << 16));
-                *(u32 *)p = v;
-            }
+#ifndef HOST
+        for (; y + 3 <= end; y += 4, dst += SCR_W * 4) {
+            u32 v = *sky++;
+            volatile u8 *p = (volatile u8 *)dst;
+            p[0] = v;
+            p[SCR_W*2] = v >> 8;
+            p[SCR_W*4] = v >> 16;
+            p[SCR_W*6] = v >> 24;
         }
-        for (; y <= ymin; y++, p += SCR_W) *(u32 *)p = grad[y];
-        for (; y <= ymaxx; y++, p += SCR_W) {             /* the taller of the pair */
-            u32 v = grad[y];
-            if (y < 64 && ((cb[y >> 4] >> ((y & 15) * 2)) & 3) == 2) v = PIX2(6) * 0x10001u;
-            if (ya >= y) p[0] = (u16)v; else p[1] = (u16)(v >> 16);
+#endif
+        for (; y <= end; y++, dst += SCR_W) {
+            u8 pixel = sky[0] >> ((y & 3) * 8);
+            *dst = PIX2(pixel);
+            if ((y & 3) == 3) sky++;
         }
     }
 }
@@ -1911,11 +1895,9 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
         cflat[cy * CFW + cx] = (u16)v;
     }
 #endif
-    for (int a = 0; a < 256; a++)
-        for (int y = 0; y < 64; y++) cloud_bits[a][y >> 4] |= (u32)(clouds[(y << 8) + a] & 3) << ((y & 15) * 2);
     for (int i = 0; i < 128 * 128; i++) tile_pal[i] = tile_base[ground_tile[i]];
     for (int x = 0; x < SCR_W; x++) {
-        col_ang[x] = (u8)(-(iatan2(2 * x + 1 - SCR_W, 2 * FX) >> 4));
+        col_ang[x] = (u16)(-(iatan2(2 * x + 1 - SCR_W, 2 * FX) >> 2));
         col_k[x] = ((2 * x + 1 - SCR_W) * 65536) / (2 * FX);
     }
     for (int i = 0; i < 128; i++) {

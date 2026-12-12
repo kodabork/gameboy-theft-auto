@@ -3,7 +3,7 @@
 ## Codex preview
 
 - Target 30 fps with a minimum of 23 while preserving image quality. The matched
-  preview-art drive improved from 18.23 fps in Test 03 to 19.08 fps in Test 05. Recheck with the full sprite
+  preview-art drive improved from 18.23 fps in Test 03 to 19.23 fps in Test 06. Recheck with the full sprite
   build and verify boot, saves, play and timing on a physical GBA before tagging v2.2.
 - Check all viewing angles in motion for the 39 cars. Test 05 includes a first pass on the R8 and Raptor lamps, paint and wheels.
 - Playtest the new golf swing, course views, ball flight and putting across all nine holes.

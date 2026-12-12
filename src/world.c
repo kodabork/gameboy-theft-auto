@@ -209,13 +209,13 @@ __attribute__((section(".romcode"))) void palette_tod(volatile u16 *out, const u
     }
     /* lit windows: the glass in the light variant glows a warm yellow after dark */
     for (int f = 0; f < 4; f++) {
-        int k = WPAL(MAT_GLASS, f, 1), u = n * (4 - f) * 5 / 32;    /* about 60% of the way to lamp-light, fading with distance */
+        int k = WPAL(MAT_GLASS, f, 1), u = n * (4 - f) * 6 / 32;    /* about 75% of the way to lamp-light, fading with distance */
         u16 c = out[k];
         int r = (c & 31) << 3, g = ((c >> 5) & 31) << 3, b = ((c >> 10) & 31) << 3;
         out[k] = rgb15(r + ((214 - r) * u >> 8), g + ((168 - g) * u >> 8), b + ((96 - b) * u >> 8));
     }
     /* sky: day gradient, then sunset orange at the horizon, then navy night */
-    static const u8 night_top[3] = { 10, 16, 40 }, night_hor[3] = { 34, 42, 72 }, dusk_top[3] = { 90, 80, 140 }, dusk_hor[3] = { 250, 150, 80 };
+    static const u8 night_top[3] = { 10, 16, 40 }, night_hor[3] = { 34, 42, 72 }, dusk_top[3] = { 76, 70, 141 }, dusk_hor[3] = { 255, 164, 95 };
     for (int i = 0; i < 8; i++) {
         u16 c = day[i];
         int r = (c & 31) << 3, g = ((c >> 5) & 31) << 3, b = ((c >> 10) & 31) << 3;
@@ -223,8 +223,11 @@ __attribute__((section(".romcode"))) void palette_tod(volatile u16 *out, const u
         int nr = night_top[0] + ((night_hor[0] - night_top[0]) * t >> 8), ng = night_top[1] + ((night_hor[1] - night_top[1]) * t >> 8), nb = night_top[2] + ((night_hor[2] - night_top[2]) * t >> 8);
         if (i >= 6) { nr += 14; ng += 14; nb += 16; }      /* clouds catch a little city glow */
         int dr = dusk_top[0] + ((dusk_hor[0] - dusk_top[0]) * t >> 8), dg = dusk_top[1] + ((dusk_hor[1] - dusk_top[1]) * t >> 8), db = dusk_top[2] + ((dusk_hor[2] - dusk_top[2]) * t >> 8);
-        r = r + ((dr - r) * w >> 9); g = g + ((dg - g) * w >> 9); b = b + ((db - b) * w >> 9);   /* half-strength dusk tint */
+        /* Keep the sunlit rim distinct from the violet cloud base. */
+        if (i == 6) { dr = 255; dg = 209; db = 157; }
+        if (i == 7) { dr = 181; dg = 116; db = 145; }
         r = nr + ((r - nr) * dl >> 8); g = ng + ((g - ng) * dl >> 8); b = nb + ((b - nb) * dl >> 8);
+        r += (dr - r) * w >> 8; g += (dg - g) * w >> 8; b += (db - b) * w >> 8;
         out[i] = rgb15(clamp255(r), clamp255(g), clamp255(b));
     }
 }

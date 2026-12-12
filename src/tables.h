@@ -8,5 +8,5 @@ extern const unsigned char ground_tile[128*128];
 extern const unsigned short psg_sq[128];
 extern const unsigned short psg_wave[128];
 extern const int recip_atan[512];
-extern const unsigned char clouds[64*256];
+extern const unsigned int sky_panorama[1024*21];
 #endif
