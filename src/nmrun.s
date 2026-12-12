@@ -30,6 +30,7 @@
     .equ RS_ZT, 44
     .equ RS_SB, 48
     .equ RS_OK, 50                      @ pad0[0]: r7-r9 hold the current segment's lat, dlat, zone table
+    .equ RS_LOCAL, 51                   @ cached chunk-local segment index, 255 invalid
     .equ RS_LANES, 53
     .equ RS_SEGS, 56
     .equ FR, 60                         @ 9 pushed registers + 60 = 96 bytes: the stack stays 8-byte aligned
@@ -92,6 +93,12 @@ nm_run_a:
     ldrb    r12, [r12, lr, lsr #21]     @ + ((u >> 21) & 31)
     cmp     r12, #127
     bhs     .Lbg
+    @ Crossing a cell boundary often stays on the same road. Its local
+    @ index is unique within the chunk, so skip the ROM indirection.
+    ldrb    lr, [sp, #RS_LOCAL]
+    cmp     r12, lr
+    beq     .Lsame
+    strb    r12, [sp, #RS_LOCAL]
     ldr     lr, [sp, #RS_LIST]
     add     r12, lr, r12, lsl #1
     ldrh    r12, [r12]
@@ -100,6 +107,7 @@ nm_run_a:
     ldr     lr, [sp, #RS_SEG]
     cmp     r12, lr
     bne     .Lsegnew
+.Lsame:
     ldrb    lr, [sp, #RS_OK]            @ same segment as the last cell, and no background cell since:
     cmp     lr, #0                      @ r7 (stepped every pixel), r8 and r9 still hold its values
     bne     .Lseg0
@@ -233,6 +241,8 @@ nm_run_a:
 @ ---- the chunk changed: key in r12
 .Lchunk:
     push    {r0-r3, r12, lr}
+    mov     r0, #255
+    strb    r0, [sp, #24 + RS_LOCAL]
     add     r0, sp, #24
     mov     r1, r12
     bl      nm_chunk_ld

@@ -260,8 +260,13 @@ tex_column:
     mov     r1, r1, lsl #16
     mov     r3, r6, lsl #16
     ldrb    r12, [r2]
-    subs    r0, r0, #8
-    blt     2f
+@ Enter an eight-row loop partway through for the short first group.
+@ All callers pass n > 0. Each row occupies exactly three instructions.
+    rsb     lr, r0, #0
+    and     lr, lr, #7
+    add     lr, lr, lr, lsl #1
+    add     pc, pc, lr, lsl #2
+    nop
 1:
     .rept 8
     strb    r12, [r11], #240
@@ -269,50 +274,33 @@ tex_column:
     ldrbcs  r12, [r2, #1]!
     .endr
     subs    r0, r0, #8
-    bge     1b
-2:  adds    r0, r0, #8
-    beq     4f
-    rsb     r0, r0, #8
-    add     r0, r0, r0, lsl #1
-    add     pc, pc, r0, lsl #2
-    nop
-    .rept 8
-    strb    r12, [r11], #240
-    adds    r1, r1, r3
-    ldrbcs  r12, [r2, #1]!
-    .endr
-4:  ldr     pc, [sp], #4
-@ mixed variants (texcol): even rows from the start row's variant
+    bgt     1b
+    ldr     pc, [sp], #4
+
+@ Mixed fog variants. The last row is always from r3 when the
+@ exclusive end is even. This also aligns odd-length first groups.
 .Lrunm:
-    sub     r12, r10, r0
-    tst     r12, #1
+    tst     r10, #1
     movne   r12, r2
     movne   r2, r3
     movne   r3, r12
-    subs    r0, r0, #4
-    blt     2f
+    rsb     lr, r0, #0
+    and     lr, lr, #7
+    add     lr, lr, lr, lsl #1
+    add     pc, pc, lr, lsl #2
+    nop
 1:
-    .rept 2
+    .rept 4
     ldrb    r12, [r2, r1, lsr #16]
     add     r1, r1, r6
-    ldrb    lr, [r3, r1, lsr #16]
+    strb    r12, [r11], #240
+    ldrb    r12, [r3, r1, lsr #16]
     add     r1, r1, r6
     strb    r12, [r11], #240
-    strb    lr, [r11], #240
     .endr
-    subs    r0, r0, #4
-    bge     1b
-2:  adds    r0, r0, #4
-    beq     4f
-3:  ldrb    r12, [r2, r1, lsr #16]
-    add     r1, r1, r6
-    strb    r12, [r11], #240
-    mov     r12, r2
-    mov     r2, r3
-    mov     r3, r12
-    subs    r0, r0, #1
-    bne     3b
-4:  ldr     pc, [sp], #4
+    subs    r0, r0, #8
+    bgt     1b
+    ldr     pc, [sp], #4
     .ltorg
 
 @ void radar_px_row(u8 *row, int n, u32 u, u32 v, int sxx, int sxy, const u16 *rtab, const u8 *rchunk)
