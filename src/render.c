@@ -938,12 +938,15 @@ __attribute__((section(".romcode"))) static void nm_zones_init(void)
                 if (ln) {
                     if (c == NM_C_AVENUE || c == NM_C_HIGHWAY) {
                         if (a == 0) z = NB_YEL;                       /* double yellow centre line */
-                        else if (a == w / 2) z = NZ_DASHW;            /* lane divider */
+                        else if (a == w / 2 || a == w / 2 + 1) z = NZ_DASHW;            /* lane divider */
                         else if (c == NM_C_HIGHWAY && a == w - 3) z = NB_WHITE;   /* edge line */
                     } else if (a == 0) z = NZ_DASHY;                  /* two-lane street: dashed centre line */
                 }
+                /* A narrow drainage strip separates asphalt from the raised curb. */
+                if (c != NM_C_HIGHWAY && a >= w - 3) z = NB_ASPH - 1;
             } else if (c == NM_C_HIGHWAY) z = NZ_SIDE;
-            else if (a == w) z = 8 + MAT_SIDEWALK * 8;                /* kerb */
+            else if (a == w) z = NB_WHITE;
+            else if (a <= w + 2) z = 8 + MAT_SIDEWALK * 8;                /* kerb */
             else if (a < w + 24) z = 8 + MAT_SIDEWALK * 8 + 1;        /* 3 m sidewalk */
             else z = NZ_SIDE;
             nm_zone[ln][c][a] = (u8)z;
@@ -1188,7 +1191,7 @@ static void draw_ground(void)
         const int fe = fogpair[z >> 5][0][y & 1], fo = fogpair[z >> 5][1][y & 1];
         const int lanes = z < 640;
         u16 *row = FB + y * SCR_W;
-        if (z < 256 && y + 1 < SCR_H) {        /* near rows: one sample per column, shared by two rows */
+        if (z < 448 && y + 1 < SCR_H) {        /* near rows: one sample per column, shared by two rows */
             const int y1 = y + 1;
             const int fe1 = fogpair[z >> 5][0][y1 & 1], fo1 = fogpair[z >> 5][1][y1 & 1];
             const u32 pp0 = (u32)(fe * 0x0101) | ((u32)(fo * 0x0101) << 16), pp1 = (u32)(fe1 * 0x0101) | ((u32)(fo1 * 0x0101) << 16);

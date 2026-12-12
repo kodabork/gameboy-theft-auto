@@ -129,15 +129,15 @@ void world_generate(void)
 #include "assets.h"
 #include "textures.h"
 static const u8 base_rgb[NUM_MATS][3] = {
-    {74,74,77},    /* asphalt  */ {150,147,140}, /* sidewalk */ {200,168,62},  /* yellow */
-    {70,96,52},    /* grass    */ {124,62,48},   /* brick    */ {98,72,58},    /* brownstone */
+    {68,73,82},    /* asphalt  */ {164,160,148}, /* sidewalk */ {242,188,58},  /* yellow */
+    {77,117,60},    /* grass    */ {124,62,48},   /* brick    */ {98,72,58},    /* brownstone */
     {136,135,132}, /* concrete */ {176,156,122}, /* sandstone*/ {82,100,116},  /* glass */
-    {52,72,86},    /* water    */ {196,198,200}, /* white paint / frames */ {56,52,50}, /* trim */
+    {43,90,119},    /* water    */ {220,222,218}, /* white paint / frames */ {56,52,50}, /* trim */
 };
-static const u8 dark_pct[NUM_MATS] = { 92, 88, 80, 88, 74, 74, 78, 76, 66, 86, 82, 74 };
+static const u8 dark_pct[NUM_MATS] = { 76, 83, 80, 88, 74, 74, 78, 76, 66, 86, 82, 74 };
 static const u8 fog_pct[4] = { 0, 20, 46, 80 };
-static const u8 haze[3] = { 170, 174, 178 };
-static const u8 sky_top[3] = { 92, 124, 168 };
+static const u8 haze[3] = { 188, 207, 218 };
+static const u8 sky_top[3] = { 67, 128, 192 };
 
 static u16 rgb15(int r, int g, int b)
 {
@@ -153,8 +153,8 @@ void palette_build(u16 *pal)
         for (int k = 0; k < 3; k++) c[k] = sky_top[k] + (haze[k] - sky_top[k]) * i / 5;
         pal[i] = rgb15(c[0], c[1], c[2]);
     }
-    pal[6] = rgb15(222, 224, 228);        /* cloud */
-    pal[7] = rgb15(178, 184, 194);        /* cloud shade */
+    pal[6] = rgb15(244, 246, 250);        /* cloud */
+    pal[7] = rgb15(178, 198, 222);        /* cloud shade */
     for (int m = 0; m < NUM_MATS; m++)
     for (int f = 0; f < 4; f++)
     for (int l = 0; l < 2; l++) {

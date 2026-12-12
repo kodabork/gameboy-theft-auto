@@ -118,6 +118,20 @@ int nm_bout = 1 << 10;
     if (i0_ <= i1_) for (int j_ = j0_; j_ <= j1_; j_++) { \
         for (int k_ = nm_bstart[j_ * NM_NC + i0_], e_ = nm_bstart[j_ * NM_NC + i1_ + 1]; k_ < e_; k_++) { const NmBld *b = &nm_blds[k_]; __VA_ARGS__ } } } while (0)
 
+/* Bits 0 and 1 mark possible water and buildings respectively. Test every
+   4 m cell touched by the query, including the far edge. At the map border
+   always use the exact path, which also supplies the push-out normal. */
+static ROM_THUMB __attribute__((noinline)) int collision_flags(int x0, int y0, int x1, int y1)
+{
+    if (x0 < M(6) || y0 < M(6) || x1 > NM_UNITS - M(6) || y1 > NM_UNITS - M(6)) return 3;
+    int flags = 0;
+    for (int y = y0 >> 6; y <= (y1 >> 6); y++) {
+        const u8 *row = NM_T(u8, COLLISION) + y * (NM_UNITS >> 6);
+        for (int x = x0 >> 6; x <= (x1 >> 6); x++) flags |= row[x];
+    }
+    return flags;
+}
+
 ROM_THUMB int world_collide(int *px, int *py, int rad)
 {
     int x = *px, y = *py, hit = 0;
@@ -157,6 +171,8 @@ ROM_THUMB int world_first_blocked(const int *px, const int *py, int n, int margi
         if (py[k] < y0) y0 = py[k]; if (py[k] > y1) y1 = py[k];
     }
     x0 -= margin; x1 += margin; y0 -= margin; y1 += margin;
+    int flags = collision_flags(x0, y0, x1, y1);
+    if (!flags) return n;
     const NmBld *cand[24]; int nc = 0;
     int cx0 = (x0 >> 10) - 1, cx1 = (x1 >> 10) + 1, cy0 = (y0 >> 10) - 1, cy1 = (y1 >> 10) + 1;
     if (cx0 < 0) cx0 = 0; if (cy0 < 0) cy0 = 0; if (cx1 >= NM_NC) cx1 = NM_NC - 1; if (cy1 >= NM_NC) cy1 = NM_NC - 1;
@@ -172,7 +188,7 @@ ROM_THUMB int world_first_blocked(const int *px, const int *py, int n, int margi
         }
     for (int q = 0; q < n; q++) {
         int x = px[q], y = py[q];
-        if (nm_is_water(x, y)) return q;
+        if ((flags & 1) && nm_is_water(x, y)) return q;
         for (int i = 0; i < nc; i++) {
             const NmBld *b = cand[i];
             if (x <= b->x0 - margin || x >= b->x1 + margin || y <= b->y0 - margin || y >= b->y1 + margin) continue;
@@ -190,8 +206,10 @@ int car_vs_world(int cx, int cy, int c, int s, int hl, int hw,
     /* the buildings the car can touch: one scan of the chunks round it (every test point and every corner
        inside the car lies within hl + hw of its centre) */
     const int reach = hl + hw;
+    int flags = collision_flags(cx-reach, cy-reach, cx+reach, cy+reach);
+    if (!flags) return 0;
     const NmBld *cand[8]; int nc = 0;
-    NM_NEAR_BLDS(cx, cy, reach < 0 ? 0 : reach, {
+    if (flags & 2) NM_NEAR_BLDS(cx, cy, reach < 0 ? 0 : reach, {
         if (b->x1 < cx - reach || b->x0 > cx + reach || b->y1 < cy - reach || b->y0 > cy + reach) continue;
         if (nc < 8) cand[nc++] = b;
     });
@@ -202,7 +220,7 @@ int car_vs_world(int cx, int cy, int c, int s, int hl, int hw,
         int px = cx + ((f * c + r * s) >> 14);
         int py = cy + ((f * s - r * c) >> 14);
         int tnx, tny;
-        int d = nm_water_push(px, py, &tnx, &tny);       /* point_in_buildings over the candidates */
+        int d = (flags & 1) ? nm_water_push(px, py, &tnx, &tny) : 0;       /* point_in_buildings over the candidates */
         for (int k = 0; k < nc; k++) {
             const NmBld *b = cand[k];
             if (px <= b->x0 || px >= b->x1 || py <= b->y0 || py >= b->y1) continue;

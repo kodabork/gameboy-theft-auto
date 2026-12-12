@@ -1416,6 +1416,28 @@ def nav_pack(nodes, edges, adj, segref):
     return [('nav_nodes', bytes(nb)), ('nav_nedges', bytes(ne)), ('nav_edges', bytes(eb)), ('nav_pts', bytes(pb)), ('nav_segref', sr)], \
            dict(nav_nodes=len(nodes), nav_edges=len(edges), nav_pts=npts)
 
+def collision_grid(chunks, table, side, buildings):
+    """Conservative 4 m cells. A clear bit rules out a whole class of tests."""
+    import struct
+    grid = np.zeros((NC * 16, NC * 16), np.uint8)
+    wet = np.zeros(256, bool)
+    wet[0x81] = True
+    masks = []
+    for ids, cells in chunks:
+        for i, seg in enumerate(ids):
+            wet[i] = 0x81 in side[seg]
+        # Each road reference may have water on either side, even on bridges.
+        mask = wet[cells].reshape(16, 2, 16, 2).any(axis=(1, 3))
+        masks.append(mask)
+    for pos, idx in enumerate(table):
+        y, x = divmod(pos, NC)
+        grid[y*16:y*16+16, x*16:x*16+16] = masks[idx]
+    # Use the final integer bounds, including rails and both far edges.
+    for off in range(0, len(buildings), 56):
+        x0, y0, x1, y1 = struct.unpack_from('<4H', buildings, off+16)
+        grid[y0//64:y1//64+1, x0//64:x1//64+1] |= 2
+    return grid.tobytes()
+
 def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs=(), navcounts=None, shops=(), dist=(b'', [])):
     import struct
     r = random.Random(5)
@@ -1518,6 +1540,7 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
     secs = [('chunk_tab', ct), ('chunk_rec', bytes(cb)), ('chunk_cells', bytes(cells)), ('seg_refs', bytes(refs)), ('segs', bytes(sb)),
             ('bld_start', bstart), ('blds', bytes(bb)), ('tree_start', tstart), ('trees', tb), ('tree_kind', tk),
             ('lamp_start', lstart), ('lamps', lb), ('hmap', HC.tobytes()), ('radar_tab', rt), ('radar_chunks', bytes(rchunks)), ('shops', shb), ('dist_chunk', dist[0]), ('tower_start', wstart), ('towers', bytes(wb))] + list(navsecs)
+    secs.append(('collision', collision_grid(chunks, table, side, bb)))
     HDR = 8 + 8 * len(secs)
     out = bytearray(); offs = []
     pos = HDR

@@ -4668,7 +4668,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     if (pl.in_car >= 0) {
         tx = cars[pl.in_car].x >> 8; ty = cars[pl.in_car].y >> 8; camh = M(2.6);
         int v = cars[pl.in_car].speed / 4096; if (v < 0) v = 0; if (v > 70) v = 70;
-        want = M(6.4) + v * M(2) / 70;
+        want = M(7.6) + v * M(1.5) / 70;  /* keep rear bumper above the boost meter */
         {   /* tall or long vehicles (vans, trucks, ambulances): a higher, further camera sees over the roof */
             int set = car_set_of(cars[pl.in_car].model), hl, hw;
             int ex = car_lamps[set < 0 ? 0 : set][4] - M(1.5);

@@ -59,9 +59,17 @@ static void make_tiles(void)
         }
     }
     PAL_OBJ[1] = 0x7FFF; PAL_OBJ[2] = 0x0842;
-    /* nitro bar tiles: 12 = full (cyan), 13 = empty frame */
-    for (int y = 0; y < 8; y++) { OBJ_TILES[12 * 8 + y] = (y >= 2 && y <= 5) ? 0x33333333 : 0x22222222; OBJ_TILES[13 * 8 + y] = (y >= 2 && y <= 5) ? 0x20000002 : 0x22222222; }
-    PAL_OBJ[3] = 0x7FE0 | 0x0000; PAL_OBJ[3] = (31 << 10) | (28 << 5) | 6;
+    /* Eight individually shaded boost cells. The dark inset stays visible
+       over pale road surfaces even with an empty tank. */
+    for (int y = 0; y < 8; y++) {
+        u32 fill = y == 2 ? 0x24444442 : y == 5 ? 0x25555552 : 0x23333332;
+        OBJ_TILES[12 * 8 + y] = y >= 2 && y <= 5 ? fill : 0x22222222;
+        OBJ_TILES[13 * 8 + y] = y >= 2 && y <= 5 ? 0x26666662 : 0x22222222;
+    }
+    PAL_OBJ[3] = (31 << 10) | (28 << 5) | 6;
+    PAL_OBJ[4] = (31 << 10) | (31 << 5) | 20;
+    PAL_OBJ[5] = (22 << 10) | (15 << 5) | 2;
+    PAL_OBJ[6] = (10 << 10) | (6 << 5) | 4;
     /* HUD text glyphs (tiles 592..), palette banks 2 white, 3 yellow, 4 red, 5 black */
     for (int g = 0; g < hud_nglyphs(); g++) { u32 t[8]; hud_glyph_tile(g, t); for (int y = 0; y < 8; y++) OBJ_TILES[(80 + g) * 8 + y] = t[y]; }
     static const u16 tcol[4] = { 0x7FFF, 0x03FF, 0x10DF, 0x0000 };
@@ -225,7 +233,7 @@ int main(void)
     EWRAM_BSS static u32 radar_buf[64 * 8];
     u32 frame_n = 0;
     /* 13 gun pickup (cyan), 14 health cross (red), 15 gun outline (white) */
-    static const u16 radar_pal[16] = { 0, 0x1484, 0x318C, 0x5145, 0x7FFF, 0x7EBA, 0x13FF, 0x13E4, 0x033F, 0x7D08, 0x2529, 0x1A46, 0x3ED8, 0x7FE4, 0x0C7F, 0x7C1F };
+    static const u16 radar_pal[16] = { 0, 0x1CC4, 0x4E71, 0x51C5, 0x7FFF, 0x7EBA, 0x13FF, 0x13E4, 0x033F, 0x7D08, 0x2529, 0x1A46, 0x3ED8, 0x7FE4, 0x0C7F, 0x7C1F };
     for (int i = 0; i < 16; i++) PAL_OBJ[16 + i] = radar_pal[i];
     REG_DISPCNT = 0x0004 | 0x0400 | 0x1000 | 0x0040;   /* mode 4, BG2, OBJ, 1D */
 #if defined(BENCH) || defined(DEBUG_SWEEP)

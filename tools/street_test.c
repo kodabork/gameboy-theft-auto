@@ -9,6 +9,31 @@ int main(int argc, char **argv)
 #ifdef NEWMAP
     { void nm_init(void); nm_init(); }         /* new map: load build/newmap/newmap.bin */
 #endif
+#ifdef NEWMAP
+    if (argc > 1 && argv[1][0] == 'g') {
+        /* Verify the broad phase against the exact tables, including bridge
+           segments with water on just one side and inclusive rail bounds. */
+        const u8 *grid = NM_T(u8, COLLISION);
+        int stride = NM_UNITS >> 6;
+        for (int y = 0; y < NM_UNITS; y += 32)
+            for (int x = 0; x < NM_UNITS; x += 32) {
+                int c = nm_cell(x, y), wet = c == NM_WATER;
+                if (c < NM_JUNCTION) {
+                    const NmSeg *s = nm_seg_of(x, y, c);
+                    wet = s->side0 == NM_WATER || s->side1 == NM_WATER;
+                }
+                if (wet && !(grid[(y >> 6)*stride + (x >> 6)] & 1)) return 1;
+            }
+        for (int i = 0; i < NM_N_BLDS; i++) {
+            const NmBld *b = &nm_blds[i];
+            for (int y = b->y0 >> 6; y <= (b->y1 >> 6); y++)
+                for (int x = b->x0 >> 6; x <= (b->x1 >> 6); x++)
+                    if (!(grid[y*stride + x] & 2)) return 1;
+        }
+        puts("Collision grid covers every water cell, building and rail");
+        return 0;
+    }
+#endif
     game_init(); new_game_state(); gstate = GS_PLAY; mission = NMISSIONS;      /* free roam */
     if (pl.in_car >= 0) { cars[pl.in_car].ai = AI_NONE; pl.in_car = -1; }
     if (argc > 1 && argv[1][0] == 'r') {
