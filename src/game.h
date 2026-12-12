@@ -50,6 +50,9 @@ typedef struct {
     int map;                                     /* pause menu > MAP: the whole city on screen */
     wpos16 map_x[MAX_MAP_ICONS], map_y[MAX_MAP_ICONS]; u8 map_t[MAX_MAP_ICONS]; int map_n;   /* 10 + shop type, 1 job */
     int map_cx, map_cy, map_upp;                 /* the map view: centre (units) and units per screen pixel */
+#define GARAGE_BAYS 6
+    int garage_open, bay, angle, preview, current_set, condition;
+    u16 bays[GARAGE_BAYS];
 } GameHud;
 void hud_draw(u16 *fb);
 int hud_map_span(void);                          /* the map's width (units) and its first unit */

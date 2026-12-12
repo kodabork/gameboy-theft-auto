@@ -3830,6 +3830,37 @@ static void club_read(void)
     for (unsigned i = 0; i < sizeof cst; i++) b[i] = SRAM_B(CLUB_AT + i);
     if (cst.magic != CLUB_MAGIC || cst.sum != (u32)cst.tips * 31u + (u32)cst.dances * 7u + 0x5A5Au) cst.magic = 0, cst.tips = 0, cst.dances = 0;
 }
+/* Optional save extension. Each bay packs set+1 in six bits and damage
+   in ten. An old save, bad checksum or mismatched main slot loads empty. */
+#define GARAGE_AT 464
+#define GARAGE_MAGIC 0x31475247u
+typedef struct { u32 magic, owner; u16 bay[GARAGE_BAYS]; u32 sum; } Garage;
+_Static_assert(CLUB_AT + sizeof cst <= GARAGE_AT && GARAGE_AT + sizeof(Garage) <= 512, "garage SRAM");
+_Static_assert(CAR_NSETS < 64 && CAR_FIRE < 1024, "garage encoding");
+EWRAM_BSS static Garage garage;
+static u32 garage_sum(const Garage *g)
+{
+    u32 sum = g->owner ^ GARAGE_MAGIC;
+    for (int i = 0; i < GARAGE_BAYS; i++) sum = (sum ^ g->bay[i]) * 16777619u;
+    return sum;
+}
+static void garage_write(u32 owner)
+{
+    garage.magic = GARAGE_MAGIC; garage.owner = owner; garage.sum = garage_sum(&garage);
+    const u8 *b = (const u8 *)&garage;
+    for (unsigned i = 0; i < sizeof garage; i++) SRAM_B(GARAGE_AT + i) = b[i];
+}
+static void garage_read(u32 owner)
+{
+    Garage g;
+    for (unsigned i = 0; i < sizeof g; i++) ((u8 *)&g)[i] = SRAM_B(GARAGE_AT + i);
+    if (g.magic != GARAGE_MAGIC || g.owner != owner || g.sum != garage_sum(&g)) return;
+    for (int i = 0; i < GARAGE_BAYS; i++) {
+        int set = g.bay[i] >> 10;
+        if (set && set <= CAR_NSETS && (g.bay[i] & 1023) < CAR_FIRE) garage.bay[i] = g.bay[i];
+    }
+}
+
 static void stats_read(void)
 {
     Stats t; u8 *b = (u8 *)&t;
@@ -3863,17 +3894,22 @@ static void save_write(void)
     for (unsigned i = 0; i < sizeof d; i++) SRAM_B(i) = b[i];
     stats_write();
     club_write();
+    garage_write(d.sum);
 }
 
 /* ------------------------------------------------------------ title / pause / dialog */
 static void new_game_state(void)
 {
+    for (int i = 0; i < GARAGE_BAYS; i++) garage.bay[i] = 0;
+    g_hud.garage_open = g_hud.bay = 0;
     cst.tips = 0; cst.dances = 0;
     { u8 *z = (u8 *)&st; for (unsigned i = 0; i < sizeof st; i++) z[i] = 0; }
 #ifdef DEBUG_HOUR                              /* test builds: a new game starts at this hour */
     st.play_s = (DEBUG_HOUR + 15) % 24 * 60;
 #endif
-    if (pl.in_car >= 0) cars[pl.in_car].ai = AI_NONE;
+    /* A continued game restores the driven vehicle in slot zero. Retire
+       the previous driver slot so a recalled car cannot appear twice. */
+    if (pl.in_car > 0) cars[pl.in_car].active = 0;
     pl.in_car = 0; pl.hp = 100; pl.money = 0; pl.owned = 0; pl.weapon = 0; pl.dead_t = 0;
     for (int i = 0; i < 6; i++) pl.ammo[i] = 0;
     for (int i = 0; i < MAX_ROCKETS; i++) rockets[i].active = 0;
@@ -3910,6 +3946,7 @@ static void load_game(const SaveData *d)
     new_game_state();
     stats_read();                                  /* after the reset, which clears the stats */
     club_read();
+    garage_read(d->sum);
     mission = d->mission & 255; story_flags = d->mission >> 8; pl.money = d->money; pl.hp = d->hp > 0 ? d->hp : 100;
     pl.owned = d->owned; pl.weapon = d->weapon;
     for (int i = 1; i < 5; i++) pl.ammo[i] = d->ammo[i];
@@ -3954,6 +3991,129 @@ static void stats_show(void)                       /* fills g_hud.stats_line[] f
     for (int i = 0; i < n; i++) g_hud.stats_line[i] = lines[i];
     g_hud.stats_n = n;
 }
+/* Look for an unobstructed space on the nearest street. Nothing changes
+   until we have both a free vehicle slot and a safe position. */
+static int garage_space(int model, int *px, int *py, int *head)
+{
+    int hl, hw;
+    dims_of(model, &hl, &hw);
+#ifdef NEWMAP
+    int si = nav_nearest_seg(plx(), ply(), 1);
+    if (si < 0) return 0;
+    const NmSeg *s = &nm_segs[si];
+    int dx = plx() - s->mx, dy = ply() - s->my;
+    int t = (dx*s->tx + dy*s->ty) >> 14;
+    int side = dy*s->tx > dx*s->ty ? 1 : -1;
+    int angle = iatan2(s->ty, s->tx);
+    static const int offsets[] = {0, 4, -4, 8, -8, 12, -12};
+    for (int j = 0; j < 2; j++, side = -side)
+    for (unsigned i = 0; i < sizeof offsets / sizeof offsets[0]; i++) {
+        int u = t + M(offsets[i]), v = side * (s->w8*2 - hw - M(0.3));
+        if (iabs(u) + hl > s->hl) continue;
+        int x = s->mx + ((u*s->tx - v*s->ty) >> 14);
+        int y = s->my + ((u*s->ty + v*s->tx) >> 14);
+        if (dist_approx(x-plx(), y-ply()) > M(16)) continue;
+        int cell = nm_cell(x,y);
+        if (cell >= NM_JUNCTION || nm_seg_of(x,y,cell) != s) continue;
+        int a = (angle + (side > 0 ? 2048 : 0)) & 4095;
+#else
+    {
+        int x = plx(), y = ply(), a = pl.head >> 8;
+#endif
+        if (world_point_blocked(x, y, hl + hw/2)) continue;
+        int busy = 0;
+        for (int k = 0; k < ncars && !busy; k++)
+            if (cars[k].active && k != pl.in_car &&
+                dist_approx((cars[k].x>>8)-x, (cars[k].y>>8)-y) < M(7)) busy = 1;
+        for (int k = 0; k < MAX_PEDS && !busy; k++)
+            if (peds[k].active && dist_approx((peds[k].x>>8)-x, (peds[k].y>>8)-y) < hl+M(0.6)) busy = 1;
+        if (!busy) { *px = x; *py = y; *head = a; return 1; }
+    }
+    return 0;
+}
+
+static const char *garage_block(void)
+{
+    if (mstate == 1 || wanted || pl.dead_t) return "FINISH THE JOB OR CHASE FIRST";
+    if (pl.in_car < 0) return 0;
+    const Car *c = &cars[pl.in_car];
+    if (IS_WRECK(c) || c->dmg >= CAR_FIRE || car_set_of(c->model) < 0) return "CAR TOO DAMAGED";
+    if (pl.in_car >= SLOT_POLICE0) return "SPECIAL VEHICLE IN USE";
+    if (iabs(c->speed) > Q8(M(0.5)) || iabs(c->vx) + iabs(c->vy) > Q8(M(0.8))) return "STOP THE CAR FIRST";
+    return 0;
+}
+static const char *garage_exchange(int bay)
+{
+    const char *reason = garage_block();
+    if (reason) return reason;
+    int slot = pl.in_car;
+    u16 incoming = garage.bay[bay], outgoing = 0;
+    if (slot >= 0) outgoing = ((car_set_of(cars[slot].model)+1) << 10) | cars[slot].dmg;
+    if (!incoming) {
+        if (!outgoing) return "DRIVE A CAR TO STORE IT";
+        toggle_car();
+        if (pl.in_car >= 0) return "NO ROOM TO EXIT";
+        cars[slot].active = 0;
+    } else {
+        if (slot < 0) {
+            for (slot = SLOT_PARKED0; slot < SLOT_PARKED_END && cars[slot].active; slot++) {}
+            if (slot == SLOT_PARKED_END) return "NO PARKING SPACE AVAILABLE";
+        }
+        int x, y, a, model = CAR_COUPE_BLUE + ((incoming >> 10)-1)*CAR_SET_FRAMES;
+        if (!garage_space(model, &x, &y, &a)) return "MOVE NEAR A CLEAR STREET";
+        Car *c = &cars[slot];
+        for (unsigned i = 0; i < sizeof *c; i++) ((u8 *)c)[i] = 0;
+        c->model = model; c->active = 1; c->dmg = incoming & 1023;
+        pl.x = c->x = Q8(x); pl.y = c->y = Q8(y);
+        cam_ang = pl.head = c->head = Q8(a);
+        pl.in_car = slot; pl.moving = 0; g_snd.sfx |= SFX_START;
+    }
+    garage.bay[bay] = outgoing;
+    g_snd.door = 1;
+    return 0;
+}
+
+/* Pick a single scale for the entire rotation. The tallest vans would
+   lose their roof in a close-up and must use a smaller fleet sheet. */
+static int garage_frame(int set, int angle)
+{
+    int model = CAR_COUPE_BLUE + set*CAR_SET_FRAMES;
+    for (int level = 0; level < 3; level++) {
+        int first = car_frame(model, level, 0);
+        int last = car_frame(model, level, 2048);
+        int i = first;
+        while (i <= last && spr_frames[i].h <= 79) i++;
+        if (i > last) return car_frame(model, level, angle);
+    }
+    return car_frame(model, 3, angle);
+}
+
+static void garage_menu(u16 keys, u16 pressed, int dt)
+{
+    GameHud *h = &g_hud;
+    if (pressed & KEY_B) { h->garage_open = 0; menu_sel = 5; return; }
+    if (pressed & (KEY_LEFT | KEY_RIGHT)) {
+        h->bay = (h->bay + (pressed & KEY_LEFT ? GARAGE_BAYS-1 : 1)) % GARAGE_BAYS;
+        h->menu_note = 0; g_snd.step = 1;
+    }
+    if (keys & (KEY_L | KEY_R)) h->angle = (h->angle + (keys & KEY_L ? -1 : 1)*dt/8) & 4095;
+    if (pressed & KEY_A) {
+        h->menu_note = garage_exchange(h->bay);
+        if (!h->menu_note) {
+            h->garage_open = 0; gstate = GS_PLAY;
+            msg(pl.in_car < 0 ? "CAR STORED" : garage.bay[h->bay] ? "CARS SWAPPED" : "CAR RETRIEVED",
+                "SAVE GAME TO KEEP CHANGES", 3);
+            return;
+        }
+    }
+    for (int i = 0; i < GARAGE_BAYS; i++) h->bays[i] = garage.bay[i];
+    h->current_set = pl.in_car < 0 ? -1 : car_set_of(cars[pl.in_car].model);
+    int set = garage.bay[h->bay] >> 10;
+    int preview = set ? set-1 : h->current_set;
+    h->condition = set ? 100 - (garage.bay[h->bay] & 1023)/10 : pl.in_car < 0 ? 0 : 100 - cars[pl.in_car].dmg/10;
+    h->preview = preview < 0 ? -1 : garage_frame(preview, h->angle);
+}
+
 static void meta_update(u16 keys, u16 pressed, int dt)
 {
     g_snd.engine_vol = 0; g_snd.skid = 0; g_snd.horn = 0; g_snd.siren = 0; g_snd.nitro = 0;
@@ -4053,6 +4213,11 @@ static void meta_update(u16 keys, u16 pressed, int dt)
         return;
     }
     if (gstate == GS_PAUSE) {
+        if (g_hud.garage_open) {
+            garage_menu(keys, pressed, dt);
+            if (g_hud.garage_open || gstate != GS_PAUSE) return;
+            pressed = 0; up = down = 0;
+        }
         if (stats_page) { stats_show(); if (pressed & (KEY_A | KEY_B | KEY_START)) { stats_page = 0; g_snd.door = 1; } return; }
         if (map_page) {                           /* the whole city: every shop and the next job marker */
             int n = 0;
@@ -4080,15 +4245,15 @@ static void meta_update(u16 keys, u16 pressed, int dt)
             if (pressed & (KEY_A | KEY_B | KEY_START)) { map_page = 0; g_hud.map = 0; g_snd.door = 1; }
             return;
         }
-        static const char *items[6] = { "RESUME", "MAP", "SAVE GAME", "", "STATS", "QUIT TO TITLE" };
-        for (int i = 0; i < 6; i++) g_hud.menu_item[i] = items[i];
+        static const char *items[7] = { "RESUME", "MAP", "SAVE GAME", "", "STATS", "GARAGE", "QUIT TO TITLE" };
+        for (int i = 0; i < 7; i++) g_hud.menu_item[i] = items[i];
         EWRAM_BSS static char rbuf[24];
         { const char *a = "RADIO: ", *b = g_snd.radio_on ? station_name[g_snd.station] : "OFF"; int n = 0; while (*a) rbuf[n++] = *a++; while (*b && n < 23) rbuf[n++] = *b++; rbuf[n] = 0; }
         g_hud.menu_item[3] = rbuf;
-        g_hud.menu_n = 6; g_hud.menu_title = "PAUSED";
+        g_hud.menu_n = 7; g_hud.menu_title = "PAUSED";
         g_hud.menu_note = menu_note == 1 ? "GAME SAVED" : menu_note == 2 ? "CAN'T SAVE DURING A JOB OR CHASE" : 0;
         if (up && menu_sel > 0) { menu_sel--; g_snd.step = 1; }
-        if (down && menu_sel < 5) { menu_sel++; g_snd.step = 1; }
+        if (down && menu_sel < 6) { menu_sel++; g_snd.step = 1; }
         g_hud.menu_sel = menu_sel;
         if (pressed & KEY_START) { gstate = GS_PLAY; return; }
         if (pressed & KEY_B) { gstate = GS_PLAY; return; }
@@ -4100,7 +4265,12 @@ static void meta_update(u16 keys, u16 pressed, int dt)
             case 2: if (mstate == 1 || wanted > 0 || pl.dead_t > 0) menu_note = 2; else { save_write(); has_save = 1; menu_note = 1; } break;
             case 3: radio_step(1); g_hud.radio_t = 0; break;
             case 4: stats_page = 1; break;
-            case 5: gstate = GS_TITLE; title_sub = 0; menu_sel = has_save ? 1 : 0; g_snd.radio_on = 0; break;
+            case 5:
+                g_hud.garage_open = 1; g_hud.angle = 1536;
+                g_hud.menu_note = garage_block();
+                garage_menu(0, 0, 0);
+                break;
+            case 6: gstate = GS_TITLE; title_sub = 0; menu_sel = has_save ? 1 : 0; g_snd.radio_on = 0; break;
             }
         }
         return;
@@ -4123,7 +4293,7 @@ static void meta_update(u16 keys, u16 pressed, int dt)
 int game_title_active(void) { return gstate == GS_TITLE; }
 /* time of day in minutes (0..1439): one game minute per real second of play, starting at 9:00 */
 int game_tod(void) { return (9 * 60 + st.play_s) % 1440; }
-int game_daylight_screen(void) { return gstate == GS_TITLE || gstate == GS_SHOP || gstate == GS_MINI || (gstate == GS_PAUSE && map_page); }
+int game_daylight_screen(void) { return gstate == GS_TITLE || gstate == GS_SHOP || gstate == GS_MINI || (gstate == GS_PAUSE && (map_page || g_hud.garage_open)); }
 
 /* back to the title's minigames list after a game played from the title */
 static void title_back(void)

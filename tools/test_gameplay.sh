@@ -25,3 +25,4 @@ cd ../build
 ./street_test grid
 ./street_test respawn
 ./street_test venues
+./street_test bays

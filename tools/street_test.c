@@ -34,6 +34,59 @@ int main(int argc, char **argv)
     }
 #endif
     game_init(); new_game_state(); gstate = GS_PLAY; mission = NMISSIONS;      /* free roam */
+    if (argc > 1 && argv[1][0] == 'b') {
+        SaveData d;
+        /* Start with no other traffic so every model has the same test street. */
+        for (int i = 1; i < ncars; i++) cars[i].active = 0;
+        for (int i = 0; i < MAX_PEDS; i++) peds[i].active = 0;
+        pl.money = 3141; st.play_s = 19; cst.tips = 80;
+        save_write(); assert(save_read(&d));
+        for (int i = GARAGE_AT; i < 512; i++) sram_sim[i] = 255;
+        load_game(&d);
+        assert(pl.money == 3141 && st.play_s == 19 && cst.tips == 80);
+        assert(pl.in_car == 0 && !garage.bay[0]);
+        mstate = 1; assert(garage_exchange(0)); mstate = 0;
+        wanted = 1; assert(garage_exchange(0)); wanted = 0;
+        cars[0].speed = Q8(M(4)); assert(garage_exchange(0)); cars[0].speed = 0;
+        cars[0].dmg = CAR_FIRE; assert(garage_exchange(0));
+        assert(pl.in_car == 0 && !garage.bay[0]);
+        for (int i = 0; i < GARAGE_BAYS; i++) {
+            pl.in_car = 0; cars[0].active = 1;
+            cars[0].model = CAR_COUPE_BLUE + i*CAR_SET_FRAMES;
+            cars[0].dmg = 101 + 100*i;
+            assert(!garage_exchange(i));
+            assert(pl.in_car < 0 && !cars[0].active);
+        }
+        save_write(); assert(save_read(&d)); load_game(&d);
+        assert(pl.in_car < 0);
+        for (int i = 0; i < GARAGE_BAYS; i++)
+            assert(garage.bay[i] == ((i+1)<<10) + 101 + 100*i);
+        assert(!garage_exchange(0));
+        int driver = pl.in_car;
+        assert(driver >= 0 && !garage.bay[0] && cars[driver].dmg == 101);
+        int x = pl.x, y = pl.y;
+        pl.x = pl.y = Q8(M(1));
+        u16 held = garage.bay[1];
+        assert(garage_exchange(1) && garage.bay[1] == held && pl.in_car == driver);
+        pl.x = x; pl.y = y;
+        assert(!garage_exchange(1));
+        assert(garage.bay[1] == 1024+101 && cars[driver].dmg == 201);
+        for (int i = 0; i < CAR_NSETS; i++) {
+            for (int a = 0; a < 4096; a += 64) {
+                int f = garage_frame(i, a) & 0x7fff;
+                assert(car_set_of(f) == i && spr_frames[f].h <= 79 && spr_frames[f].w <= 240);
+            }
+            garage.bay[0] = (i+1)<<10;
+            assert(!garage_exchange(0));
+            assert(car_set_of(cars[pl.in_car].model) == i);
+        }
+        sram_sim[GARAGE_AT+8] ^= 1;
+        assert(save_read(&d)); load_game(&d);
+        assert(pl.money == 3141 && cst.tips == 80);
+        for (int i = 0; i < GARAGE_BAYS; i++) assert(!garage.bay[i]);
+        puts("Six garage bays, legacy saves, corruption, blocked swaps and all car sets passed");
+        return 0;
+    }
     if (pl.in_car >= 0) { cars[pl.in_car].ai = AI_NONE; pl.in_car = -1; }
 #ifdef NEWMAP
     if (argc > 1 && argv[1][0] == 'v') {

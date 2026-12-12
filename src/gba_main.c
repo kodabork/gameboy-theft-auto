@@ -300,20 +300,21 @@ int main(void)
             else if (mpal) { mpal = 0; palette_tod(PAL_BG, day_pal, m); }
         }
         Camera cam; int nobj;
-        if (!g_hud.shop && !g_hud.mini && !g_hud.map) game_build_scene(&cam, sprs, &nobj); else nobj = 0;
+        int city = !g_hud.shop && !g_hud.mini && !g_hud.map && !g_hud.garage_open;
+        if (city) game_build_scene(&cam, sprs, &nobj); else nobj = 0;
         /* the radar picture goes to its own buffer, so it is built while the last frame may still be
            waiting for its flip (time that would otherwise be spent idle) */
         int part = frame_n++ & 3, radar_new = part == 3;
-        if (!g_hud.shop && !g_hud.mini && !g_hud.map) { radar_build(radar_buf, part); render_prep(&cam, sprs, nobj); }   /* hidden on the 2D screens */
+        if (city) { radar_build(radar_buf, part); render_prep(&cam, sprs, nobj); }   /* hidden on the 2D screens */
         while (flip_req) ;
         u16 *back = (REG_DISPCNT & 0x0010) ? PAGE0 : PAGE1;
         {   int pg = back == PAGE0 ? 0 : 1;              /* this page shows with frame-select = pg */
 #if GROUND_LIGHTS
-            beam_on[pg] = (!g_hud.shop && !g_hud.mini && !g_hud.map) ? (u8)game_beam(beam_tab[pg], beam_lv[pg], &cam) : 0;
+            beam_on[pg] = (city) ? (u8)game_beam(beam_tab[pg], beam_lv[pg], &cam) : 0;
 #else
             beam_on[pg] = 0; (void)pg;
 #endif
-            if (!g_hud.shop && !g_hud.mini && !g_hud.map) {
+            if (city) {
                 render_frame(back, &cam, sprs, nobj);   /* full-screen 2D screens skip the 3D view */
 #if GROUND_LIGHTS
                 if (game_lights(beam_tab[pg], beam_lv[pg], beam_on[pg], &cam)) beam_on[pg] = 1;   /* after the walls are known */
@@ -327,9 +328,9 @@ int main(void)
 #ifdef BENCH
         if (bench_res >= 0) { set_sprite(0, 4, 4, 11); draw_number(1, 12, 4, bench_res, 3); } else
 #endif
-        if (show_fps && !g_hud.title && !g_hud.mini && !g_hud.map) { set_sprite(0, 4, 4, 11); draw_number(1, 12, 4, fps, 2); }
+        if (show_fps && !g_hud.title && !g_hud.mini && !g_hud.map && !g_hud.garage_open) { set_sprite(0, 4, 4, 11); draw_number(1, 12, 4, fps, 2); }
         else for (int i = 0; i < 3; i++) set_sprite(i, 0, 0, -1);
-        int hide = g_hud.title || g_hud.dlg_l1 || g_hud.menu_n || g_hud.shop || g_hud.mini || g_hud.stats_n || g_hud.map;
+        int hide = g_hud.title || g_hud.dlg_l1 || g_hud.menu_n || g_hud.shop || g_hud.mini || g_hud.stats_n || g_hud.map || g_hud.garage_open;
         if (g_hud.in_car && !hide) draw_number(4, 212, 148, g_hud.speed_mph, 3);
         else for (int i = 4; i < 7; i++) set_sprite(i, 0, 0, -1);
         set_sprite(7, 116, 120, g_hud.near_car && !hide ? 10 : -1);

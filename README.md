@@ -14,7 +14,7 @@ written from scratch in C. It's inspired by the GTA IV look but has no Rockstar 
 | Up / Down | Change radio station | Walk forward / back |
 | R | Get out (when slow, or any speed if the car is burning); with A held it is the handbrake | Get in the nearest car (any car) |
 | SELECT | Horn | |
-| START | Pause menu (resume, save, radio station, quit) | |
+| START | Pause menu (map, save, radio, stats, garage, quit) | Same |
 | SELECT + START | Toggle FPS counter | |
 
 ## License
@@ -25,6 +25,26 @@ copyright holder (kodabork).
 The vehicle sprites are made from CC BY 4.0 models; their creators are credited in `art/fleet/CREDITS.md`.
 
 ## Codex preview (unreleased)
+
+### Test 09 • Personal garage
+
+Stop the car and open **START → GARAGE**. All six bays are available from the
+start. Use left/right to select a bay, hold L or R to rotate the preview, and
+press B to go back. In an empty bay the preview shows the car you can store.
+
+| Press A | Empty bay | Occupied bay |
+|---|---|---|
+| Driving | Store your car and step out | Swap your car with the stored one |
+| On foot | No change | Drive the stored car |
+
+Stored cars keep their damage. For pickup or swaps, stand or park near a clear
+street away from junctions. If no space is available, the car stays in its bay.
+Jobs, chases, burning cars and vehicles in reserved police or mission slots
+block transfers.
+
+**Use START → SAVE GAME after changing your collection.** Saving is manual.
+Older saves start with six empty bays. The garage has its own checksum, so a
+damaged garage record leaves the main save readable.
 
 ### Test 08
 

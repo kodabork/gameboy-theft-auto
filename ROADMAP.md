@@ -1,5 +1,14 @@
 # Roadmap
 
+## Gameplay priorities
+
+Test 09 adds a six-bay personal garage. Verify transfers and save continuity
+on hardware. The next priority is repeatable side jobs, starting with fares
+or deliveries that give players a reason to visit the outer islands.
+
+Follow with combat feedback, car customization, map waypoints, a dedicated
+golf pass, more street activity, weather, boats and collectibles.
+
 ## Codex preview
 
 - Target 30 fps with a minimum of 23 while preserving image quality. The matched

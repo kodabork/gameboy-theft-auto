@@ -2,6 +2,7 @@
    at full 240-pixel resolution, health bar, wanted stars, and a rotating radar. */
 #include "engine.h"
 #include "game.h"
+#include "assets.h"
 #include "logo.h"
 #include "portraits.h"
 #include "interiors.h"
@@ -467,6 +468,89 @@ static void floor_draw(void)
     text(193, 149, "B BACK", COL_WHITE, 1);
 }
 
+static const char *const garage_names[CAR_NSETS] = {
+    "AE86", "MUSCLE COUPE", "LONGNOSE COUPE", "FASTBACK", "HOT HATCH", "CITY CAR",
+    "AERO HYPERCAR", "ENDURANCE GT", "FAMILY SEDAN", "COMMUTER WAGON", "TAXI", "OFF-ROADER",
+    "EXPEDITION SUV", "PATROL SEDAN", "MID-ENGINE GT", "SPORT COMPACT", "CREW PICKUP",
+    "PONY COUPE", "MINIVAN", "TWO-TONE GT", "WIDEBODY COUPE", "CLASSIC COUPE", "DELIVERY VAN",
+    "TACTICAL VAN", "CLASSIC MUSCLE", "AMBULANCE", "SPORT HARDTOP", "TOURING COUPE",
+    "MID-ENGINE SPORT", "CLASSIC WEDGE", "PANEL VAN", "TRACK SUPERCAR", "ROADSTER",
+    "HYBRID HATCH", "REAR-ENGINE GT", "BOX AMBULANCE", "TOURING GT", "RETRO PATROL", "HIGHWAY PATROL"
+};
+
+/* The garage uses the fleet's full-resolution column data, including the
+   mirrored views. Centre the whole sprite and leave room for the shadow. */
+static void garage_car(int frame)
+{
+#ifdef HOST
+    extern u8 spr_pack[];
+#else
+    extern const u8 spr_pack[];
+#endif
+    int id = frame & 0x7fff;
+    const SprFrame *f = &spr_frames[id];
+    const u32 *cols = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[id]);
+    const u8 *pix = spr_pack + cols[0];
+    for (int x = 0; x < f->w; x++) {
+        u32 span = cols[x+1];
+        int top = (span >> 16) & 255, end = span >> 24;
+        int sx = (240-f->w)/2 + (frame & 0x8000 ? f->w-1-x : x);
+        for (int y = top; y < end; y++) {
+            int c = pix[(span & 65535) + y-top];
+            int sy = 99-f->h+y;
+            if (c && sy >= 20) put_px(sx, sy, c == SPR_PAL_BASE + SPR_NCOL ? COL_BLACK : c);
+        }
+    }
+}
+static void garage_draw(void)
+{
+    const GameHud *h = &g_hud;
+    int bay = h->bay, set = (h->bays[bay] >> 10) - 1;
+    int preview = set < 0 ? h->current_set : set;
+    char label[] = "BAY 01 / 06";
+    label[5] += bay;
+    rect(0, 0, 240, 160, COL_BLACK);
+    text(7, 3, "GARAGE", COL_WHITE, 2);
+    text(166, 7, label, COL_YELLOW, 1);
+    /* Roller shutter, strip lights, steel posts and painted parking lines. */
+    rect(0, 20, 240, 60, 72);
+    for (int y = 24; y < 80; y += 5) rect(0, y, 240, 1, 73);
+    rect(0, 80, 240, 26, 8);
+    for (int i = 0; i < 2; i++) {
+        int x = i ? 213 : 14;
+        rect(x, 20, 13, 63, COL_BLACK);
+        rect(x+2, 20, 9, 62, 9);
+        for (int k = 0; k < 21; k++) if ((k & 7) < 4) rect(x+2, 59+k, 9, 1, COL_YELLOW);
+        rect(i ? 139 : 43, 22, 58, 5, 77);
+        rect(i ? 141 : 45, 23, 54, 2, COL_WHITE);
+        for (int y = 0; y < 23; y++) rect(i ? 191+y : 45-y, 83+y, 4, 1, 89);
+    }
+    if (preview >= 0) {
+        garage_car(h->preview);
+        text(8, 110, garage_names[preview], COL_WHITE, 1);
+        text(125, 110, "BODY", COL_WHITE, 1);
+        rect(154, 111, 77, 5, 9);
+        rect(154, 111, 77*h->condition/100, 5, h->condition < 35 ? COL_RED : COL_YELLOW);
+    } else text_center(53, "EMPTY BAY", COL_WHITE, 2);
+    for (int i = 0; i < GARAGE_BAYS; i++) {
+        int x = 6+38*i;
+        rect(x, 122, 35, 11, i == bay ? COL_YELLOW : 9);
+        char digit[2] = { '1'+i, 0 };
+        text(x+4, 124, digit, i == bay ? COL_BLACK : COL_WHITE, 1);
+        if (h->bays[i]) {
+            int ink = i == bay ? COL_BLACK : COL_WHITE;
+            rect(x+18, 125, 7, 2, ink); rect(x+15, 127, 13, 3, ink);
+            rect(x+16, 130, 2, 1, ink); rect(x+25, 130, 2, 1, ink);
+        }
+    }
+    const char *action = set < 0 ? (h->current_set < 0 ? "NO CAR" : "STORE") :
+                         (h->current_set < 0 ? "DRIVE" : "SWAP");
+    text(6, 138, "< > BAY   L/R VIEW", COL_WHITE, 1);
+    text(138, 138, "A", COL_YELLOW, 1); text(150, 138, action, COL_WHITE, 1);
+    text(198, 138, "B BACK", COL_WHITE, 1);
+    text_center(150, h->menu_note ? h->menu_note : "USE SAVE GAME TO KEEP CHANGES", COL_YELLOW, 1);
+}
+
 void hud_draw(u16 *fb)
 {
     FBH = fb;
@@ -475,6 +559,7 @@ void hud_draw(u16 *fb)
     g_ntxt = 0;
 #endif
     char buf[32], *p;
+    if (g_hud.garage_open) { garage_draw(); return; }
     if (g_hud.title) {                           /* title screen: pre-drawn artwork */
         static const Img *const lab[7][2] = { { &img_new, &img_new_s }, { &img_cont, &img_cont_s }, { &img_mini, &img_mini_s },
             { &img_bowl, &img_bowl_s }, { &img_pool, &img_pool_s }, { &img_golf, &img_golf_s }, { &img_back, &img_back_s } };
@@ -579,10 +664,10 @@ void hud_draw(u16 *fb)
         return;
     }
     if (g_hud.menu_n) {                          /* pause menu */
-        shade_band(32, 142);
+        shade_band(32, 149);
         text_center(36, g_hud.menu_title, COL_YELLOW, 2);
         draw_menu(56);
-        if (g_hud.menu_note) text_center(128, g_hud.menu_note, COL_WHITE, 1);
+        if (g_hud.menu_note) text_center(137, g_hud.menu_note, COL_WHITE, 1);
         return;
     }
     if (g_hud.radio_t > 0 && g_hud.radio_name) text_center(4, g_hud.radio_name, COL_YELLOW, 1);   /* radio station */
