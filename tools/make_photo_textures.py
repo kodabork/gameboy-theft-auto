@@ -14,6 +14,11 @@ from make_facades import Facade, C, RES
 SRC, OUT_C, OUT_H, PREVIEW = sys.argv[1:5]
 TEX = 10                                   # texels per metre in the game
 TEX_PAL_BASE, TEX_NCOL = 224, 28
+# Dedicated colours for near lightboxes. Keep them out of the general
+# texture quantizer so that brickwork and sky reflections never light up.
+NEON = np.array([(225, 43, 52), (255, 224, 145), (83, 202, 240)], np.float32)/255
+NATURAL = TEX_NCOL - len(NEON)
+SIGN_BASE = TEX_PAL_BASE + NATURAL
 TEX_PAD = 6                                # copies of each column's last texel: rows that sample a little past
                                            # the end of a section (rounding at storey edges) get the edge colour
 
@@ -145,9 +150,12 @@ def glass_mask(f, w, h):
     return np.asarray(mask.resize((w, h), Image.BOX)) >= 160
 
 import signs
+sign_masks = []
 def signed(f, key):
     t = shrink(f)
+    before = t.copy()
     if key: signs.SIGNS[key](t)
+    sign_masks.append(Image.fromarray((np.abs(t-before).max(-1) > .05).astype(np.uint8)*255))
     return np.clip(t, 0, 1)
 tiles = [shrink(t) for t in STOREY] + [signed(t, k) for t, k in zip(GROUND, GSIGN)] + [shrink(t) for t in CORNICE] + TOWERS
 NS, NG, NC, NT = len(STOREY), len(GROUND), len(CORNICE), len(TOWERS)
@@ -162,9 +170,11 @@ STYLES = [((0, 0, 1, 2), (0, 1, 2, 3), 0),          # 0 brick tenement
 # ------------------------------------------------------------------ variants, palette, data
 haze = np.array((188, 207, 218), np.float32) / 255
 fog_pct = (0, 20, 46, 80)
-SHADE = np.array((0.70, 0.74, 0.82), np.float32)
+SUN = np.array((1.23, 1.13, 1.01), np.float32)
+SHADE = np.array((0.74, 0.85, 1.01), np.float32)
 def variant(rgb, light, fog):
-    c = rgb * (1.0 if light else SHADE)
+    grey = rgb.mean(-1, keepdims=True)
+    c = np.clip((grey + 1.35*(rgb-grey)) * (SUN if light else SHADE), 0, 1)
     return c + (haze - c) * fog_pct[fog] / 100
 
 def mips(t):
@@ -186,9 +196,7 @@ for m in range(12):
             c = [v[k] + (hz[k] - v[k]) * fog_pct[fg] // 100 for k in range(3)]
             fixed[8 + m * 8 + fg * 2 + l] = (np.clip(np.array(c) // 8, 0, 31) * 8)
 # Reserve warm night colours for actual windows, keeping masonry unlit.
-for fg in range(4):
-    del fixed[73 + 2*fg]
-fix_idx = np.array(sorted(fixed)); fix_rgb = np.array([fixed[i] for i in fix_idx], np.float32) / 255
+fix_idx = np.array(sorted(set(fixed) - {73, 75, 77, 79})); fix_rgb = np.array([fixed[i] for i in fix_idx], np.float32) / 255
 W_ = np.array((1.0, 1.25, 0.8), np.float32)
 def lab(c): return np.sqrt(np.clip(c, 0, 1)) * W_
 samp = []
@@ -199,16 +207,16 @@ for t in tiles:
         for fg in range(3):
             samp.append(variant(px[rng.choice(len(px), min(len(px), 400), replace=False)], l, fg))
 S = lab(np.concatenate(samp)); F = lab(fix_rgb)
-free = S[rng.choice(len(S), TEX_NCOL, replace=False)]
+free = S[rng.choice(len(S), NATURAL, replace=False)]
 for it in range(25):
     P = np.concatenate([F, free])
     a = np.empty(len(S), np.int32)
     for k in range(0, len(S), 20000): a[k:k + 20000] = ((S[k:k + 20000, None] - P[None]) ** 2).sum(-1).argmin(1)
-    for k in range(TEX_NCOL):
+    for k in range(NATURAL):
         m = a == len(F) + k
         if m.any(): free[k] = S[m].mean(0)
 free_rgb = np.clip(((free / W_) ** 2 * 31).round() / 31, 0, 1)
-pal_idx = np.concatenate([fix_idx, np.arange(TEX_PAL_BASE, TEX_PAL_BASE + TEX_NCOL)])
+pal_idx = np.concatenate([fix_idx, np.arange(TEX_PAL_BASE, TEX_PAL_BASE + NATURAL)])
 pal_rgb = np.concatenate([fix_rgb, free_rgb]); P = lab(pal_rgb)
 BAYER = (np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]], np.float32) + 0.5) / 16 - 0.5
 def quant(img, amp=0.035):
@@ -219,7 +227,7 @@ def quant(img, amp=0.035):
     for k in range(0, len(L_), 20000): out[k:k + 20000] = ((L_[k:k + 20000, None] - P[None]) ** 2).sum(-1).argmin(1)
     return pal_idx[out].reshape(H, W)
 
-blob = bytearray(); meta = []
+blob = bytearray(); meta = []; preview = []
 for tile, t in enumerate(tiles):
     ms = mips(t)
     lights = []
@@ -238,6 +246,16 @@ for tile, t in enumerate(tiles):
                 q = quant(variant(img, l, fg))
                 if lights[m] is not None:
                     q[lights[m]] = 73 + 2*fg
+                if NS <= tile < NS+NG and fg == 0 and m <= 2:
+                    # Restrict light to painted sign pixels at close range.
+                    mask = sign_masks[tile-NS].resize((img.shape[1],img.shape[0]), Image.BOX)
+                    sign = np.asarray(mask) > 145
+                    r, g, b = img.transpose(2,0,1)
+                    q[sign & (r > .58) & (g < .55*r)] = SIGN_BASE
+                    q[sign & (r > .80) & (g > .65)] = SIGN_BASE+1
+                    q[sign & (b > .62) & (b > 1.38*r)] = SIGN_BASE+2
+                if l and fg == 0 and m == 0:
+                    preview.append(q)
                 offs.append(len(blob))
                 assert q.shape[0] == t.shape[0] >> m and q.shape[1] == t.shape[1] >> m
                 qt = q.T.astype(np.uint8)                              # column-major, one column per row
@@ -249,7 +267,7 @@ L.append('const TexTile tex_tiles[%d] = {' % len(meta))
 for w, h, offs in meta: L.append('  {%d,%d,%d,{%s}},' % (w, h, -(-(1 << 20) // w), ','.join(map(str, offs))))
 L.append('};')
 def rgb15(c): r, g, b = (np.clip(c, 0, 1) * 31).round().astype(int); return r | (g << 5) | (b << 10)
-L.append('const unsigned short tex_palette[%d] = { %s };' % (TEX_NCOL, ','.join(str(rgb15(c)) for c in free_rgb)))
+L.append('const unsigned short tex_palette[%d] = { %s };' % (TEX_NCOL, ','.join(str(rgb15(c)) for c in np.vstack((free_rgb, NEON)))))
 L.append('const TexStyle tex_styles[%d] = {' % len(STYLES))
 TW = NS + NG + NC                                                   # first tower tile
 for si, (st, gr, co) in enumerate(STYLES):
@@ -272,15 +290,19 @@ extern const unsigned char tex_pixels[];
 #define TEX_PAD %d           /* padding copies of each column's last texel */
 #define TEX_PAL_BASE %d
 #define TEX_NCOL %d
+#define TEX_SIGN_BASE %d
 #define TEX_TPM %d          /* texels per metre */
 #define TEX_BYTES %d
 #endif
-''' % (TEX_PAD, TEX_PAL_BASE, TEX_NCOL, TEX, len(blob)))
+''' % (TEX_PAD, TEX_PAL_BASE, TEX_NCOL, SIGN_BASE, TEX, len(blob)))
 # preview: lit side, no fog, quantised
 pal_full = np.zeros((256, 3)); pal_full[pal_idx] = pal_rgb
 def pad(img, h, w):
     o = np.full((h, w, 3), 0.12); o[:img.shape[0], :img.shape[1]] = img; return o
-qs = [pal_full[quant(t)] for t in tiles]
+pal_full[SIGN_BASE:SIGN_BASE+len(NEON)] = NEON
+for fg in range(4):
+    pal_full[73 + 2*fg] = fixed[73 + 2*fg]/255
+qs = [pal_full[q] for q in preview]
 row1 = np.concatenate([pad(q, 72, q.shape[1] + 2) for q in qs[:NS] + qs[NS + NG + NC:]], 1)
 row2 = np.concatenate([pad(q, 72, q.shape[1] + 2) for q in qs[NS:NS + NG]], 1)
 Wm = max(row1.shape[1], row2.shape[1])

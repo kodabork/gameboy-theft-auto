@@ -555,7 +555,7 @@ void hud_draw(u16 *fb)
         buf[0] = (char)('0' + m / 600); buf[1] = (char)('0' + m / 60 % 10); buf[2] = ':'; buf[3] = (char)('0' + m % 60 / 10); buf[4] = (char)('0' + m % 10); buf[5] = 0;
         big_num(XR, 1, buf, 0);
         int v = g_hud.money < 0 ? 0 : g_hud.money; if (v > 99999999) v = 99999999;
-        buf[0] = '$'; for (int i = 8; i >= 1; i--) { buf[i] = (char)('0' + v % 10); v /= 10; } buf[9] = 0;
+        buf[0] = '$'; fmt_int(buf + 1, v);
         big_num(XR, 16, buf, 1);
         int y = 33;
         spr(XL - 9, y - 1, HA_HEART, 0);                 /* health bar, as wide as the money */
@@ -564,6 +564,11 @@ void hud_draw(u16 *fb)
         y += 7;
         if (g_hud.car_hp >= 0) {                         /* the car's condition while driving */
             int ch = g_hud.car_hp < 0 ? 0 : g_hud.car_hp;
+            /* Tiny rear-view silhouette beside the condition bar. */
+            rect(XL - 10, y, 9, 4, COL_BLACK);
+            rect(XL - 9, y + 1, 7, 2, COL_WHITE);
+            rect(XL - 8, y - 1, 5, 2, COL_WHITE);
+            rect(XL - 7, y, 3, 1, COL_BLACK);
             rect(XL, y, W, 4, COL_BLACK);
             rect(XL + 1, y + 1, ch * (W - 2) / 100, 2, ch < 12 ? COL_RED : ch < 35 ? COL_YELLOW : COL_WHITE);
             y += 6;
@@ -653,6 +658,15 @@ static void radar_icons(u32 *t, int c, int s, int px0, int py0)
         int col = 5 + g_hud.bc[i];
         for (int j = -1; j <= 1; j++) for (int k = -1; k <= 1; k++) rpx(t, 32 + x + k, 32 + y + j, col);
     }
+    /* Outlined player chevron stays legible over roads and blips. */
+    static const char arrow[][10] = {
+        "    #    ", "   #w#   ", "   #w#   ", "  #wcw#  ",
+        "  #wcw#  ", " #wcccw# ", " #wc#cw# ", "#w## ##w#", "##     ##"
+    };
+    for (int j = 0; j < 9; j++) for (int i = 0; i < 9; i++) {
+        char ch = arrow[j][i];
+        if (ch != ' ') rpx(t, 28 + i, 28 + j, ch == '#' ? 1 : ch == 'w' ? 4 : 13);
+    }
 }
 
 /* N (red), E, S, W just inside the rim, turning with the radar (the player always faces up). Each letter,
@@ -730,9 +744,11 @@ IWRAM_ARM void radar_build(u32 *t, int part)
     const int sxx = (SCALE * s) >> 3, sxy = -(SCALE * c) >> 3;     /* per +x radar px (>>14, <<11) */
     const int syx = -(SCALE * c) >> 3, syy = -(SCALE * s) >> 3;    /* per +y radar px */
     /* disc spans per row: outer half-width and inner (non-rim) half-width; 8 pixels packed per word write */
-    static const u8 span_o[29] = { 28,27,27,27,27,27,27,27,26,26,26,25,25,24,24,23,22,22,21,20,19,18,17,15,14,12,10,7,0 };
-    static const s8 span_i[29] = { 27,26,26,26,26,26,26,26,25,25,25,24,24,23,23,22,21,20,20,19,18,16,15,14,12,10,7,0,-1 };
-    static const s8 ystart[5] = { -28, -14, 0, 14, 29 };
+    /* Dark outer bezel and bright inner keyline, radii in screen pixels. */
+    static const u8 span_o[30] = { 29,29,29,29,29,29,28,28,28,28,27,27,26,26,25,25,24,24,23,22,21,20,19,18,17,15,13,11,9,5 };
+    static const s8 span_r[30] = { 28,28,28,28,28,28,27,27,27,26,26,26,25,25,24,24,23,22,22,21,20,19,18,16,15,13,11,8,5,-1 };
+    static const s8 span_i[30] = { 27,27,27,27,27,26,26,26,26,25,25,25,24,24,23,22,22,21,20,19,18,17,16,14,13,11,8,4,-1,-1 };
+    static const s8 ystart[5] = { -29, -14, 0, 14, 30 };
     for (int y = ystart[part]; y < ystart[part + 1]; y++) {
         int ay = y < 0 ? -y : y;
         int xo = span_o[ay], xi = span_i[ay];
@@ -747,7 +763,7 @@ IWRAM_ARM void radar_build(u32 *t, int part)
         u32 *rz = (u32 *)(row + w0 * 8);
         for (int k = 0; k < (w1 - w0 + 1) * 2; k++) rz[k] = 0;
         int x = -xo;
-        for (; x < lo; x++) row[32 + x] = 4;
+        for (; x < lo; x++) row[32 + x] = (x < -span_r[ay] || x > span_r[ay]) ? 1 : 4;
         u += (x + xo) * sxx; v += (x + xo) * sxy;
         if (x <= hi) {
             int ue = u + (hi - x) * sxx, ve = v + (hi - x) * sxy;   /* linear: both ends inside means all inside */
@@ -775,7 +791,7 @@ IWRAM_ARM void radar_build(u32 *t, int part)
             }
 #undef RADAR_PX
         }
-        for (; x <= xo; x++) row[32 + x] = 4;
+        for (; x <= xo; x++) row[32 + x] = (x < -span_r[ay] || x > span_r[ay]) ? 1 : 4;
         for (int w = w0; w <= w1; w++) {
             const u8 *q = row + w * 8;
             trow[w * 8] = q[0] | (q[1] << 4) | (q[2] << 8) | (q[3] << 12) | (q[4] << 16) | (q[5] << 20) | (q[6] << 24) | ((u32)q[7] << 28);
@@ -784,7 +800,4 @@ IWRAM_ARM void radar_build(u32 *t, int part)
     if (part != 3) return;
     radar_compass(t, c, s);
     radar_icons(t, c, s, px0, py0);
-    /* player arrow */
-    static const s8 arrow[][2] = { {0,-3},{0,-2},{-1,-1},{0,-1},{1,-1},{-1,0},{0,0},{1,0},{-2,1},{-1,1},{0,1},{1,1},{2,1} };
-    for (unsigned i = 0; i < sizeof arrow / 2; i++) rpx(t, 32 + arrow[i][0], 32 + arrow[i][1], 4);
 }

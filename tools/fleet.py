@@ -428,6 +428,15 @@ def finish_car(rgb, parts, slot, ox, oy, s, e, yaw):
     z, inset, lateral, hw, hh = LENSES[slot['id']][0 if rear else 1]
     forward = (slot['dims_m'][2]/2 - inset) * (-1 if rear else 1)
     glass = parts == 2
+    if slot['id'] == 32:
+        # Reflect a strip of sky across the upper cabin. Project in metres
+        # so the highlight scales with the different elevation sheets.
+        pane = glass & (sy > .91*ce - .75*se)
+        band = sx + .65*sy
+        shine = np.clip(1 - abs(band - .55)/.19, 0, 1)
+        sky = np.clip((sy - .84*ce + .7*se)*.48, 0, .22)
+        rgb[pane] = np.clip(rgb[pane] + (sky + .16*shine)[pane,None] *
+                            np.array([.53, .81, 1.0]), 0, 1)
     if slot['id'] == 39 and sn > .3:
         # The pickup labels both the rubber and the alloy hubs as tyre.
         # Bring out existing spokes inside the projected rim, leaving the

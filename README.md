@@ -26,6 +26,11 @@ The vehicle sprites are made from CC BY 4.0 models; their creators are credited 
 
 ## Codex preview (unreleased)
 
+Test 07 keeps the white AE86 and adds sky reflections to its windows.
+Buildings have warmer sunlit walls, cooler shadows and illuminated shop signs.
+The radar has an outlined arrow, the condition bar gets a car icon and the
+cash display drops leading zeroes. The same preview drive measured 19.20 fps.
+
 Test 06 moves the chase camera from 7.6 to 8.6 metres behind the car at rest
 and up to 10.3 metres at speed. Walls can still pull it closer. The driving
 view now has a distant skyline, layered clouds, worn lanes, cooler window

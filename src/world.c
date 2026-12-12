@@ -207,6 +207,8 @@ __attribute__((section(".romcode"))) void palette_tod(volatile u16 *out, const u
         int r = (c & 31) << 3, g = ((c >> 5) & 31) << 3, b = ((c >> 10) & 31) << 3;
         out[i] = rgb15(clamp255(r * mr >> 8), clamp255(g * mg >> 8), clamp255(b * mb >> 8));
     }
+    /* Lightboxes use the last texture colours, independent of daylight. */
+    for (int i = TEX_SIGN_BASE; i < TEX_PAL_BASE + TEX_NCOL; i++) out[i] = day[i];
     /* lit windows: the glass in the light variant glows a warm yellow after dark */
     for (int f = 0; f < 4; f++) {
         int k = WPAL(MAT_GLASS, f, 1), u = n * (4 - f) * 6 / 32;    /* about 75% of the way to lamp-light, fading with distance */
