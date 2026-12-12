@@ -177,6 +177,14 @@ class MHPosed(MeshHuman):
         P = to_game(body(self.targets))
         P[:, 2] -= P[:, 2].min()
         P *= self.height / P[:, 2].max()
+        if self.name == 'player':
+            # Make room for the ribcage above the hips. At handheld resolution
+            # the head and hands otherwise lose their contours in motion.
+            z = P[:, 2]
+            head = np.clip((z-1.50)/.09, 0, 1)
+            P[:, 0] *= 1 + .09*head
+            P[:, 1] *= np.interp(z, [.1,.92,1.30,1.50,1.6], [1.03,1.03,1.09,1.08,1.13])
+            P[:, 2] = np.interp(z, [0,.94,1.48,1.78], [0,.89,1.455,1.78])
         # clothes and hair stand off the skin (in the rest pose, along the normals) so hems, cuffs and
         # collars show as real edges; shoes get a thick sole
         N = vertex_normals(P)
@@ -209,10 +217,10 @@ class MHPosed(MeshHuman):
         if self.name == "player":
             # Room in the jacket and straight-cut trousers below the knee.
             z = P[:, 2]
-            th[REG == "top"] += 0.012
+            th[REG == "top"] += np.interp(z[REG == "top"], [.85,.98,1.2,1.45], [.013,.022,.006,.012])
             th[REG == "sleeve"] += 0.009
             lg = REG == "legs"
-            th[lg] += np.interp(z[lg], [.12,.34,.51,.70,.95], [.026,.012,.016,.009,.004])
+            th[lg] += np.interp(z[lg], [.12,.34,.51,.70,.95], [.024,.015,.009,.012,.01])
         P2 = P + N * th[:, None]
         sole = REG == 'shoes'
         P2[sole, 2] = np.maximum(P2[sole, 2], 0.0) - 0.012 * (P[sole, 2] < 0.03)

@@ -12,7 +12,7 @@ M, F = 'male-young', 'female-young'
 MUSC, FAT = 'universal-male-young-maxmuscle-averageweight', 'universal-male-young-averagemuscle-maxweight'
 # outfit: (body targets, sleeves, hairstyle, height in m)
 CAST = {
-    'player':  ([('caucasian-' + M, 1.0), (MUSC, 0.2)], 'long', 'short', 1.78),
+    'player':  ([('caucasian-' + M, 1.0), (MUSC, 0.42)], 'long', 'short', 1.78),
     'grey':    ([('african-' + M, 1.0)], 'long', 'short', 1.80),
     'red':     ([('caucasian-' + M, 1.0), (FAT, 0.4)], 'long', 'short', 1.76),
     'navy':    ([('asian-' + M, 1.0), (MUSC, 0.6)], 'short', 'short', 1.74),
@@ -53,6 +53,16 @@ class StreetMH(MHPosed):
             top = c[:, 2] > HD[2] + 0.07
             for i in np.nonzero(top & (np.array(G) == 'hair'))[0]: G[i] = 'face' if c[i, 0] > HD[0] + 0.04 else 'skin'
         extra_T, extra_G = [], []
+        if self.name == 'player':
+            # Folded hood carried by the upper spine, including in side views.
+            center = self.rest.mean(1)
+            anchor = (np.abs(center[:,1]) < .055) & (np.abs(center[:,2]-1.46) < .03)
+            neck = self.tris[anchor].mean((0,1))
+            forward, _, up = self._head_rot().T
+            hood = Loft(extra_T, extra_G)
+            hood.add([neck-.127*forward-.18*up, neck-.053*forward+.05*up],
+                     [(0,.035,.023),(.25,.108,.069),(.65,.149,.098),
+                      (.78,.151,.106),(1,.112,.066)], 'hood', fwd=forward)
         if H.weapon or H.gun:                                 # the gun from the mesh person, moved into the MakeHuman hand
             mh = MeshHuman(self.name, human=H); mh.build()
             gun = mh.tags == 'gun'
@@ -114,30 +124,32 @@ class StreetMH(MHPosed):
         rgb = super().shade(p, n, view, tag, ao)
         x, y, z = self.cloth_xyz.T
         side = np.abs(y)
-        # Leather bomber with a raised collar, shoulder yoke and ribbed waist.
+        # Charcoal riding jacket over a brick-red sweatshirt.
         fabric = (tag == 'top') | (tag == 'legs')
-        jacket = fabric & (z > .955)
-        body = jacket & (side < .193)
-        rgb[jacket] = (.22,.315,.395)
-        rgb[body & (z > 1.34 + .38*side)] = (.35,.44,.51)
-        rgb[body & (np.abs(z - 1.34 - .38*side) < .009)] = (.115,.125,.15)
-        rgb[body & (z < 1.005)] = (.115,.14,.17)
-        rgb[body & (x > .045) & (side < .045)] = (.64,.18,.105)
-        rgb[body & (x > .045) & (np.abs(side-.052)<.006)] = (.65,.62,.54)
-        rgb[jacket & (z > 1.47) & (side < .106)] = (.60,.47,.32)
+        jacket = fabric & (z > .88)
+        body = jacket & (side < .205)
+        rgb[jacket] = (.175,.18,.202)
+        rgb[body & (z < .95)] = (.095,.09,.105)
+        rgb[body & (x > .04) & (side < .068)] = (.64,.12,.09)
+        rgb[body & (x > .04) & (side < .041)] = (.85,.82,.74)
+        rgb[jacket & (side > .22) & (np.abs(z-1.32)<.028)] = (.85,.78,.65)
+        rgb[jacket & (side > .22) & (np.abs(z-1.26)<.012)] = (.71,.15,.085)
+        rgb[body & (x < 0) & (np.abs(z-1.24-.23*side)<.01)] = (.32,.31,.29)
         folds = np.sin(54*z+10*y+2*np.sin(19*y))
-        rgb[jacket] *= (1+.115*folds*np.exp(-((z-1.08)/.11)**2))[jacket,None]
-        # Faded denim, canvas seams and a contrasting sole.
+        rgb[body] *= (1+.23*folds*np.exp(-((z-1.03)/.10)**2))[body,None]
+        hood = tag == 'hood'
+        rgb[hood] = (.64,.115,.085)
+        rgb[hood & (n[:,2] > .7)] *= .62
         denim = fabric & ~jacket
-        rgb[denim] = (.285,.315,.345)
-        rgb[denim & (side > .159)] *= .73
-        rgb[denim] *= (1+.16*np.sin(86*z+18*side)*np.exp(-((z-.5)/.12)**2))[denim,None]
+        rgb[denim] = (.26,.343,.435)
+        rgb[denim & (side > .167)] *= .69
+        rgb[denim] *= (1+.17*np.sin(77*z+15*side)*np.exp(-((z-.44)/.13)**2))[denim,None]
         shoe = tag == 'shoes'
-        rgb[shoe] = (.52,.315,.17)
-        rgb[shoe & (z < .032)] = (.135,.105,.09)
-        rgb[shoe & (np.abs(z-.04)<.008)] = (.73,.64,.49)
-        rgb[tag == 'hair'] = (.14,.10,.085)
-        rgb[(tag == 'face') & (z < 1.61) & (x > .055)] *= .71
+        rgb[shoe] = (.15,.14,.145)
+        rgb[shoe & (z < .048)] = (.82,.80,.71)
+        rgb[shoe & (x < -.046)] = (.67,.16,.09)
+        rgb[tag == 'hair'] = (.115,.079,.058)
+        rgb[(tag == 'face') & (z < 1.60) & (x > .055)] *= .67
         # Broad key light from upper left and a cool grazing highlight.
         vx, vy, _ = view[0]
         key = n @ np.array([-.58*vy-.4*vx, .58*vx-.4*vy, .72])

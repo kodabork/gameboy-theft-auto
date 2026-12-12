@@ -2,7 +2,7 @@
 
 ## Gameplay priorities
 
-Test 11 updates the street player. Check the walk and run cycles, foot contact
+Test 12 revises the street player’s build, outfit and stride. Check the walk and run cycles, foot contact
 on slopes and jacket contrast at night on a GBA. The next character pass should
 cover pedestrians and story characters. The golfer has a separate model.
 

@@ -26,6 +26,17 @@ The vehicle sprites are made from CC BY 4.0 models; their creators are credited 
 
 ## Codex preview (unreleased)
 
+### Test 12 • Street player redesign
+
+The new street model has broader shoulders, a longer torso and a wider stance.
+A folded red hood and contrasting sleeve bands make the upper body easier to
+follow as the character turns. The new run cycle includes a bent supporting
+knee, a heel lift and a brief airborne phase. Walking uses a wider arm swing.
+
+Choose **Start → Camera → Close** to inspect the model. Hold **Up** to walk
+and **Up + B** to run. The new poses use the existing animation slots. Movement
+speed, saves, the street cast and minigame models are unchanged.
+
 ### Test 11 • Street player
 
 The street player now wears a blue jacket with a contrasting collar, faded
