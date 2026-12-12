@@ -3,3 +3,8 @@
     .align 2
 spr_pack:
     .incbin "build/sprpack.bin"
+
+    .align 2
+    .global mod_data
+mod_data:
+    .incbin "build/mods.bin"

@@ -490,7 +490,7 @@ static void garage_car(int frame)
     int id = frame & 0x7fff;
     const SprFrame *f = &spr_frames[id];
     const u32 *cols = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[id]);
-    const u8 *pix = spr_pack + cols[0];
+    const u8 *pix = custom_pixels(id, g_hud.tune, spr_pack + cols[0]);
     for (int x = 0; x < f->w; x++) {
         u32 span = cols[x+1];
         int top = (span >> 16) & 255, end = span >> 24;
@@ -510,7 +510,7 @@ static void garage_draw(void)
     char label[] = "BAY 01 / 06";
     label[5] += bay;
     rect(0, 0, 240, 160, COL_BLACK);
-    text(7, 3, "GARAGE", COL_WHITE, 2);
+    text(7, 3, h->tuning ? "CUSTOMS" : "GARAGE", COL_WHITE, 2);
     text(166, 7, label, COL_YELLOW, 1);
     /* Roller shutter, strip lights, steel posts and painted parking lines. */
     rect(0, 20, 240, 60, 72);
@@ -525,8 +525,20 @@ static void garage_draw(void)
         rect(i ? 141 : 45, 23, 54, 2, COL_WHITE);
         for (int y = 0; y < 23; y++) rect(i ? 191+y : 45-y, 83+y, 4, 1, 89);
     }
+    if (preview >= 0) garage_car(h->preview);
+    if (h->tuning) {
+        rect(0, 106, 240, 54, COL_BLACK);
+        rect(0, 106, 240, 1, COL_YELLOW);
+        for (int i = 0; i < 6; i++) rect(7+13*i,111,11,2,i == h->category ? COL_YELLOW : 73);
+        text(7,118,h->part,COL_WHITE,1);
+        text(99,114,"<",COL_YELLOW,2);
+        text(124,118,h->option,COL_YELLOW,1);
+        text(221,114,">",COL_YELLOW,2);
+        text_center(132,h->effect,COL_WHITE,1);
+        text_center(147,"UP/DOWN PART    A FIT    B CANCEL",COL_YELLOW,1);
+        return;
+    }
     if (preview >= 0) {
-        garage_car(h->preview);
         text(8, 110, garage_names[preview], COL_WHITE, 1);
         text(125, 110, "BODY", COL_WHITE, 1);
         rect(154, 111, 77, 5, 9);
@@ -548,7 +560,7 @@ static void garage_draw(void)
     text(6, 138, "< > BAY   L/R VIEW", COL_WHITE, 1);
     text(138, 138, "A", COL_YELLOW, 1); text(150, 138, action, COL_WHITE, 1);
     text(198, 138, "B BACK", COL_WHITE, 1);
-    text_center(150, h->menu_note ? h->menu_note : "USE SAVE GAME TO KEEP CHANGES", COL_YELLOW, 1);
+    text_center(150, h->menu_note ? h->menu_note : preview >= 0 ? "SELECT CUSTOMIZE    SAVE GAME TO KEEP" : "USE SAVE GAME TO KEEP CHANGES", COL_YELLOW, 1);
 }
 
 void hud_draw(u16 *fb)
@@ -664,10 +676,10 @@ void hud_draw(u16 *fb)
         return;
     }
     if (g_hud.menu_n) {                          /* pause menu */
-        shade_band(32, 149);
-        text_center(36, g_hud.menu_title, COL_YELLOW, 2);
-        draw_menu(56);
-        if (g_hud.menu_note) text_center(137, g_hud.menu_note, COL_WHITE, 1);
+        shade_band(23, 151);
+        text_center(27, g_hud.menu_title, COL_YELLOW, 2);
+        draw_menu(47);
+        if (g_hud.menu_note) text_center(139, g_hud.menu_note, COL_WHITE, 1);
         return;
     }
     if (g_hud.radio_t > 0 && g_hud.radio_name) text_center(4, g_hud.radio_name, COL_YELLOW, 1);   /* radio station */

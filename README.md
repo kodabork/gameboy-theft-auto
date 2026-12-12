@@ -14,7 +14,7 @@ written from scratch in C. It's inspired by the GTA IV look but has no Rockstar 
 | Up / Down | Change radio station | Walk forward / back |
 | R | Get out (when slow, or any speed if the car is burning); with A held it is the handbrake | Get in the nearest car (any car) |
 | SELECT | Horn | |
-| START | Pause menu (map, save, radio, stats, garage, quit) | Same |
+| START | Pause menu (map, save, radio, stats, garage, camera, quit) | Same |
 | SELECT + START | Toggle FPS counter | |
 
 ## License
@@ -25,6 +25,31 @@ copyright holder (kodabork).
 The vehicle sprites are made from CC BY 4.0 models; their creators are credited in `art/fleet/CREDITS.md`.
 
 ## Codex preview (unreleased)
+
+### Test 10 • Camera options and garage customs
+
+Open **START → CAMERA** and press left, right or A to cycle through **Close**,
+**Medium** and **Far**. The same setting follows you in a vehicle and on foot.
+Medium keeps the previous follow distance. The camera can still move in near
+walls and banks. Use **Save Game** to keep your choice.
+
+Stop and open **START → GARAGE**. Select an occupied bay to work on the stored
+car, or an empty bay to work on the car you're driving. Press **SELECT** to
+open Customs. Up/down changes category, left/right changes the part and L/R
+rotates the preview. **A** fits the entire setup and **B** cancels the preview.
+Choose **Save Game** after fitting. Upgrades are free in this preview.
+
+| Category | Choices beyond factory |
+|---|---|
+| Paint | Scarlet, cobalt, gold, forest, graphite, pearl, lagoon, tangerine |
+| Wheels | Gunmetal, silver or bronze five-spoke rims |
+| Body | Black roof, aero kit (rear wing and lower trim), or both |
+| Engine | Stages 1–3, each adding 10% base acceleration and 3 m/s top speed |
+| Suspension | Sport adds grip and tightens turns. Drift makes slides last longer. Ride height stays the same. |
+| Brakes | Sport and race increase braking by 4 and 8 m/s² respectively |
+
+Each bay and the active vehicle keep separate setups. Older saves use factory
+parts and Medium. The AE86 still starts white.
 
 ### Test 09 • Personal garage
 

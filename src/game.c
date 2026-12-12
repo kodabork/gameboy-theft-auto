@@ -68,6 +68,7 @@ typedef struct {
 #endif
     int kx, ky;      /* knock-back velocity from collisions (q8 units/s) */
     int spin;        /* yaw rate from collisions (q8 angle units/s) */
+    u16 mods;  /* paint 0..3, wheels 4..5, body 6..7, engine 8..9, suspension 10..11, brakes 12..13 */
     s16 dmg;         /* damage 0..1000: smokes from 650, burns from 880, then explodes */
     int burn;        /* burning: ticks to the explosion; wreck: ticks of smouldering left */
 } Car;
@@ -119,6 +120,8 @@ static int wanted, wanted_cool;
 static int heat; static u32 last_crime_frame;     /* next version: stars come from accumulated heat, one count per incident */
 static int nitro = 1000;
 static int drifting, boosting;
+enum { VIEW_CLOSE, VIEW_MEDIUM, VIEW_FAR, VIEW_COUNT };
+static int camera_view = VIEW_MEDIUM;
 static int cam_ang, cam_dist = M(7);
 static int impact;
 static u16 keys_prev;
@@ -591,7 +594,7 @@ static void spawn_police(void)
         Car *c = &cars[SLOT_POLICE0 + i];
         if (c->active) continue;
         spawn_traffic_near(c);
-        c->model = cop_model(); c->police = 1; c->ai = AI_POLICE; c->crew = 1; c->speed = Q8(M(15)); c->dmg = 0; c->burn = 0;
+        c->mods = 0; c->model = cop_model(); c->police = 1; c->ai = AI_POLICE; c->crew = 1; c->speed = Q8(M(15)); c->dmg = 0; c->burn = 0;
         c->stuck = 0; c->rev = 0;
         return;
     }
@@ -690,18 +693,21 @@ static void drive(Car *c, u16 keys, int dt)
     int handbrake = ((keys & KEY_B) && steer && fwd > Q8(M(9))) || (rbrake && fwd > Q8(M(4)));
     const Handling *hd = handling_of(c->model);
     boosting = (keys & KEY_L) && nitro > 0 && fwd > 0;
-    int vmax = Q8(M(1)) * (hd->top + (boosting ? 18 : 0));
+    int engine = (c->mods >> 8) & 3, suspension = (c->mods >> 10) & 3;
+    int brakes = (c->mods >> 12) & 3;
+    int top = hd->top + engine * 3;
+    int vmax = Q8(M(1)) * (top + (boosting ? 18 : 0));
     if (rbrake) {                                   /* rear wheels locked: slide and slow down */
         if (fwd > Q8(M(1))) fwd -= Q8(M(6)) / 64 * dt / (TICKS / 64);
         else if (fwd < -Q8(M(1))) fwd += Q8(M(6)) / 64 * dt / (TICKS / 64);
         else fwd = 0;
     } else if (keys & KEY_A) {
-        int acc = Q8(M(1)) * hd->acc / 10;
+        int acc = Q8(M(1)) * hd->acc * (10 + engine) / 100;
         if (fwd > 0) { int ratio = ((vmax - fwd) >> 8) * 256 / (vmax >> 8); if (ratio < 0) ratio = 0; acc = acc * ratio >> 8; }
         if (boosting) acc += Q8(M(14));
         fwd += acc / 64 * dt / (TICKS / 64);
     } else if (keys & KEY_B) {
-        if (fwd > Q8(M(1))) fwd -= (handbrake ? Q8(M(9)) : Q8(M(1)) * hd->brk) / 64 * dt / (TICKS / 64);
+        if (fwd > Q8(M(1))) fwd -= (handbrake ? Q8(M(9)) : Q8(M(1)) * (hd->brk + 4*brakes)) / 64 * dt / (TICKS / 64);
         else { fwd -= Q8(M(7)) / 64 * dt / (TICKS / 64); if (fwd < -Q8(M(12))) fwd = -Q8(M(12)); }
     } else {
         int drag = Q8(M(2.5)) / 64 * dt / (TICKS / 64) + fwd / 256;
@@ -715,7 +721,11 @@ static void drive(Car *c, u16 keys, int dt)
             fwd += ga / 64 * dt / (TICKS / 64);
     }
     if (fwd > vmax) fwd -= (fwd - vmax) / 8;
-    int grip = handbrake ? 2 : (fwd > Q8(M(1)) * hd->top * 7 / 10 ? hd->ghi : hd->glo);
+    int grip = handbrake ? 2 : (fwd > Q8(M(1)) * top * 7 / 10 ? hd->ghi : hd->glo);
+    if (!handbrake) {
+        if (suspension == 1) grip += 2;
+        if (suspension == 2) grip = grip > 4 ? grip-3 : 2;
+    }
     int g = grip * dt * 256 / TICKS; if (g > 256) g = 256;
     lat -= (lat * g) >> 8;
     drifting = lat > Q8(M(3)) || lat < -Q8(M(3));
@@ -724,6 +734,7 @@ static void drive(Car *c, u16 keys, int dt)
     if (steer) {
         int v = fwd >> 8, av = iabs(v);
         int R = M(1) * hd->r0 / 10 + av * hd->rk / 32;
+        if (suspension == 1) R -= R/10;
         int omega = v * 652 / R;
         if (handbrake || drifting) omega = omega * 3 / 2;
         if (av < M(1)) omega = 0;
@@ -914,7 +925,7 @@ static void explode_at(int x, int y, Car *src)
 static void car_explode(Car *c)
 {
     int was_player = is_player_car(c);
-    c->model = CAR_WRECK; c->ai = AI_NONE; c->police = 0; c->speed = 0; c->burn = 20 * TICKS;
+    c->mods = 0; c->model = CAR_WRECK; c->ai = AI_NONE; c->police = 0; c->speed = 0; c->burn = 20 * TICKS;
     c->vx = c->vx / 3; c->vy = c->vy / 3; c->kx = c->ky = 0;
     explode_at(c->x >> 8, c->y >> 8, c);
     if (was_player) {                         /* still inside when it blows: that's fatal */
@@ -1609,7 +1620,7 @@ static void dispatch_police(int x, int y)
         Car *c = &cars[SLOT_POLICE0 + i];
         if (c->active) continue;
         spawn_traffic_near(c);
-        c->model = cop_model(); c->police = 1; c->ai = AI_POLICE; c->crew = 1; c->speed = Q8(M(15)); c->dmg = 0; c->burn = 0;
+        c->mods = 0; c->model = cop_model(); c->police = 1; c->ai = AI_POLICE; c->crew = 1; c->speed = Q8(M(15)); c->dmg = 0; c->burn = 0;
         c->stuck = 0; c->rev = 0;
         crim_police = SLOT_POLICE0 + i;
         return;
@@ -2560,7 +2571,7 @@ static void buy_car(int model)
     c->x = Q8(ROAD_C(h->bx + 1) - M(4.9)); c->y = Q8(h->y);
     c->head = Q8(3072);
 #endif
-    c->model = (u16)model; c->ai = AI_NONE; c->speed = 0; c->vx = c->vy = 0; c->active = 1; c->police = 0;
+    c->mods = 0; c->model = (u16)model; c->ai = AI_NONE; c->speed = 0; c->vx = c->vy = 0; c->active = 1; c->police = 0;
     c->kx = c->ky = c->spin = 0; c->dmg = 0; c->burn = 0;
 }
 
@@ -3004,7 +3015,7 @@ static int mission_peds_down(int k0, int k1)          /* are mission peds k0..k1
 static void park_car(int slot, int model, int x, int y, int head, int police)
 {
     Car *c = &cars[slot];
-    c->active = 1; c->model = (u16)model; c->ai = AI_NONE; c->speed = 0; c->vx = c->vy = 0; c->kx = c->ky = c->spin = 0;
+    c->active = 1; c->mods = 0; c->model = (u16)model; c->ai = AI_NONE; c->speed = 0; c->vx = c->vy = 0; c->kx = c->ky = c->spin = 0;
     c->police = (u8)police; c->dmg = 0; c->burn = 0; c->x = Q8(x); c->y = Q8(y); c->head = Q8(head);
 }
 
@@ -3459,7 +3470,7 @@ static void story_update(int dt)
                 Car *h = &cars[gang_slot[k]];
                 park_car(gang_slot[k], st->model, 0, 0, 0, 0);
                 spawn_traffic_near(h);
-                h->model = st->model; h->ai = AI_RIVAL; h->police = 0; h->crew = 0; h->speed = Q8(M(15)); h->stuck = 0; h->rev = 0;
+                h->mods = 0; h->model = st->model; h->ai = AI_RIVAL; h->police = 0; h->crew = 0; h->speed = Q8(M(15)); h->stuck = 0; h->rev = 0;
             }
         int left = 0;
         for (int k = 0; k < st->n && k < 2; k++) {
@@ -3587,7 +3598,7 @@ static int park_spot(Car *c, int dmin, int dmax)
         if (busy) continue;
         int a = iatan2(sg->ty, sg->tx);
         c->x = Q8(x); c->y = Q8(y); c->head = Q8(side > 0 ? (a + 2048) & 4095 : a);   /* parked facing that side's traffic */
-        c->model = park_models[rnd() & 63]; c->ai = AI_NONE; c->speed = 0; c->vx = c->vy = 0; c->active = 1; c->police = 0;
+        c->mods = 0; c->model = park_models[rnd() & 63]; c->ai = AI_NONE; c->speed = 0; c->vx = c->vy = 0; c->active = 1; c->police = 0;
         c->kx = c->ky = c->spin = 0; c->dmg = 0; c->burn = 0;
         return 1;
     }
@@ -3610,7 +3621,7 @@ static int park_spot(Car *c, int dmin, int dmax)
         if (busy) continue;
         c->x = Q8(x); c->y = Q8(y);
         if (axis == 0) c->head = Q8(side < 0 ? 0 : 2048); else c->head = Q8(side > 0 ? 1024 : 3072);
-        c->model = park_models[rnd() & 63]; c->ai = AI_NONE; c->speed = 0; c->vx = c->vy = 0; c->active = 1; c->police = 0;
+        c->mods = 0; c->model = park_models[rnd() & 63]; c->ai = AI_NONE; c->speed = 0; c->vx = c->vy = 0; c->active = 1; c->police = 0;
         c->kx = c->ky = c->spin = 0; c->dmg = 0; c->burn = 0;
         return 1;
     }
@@ -3747,7 +3758,7 @@ void game_init(void)
     pl.x = Q8(NM_START_X); pl.y = Q8(NM_START_Y);
 #endif
     Car *p = &cars[0];
-    p->model = CAR_COUPE_BLUE; p->ai = AI_NONE; p->speed = 0; p->vx = p->vy = 0; p->active = 1;
+    p->mods = 0; p->model = CAR_COUPE_BLUE; p->ai = AI_NONE; p->speed = 0; p->vx = p->vy = 0; p->active = 1;
     p->x = pl.x; p->y = pl.y; p->head = 0;
 #ifdef NEWMAP
     p->head = Q8(NM_START_HEAD);
@@ -3755,7 +3766,7 @@ void game_init(void)
     for (int i = 0; i < NTRAFFIC; i++) {
         Car *c = &cars[SLOT_TRAFFIC0 + i];
         spawn_traffic_near(c);
-        c->model = traffic_model();
+        c->mods = 0; c->model = traffic_model();
     }
     /* a few cars on the starting street */
 #ifndef NEWMAP
@@ -3838,6 +3849,90 @@ typedef struct { u32 magic, owner; u16 bay[GARAGE_BAYS]; u32 sum; } Garage;
 _Static_assert(CLUB_AT + sizeof cst <= GARAGE_AT && GARAGE_AT + sizeof(Garage) <= 512, "garage SRAM");
 _Static_assert(CAR_NSETS < 64 && CAR_FIRE < 1024, "garage encoding");
 EWRAM_BSS static Garage garage;
+/* Four paint bits followed by two bits per category. The same bit positions are used by
+   drive(), custom_pixels() and the independent tuning save record. */
+typedef struct {
+    const char *name;
+    int shift, count;
+    const char *choices[9];
+    const char *effects[4];
+} ModGroup;
+static const ModGroup parts[] = {
+    {"PAINT", 0, 9, {"FACTORY","SCARLET","COBALT","GOLD","FOREST","GRAPHITE","PEARL","LAGOON","TANGERINE"}, {0}},
+    {"WHEELS", 4, 4, {"FACTORY","GUNMETAL","SILVER","BRONZE"}, {0}},
+    {"BODY", 6, 4, {"FACTORY","BLACK ROOF","AERO KIT","AERO + ROOF"},
+        {"ORIGINAL PANELS","DARK UPPER PANELS","REAR WING AND LOWER TRIM","WING, TRIM AND DARK ROOF"}},
+    {"ENGINE", 8, 4, {"FACTORY","STAGE 1","STAGE 2","STAGE 3"},
+        {"STANDARD OUTPUT","+10% ACCEL   +3 M/S TOP SPEED","+20% ACCEL   +6 M/S TOP SPEED","+30% ACCEL   +9 M/S TOP SPEED"}},
+    {"SUSPENSION", 10, 3, {"FACTORY","SPORT","DRIFT"},
+        {"STANDARD HANDLING","MORE GRIP AND TIGHTER TURNS","LESS GRIP FOR LONGER SLIDES"}},
+    {"BRAKES", 12, 3, {"FACTORY","SPORT","RACE"},
+        {"STANDARD STOPPING POWER","+4 M/S PER SECOND","+8 M/S PER SECOND"}}
+};
+#define GROUPS (sizeof parts / sizeof parts[0])
+static int option_index(unsigned tune, int group)
+{
+    return (tune >> parts[group].shift) & (group ? 3 : 15);
+}
+static void tune_menu(GameHud *h, u16 *target, u16 pressed)
+{
+    if (pressed & KEY_B) { h->tuning = 0; h->tune = *target; return; }
+    if (pressed & KEY_A) {
+        *target = h->tune; h->tuning = 0;
+        h->menu_note = "FITTED - SAVE GAME TO KEEP";
+        g_snd.sfx |= SFX_SWAP;
+        return;
+    }
+    if (pressed & KEY_UP) h->category = (h->category + GROUPS-1) % GROUPS;
+    if (pressed & KEY_DOWN) h->category = (h->category+1) % GROUPS;
+    const ModGroup *p = &parts[h->category];
+    int i = option_index(h->tune, h->category);
+    if (pressed & (KEY_LEFT | KEY_RIGHT)) {
+        int next = (i + (pressed & KEY_LEFT ? p->count-1 : 1)) % p->count;
+        h->tune ^= (i ^ next) << p->shift;
+        i = next;
+    }
+    if (pressed & (KEY_LEFT | KEY_RIGHT | KEY_UP | KEY_DOWN)) g_snd.step = 1;
+    h->part = p->name; h->option = p->choices[i];
+    h->effect = h->category < 2 ? "HOLD L/R TO ROTATE" : p->effects[i];
+}
+
+/* Keep Test 09 garage records byte compatible. This optional extension
+   binds the six bay setups and active car to that garage's checksum. */
+#define MOD_AT (GARAGE_AT + sizeof(Garage))
+typedef struct { u16 bay[GARAGE_BAYS], driven; u8 version, view; u32 sum; } ModSave;
+_Static_assert(MOD_AT + sizeof(ModSave) <= 512, "garage tuning SRAM");
+EWRAM_BSS static ModSave setups;
+static u32 setup_sum(const ModSave *s)
+{
+    u32 hash = garage.sum ^ 0x4d4f4431u ^ s->view;
+    for (int i = 0; i < GARAGE_BAYS; i++) hash = (hash ^ s->bay[i])*16777619u;
+    return (hash ^ s->driven)*16777619u;
+}
+static void setup_write(void)
+{
+    setups.version = 1; setups.view = camera_view;
+    setups.driven = pl.in_car < 0 ? 0 : cars[pl.in_car].mods;
+    setups.sum = setup_sum(&setups);
+    for (unsigned i = 0; i < sizeof setups; i++) SRAM_B(MOD_AT+i) = ((u8 *)&setups)[i];
+}
+static int valid_setup(u16 bits)
+{
+    for (unsigned i = 0; i < GROUPS; i++)
+        if (option_index(bits,i) >= parts[i].count) return 0;
+    return bits < (1 << 14);
+}
+static void setup_read(void)
+{
+    ModSave s;
+    for (unsigned i = 0; i < sizeof s; i++) ((u8 *)&s)[i] = SRAM_B(MOD_AT+i);
+    if (s.version != 1 || s.view >= VIEW_COUNT || s.sum != setup_sum(&s)) return;
+    camera_view = s.view;
+    for (int i = 0; i < GARAGE_BAYS; i++)
+        if (garage.bay[i] && valid_setup(s.bay[i])) setups.bay[i] = s.bay[i];
+    if (valid_setup(s.driven)) setups.driven = s.driven;
+}
+
 static u32 garage_sum(const Garage *g)
 {
     u32 sum = g->owner ^ GARAGE_MAGIC;
@@ -3855,10 +3950,12 @@ static void garage_read(u32 owner)
     Garage g;
     for (unsigned i = 0; i < sizeof g; i++) ((u8 *)&g)[i] = SRAM_B(GARAGE_AT + i);
     if (g.magic != GARAGE_MAGIC || g.owner != owner || g.sum != garage_sum(&g)) return;
+    garage.sum = g.sum;
     for (int i = 0; i < GARAGE_BAYS; i++) {
         int set = g.bay[i] >> 10;
         if (set && set <= CAR_NSETS && (g.bay[i] & 1023) < CAR_FIRE) garage.bay[i] = g.bay[i];
     }
+    setup_read();
 }
 
 static void stats_read(void)
@@ -3895,12 +3992,15 @@ static void save_write(void)
     stats_write();
     club_write();
     garage_write(d.sum);
+    setup_write();
 }
 
 /* ------------------------------------------------------------ title / pause / dialog */
 static void new_game_state(void)
 {
-    for (int i = 0; i < GARAGE_BAYS; i++) garage.bay[i] = 0;
+    for (int i = 0; i < GARAGE_BAYS; i++) garage.bay[i] = setups.bay[i] = 0;
+    setups.driven = g_hud.tuning = 0;
+    camera_view = VIEW_MEDIUM;
     g_hud.garage_open = g_hud.bay = 0;
     cst.tips = 0; cst.dances = 0;
     { u8 *z = (u8 *)&st; for (unsigned i = 0; i < sizeof st; i++) z[i] = 0; }
@@ -3914,7 +4014,7 @@ static void new_game_state(void)
     for (int i = 0; i < 6; i++) pl.ammo[i] = 0;
     for (int i = 0; i < MAX_ROCKETS; i++) rockets[i].active = 0;
     Car *p = &cars[0];
-    p->model = CAR_COUPE_BLUE; p->ai = AI_NONE; p->speed = 0; p->vx = p->vy = 0; p->active = 1; p->kx = p->ky = p->spin = 0; p->dmg = 0; p->burn = 0;   /* starter car: the retro liftback */
+    p->mods = 0; p->model = CAR_COUPE_BLUE; p->ai = AI_NONE; p->speed = 0; p->vx = p->vy = 0; p->active = 1; p->kx = p->ky = p->spin = 0; p->dmg = 0; p->burn = 0;   /* starter car: the retro liftback */
 #ifdef DEBUG_RX                                /* test builds: start the car on road DEBUG_RY at cross street DEBUG_RX */
     p->x = Q8(ROAD_C(DEBUG_RX) + M(18)); p->y = Q8(ROAD_C(DEBUG_RY) - LANE_OFS); p->head = 0;
 #else
@@ -3958,6 +4058,7 @@ static void load_game(const SaveData *d)
     int set = (d->car & 255) - 1;
     if (set >= 0 && set < CAR_NSETS) {
         Car *c = &cars[0];
+        c->mods = setups.driven;
         c->model = (u16)(CAR_COUPE_BLUE + set * CAR_SET_FRAMES); c->police = 0;
         c->x = pl.x; c->y = pl.y; if (d->ver == SAVE_MAP) c->head = Q8((d->car >> 8) << 4);
         cam_ang = c->head;
@@ -4047,6 +4148,7 @@ static const char *garage_exchange(int bay)
     const char *reason = garage_block();
     if (reason) return reason;
     int slot = pl.in_car;
+    u16 outgoing_mods = slot < 0 ? 0 : cars[slot].mods;
     u16 incoming = garage.bay[bay], outgoing = 0;
     if (slot >= 0) outgoing = ((car_set_of(cars[slot].model)+1) << 10) | cars[slot].dmg;
     if (!incoming) {
@@ -4063,11 +4165,13 @@ static const char *garage_exchange(int bay)
         if (!garage_space(model, &x, &y, &a)) return "MOVE NEAR A CLEAR STREET";
         Car *c = &cars[slot];
         for (unsigned i = 0; i < sizeof *c; i++) ((u8 *)c)[i] = 0;
+        c->mods = setups.bay[bay];
         c->model = model; c->active = 1; c->dmg = incoming & 1023;
         pl.x = c->x = Q8(x); pl.y = c->y = Q8(y);
         cam_ang = pl.head = c->head = Q8(a);
         pl.in_car = slot; pl.moving = 0; g_snd.sfx |= SFX_START;
     }
+    setups.bay[bay] = outgoing_mods;
     garage.bay[bay] = outgoing;
     g_snd.door = 1;
     return 0;
@@ -4091,12 +4195,17 @@ static int garage_frame(int set, int angle)
 static void garage_menu(u16 keys, u16 pressed, int dt)
 {
     GameHud *h = &g_hud;
+    if (keys & (KEY_L | KEY_R)) h->angle = (h->angle + (keys & KEY_L ? -1 : 1)*dt/8) & 4095;
+    if (h->tuning) {
+        u16 *target = garage.bay[h->bay] ? &setups.bay[h->bay] : &cars[pl.in_car].mods;
+        tune_menu(h, target, pressed);
+        pressed = 0;
+    }
     if (pressed & KEY_B) { h->garage_open = 0; menu_sel = 5; return; }
     if (pressed & (KEY_LEFT | KEY_RIGHT)) {
         h->bay = (h->bay + (pressed & KEY_LEFT ? GARAGE_BAYS-1 : 1)) % GARAGE_BAYS;
         h->menu_note = 0; g_snd.step = 1;
     }
-    if (keys & (KEY_L | KEY_R)) h->angle = (h->angle + (keys & KEY_L ? -1 : 1)*dt/8) & 4095;
     if (pressed & KEY_A) {
         h->menu_note = garage_exchange(h->bay);
         if (!h->menu_note) {
@@ -4112,6 +4221,17 @@ static void garage_menu(u16 keys, u16 pressed, int dt)
     int preview = set ? set-1 : h->current_set;
     h->condition = set ? 100 - (garage.bay[h->bay] & 1023)/10 : pl.in_car < 0 ? 0 : 100 - cars[pl.in_car].dmg/10;
     h->preview = preview < 0 ? -1 : garage_frame(preview, h->angle);
+    if (!h->tuning && preview >= 0) {
+        u16 *target = set ? &setups.bay[h->bay] : &cars[pl.in_car].mods;
+        h->tune = *target;
+        if (pressed & KEY_SELECT) {
+            h->menu_note = garage_block();
+            if (!h->menu_note) {
+                h->tuning = 1; h->category = 0;
+                tune_menu(h, target, 0);
+            }
+        }
+    }
 }
 
 static void meta_update(u16 keys, u16 pressed, int dt)
@@ -4245,16 +4365,25 @@ static void meta_update(u16 keys, u16 pressed, int dt)
             if (pressed & (KEY_A | KEY_B | KEY_START)) { map_page = 0; g_hud.map = 0; g_snd.door = 1; }
             return;
         }
-        static const char *items[7] = { "RESUME", "MAP", "SAVE GAME", "", "STATS", "GARAGE", "QUIT TO TITLE" };
-        for (int i = 0; i < 7; i++) g_hud.menu_item[i] = items[i];
+        static const char *const views[VIEW_COUNT] = { "CAMERA < CLOSE >", "CAMERA < MEDIUM >", "CAMERA < FAR >" };
+        static const char *const items[8] = { "RESUME", "MAP", "SAVE GAME", "", "STATS", "GARAGE", "", "QUIT TO TITLE" };
+        for (int i = 0; i < 8; i++) g_hud.menu_item[i] = items[i];
         EWRAM_BSS static char rbuf[24];
         { const char *a = "RADIO: ", *b = g_snd.radio_on ? station_name[g_snd.station] : "OFF"; int n = 0; while (*a) rbuf[n++] = *a++; while (*b && n < 23) rbuf[n++] = *b++; rbuf[n] = 0; }
         g_hud.menu_item[3] = rbuf;
-        g_hud.menu_n = 7; g_hud.menu_title = "PAUSED";
+        g_hud.menu_n = 8; g_hud.menu_title = "PAUSED";
         g_hud.menu_note = menu_note == 1 ? "GAME SAVED" : menu_note == 2 ? "CAN'T SAVE DURING A JOB OR CHASE" : 0;
         if (up && menu_sel > 0) { menu_sel--; g_snd.step = 1; }
-        if (down && menu_sel < 6) { menu_sel++; g_snd.step = 1; }
+        if (down && menu_sel < 7) { menu_sel++; g_snd.step = 1; }
         g_hud.menu_sel = menu_sel;
+        if (menu_sel == 6 && (pressed & (KEY_LEFT | KEY_RIGHT | KEY_A))) {
+            camera_view = (camera_view + (pressed & KEY_LEFT ? VIEW_COUNT-1 : 1)) % VIEW_COUNT;
+            g_snd.step = 1;
+            menu_note = 0;
+            pressed &= ~KEY_A;
+        }
+        g_hud.menu_item[6] = views[camera_view];
+        if (menu_sel == 6) g_hud.menu_note = "DRIVING AND ON FOOT";
         if (pressed & KEY_START) { gstate = GS_PLAY; return; }
         if (pressed & KEY_B) { gstate = GS_PLAY; return; }
         if (pressed & KEY_A) {
@@ -4270,7 +4399,7 @@ static void meta_update(u16 keys, u16 pressed, int dt)
                 g_hud.menu_note = garage_block();
                 garage_menu(0, 0, 0);
                 break;
-            case 6: gstate = GS_TITLE; title_sub = 0; menu_sel = has_save ? 1 : 0; g_snd.radio_on = 0; break;
+            case 7: gstate = GS_TITLE; title_sub = 0; menu_sel = has_save ? 1 : 0; g_snd.radio_on = 0; break;
             }
         }
         return;
@@ -4368,7 +4497,7 @@ void game_update(u16 keys, int dt)
         Car *c = &cars[SLOT_TRAFFIC0 + rs];
         if (!c->active && SLOT_TRAFFIC0 + rs != pl.in_car) {
             spawn_traffic_near(c);
-            c->model = traffic_model();
+            c->mods = 0; c->model = traffic_model();
         }
     }
 #endif
@@ -4384,7 +4513,7 @@ void game_update(u16 keys, int dt)
             int dts = far ? dt * 2 : dt;
             if (i >= SLOT_TRAFFIC0 && i < SLOT_TRAFFIC0 + NTRAFFIC && dist_approx((c->x >> 8) - pbx, (c->y >> 8) - pby) > M(150)) {
                 spawn_traffic_near(c);
-                c->model = traffic_model();
+                c->mods = 0; c->model = traffic_model();
             }
             update_traffic(i, dts);
             mdt[i] = dts;
@@ -4645,7 +4774,7 @@ static void push_h(int x, int y, int frame, int h)
 {
     if (nsp >= MAX_SPRITES) return;
     h = h == SPR_DECAL ? 0 : h;                    /* over the sprite's own ground: the renderer stands it on the drawn ground */
-    sp[nsp].x = x; sp[nsp].y = y; sp[nsp].frame = (u16)frame; sp[nsp].h = (s16)h; nsp++;
+    sp[nsp].x = x; sp[nsp].y = y; sp[nsp].frame = (u16)frame; sp[nsp].h = (s16)h; sp[nsp].mods = 0; nsp++;
 }
 static void push(int x, int y, int frame) { push_h(x, y, frame, 0); }
 
@@ -4932,6 +5061,8 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         tx = cars[pl.in_car].x >> 8; ty = cars[pl.in_car].y >> 8; camh = M(2.6);
         int v = cars[pl.in_car].speed / 4096; if (v < 0) v = 0; if (v > 70) v = 70;
         want = M(8.6) + v * M(1.7) / 70;  /* keep rear bumper above the boost meter */
+        if (camera_view == VIEW_CLOSE) { want -= M(1.6); camh -= M(0.5); }
+        if (camera_view == VIEW_FAR) { want += M(2.7); camh += M(0.8); }
         {   /* tall or long vehicles (vans, trucks, ambulances): a higher, further camera sees over the roof */
             int set = car_set_of(cars[pl.in_car].model), hl, hw;
             int ex = car_lamps[set < 0 ? 0 : set][4] - M(1.5);
@@ -4939,7 +5070,12 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
             if (ex > 0) { camh += ex * 5 / 4; want += ex * 3 / 2; }
             if (2 * hl > M(4.8)) want += (2 * hl - M(4.8)) / 2;
         }
-    } else { tx = plx(); ty = ply(); camh = M(2.1); want = M(3.8); }
+    } else {
+        tx = plx(); ty = ply();
+        static const int distance[VIEW_COUNT] = { M(3), M(3.8), M(5.4) };
+        static const int height[VIEW_COUNT] = { M(1.2), M(1.5), M(2.13) };
+        want = distance[camera_view]; camh = height[camera_view];
+    }
     int a = cam_ang >> 8;
     int c = icos(a), s = isin(a);
     int d = want;
@@ -4947,8 +5083,8 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     const int bank = boom_bank(tx, ty, tx - ((c * want) >> 14), ty - ((s * want) >> 14), glim);
 #ifdef NEWMAP
     {   /* the same test, with the buildings near the boom gathered once */
-        int bx_[24], by_[24], n = 0;
-        for (int t = M(1); t <= want && n < 24; t += M(0.5), n++) { bx_[n] = tx - ((c * t) >> 14); by_[n] = ty - ((s * t) >> 14); }
+        int bx_[36], by_[36], n = 0;
+        for (int t = M(1); t <= want && n < 36; t += M(0.5), n++) { bx_[n] = tx - ((c * t) >> 14); by_[n] = ty - ((s * t) >> 14); }
         int fb = world_first_blocked(bx_, by_, n, M(0.6));
         for (int k = 0; k < n; k++)
             if (k == fb || (bank && ground_h(bx_[k], by_[k]) > glim)) { d = M(1) + k * M(0.5) - M(0.5); break; }
@@ -5048,7 +5184,9 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         int dd = view_dist(x, y, &view);
         if (dd < 0 || dd > M(110)) continue;
         int rel = ((cars[i].head >> 8) - view) & 4095;
+        int index = nsp;
         push(x, y, car_frame(cars[i].model, elev_level(dd), rel) | (i == crim_car && (frame_no & 8) ? SPR_OUTLINE : 0));   /* carjacker */
+        if (index < nsp) sp[index].mods = cars[i].mods;
         int brk = brk_t[i] != 0;
         if ((lights || brk) && dd < M(90) && cars[i].model != CAR_WRECK && (cars[i].ai != AI_NONE || i == pl.in_car)) {
             /* after dark: headlight dots when the car faces the camera, red tail lights when it faces away;
@@ -5493,7 +5631,7 @@ void game_debug_lampcar(int model, int dist, int ang, int lat)   /* lamp test: a
     if (pl.in_car < 0) return;
     Car *p = &cars[pl.in_car], *c = &cars[SLOT_TRAFFIC0];
     int a = p->head >> 8, fx = icos(a), fy = isin(a);
-    c->active = 1; c->model = model; c->ai = AI_TRAFFIC; c->speed = 0; c->vx = c->vy = 0; c->dmg = 0; c->burn = 0;
+    c->active = 1; c->mods = 0; c->model = model; c->ai = AI_TRAFFIC; c->speed = 0; c->vx = c->vy = 0; c->dmg = 0; c->burn = 0;
     c->x = p->x + Q8((fx * M(dist) + fy * M(lat)) >> 14); c->y = p->y + Q8((fy * M(dist) - fx * M(lat)) >> 14);
     c->head = Q8((a + ang * 4096 / 360) & 4095);
 }

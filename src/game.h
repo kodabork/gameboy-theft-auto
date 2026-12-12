@@ -53,6 +53,9 @@ typedef struct {
 #define GARAGE_BAYS 6
     int garage_open, bay, angle, preview, current_set, condition;
     u16 bays[GARAGE_BAYS];
+    u16 tune;
+    int tuning, category;
+    const char *part, *option, *effect;
 } GameHud;
 void hud_draw(u16 *fb);
 int hud_map_span(void);                          /* the map's width (units) and its first unit */

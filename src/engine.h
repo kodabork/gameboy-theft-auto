@@ -52,7 +52,8 @@ typedef struct { s16 x0, y0, x1, y1; u16 h; s16 base; u8 mat, wmat; } Building; 
 typedef struct { int x, y, h, c, s, gh; } Camera;   /* h: eye height (absolute), gh: ground under it; c,s Q14 */
 
 /* A sprite to draw: world ground position + frame index into spr_frames */
-typedef struct { int x, y; u16 frame; s16 h; } Sprite;   /* h: absolute height of the sprite's base (units) */
+typedef struct { int x, y; u16 frame; s16 h; u16 mods; } Sprite;   /* h: absolute height of the sprite's base (units) */
+const u8 *custom_pixels(int id, unsigned mods, const u8 *src);
 #define SPR_OUTLINE 0x4000   /* frame flag: draw a red outline round the sprite (street criminals) */
 #define SPR_LIGHT 0x7FF0   /* frame codes for lamp dots: +0 headlight, +1 tail light (drawn, not blitted) */
 #define SPR_DECAL (-32768)   /* game side: push_h(..., SPR_DECAL) = flat on the ground */

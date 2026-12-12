@@ -1497,6 +1497,55 @@ unsigned char spr_pack[1 << 25] __attribute__((aligned(4)));   /* build/sprpack.
 #else
 extern const unsigned char spr_pack[];                         /* src/sprpack.s */
 #endif
+/* One decoded sprite, shared between the street renderer and garage.
+   Only cosmetic changes invalidate the cache. Run lengths and offsets are
+   verified against the exact packed columns by tools/make_mods.py. */
+#ifdef HOST
+u8 mod_data[4 << 20] __attribute__((aligned(4)));
+#else
+extern const u8 mod_data[];
+#endif
+__attribute__((noinline,section(".romcode")))
+const u8 *custom_pixels(int id, unsigned mods, const u8 *src)
+{
+    EWRAM_BSS static u8 pixels[14500];
+    static unsigned cached;
+    mods &= 255;
+    if (!mods || id >= CAR_NSETS * CAR_SET_FRAMES) return src;
+#ifdef HOST
+    if (!mod_data[1]) return src;
+#endif
+    unsigned key = (id << 8) | mods;
+    if (cached == key) return pixels;
+    const u8 *ramps = mod_data + CAR_NSETS*CAR_SET_FRAMES*4;
+    const u16 *meta = (const u16 *)(mod_data + ((const u32 *)mod_data)[id]);
+    const u8 *runs = (const u8 *)(meta + 2 + meta[1]);
+    const u8 *end = runs + meta[0];
+    int paint = mods & 15, wheels = (mods >> 4) & 3, body = mods >> 6;
+    const u8 *base = paint ? ramps + (paint-1)*256 : 0;
+    const u8 *dark = ramps + 4*256;
+    const u8 *lut[6] = {0,base,body & 1 ? dark : base,body >= 2 ? dark : base,0,0};
+    if (wheels) {
+        lut[4] = dark;
+        lut[5] = ramps + (7+wheels)*256;
+    }
+    u8 *dst = pixels;
+    while (runs < end) {
+        unsigned run = *runs++, n = (run & 31)+1;
+        const u8 *map = lut[run >> 5];
+        if (map) { do { *dst++ = map[*src++]; } while (--n); }
+        else { do { *dst++ = *src++; } while (--n); }
+    }
+    if (body >= 2) {
+        for (int i = 0; i < meta[1]; i++) {
+            unsigned p = meta[i+2];
+            pixels[p & 32767] = p & 32768 ? 56 : 255;
+        }
+    }
+    cached = key;
+    return pixels;
+}
+
 /* n / d for the sprite scale divisors (15 distinct f->upx values): an exact multiply by a cached
    reciprocal (Granlund-Montgomery: for n < 2^31 and 2^(l-1) < d <= 2^l, m = ceil(2^(31+l) / d) gives
    floor(n * m / 2^(31+l)) == floor(n / d) for every n). Reciprocals are built with shifts and subtracts. */
@@ -1598,7 +1647,7 @@ static inline int spr_ground(int z)               /* hills: ground height at dep
     return hp_at(z);
 }
 #endif
-static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip)
+static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned mods)
 {
     int izs = recip_z[z > 4095 ? 4095 : z];
     int inv = (z >= 0 ? (int)upx_div((u32)z << 16, f->upx) : (z << 16) / f->upx) * 64 / 43;   /* source px per screen px, 16.16 */
@@ -1637,6 +1686,7 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip)
     /* packed pixels (tools/make_pack.py): column x holds rows top..end-1 at pix + rel */
     const u32 *cent = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[f - spr_frames]);
     const u8 *pix = spr_pack + cent[0];
+    if (mods & 255) pix = custom_pixels(f-spr_frames, mods, pix);
     cent++;
     /* source columns of the pair: ((((px << 8) + 128 - xl) * i4) >> 4) >> 16, stepped by an exact add */
     const int xst = 512 * i4, xhalf = 256 * i4;
@@ -1749,10 +1799,10 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) static void blit_outlin
     int yt = sb8 + (f->oy << 20) / i4, yb = yt + (f->h << 20) / i4;
     int h0 = ((xl >> 8) - 3) >> 1, h1 = ((xr >> 8) + 4) >> 1, y0 = (yt >> 8) - 2, y1 = (yb >> 8) + 3;
     if (h0 < 0) h0 = 0; if (h1 > SCR_W) h1 = SCR_W; if (y0 < 0) y0 = 0; if (y1 > SCR_H) y1 = SCR_H;
-    if (h0 >= h1 || y0 >= y1) { blit(f, sx8, sb8, z, flip); return; }
+    if (h0 >= h1 || y0 >= y1) { blit(f, sx8, sb8, z, flip, 0); return; }
     int w = h1 - h0;
     for (int y = y0; y < y1; y++) { const u16 *p = FB + y * SCR_W + h0; u16 *q = ol_buf + y * SCR_W + h0; for (int x = 0; x < w; x++) q[x] = p[x]; }
-    blit(f, sx8, sb8, z, flip);
+    blit(f, sx8, sb8, z, flip, 0);
     for (int y = y0; y < y1; y++) {                    /* the buffer becomes a mask: 0x0001 left / 0x0100 right pixel drawn */
         const u16 *p = FB + y * SCR_W + h0; u16 *q = ol_buf + y * SCR_W + h0;
         for (int x = 0; x < w; x++) { u32 d = p[x] ^ q[x]; q[x] = (u16)((d & 0xFF ? 1 : 0) | (d & 0xFF00 ? 0x100 : 0)); }
@@ -1828,7 +1878,7 @@ static void draw_sprites(const Sprite *spr)
 #endif
         if ((s->frame & 0x7FFF) >= SPR_LIGHT) { lamp_dot(sx8, sb8, z, (s->frame & 0x7FFF) - SPR_LIGHT); continue; }
         if (s->frame & SPR_OUTLINE) { blit_outline(&spr_frames[s->frame & 0x3FFF], sx8, sb8, z, s->frame >> 15); continue; }
-        blit(&spr_frames[s->frame & 0x7FFF], sx8, sb8, z, s->frame >> 15);
+        blit(&spr_frames[s->frame & 0x7FFF], sx8, sb8, z, s->frame >> 15, s->mods);
     }
 }
 

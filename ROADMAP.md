@@ -2,11 +2,12 @@
 
 ## Gameplay priorities
 
-Test 09 adds a six-bay personal garage. Verify transfers and save continuity
-on hardware. The next priority is repeatable side jobs, starting with fares
+Test 10 adds vehicle customization and three camera distances. Verify tuning,
+six-bay transfers and camera settings on hardware. Check wheel and wing placement
+across the fleet and look for camera clipping on hills with tall vehicles. The next priority is repeatable side jobs, starting with fares
 or deliveries that give players a reason to visit the outer islands.
 
-Follow with combat feedback, car customization, map waypoints, a dedicated
+Follow with combat feedback, map waypoints, a dedicated
 golf pass, more street activity, weather, boats and collectibles.
 
 ## Codex preview

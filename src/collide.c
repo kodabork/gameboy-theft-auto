@@ -162,7 +162,7 @@ ROM_THUMB int world_point_blocked(int x, int y, int margin)
 }
 
 /* the first of n points that world_point_blocked would call blocked (n if none): the buildings near the
-   points are gathered once (camera boom: up to 17 points a frame along one line) */
+   points are gathered once (camera boom: up to 36 points a frame along one line) */
 ROM_THUMB int world_first_blocked(const int *px, const int *py, int n, int margin)
 {
     int x0 = px[0], x1 = px[0], y0 = py[0], y1 = py[0];

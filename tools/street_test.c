@@ -45,6 +45,39 @@ int main(int argc, char **argv)
         load_game(&d);
         assert(pl.money == 3141 && st.play_s == 19 && cst.tips == 80);
         assert(pl.in_car == 0 && !garage.bay[0]);
+        assert(camera_view == VIEW_MEDIUM);
+        gstate = GS_PAUSE; menu_sel = 6;
+        meta_update(0, KEY_LEFT, 0); assert(camera_view == VIEW_CLOSE);
+        meta_update(0, KEY_LEFT, 0); assert(camera_view == VIEW_FAR);
+        meta_update(0, KEY_A, 0); assert(camera_view == VIEW_CLOSE && gstate == GS_PAUSE);
+        meta_update(0, KEY_RIGHT, 0); assert(camera_view == VIEW_MEDIUM);
+        meta_update(0, KEY_RIGHT, 0); assert(camera_view == VIEW_FAR);
+        gstate = GS_PLAY;
+        g_hud.garage_open = 1;
+        garage_menu(0, KEY_SELECT, 0);
+        garage_menu(0, KEY_RIGHT, 0);
+        assert(g_hud.tuning && g_hud.tune == 1 && !cars[0].mods);
+        garage_menu(0, KEY_B, 0);
+        assert(!g_hud.tuning && !cars[0].mods);
+        garage_menu(0, KEY_SELECT, 0);
+        garage_menu(0, KEY_LEFT, 0);
+        garage_menu(0, KEY_A, 0);
+        assert(cars[0].mods == 8 && !g_hud.tuning);
+        g_hud.garage_open = 0;
+
+        Car stock = cars[0], tuned = stock;
+        stock.head = tuned.head = 0;
+        stock.mods = 0; tuned.mods = 3 << 8;
+        drive(&stock, KEY_A, TICKS/20); drive(&tuned, KEY_A, TICKS/20);
+        assert(tuned.vx > stock.vx);
+        stock.vx = tuned.vx = Q8(M(20)); tuned.mods = 2 << 12;
+        drive(&stock, KEY_B, TICKS/20); drive(&tuned, KEY_B, TICKS/20);
+        assert(tuned.vx < stock.vx);
+        stock.vy = Q8(M(4)); tuned = stock;
+        Car slide = stock;
+        tuned.mods = 1 << 10; slide.mods = 2 << 10;
+        drive(&stock, 0, TICKS/20); drive(&tuned, 0, TICKS/20); drive(&slide, 0, TICKS/20);
+        assert(tuned.vy < stock.vy && stock.vy < slide.vy);
         mstate = 1; assert(garage_exchange(0)); mstate = 0;
         wanted = 1; assert(garage_exchange(0)); wanted = 0;
         cars[0].speed = Q8(M(4)); assert(garage_exchange(0)); cars[0].speed = 0;
@@ -53,23 +86,25 @@ int main(int argc, char **argv)
         for (int i = 0; i < GARAGE_BAYS; i++) {
             pl.in_car = 0; cars[0].active = 1;
             cars[0].model = CAR_COUPE_BLUE + i*CAR_SET_FRAMES;
-            cars[0].dmg = 101 + 100*i;
+            cars[0].dmg = 101 + 100*i; cars[0].mods = i+1;
             assert(!garage_exchange(i));
             assert(pl.in_car < 0 && !cars[0].active);
         }
         save_write(); assert(save_read(&d)); load_game(&d);
-        assert(pl.in_car < 0);
+        assert(pl.in_car < 0 && camera_view == VIEW_FAR);
         for (int i = 0; i < GARAGE_BAYS; i++)
-            assert(garage.bay[i] == ((i+1)<<10) + 101 + 100*i);
+            assert(setups.bay[i] == i+1 && garage.bay[i] == ((i+1)<<10) + 101 + 100*i);
         assert(!garage_exchange(0));
         int driver = pl.in_car;
-        assert(driver >= 0 && !garage.bay[0] && cars[driver].dmg == 101);
+        assert(driver >= 0 && cars[driver].mods == 1 && !garage.bay[0] && cars[driver].dmg == 101);
         int x = pl.x, y = pl.y;
         pl.x = pl.y = Q8(M(1));
         u16 held = garage.bay[1];
         assert(garage_exchange(1) && garage.bay[1] == held && pl.in_car == driver);
+        assert(setups.bay[1] == 2 && cars[driver].mods == 1);
         pl.x = x; pl.y = y;
         assert(!garage_exchange(1));
+        assert(setups.bay[1] == 1 && cars[driver].mods == 2);
         assert(garage.bay[1] == 1024+101 && cars[driver].dmg == 201);
         for (int i = 0; i < CAR_NSETS; i++) {
             for (int a = 0; a < 4096; a += 64) {
@@ -80,11 +115,17 @@ int main(int argc, char **argv)
             assert(!garage_exchange(0));
             assert(car_set_of(cars[pl.in_car].model) == i);
         }
+        cars[pl.in_car].mods = 0x2bf3;
+        save_write(); assert(save_read(&d)); load_game(&d);
+        assert(pl.in_car == 0 && cars[0].mods == 0x2bf3 && setups.bay[1] == 1);
+        sram_sim[MOD_AT] ^= 1;
+        load_game(&d);
+        assert(!cars[0].mods && !setups.bay[1] && garage.bay[1]);
         sram_sim[GARAGE_AT+8] ^= 1;
         assert(save_read(&d)); load_game(&d);
         assert(pl.money == 3141 && cst.tips == 80);
         for (int i = 0; i < GARAGE_BAYS; i++) assert(!garage.bay[i]);
-        puts("Six garage bays, legacy saves, corruption, blocked swaps and all car sets passed");
+        puts("Camera, tuning, six bays, legacy saves, corruption, blocked swaps and all car sets passed");
         return 0;
     }
     if (pl.in_car >= 0) { cars[pl.in_car].ai = AI_NONE; pl.in_car = -1; }
