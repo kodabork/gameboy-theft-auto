@@ -183,7 +183,7 @@ static void ov_pin(void)
 
 /* ------------------------------------------------------------ the shot view: floor-cast ground, trees, the golfer */
 #define G_F 171                                   /* focal length (px) */
-#define G_HZ 58                                   /* horizon row */
+#define G_HZ 52                                   /* horizon row */
 #define CAM_H 512                                 /* eye height 2 m */
 #define CAM_BACK 1280                             /* behind the ball, 5 m */
 #define BALL_SY (G_HZ + CAM_H * G_F / CAM_BACK)
@@ -519,9 +519,11 @@ static void ball_stopped(void)
     golf_new_shot();
 }
 
+enum { SW_TOP_FRAME = 12, SW_IMPACT_FRAME = SW_TOP_FRAME + 1 };
+
 static void follow_through(void)
 {
-    sw_fr = 7 + sw_t * 16 / TICKS;
+    sw_fr = SW_IMPACT_FRAME + sw_t * 30 / TICKS;
     if (sw_fr >= NGOLF_FR) sw_fr = NGOLF_FR - 1;
 }
 
@@ -547,7 +549,7 @@ static int golf_update(u16 keys, u16 pressed, int dt)
         } else if (sw_st == SW_UP) {
             sw_t += dt;
             sw_m = 118 * sw_t / TICKS;
-            sw_fr = (sw_m > 100 ? 100 : sw_m) * 6 / 100;
+            sw_fr = (sw_m > 100 ? 100 : sw_m) * SW_TOP_FRAME / 100;
             if ((pressed & KEY_A) || sw_m >= 110) {
                 sw_pow = sw_m > 110 ? 110 : sw_m;
                 sw_st = SW_DOWN;
@@ -556,14 +558,14 @@ static int golf_update(u16 keys, u16 pressed, int dt)
         } else if (sw_st == SW_DOWN || sw_st == SW_COMMIT) {
             sw_t += dt;
             sw_m = sw_pow - 177 * sw_t / TICKS;
-            sw_fr = sw_m <= 0 ? 0 : (sw_m > 100 ? 100 : sw_m) * 6 / 100;
+            sw_fr = sw_m <= 0 ? 0 : (sw_m > 100 ? 100 : sw_m) * SW_TOP_FRAME / 100;
             /* An early tap locks the error but the hands still travel to the ball. */
             if (sw_st == SW_DOWN && ((pressed & KEY_A) || sw_m <= -15)) {
                 sw_acc = sw_m < -15 ? -15 : sw_m;
                 sw_st = SW_COMMIT;
             }
             if (sw_st == SW_COMMIT && sw_m <= 0) {
-                sw_st = SW_HIT; sw_t = 0; sw_fr = 7;
+                sw_st = SW_HIT; sw_t = 0; sw_fr = SW_IMPACT_FRAME;
                 launch();
             }
         } else {
@@ -670,8 +672,8 @@ static void golf_draw(void)
         int f = sw_fr;
         int feet = 120 - golfer_head[0];
         for (int i = -3; i <= 3; i++) {
-            int half = 15 - i * i;
-            hud_rect(feet - half - 4, BALL_SY - golfer_head[1] + i, 2 * half, 1, gshadow);
+            int half = 16 - i * i;
+            hud_rect(feet - half + 3, BALL_SY - golfer_head[1] + i - 1, 2 * half, 1, gshadow);
         }
         hud_blit(golfer_img[f], 120 - golfer_head[0] + golfer_pos[f][0], BALL_SY - golfer_head[1] + golfer_pos[f][1]);
         if (gst == G_FLY3) trace_ball();

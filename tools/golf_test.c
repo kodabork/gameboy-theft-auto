@@ -122,7 +122,7 @@ int main(int argc, char **argv)
         golf_update(0, 0, dt);
         if (sw_st == SW_COMMIT && (sw_fr > prev || prev - sw_fr > 1)) return 1;
     }
-    if (sw_st != SW_HIT || sw_fr != 7 || sw_acc != locked) return 1;
+    if (sw_st != SW_HIT || sw_fr != SW_IMPACT_FRAME || sw_acc != locked) return 1;
     printf("club       carry  total  apex  air s   (full power, no wind, fairway)\n");
     for (int k = 0; k < PUTTER; k++) {
         int c, t, a, s; carry_of(k, 100, &c, &t, &a, &s);
