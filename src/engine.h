@@ -68,7 +68,7 @@ typedef struct {
 extern World g_world;
 
 void render_init(void);
-void render_prep(const Camera *cam);   /* call before render_frame, with the same camera */
+void render_prep(const Camera *cam, const Sprite *spr, int nspr);   /* call before render_frame, with the same camera */
 void render_frame(u16 *fb, const Camera *cam, const Sprite *spr, int nspr);
 
 /* People drawn as hardware sprites (full horizontal resolution) */

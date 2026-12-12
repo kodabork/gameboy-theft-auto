@@ -267,7 +267,18 @@ nm_run_a:
     .global nm_copy2
 nm_copy2:
     push    {r4-r10}
+    cmp     r2, #0
+    bne     5f
+    @ Identical fog on both rows: copy eight words with no colour math.
+    add     r12, r0, #240
     subs    r1, r1, #8
+    blt     2f
+6:  ldmia   r0!, {r3-r10}
+    stmia   r12!, {r3-r10}
+    subs    r1, r1, #8
+    bge     6b
+    b       2f
+5:  subs    r1, r1, #8
     blt     2f
 1:  ldmia   r0, {r3-r10}
     add     r3, r3, r2

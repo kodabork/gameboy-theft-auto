@@ -74,7 +74,7 @@ int main(int argc, char **argv)
             game_build_scene(&cam, objs, &no);   /* every frame, as on the GBA (camera smoothing) */
             for (int k = 0; k < nd; k++) if (dumpat[k] == frame) {
                 memset(fb, 0xEE, sizeof fb);   /* garbage colour to catch unfilled pixels */
-                render_prep(&cam); render_frame(fb, &cam, objs, no);
+                render_prep(&cam, objs, no); render_frame(fb, &cam, objs, no);
                 memset(beam_tab, 0, sizeof beam_tab); memset(beam_lv, 0, sizeof beam_lv);
 #if GROUND_LIGHTS
                 beam_lvl = game_beam(beam_tab, beam_lv, &cam);

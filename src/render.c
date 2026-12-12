@@ -549,7 +549,8 @@ EWRAM_BSS static u32 visk[MAX_BUILDINGS];   /* the buildings in view: distance <
 _Static_assert(FARZ < 4096, "visk keys");   /* how far any building reaches from its chunk's centre (+ margin), set in render_init */
 /* new map: convex quads from ROM, near to far; a face is drawn when the camera is on its outer side */
 /* the buildings in view, near to far, into vis */
-static inline int bld_list(void)
+static int visible_count;
+static __attribute__((noinline)) int bld_list(void)
 {
     int nv = 0;
     const int cx = C->x, cy = C->y;
@@ -611,7 +612,7 @@ listed:
 static void draw_buildings(void)
 {
     const int cx = C->x, cy = C->y;
-    int nv = bld_list();
+    int nv = visible_count;
     {   const u32 *vs = visk;
     for (int k = 0; k < nv && cols_left > 0; k++) {
         int bi = (int)(vs[k] & 0xFFFFF);
@@ -1236,22 +1237,8 @@ static void draw_ground(void)
             y++;
             continue;
         }
-        if (z < 256) {                         /* near rows: one sample per two columns */
-            const u32 pp = (u32)(fe * 0x0101) | ((u32)(fo * 0x0101) << 16);
-            u32 *rw = (u32 *)row;
-            for (int wd = 0; wd < 2; wd++) {
-                const u32 la = wd ? L1 : L0, ra = wd ? R1 : R0;
-                u32 w = la | ra;
-                while (w) {
-                    u32 bit = w & -w; w &= w - 1;
-                    int i = (wd << 5) + ctz32(bit);
-                    u32 p = (u32)ground_base(gu + su * 2 * i, gv + sv * 2 * i, lanes) * 0x01010101u + pp;
-                    if ((la & ra) & bit) rw[i] = p;
-                    else if (la & bit) row[2 * i] = (u16)p; else row[2 * i + 1] = (u16)(p >> 16);
-                }
-            }
-            continue;
-        }
+        /* A final unpaired row uses the ordinary span path too. This avoids
+           setting up the road segment individually for every pair. */
         const u32 f0 = L0 & R0, f1 = L1 & R1;
         if (f0 == FULL0 && f1 == FULL1) { gen_span(row, 0, SCR_W, gu, gv, su, sv, fe, fo, lanes); continue; }
         for (int wd = 0; wd < 2; wd++) {
@@ -1811,7 +1798,8 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) int render_ground_hidde
     return col_wiz[c] > izs && y >= col_wtop[c];
 }
 #define IS_DECAL(f) ((unsigned)(((f) & 0x7FFF) - BLOOD_POOL) < 12u)
-static void draw_sprites(const Sprite *spr, int n)
+static int sprite_count;
+static __attribute__((noinline)) void prepare_sprites(const Sprite *spr, int n)
 {
     int nv = 0;
     for (int i = 0; i < n; i++) {
@@ -1827,6 +1815,12 @@ static void draw_sprites(const Sprite *spr, int n)
         while (j > 0 && skey[j - 1] < kk) { skey[j] = skey[j - 1]; j--; }
         skey[j] = kk;
     }
+    sprite_count = nv;
+}
+
+static void draw_sprites(const Sprite *spr)
+{
+    int nv = sprite_count;
     int first = nv > 64 ? nv - 64 : 0;          /* draw at most the 64 nearest */
     for (int k = first; k < nv; k++) {
         int i = skey[k] & 255;
@@ -1936,23 +1930,10 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
     }
 }
 
-/* per-frame set-up that needs only the camera: run while the last frame waits for its flip (gba_main.c) */
-__attribute__((section(".romcode"))) void render_prep(const Camera *cam)
+/* The depth buffers and visibility list are private to the renderer. None
+   of this work writes to either video page, so it can precede the flip. */
+static __attribute__((noinline)) void prepare_columns(void)
 {
-    C = cam;
-#ifdef HILL_RENDERONLY
-    static Camera cc; cc = *cam; cc.h += cam_ground(cc.x, cc.y); C = &cc;   /* test: flat physics, hilly picture */
-#endif
-#ifdef HILLS
-    hill_prep();
-#endif
-}
-void render_frame(u16 *fb, const Camera *cam, const Sprite *spr, int nspr)
-{
-#ifndef HILL_RENDERONLY
-    C = cam;
-#endif
-    FB = fb;
     for (int i = 0; i < SCR_W; i++) {
         col_ymax[i] = SCR_H - 1;
         col_wiz[i] = 0; col_wtop[i] = SCR_H;
@@ -1964,8 +1945,32 @@ void render_frame(u16 *fb, const Camera *cam, const Sprite *spr, int nspr)
 #else
     for (int i = 0; i < SCR_W; i++) col_gfl[i] = SCR_H;
 #endif
+#ifdef NEWMAP
+    visible_count = bld_list();
+#endif
+}
+
+/* per-frame set-up that needs only the camera: run while the last frame waits for its flip (gba_main.c) */
+__attribute__((section(".romcode"))) void render_prep(const Camera *cam, const Sprite *spr, int nspr)
+{
+    C = cam;
+#ifdef HILL_RENDERONLY
+    static Camera cc; cc = *cam; cc.h += cam_ground(cc.x, cc.y); C = &cc;   /* test: flat physics, hilly picture */
+#endif
+#ifdef HILLS
+    hill_prep();
+#endif
+    prepare_columns();
+    prepare_sprites(spr, nspr);
+}
+void render_frame(u16 *fb, const Camera *cam, const Sprite *spr, int nspr)
+{
+#ifndef HILL_RENDERONLY
+    C = cam;
+#endif
+    FB = fb;
     draw_buildings();
     draw_ground();
     draw_sky();
-    draw_sprites(spr, nspr);
+    draw_sprites(spr);
 }
