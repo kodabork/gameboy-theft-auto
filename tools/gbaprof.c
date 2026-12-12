@@ -795,12 +795,13 @@ int main(int argc, char **argv)
             long v = (long)((flip_cyc[i] - flip_cyc[i - 1] + FRAME_CYC / 2) / FRAME_CYC); if (v > 15) v = 15; h[v]++;
         }
         if (wait_hi) {   /* busy time per frame (flip to flip minus waiting), in 1/10 VBlank steps */
-            long bh[80] = {0};
+            long bh[80] = {0}; u64 bsum = 0; long bn = 0;
             for (long i = 1; i < flips && i < 100000; i++) {
                 if (flip_cyc[i - 1] < from || i <= f0 || i > f1) continue;
                 u64 busy = (flip_cyc[i] - flip_cyc[i - 1]) - (wait_cyc[i] - wait_cyc[i - 1]);
-                long b = (long)(busy * 10 / FRAME_CYC); if (b > 79) b = 79; bh[b]++;
+                long b = (long)(busy * 10 / FRAME_CYC); if (b > 79) b = 79; bh[b]++; bsum += busy; bn++;
             }
+            if (bn) printf("mean busy cycles per frame: %llu (%.2f fps if never idle)\n", (unsigned long long)(bsum / bn), 16777216.0 * bn / (double)bsum);
             printf("busy per frame (VBlanks): "); for (int b = 0; b < 80; b++) if (bh[b]) printf(" %d.%d:%ld", b / 10, b % 10, bh[b]); printf("\n");
         }
         long nf = 0; for (int i = 1; i < 16; i++) nf += h[i];
