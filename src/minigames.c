@@ -110,7 +110,7 @@ static void bowl_setup_throw(void)
 static void bowl_start(void)
 {
     nrolls[0] = nrolls[1] = 0; bstart_x = 0; bspin = 0;
-    pins_reset(); bowl_setup_throw(); say("HARBOR LANES: 10 FRAMES VS ARTIE", 3);
+    pins_reset(); bowl_setup_throw(); say("HARBOR LANES", 1);
 }
 
 static void ballpin(Pin *p)
@@ -230,17 +230,21 @@ static int bowl_update(u16 keys, u16 pressed, int dt)
         if (pressed & KEY_A) { bst = B_AIM; phase_t = 0; g_snd.step = 1; }
         break;
     case B_AIM:                                           /* the arrow sweeps; A locks it */
+        /* Lock the value on screen, before advancing either meter. */
+        if (pressed & KEY_B) { bst = B_POS; aim = 0; break; }
+        if (pressed & KEY_A) { bst = B_POWER; phase_t = 0; g_snd.step = 1; break; }
         aim += aim_dir * 90 * dt / TICKS;
         if (aim > 60) { aim = 60; aim_dir = -1; } if (aim < -60) { aim = -60; aim_dir = 1; }
-        if (pressed & KEY_A) { bst = B_POWER; phase_t = 0; g_snd.step = 1; }
-        if (pressed & KEY_B) bst = B_POS;
         break;
     case B_POWER:
-        power += power_dir * 160 * dt / TICKS;
-        if (power > 100) { power = 100; power_dir = -1; } if (power < 0) { power = 0; power_dir = 1; }
+        if (pressed & KEY_B) { bst = B_AIM; power = 0; power_dir = 1; break; }
         if (pressed & KEY_A) {
             bowl_launch(power, aim);
             standing_before = pins_standing(); bst = B_ROLL; roll_t = 0; g_snd.sfx |= SFX_PICKUP;
+        } else {
+            power += power_dir * 160 * dt / TICKS;
+            if (power > 100) { power = 100; power_dir = -1; }
+            if (power < 0) { power = 0; power_dir = 1; }
         }
         break;
     case B_ROLL: {
@@ -263,7 +267,7 @@ static int bowl_update(u16 keys, u16 pressed, int dt)
             if (bowl_game_over(rolls[0], nrolls[0]) && bowl_game_over(rolls[1], nrolls[1])) {
                 int a = bowl_score(rolls[0], nrolls[0], 0), b = bowl_score(rolls[1], nrolls[1], 0);
                 bst = B_DONE; phase_t = 0;
-                say(a > b ? "YOU WIN!" : a == b ? "A TIE. HOUSE KEEPS IT." : "ARTIE WINS", 4);
+                say(a > b ? "YOU WIN!" : a == b ? "TIE GAME" : "ARTIE WINS", 4);
             } else if (!bowl_game_over(rolls[0], nrolls[0])) { pins_reset(); bowl_setup_throw(); }
             else phase_t = 0;
         }
@@ -271,7 +275,7 @@ static int bowl_update(u16 keys, u16 pressed, int dt)
     case B_DONE:
         if (phase_t > 3 * TICKS && (pressed & (KEY_A | KEY_B))) {
             int a = bowl_score(rolls[0], nrolls[0], 0), b = bowl_score(rolls[1], nrolls[1], 0);
-            return a > b ? 1 : 2;
+            return a > b ? 1 : a == b ? 3 : 2;
         }
         break;
     }
@@ -309,6 +313,29 @@ static void draw_pin(const LCam *k, const Pin *p, int big)
     hud_blit(im, sx - im->w / 2, sy - im->h + (p->down ? im->h / 3 : 0));
 }
 
+/* One cell per frame. In the tenth a strike starts a fresh rack, while
+   a spare can also follow a strike and a partial second roll. */
+static void bowl_marks(char out[4], const u8 *r, int n)
+{
+    for (int i = 0; i < n; i++) {
+        int second = (i == 1 && r[0] != 10) || (i == 2 && r[0] == 10 && r[1] != 10);
+        out[i] = second && r[i-1] + r[i] == 10 ? '/' :
+                 r[i] == 10 ? 'X' : r[i] ? '0' + r[i] : '-';
+    }
+    out[n] = 0;
+}
+
+static int bowl_guide(int y, int angle, int pw)
+{
+    int x = bx + (((y - START_Y) * isin(angle)) >> 14);
+    if (y > 9000) {
+        /* Half the hook acceleration times elapsed seconds squared. */
+        int ms = (y - 9000) * 1000 / (5800 + pw * 38);
+        x += bspin * 150 * ms * ms / 1000000;
+    }
+    return x;
+}
+
 static void bowl_draw(void)
 {
     /* the pin cam cuts in as the ball nears the pins, and stays for the result */
@@ -326,10 +353,13 @@ static void bowl_draw(void)
     /* aim arrow */
     if (bst == B_AIM || bst == B_POWER || bst == B_POS) {
         int a = aim * 26 / 60;
-        for (int k = 1; k <= 10; k++) {
-            int y = START_Y + k * 900, x = bx + ((k * 900) * isin(a) >> 14);
-            int sx, sy, ppk;
-            if (lane_proj(&cam_lane, x, y, 0, &sx, &sy, &ppk)) { hud_rect(sx - 1, sy - 1, 3, 2, bst == B_POS ? COL_WHITE : COL_YELLOW); }
+        for (int k = 1; k <= 18; k++) {
+            int y = START_Y + k * 900;
+            int x = bowl_guide(y, a, bst == B_POWER ? power : 70);
+            int sx, sy, ppk, gutter = iabs_(x) > LANE_HALF;
+            if (lane_proj(&cam_lane, x, y, 0, &sx, &sy, &ppk))
+                hud_rect(sx - 1, sy - 1, 3, 2, gutter ? COL_RED : y > 9000 ? COL_YELLOW : COL_WHITE);
+            if (gutter) break;
         }
     }
     char buf[48], *q;
@@ -341,16 +371,37 @@ static void bowl_draw(void)
     q = put_str(buf, "FRAME "); q = put_int(q, frame); q = put_str(q, "   YOU "); q = put_int(q, sy);
     q = put_str(q, "   "); q = put_str(q, cpu_name); q = put_str(q, " "); put_int(q, sc);
     hud_text(4, 2, buf, COL_WHITE, 1);
-    /* this frame's rolls */
-    q = put_str(buf, "THIS FRAME: ");
-    for (int i = nrolls[0] - in; i < nrolls[0]; i++) { int v = rolls[0][i]; if (v == 10) *q++ = 'X'; else *q++ = (char)('0' + v); *q++ = ' '; }
-    *q = 0;
-    hud_text(4, 12, buf, COL_YELLOW, 1);
+    int pos = 0;
+    for (int f = 0; f < 10; f++) {
+        int x = 4 + 20*f, left = nrolls[0] - pos;
+        int cap = f == 9 ? 3 : left && rolls[0][pos] == 10 ? 1 : 2;
+        int count = left < cap ? left : cap;
+        char marks[4];
+        bowl_marks(marks, rolls[0] + pos, count);
+        hud_text(x, 11, count ? marks : ".", COL_WHITE, 1);
+        hud_rect(x, 20, 18, 1, f == frame-1 ? COL_YELLOW : COL_WHITE);
+        pos += count;
+    }
     /* standing pins diagram, top right */
     for (int i = 0; i < 10; i++) {
         int r = i == 0 ? 0 : i < 3 ? 1 : i < 6 ? 2 : 3, c = i - r * (r + 1) / 2;
         int px = 222 + (c * 2 - r) * 3, py = 17 - r * 4;
         hud_rect(px, py, 2, 2, (pins[i].up && !pins[i].gone && !pins[i].down) ? COL_WHITE : COL_RED);
+    }
+    /* A small overhead view makes the last few metres of hook legible.
+       The marker predicts entry at the head pin, before any collisions. */
+    if (bst == B_AIM || bst == B_POWER) {
+        int x = bowl_guide(HEAD_Y, aim * 26 / 60, bst == B_POWER ? power : 70);
+        hud_rect(4, 57, 64, 44, COL_BLACK);
+        hud_text(10, 60, "PIN DECK", COL_WHITE, 1);
+        for (int i = 0; i < 10; i++) {
+            if (!pins[i].up || pins[i].gone) continue;
+            int px = 36 + pins[i].x / 20, py = 86 - (pins[i].y - HEAD_Y) / 52;
+            hud_rect(px-1, py-1, 3, 3, COL_WHITE);
+        }
+        hud_rect(9, 91, 55, 1, COL_WHITE);
+        if (iabs_(x) > LANE_HALF) x = x < 0 ? -580 : 580;
+        hud_rect(34 + x/20, 93, 5, 5, iabs_(x) > LANE_HALF ? COL_RED : COL_YELLOW);
     }
     /* controls / meters, bottom */
     if (bst == B_POS) {
@@ -361,11 +412,11 @@ static void bowl_draw(void)
         hud_text(4, 140, "LEFT/RIGHT: STAND   UP/DOWN: HOOK", COL_WHITE, 1);
         hud_text(4, 150, buf, COL_YELLOW, 1); hud_text(160, 150, "A: AIM", COL_WHITE, 1);
     } else if (bst == B_AIM) {
-        hud_rect(0, 148, 240, 12, COL_BLACK); text_c(150, "A: LOCK YOUR AIM", COL_WHITE, 1);
+        hud_rect(0, 148, 240, 12, COL_BLACK); text_c(150, "A: LOCK AIM    B: STANCE", COL_WHITE, 1);
     } else if (bst == B_POWER) {
         hud_rect(0, 138, 240, 22, COL_BLACK);
         hud_rect(40, 141, 160, 7, COL_WHITE); hud_rect(41, 142, power * 158 / 100, 5, power > 80 ? COL_RED : COL_YELLOW);
-        text_c(150, "A: THROW", COL_WHITE, 1);
+        text_c(150, "A: THROW    B: AIM", COL_WHITE, 1);
     }
     if (banner_t > 0 && banner) { hud_rect(0, 64, 240, 20, COL_BLACK); text_c(67, banner, COL_YELLOW, 2); }
     if (bst == B_CPU) { q = put_str(buf, cpu_name); put_str(q, " IS BOWLING..."); text_c(100, buf, COL_WHITE, 1); }

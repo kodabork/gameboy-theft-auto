@@ -11,6 +11,7 @@
 #include "sound.h"
 
 SoundState g_snd;
+volatile unsigned music_phase;
 
 #ifndef HOST
 #ifndef REG16
@@ -288,6 +289,8 @@ __attribute__((section(".romcode"))) static void music_tick(void)
     }
     const Station *S = &stations[st];
     mus_acc += S->step;
+    /* Publish one atomic sample of the same clock that drives the drums. */
+    music_phase = (((mus_step < 0 ? 0u : (unsigned)mus_step) << 16) + mus_acc) & 0x7ffff;
     if (mus_acc < 65536 && mus_step >= 0) return;
     mus_acc &= 0xFFFF;
     mus_step = (mus_step + 1) & 63;

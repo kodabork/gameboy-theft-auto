@@ -2412,7 +2412,11 @@ enum { GS_TITLE, GS_PLAY, GS_PAUSE, GS_DIALOG, GS_SHOP, GS_MINI };
 enum { SHOP_GUN, SHOP_STORE, SHOP_PAWN, SHOP_CARS, SHOP_BOWL, SHOP_POOL, SHOP_CLUB, SHOP_GOLF };
 #define NSHOP_TYPES 8
 typedef struct { wpos16 x, y; u8 type, bx, by; int cd; s8 ex, ey; } Shop;   /* ex, ey: the step out of the door (1/16 m) */        /* cd: ticks until it can be robbed again */
+#ifdef NEWMAP
+#define MAX_SHOPS NM_N_SHOPS
+#else
 #define MAX_SHOPS 40
+#endif
 EWRAM_BSS static Shop shops[MAX_SHOPS];
 static int nshops, shop_cur = -1, shop_away = 1, shop_rob, shop_take, shop_goal, shop_loose;
 static const char *shop_note; static int shop_note_t;
@@ -2433,11 +2437,21 @@ static const ShopItem car_items[] = {
     { "HATCHBACK", 1500, K_CAR, 0, CAR_HATCH_WHITE }, { "PICKUP", 3000, K_CAR, 0, CAR_PICKUP_WHITE },
     { "MUSCLE CAR", 6000, K_CAR, 0, CAR_MUSCLE_ORANGE }, { "SPORTS COUPE", 12000, K_CAR, 0, CAR_HATCH5_RED },
     { "SUPERCAR", 25000, K_CAR, 0, CAR_SUPER_RED } };
+#ifdef NEWMAP
+static const ShopItem cliff_cars[] = {
+    { "RETRO LIFTBACK", 1800, K_CAR, 0, CAR_COUPE_BLUE }, { "CLASSIC FASTBACK", 4000, K_CAR, 0, CAR_MUSCLE_SILVER },
+    { "PONY COUPE", 5500, K_CAR, 0, CAR_PICKUP_BLUE }, { "SPORT HARDTOP", 8000, K_CAR, 0, CAR_SEDAN00 },
+    { "CLASSIC WEDGE", 16500, K_CAR, 0, CAR_WAGON00 } };
+static const ShopItem brook_cars[] = {
+    { "PERFORMANCE HATCH", 2400, K_CAR, 0, CAR_HATCH_LIME }, { "SPORT COMPACT", 4800, K_CAR, 0, CAR_HATCH5_GREEN },
+    { "WIDEBODY COUPE", 8500, K_CAR, 0, CAR_TUNER_GREEN }, { "ROADSTER", 12500, K_CAR, 0, CAR_MINIVAN90 },
+    { "TRACK SUPERCAR", 22000, K_CAR, 0, CAR_SUV90 } };
+#endif
 static const ShopItem bowl_items[] = { { "FRIENDLY GAME      FREE", 0, K_PLAY, MINI_BOWL, 0 },
                                        { "BOWL A GAME", 100, K_PLAY, MINI_BOWL, 0 }, { "HIGH STAKES GAME", 500, K_PLAY, MINI_BOWL, 0 } };
 static const ShopItem pool_items[] = { { "FRIENDLY 8-BALL    FREE", 0, K_PLAY, MINI_POOL, 0 },
                                        { "PLAY 8-BALL", 100, K_PLAY, MINI_POOL, 0 }, { "HIGH STAKES 8-BALL", 500, K_PLAY, MINI_POOL, 0 } };
-static const ShopItem club_items[] = { { "WATCH THE SHOW     FREE", 0, K_WATCH, 0, 0 }, { "TIP THE DANCER", 20, K_TIP, 0, 0 },
+static const ShopItem club_items[] = { { "DANCE FLOOR       FREE", 0, K_WATCH, 0, 0 }, { "TIP THE DANCER", 20, K_TIP, 0, 0 },
                                        { "PRIVATE DANCE", 200, K_DANCE, 0, 0 }, { "BUY A DRINK  +25 HP", 15, K_HEAL, 25, 0 },
                                        { "START TROUBLE", 0, K_TROUBLE, 0, 0 } };
 static const ShopItem golf_items[] = { { "PRACTICE ROUND     FREE", 0, K_PLAY, MINI_GOLF, 0 },
@@ -2491,7 +2505,16 @@ static int shop_can_rob(void)
 static int shop_menu(const ShopItem **out)       /* this shop's menu, plus the hold-up when allowed */
 {
     int t = shops[shop_cur].type, n = shop_nitems[t];
-    for (int i = 0; i < n; i++) out[i] = &shop_items[t][i];
+    const ShopItem *stock = shop_items[t];
+#ifdef NEWMAP
+    if (t == SHOP_CARS) {
+        Shop *h = &shops[shop_cur];
+        int district = NM_T(u8, DIST_CHUNK)[h->by * NM_NC + h->bx];
+        if (district == NM_D_CLIFFSIDE) { stock = cliff_cars; g_hud.shop_name = "CLIFFSIDE CLASSICS"; }
+        if (district == NM_D_BROOKSIDE) { stock = brook_cars; g_hud.shop_name = "BROOKSIDE PERFORMANCE"; }
+    }
+#endif
+    for (int i = 0; i < n; i++) out[i] = &stock[i];
     if (shop_can_rob()) out[n++] = &rob_item;
     return n;
 }
@@ -2510,7 +2533,7 @@ static void shop_leave(void)
         big(buf, 1, 3);
         g_snd.sfx |= SFX_CASH;
     }
-    if (h->type == SHOP_CLUB) { g_snd.radio_on = (u8)club_radio_on; g_snd.station = (u8)club_station; club_booth = 0; g_hud.club_booth = 0; }
+    if (h->type == SHOP_CLUB) { g_snd.radio_on = (u8)club_radio_on; g_snd.station = (u8)club_station; club_booth = 0; g_hud.club_booth = 0; g_hud.floor_mode = 0; }
     pl.x = Q8(h->x + h->ex); pl.y = Q8(h->y + h->ey); pl.head = Q8(iatan2(h->ey, h->ex)); pl.moving = 0;
     gstate = GS_PLAY; shop_cur = -1; shop_rob = 0; g_hud.shop = 0;
 }
@@ -2539,6 +2562,64 @@ static void buy_car(int model)
 #endif
     c->model = (u16)model; c->ai = AI_NONE; c->speed = 0; c->vx = c->vy = 0; c->active = 1; c->police = 0;
     c->kx = c->ky = c->spin = 0; c->dmg = 0; c->burn = 0;
+}
+
+/* The floor follows the radio sequencer, including its tempo changes.
+   Each cue lasts two beats. A single press counts per cue. */
+EWRAM_BSS static unsigned floor_prev, floor_elapsed;
+EWRAM_BSS static int floor_seed, floor_best;
+static void floor_update(u16 pressed)
+{
+    GameHud *h = &g_hud;
+    if (pressed & KEY_B) { h->floor_mode = 0; return; }
+    if (h->floor_mode != 2) {
+        if (pressed & (KEY_LEFT | KEY_RIGHT)) {
+            int step = (pressed & KEY_LEFT) ? NSTATIONS-1 : 1;
+            g_snd.station = (g_snd.station + step) % NSTATIONS;
+            g_snd.sfx |= SFX_TUNE;
+        }
+        h->dj = station_name[g_snd.station];
+        if (!(pressed & KEY_A)) return;
+        floor_prev = music_phase;
+        /* First target is a downbeat at least one beat away. */
+        floor_elapsed = (floor_prev + 0x40000) & 0x7ffff;
+        floor_seed = club_t >> 6;
+        h->floor_mode = 2;
+        h->hits = h->verdict = h->streak = floor_best = 0;
+        pressed = 0;
+    }
+    unsigned now = music_phase;
+    unsigned old = floor_elapsed >> 19;
+    floor_elapsed += (now - floor_prev) & 0x7ffff;
+    floor_prev = now;
+    unsigned cue = floor_elapsed >> 19;
+    if (cue != old) {
+        if (old && h->verdict != 1) h->streak = 0;
+        h->verdict = 0;
+    }
+    if (cue > 12) {
+        h->floor_mode = 3;
+        h->streak = floor_best;
+        if (h->hits >= 9) {
+            pl.hp = clampi(pl.hp + 25, 0, 100);
+            g_snd.sfx |= SFX_PASS;
+        } else g_snd.sfx |= SFX_FAIL;
+        return;
+    }
+    static const u16 arrows[] = { KEY_LEFT, KEY_UP, KEY_RIGHT, KEY_DOWN };
+    static const u8 pattern[] = {0,2,1,3,1,0,3,2,0,1,2,3,2,1,3,0};
+    h->cue = cue ? pattern[(floor_seed + cue) & 15] : -1;
+    h->timing = (floor_elapsed >> 11) & 255;
+    int tap = pressed & (KEY_LEFT | KEY_UP | KEY_RIGHT | KEY_DOWN);
+    if (!cue || h->verdict || !tap) return;
+    if (tap == arrows[h->cue] && iabs(h->timing - 128) <= 40) {
+        h->hits++; h->verdict = 1; h->streak++;
+        if (h->streak > floor_best) floor_best = h->streak;
+        g_snd.step = 1;
+    } else {
+        h->verdict = tap != arrows[h->cue] ? 2 : h->timing < 128 ? 3 : 4;
+        h->streak = 0; g_snd.sfx |= SFX_DRY;
+    }
 }
 
 static void shop_update(u16 keys, u16 pressed, int dt)
@@ -2571,12 +2652,24 @@ static void shop_update(u16 keys, u16 pressed, int dt)
         return;
     }
     if (h->type == SHOP_CLUB) {
-        club_t += dt;
+        club_t = (club_t + dt) & 0x3ffff;
         g_hud.club_fr = (int)(((u32)club_t * 6) >> 14) & 7;      /* 6 dance frames a second */
+        if (g_hud.floor_mode) {
+#ifdef HOST
+            /* The PC preview has no VBlank audio interrupt. */
+            static const u8 bpm[NSTATIONS] = {92,124,140,88,100,76,112,172,116,84};
+            music_phase = (music_phase + dt * bpm[g_snd.station] * 4 / 15) & 0x7ffff;
+#endif
+            floor_update(pressed);
+            if (g_hud.floor_mode) return;
+            pressed = 0;  /* B returns to the club menu */
+        }
         if (club_booth > 0) {                                    /* a private dance */
+            if (pressed & KEY_LEFT) club_dancer = (club_dancer + 2) % 3;
+            if (pressed & KEY_RIGHT) club_dancer = (club_dancer + 1) % 3;
             club_booth -= dt;
             g_hud.club_booth = 1; g_hud.club_dancer = club_dancer; g_hud.menu_n = 0;
-            g_hud.shop_line = "B: LEAVE THE BOOTH";
+            g_hud.shop_line = "LEFT/RIGHT: SWITCH   B: BACK";
             if (club_booth <= 0 || (pressed & KEY_B)) { club_booth = 0; g_hud.club_booth = 0; shop_say("THANKS, HONEY. COME BACK SOON"); }
             return;
         }
@@ -2622,8 +2715,8 @@ static void shop_update(u16 keys, u16 pressed, int dt)
         return;
     }
     if (it->kind == K_WATCH) {
-        static const char *const cheer[4] = { "THE CROWD GOES WILD", "WHAT A SHOW", "THE DJ TURNS IT UP", "SHE WINKS AT YOU" };
-        shop_say(cheer[rnd() & 3]);
+        g_hud.floor_mode = 1;
+        floor_update(0);
         return;
     }
     if (it->kind == K_TROUBLE) {                                 /* the bouncer throws you out */
@@ -3915,7 +4008,7 @@ static void meta_update(u16 keys, u16 pressed, int dt)
                     q = bigt; *q++ = '+'; *q++ = '$'; num_str(q, mini_bet * 2);
                     shop_big = bigt; shop_big_t = 3 * TICKS;
                 } else { g_snd.sfx |= SFX_PASS; for (a = "YOU WON THE FRIENDLY GAME!"; (*q++ = *a++); ) ; }
-            } else if (r == 3) {                         /* a tie (golf): the stake comes back */
+            } else if (r == 3) {                         /* a tie: the stake comes back */
                 pl.money += mini_bet;
                 for (a = mini_bet ? "ALL SQUARE: YOUR STAKE IS BACK" : "ALL SQUARE!"; (*q++ = *a++); ) ;
             } else if (mini_bet) {
@@ -4083,7 +4176,7 @@ void game_update(u16 keys, int dt)
                 shop_cur = near; gstate = GS_SHOP; menu_sel = 0; shop_rob = 0; shop_note_t = 0; g_snd.door = 1;
                 if (shops[near].type == SHOP_CLUB) {               /* the club plays club house */
                     club_radio_on = g_snd.radio_on; club_station = g_snd.station; g_snd.radio_on = 1; g_snd.station = 1;
-                    club_booth = 0; club_t = 0;
+                    club_booth = 0; club_t = 0; g_hud.floor_mode = 0;
                 }
                 return;
             }

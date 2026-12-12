@@ -26,6 +26,24 @@ The vehicle sprites are made from CC BY 4.0 models; their creators are credited 
 
 ## Codex preview (unreleased)
 
+### Test 08
+
+- **Harbor Lanes** shows all ten frames. X marks a strike, / a spare and - a miss.
+  Move with left/right and choose hook with up/down. Press A to aim, lock and
+  throw. B steps back before release. The pin deck shows estimated entry at
+  the head pin using 70% power until you lock your aim, then live power.
+  Red warns of a gutter. A tied game returns your stake.
+- **The Velvet Room** has a free Dance Floor. Left/right picks a station.
+  Press A, then tap the indicated direction as the white line crosses gold.
+  Nine hits out of twelve restore up to 25 HP. B returns to the counter.
+  In a private booth left/right switches performers during the same booking.
+- **Cliffside** adds bowling, pool and Cliffside Classics. **Industrial**
+  adds pool, **Brookside** adds Brookside Performance and **Seaside** adds
+  bowling. Each new dealer has five models. The 37 original doors are unchanged.
+- The 460-frame emulator drive averaged 19.19 fps using the preview assets.
+
+### Previous tests
+
 Test 07 keeps the white AE86 and adds sky reflections to its windows.
 Buildings have warmer sunlit walls, cooler shadows and illuminated shop signs.
 The radar has an outlined arrow, the condition bar gets a car icon and the

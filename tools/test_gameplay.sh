@@ -24,3 +24,4 @@ cd ../build
 ./golf_test
 ./street_test grid
 ./street_test respawn
+./street_test venues

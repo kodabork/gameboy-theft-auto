@@ -34,6 +34,8 @@ typedef struct {
     u8 title_id[8];                              /* which label each title item shows (TITLE_*) */
     const char *menu_title, *menu_item[8], *menu_note; int menu_n, menu_sel;
     int shop, shop_pose, shop_cash, mini;
+    int floor_mode, cue, timing, hits, verdict, streak;
+    const char *dj;
     int club_fr, club_booth, club_dancer;        /* the club: dance frame, private booth on, which dancer */        /* mini: a minigame is on screen */
                  /* shop interior: 1 + type (0 = outside), clerk pose, hold-up cash */
     const char *shop_name, *shop_note, *shop_line, *shop_big;

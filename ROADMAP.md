@@ -7,10 +7,11 @@
   build and verify boot, saves, play and timing on a physical GBA before tagging v2.2.
 - Check all viewing angles in motion for the 39 cars. Test 05 includes a first pass on the R8 and Raptor lamps, paint and wheels.
 - Playtest the new golf swing, course views, ball flight and putting across all nine holes.
-  Check bowling difficulty with human players. Improve combat feedback and city visuals.
+  Next golf pass should check how well slopes and putting distances read on a GBA screen.
+  Playtest the bowling guide and dance timing on hardware. Improve combat feedback and city visuals.
 - Investigate pedestrian respawn away from the start. The isolated timeout and retry
-  test restored all 52 slots. Check Gull Island's shallow junction and add activity
-  to Industrial and Brookside.
+  test restored all 52 slots. Check Gull Island's shallow junction. Test 08 added six outer
+  venues. Industrial and Brookside still need street activity between destinations.
 - Keep hill jumps on the ideas list only.
 
 ## Historical notes

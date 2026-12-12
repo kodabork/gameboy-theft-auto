@@ -1,4 +1,6 @@
 /* plays complete bowling and pool games with simple scripted input and checks that every game ends */
+#include <assert.h>
+#include <string.h>
 #include "game.c"
 #include "minigames.c"
 const unsigned char spr_pixels[1 << 25];
@@ -11,6 +13,17 @@ int main(int argc, char **argv)
     nm_init();
 #endif
     game_init();
+    u8 perfect[12], spares[21];
+    memset(perfect, 10, sizeof perfect); memset(spares, 5, sizeof spares);
+    assert(bowl_score(perfect, 12, 0) == 300 && bowl_game_over(perfect, 12));
+    assert(bowl_score(spares, 21, 0) == 150 && bowl_game_over(spares, 21));
+    char marks[4];
+    bowl_marks(marks, (u8[]){10, 7, 3}, 3); assert(!strcmp(marks, "X7/"));
+    bowl_marks(marks, (u8[]){0, 10, 10}, 3); assert(!strcmp(marks, "-/X"));
+    bowl_start(); bowl_update(0, KEY_A, 0); bowl_update(0, KEY_A, 0);
+    bowl_update(0, KEY_B, 0); assert(bst == B_AIM);
+    bowl_update(0, KEY_B, 0); assert(bst == B_POS && !nrolls[0]);
+    bspin = 1; assert(bowl_guide(HEAD_Y, 0, 40) > bowl_guide(HEAD_Y, 0, 90));
     if (argc > 1 && argv[1][0] == 'g') {   /* gutter check: how often throws find the gutter */
         int tot = 0, gut = 0;
         for (int sx = -480; sx <= 480; sx += 80) for (int aimv = -60; aimv <= 60; aimv += 15) for (int sp = -2; sp <= 2; sp++) {

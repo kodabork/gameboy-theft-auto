@@ -429,6 +429,44 @@ static void map_draw(void)
     text(2, 151, "B:BACK", COL_WHITE, 1);
 }
 
+static void floor_draw(void)
+{
+    static const char *const dirs[] = {"LEFT", "UP", "RIGHT", "DOWN"};
+    static const char *const feedback[] = {"", "NICE", "WRONG", "EARLY", "LATE"};
+    GameHud *h = &g_hud;
+    char buf[12];
+    rect(0, 98, 240, 62, COL_BLACK);
+    rect(0, 98, 240, 1, COL_YELLOW);
+    if (h->floor_mode == 1) {
+        text_center(104, h->dj, COL_YELLOW, 2);
+        text_center(123, "LEFT/RIGHT CHANGE MUSIC", COL_WHITE, 1);
+        text_center(135, "TAP THE D-PAD IN THE GOLD ZONE", COL_YELLOW, 1);
+        text_center(148, "A DANCE    B BACK", COL_WHITE, 1);
+        return;
+    }
+    text(6, 103, "HITS", COL_WHITE, 1);
+    fmt_int(buf, h->hits); text(36, 103, buf, COL_YELLOW, 1);
+    text(49, 103, "/12", COL_WHITE, 1);
+    text(170, 103, h->floor_mode == 3 ? "BEST" : "STREAK", COL_WHITE, 1);
+    fmt_int(buf, h->streak); text(215, 103, buf, COL_YELLOW, 1);
+    if (h->floor_mode == 3) {
+        text_center(116, h->hits >= 9 ? "CROWD LOVES IT!" : "KEEP PRACTICING", COL_YELLOW, 2);
+        text_center(134, h->hits >= 9 ? "ENERGY BOOST  +25 HP" : "9 HITS FOR +25 HP", COL_WHITE, 1);
+        text_center(148, "LEFT/RIGHT MUSIC   A RETRY   B BACK", COL_WHITE, 1);
+        text_center(103, h->dj, COL_YELLOW, 1);
+        return;
+    }
+    text_center(102, h->cue < 0 ? "READY" : dirs[h->cue], COL_YELLOW, 2);
+    rect(24, 126, 192, 2, COL_WHITE);
+    rect(90, 123, 61, 8, COL_YELLOW);
+    int x = 24 + h->timing * 3 / 4;
+    rect(x-2, 120, 5, 14, COL_BLACK);
+    rect(x-1, 121, 3, 12, COL_WHITE);
+    text_center(138, h->cue < 0 ? "WATCH FOR THE DIRECTION" : h->verdict ? feedback[h->verdict] : h->timing > 168 ? "MISS" : "TAP ON GOLD",
+                h->verdict > 1 ? COL_RED : COL_WHITE, 1);
+    text(193, 149, "B BACK", COL_WHITE, 1);
+}
+
 void hud_draw(u16 *fb)
 {
     FBH = fb;
@@ -513,6 +551,7 @@ void hud_draw(u16 *fb)
         }
         blit_img(clerk_img[t][pose], clerk_pos[t][pose][0], clerk_pos[t][pose][1]);
         blit_img(front_img[t], 0, front_y[t]);
+        if (t == 6 && g_hud.floor_mode) { floor_draw(); return; }
         shade_band(98, 160);
         text_f(6, 101, g_hud.shop_name, COL_YELLOW, 1);
         buf[0] = '$'; fmt_int(buf + 1, g_hud.money);

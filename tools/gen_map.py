@@ -841,6 +841,10 @@ SHOP_TAB = [('oldtown', SHOP_POOL), ('oldtown', SHOP_BOWL),
             ('cliffside', SHOP_STORE), ('gull', SHOP_STORE), ('gull', SHOP_GUN),
             ('oldtown', SHOP_CLUB), ('downtown', SHOP_CLUB), ('industrial', SHOP_CLUB), ('brookside', SHOP_CLUB)]
 
+# Keep the golf clubhouse at index 36 and all existing doors in place.
+OUTER_SHOPS = [('cliffside', SHOP_BOWL), ('cliffside', SHOP_POOL), ('cliffside', SHOP_CARS),
+               ('industrial', SHOP_POOL), ('brookside', SHOP_CARS), ('seaside', SHOP_BOWL)]
+
 def place_shops(M, blds, trees, lamps):
     """one door per SHOP_TAB entry: the middle of a front-row building's street face, 0.8 m out on the
     sidewalk, spread out (at least 140 m from other shops where the district allows), clear of trees and lamps.
@@ -867,7 +871,7 @@ def place_shops(M, blds, trees, lamps):
         cand.setdefault(b['d'], []).append((mx, my, nx, ny))
     for d in cand: r.shuffle(cand[d])
     out = []
-    for d, t in SHOP_TAB:
+    for d, t in SHOP_TAB + OUTER_SHOPS:
         best = None
         for sep in (140, 90, 50, 20):
             for mx, my, nx, ny in cand.get(d, ()):
@@ -1629,7 +1633,7 @@ if __name__ == '__main__':
     rails = place_rails(M) if not os.environ.get('NO_RAILS') else []
     print('guard rails', len(rails), 'pieces', round(sum(math.hypot(r_['c'][1][0] - r_['c'][0][0], r_['c'][1][1] - r_['c'][0][1]) for r_ in rails) / 1000, 2), 'km')
     shops = place_shops(M, blds, trees, lamps)
-    shops.append(club_door + (SHOP_GOLF,))                # shop 36: the golf clubhouse
+    shops.insert(len(SHOP_TAB), club_door + (SHOP_GOLF,))                # shop 36: the golf clubhouse
     print('shops', len(shops))
     blds = blds + rails
     write_blob(os.path.join(out, 'newmap.bin'), sys.argv[2] if len(sys.argv) > 2 else os.path.join(out, 'newmap_gen.h'), chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs, navcounts, shops, district_chunks(M))
