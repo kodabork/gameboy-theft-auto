@@ -969,6 +969,7 @@ static inline u32 nm_bg(int c, u32 u, u32 v)
     if (c == 6) return nm_pal8[6];                            /* golf green and tee: even */
     return nm_pal8[c] + nm_shade(u, v);
 }
+static __attribute__((noinline)) u32 nm_bg_f(int c, u32 u, u32 v) { return nm_bg(c, u, v); }   /* shared, out of line: IWRAM room */
 typedef struct { const NmSeg *s; s32 lat, lon, dlat, dlon; const u8 *zt; u8 sb[2]; } NmSegRun;
 /* set up a segment at map point (u, v) for steps (su, sv) */
 static __attribute__((noinline)) void nm_seg_setup(NmSegRun *R, const NmSeg *s, u32 u, u32 v, u32 su, u32 sv, int lanes)
@@ -981,7 +982,7 @@ static __attribute__((noinline)) void nm_seg_setup(NmSegRun *R, const NmSeg *s, 
     R->dlat = (s32)(((s64)(s32)su * -ty + (s64)(s32)sv * tx) >> 14);
     R->dlon = (s32)(((s64)(s32)su * tx + (s64)(s32)sv * ty) >> 14);
     R->zt = nm_zs[lanes][s->cls] + 256;
-    R->sb[0] = (u8)nm_bg(s->side1, u, v); R->sb[1] = (u8)nm_bg(s->side0, u, v);   /* [0]: lat >= 0, [1]: lat < 0 (side0) */
+    R->sb[0] = (u8)nm_bg_f(s->side1, u, v); R->sb[1] = (u8)nm_bg_f(s->side0, u, v);   /* [0]: lat >= 0, [1]: lat < 0 (side0) */
 }
 static inline __attribute__((always_inline)) u32 nm_seg_px(const NmSegRun *R)
 {
@@ -1049,13 +1050,22 @@ void nm_seg_ld(NmRS *rs, const NmSeg *s, u32 u, u32 v)
 #ifdef HOST
 #undef nm_run
 #endif
-static __attribute__((noinline)) ROM_THUMB int nm_px(u32 u, u32 v, int lanes)
+/* one ground pixel at map point (u, v): what nm_seg_setup + nm_seg_px give with no steps, working out only
+   what this pixel needs (the along-road position only for dashes, one side colour only beyond the sidewalk) */
+static __attribute__((noinline)) int nm_px(u32 u, u32 v, int lanes)
 {
     const NmSeg *s = 0;
     int c = nm_cell_uv(u, v, &s);
-    if (c >= NM_JUNCTION) return (int)nm_bg(c, u, v);
-    NmSegRun R; nm_seg_setup(&R, s, u, v, 0, 0, lanes);
-    return (int)nm_seg_px(&R);
+    if (c >= NM_JUNCTION) return (int)nm_bg_f(c, u, v);
+    s32 dx = (s32)(u - ((u32)s->mx << 16)), dy = (s32)(v - ((u32)s->my << 16));
+    int tx = s->tx, ty = s->ty;
+    s32 lat = (s32)(((s64)dx * -ty + (s64)dy * tx) >> 14);
+    u32 z = (nm_zs[lanes][s->cls] + 256)[lat >> 17];
+    if (z < 0xF0) return (int)z;
+    if (z < 0xF2) return (int)nm_bg_f(z == 0xF0 ? s->side1 : s->side0, u, v);
+    s32 lon = (s32)(((s64)dx * tx + (s64)dy * ty) >> 14) + ((s32)s->s0 << 16);
+    if ((lon >> 22) & 1) return NB_ASPH;
+    return nm_pal8[z - 0xF2 + 8];
 }
 static void gen_span(u16 *row, int x, int x1, int gu, int gv, int su, int sv, int fe, int fo, int lanes)
 {
@@ -1075,7 +1085,7 @@ static void gen_span2(u32 *dst, int n, int gu, int gv, int su, int sv, u32 pp0, 
     if (n > 0) nm_copy2(dst, n, pp1 - pp0);
 #endif
 }
-static __attribute__((noinline)) ROM_THUMB int ground_base(int gu, int gv, int lanes) { return nm_px((u32)gu << 3, (u32)gv << 3, lanes); }
+static inline int ground_base(int gu, int gv, int lanes) { return nm_px((u32)gu << 3, (u32)gv << 3, lanes); }
 #else
 /* off-grid ground, columns x..x1-1 of one row */
 static void gen_span(u16 *row, int x, int x1, int gu, int gv, int su, int sv, int fe, int fo, int lanes)
@@ -1219,7 +1229,8 @@ static void draw_ground(void)
                         u32 bit = w & -w; w &= w - 1;
                         int i = (wd << 5) + ctz32(bit);
                         int gx = gu + su * 2 * i, gy = gv + sv * 2 * i;
-                        int b0 = ground_base(gx, gy, lanes), b1 = ground_base(gx + su, gy + sv, lanes);
+                        int b0 = ((la | lb_) & bit) ? ground_base(gx, gy, lanes) : 0;           /* only the columns drawn */
+                        int b1 = ((ra | rb) & bit) ? ground_base(gx + su, gy + sv, lanes) : 0;
                         u32 bb = (u32)b0 * 0x0101u | ((u32)b1 * 0x0101u << 16), p0 = bb + pp0, p1 = bb + pp1;
                         u16 *q0 = row + i * 2, *q1 = q0 + SCR_W;
                         if (la & bit) q0[0] = (u16)p0;
