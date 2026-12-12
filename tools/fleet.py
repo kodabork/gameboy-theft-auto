@@ -349,8 +349,12 @@ def restyle(rgb, msk, parts, alb, refl=None, recol=None, keep=False, img_glass=F
         mn = np.maximum(mag * HUE_SAT, m0 * HUE_SAT * 0.85 * np.clip((Lp - 0.25) / 0.25, 0, 1))
         out[pp] = (Ln[..., None] + d[None, None] * mn[..., None])[pp]
     if glass.any():
-        refl = np.clip(L - float(np.median(L[glass])), -0.05, 0.45)
-        out[glass] = (GLASS + refl[..., None] * GLASS_REFL)[glass]
+        # Use the baked environment reflection to separate the sky-facing
+        # panes from the dark trim. Preserve contrast from the source render.
+        value = np.clip(L[glass] - float(np.median(L[glass])), -0.05, 0.45)
+        if refl is not None:
+            value += np.clip((refl[glass,:3] @ Wl) * .42, 0, .30)
+        out[glass] = GLASS + value[:,None] * GLASS_REFL
     Lo = out @ Wl
     Ln = np.where(Lo > KNEE, KNEE + ROLL * (1 - np.exp(-(Lo - KNEE) / ROLL)), Lo)
     out = out * (Ln / np.maximum(Lo, 1e-4))[..., None]
@@ -403,6 +407,46 @@ def keep_attached(m):
         if (g == cur).all(): return cur
         cur = g
 
+# The source materials for these cars share one ID for lamps and windows.
+# Lens centres in metres above ground, inset from bumper, lateral distance,
+# half width and half height. Project using the same axes as shadow().
+LENSES = {
+    #       rear                          front
+    32: ((.68,.10,.54,.24,.10), (.66,.24,.61,.19,.14)),
+    24: ((.76,.15,.69,.26,.10), (.57,.25,.70,.29,.14)),
+    39: ((.96,.10,.85,.16,.27), (.98,.18,.81,.23,.21)),
+}
+
+def finish_car(rgb, parts, slot, ox, oy, s, e, yaw):
+    """Separate low lamp lenses from cabin glass in the three problem models."""
+    h, w = parts.shape
+    yy, xx = np.mgrid[:h,:w]
+    sx, sy = (xx+ox+.5)*s, -(yy+oy+.5)*s
+    sn, cs = math.sin(yaw), math.cos(yaw)
+    se, ce = math.sin(math.radians(e)), math.cos(math.radians(e))
+    rear = cs > 0
+    z, inset, lateral, hw, hh = LENSES[slot['id']][0 if rear else 1]
+    forward = (slot['dims_m'][2]/2 - inset) * (-1 if rear else 1)
+    glass = parts == 2
+    if slot['id'] == 39 and sn > .3:
+        # The pickup labels both the rubber and the alloy hubs as tyre.
+        # Bring out existing spokes inside the projected rim, leaving the
+        # tread and arch trim dark at all four camera elevations.
+        for axle in (-1.56, 1.68):
+            lat = -.94
+            x = (sx - (lat*cs - axle*sn)) / sn
+            y = (sy - (.42*ce + (axle*cs + lat*sn)*se) + x*cs*se) / ce
+            hub = (parts == 3) & (x*x + y*y < .255**2)
+            rgb[hub] = np.minimum(.74, rgb[hub]*2.4+.045)
+    for lat in (-lateral,lateral):
+        if abs(cs) < .15 or (lat*sn > 0 and abs(cs) < .70):
+            continue
+        dx = sx - (lat*cs - forward*sn)
+        dy = sy - (z*ce + (forward*cs + lat*sn)*se)
+        lens = glass & (abs(dx) <= hw) & (abs(dy) <= hh)
+        rgb[lens] = (.74,.055,.055) if rear else (.68,.78,.87)
+        rgb[lens & (dy > .015)] = (1,.21,.10) if rear else (.96,.96,.88)
+
 def frames(art_dir, slot):
     """(rgb, mask, smask, ox, oy, upx) for every stored frame of one car set, in the game's order"""
     from PIL import Image
@@ -416,13 +460,23 @@ def frames(art_dir, slot):
         cnt = np.bincount(idx.ravel(), minlength=len(pal))[:len(pal)]
         pal = grade(tame(even(pal, cnt, slot['slot']), cnt))
     sheet = pal[idx]
-    if slot.get('parts') and os.environ.get('FLEET_GRADE', '1') != '0':
+    use_parts = slot.get('parts') and os.environ.get('FLEET_GRADE', '1') != '0'
+    if use_parts:
         parts = np.asarray(Image.open(os.path.join(art_dir, slot['parts'])))
         alb = np.asarray(Image.open(os.path.join(art_dir, slot['alb'])).convert('RGB'), np.float32) / 255.0
         refl = None
         if slot.get('refl') and os.path.exists(os.path.join(art_dir, slot['refl'])):
             refl = np.asarray(Image.open(os.path.join(art_dir, slot['refl'])).convert('RGBA'), np.float32) / 255.0
         sheet = restyle(sheet, idx > 0, parts, alb, refl, RECOLOR.get(slot['id']), slot['id'] in KEEP_PAINT, slot['id'] in IMG_GLASS, HUE.get(slot['id']))
+        if slot['id'] in LENSES and refl is not None:
+            # Retain the base paint hue in shade. Mix in the panorama only
+            # where the panel normal reflects bright sky towards the camera.
+            paint = parts == 1
+            sky = np.clip((refl[paint,1:2] - .27) * 1.35, 0, .32)
+            sheet[paint] += sky * (np.array([.72,.83,.96]) - sheet[paint])
+            if slot['id'] == 24:
+                rims = parts == 4
+                sheet[rims] = np.minimum(sheet[rims]*1.65, .80)
     W_m, H_m, L_m = slot['dims_m']
     out = []
     for (lv, i, yaw, j), (x, y, w, h, ox, oy) in zip(headings(), slot['rects']):
@@ -431,6 +485,8 @@ def frames(art_dir, slot):
         m = keep_attached(ix > 0)
         ix = np.where(m, ix, 0)
         rgb = sheet[y:y + h, x:x + w]
+        if use_parts and slot['id'] in LENSES:
+            finish_car(rgb, parts[y:y+h, x:x+w], slot, ox, oy, s, e, yaw)
         # grow the box so the shadow fits round the body
         g = int(math.ceil(0.6 / s)) + 2
         H2, W2 = h + 2 * g, w + 2 * g
@@ -457,6 +513,9 @@ def lamps(slot):
     Wb = body_w(slot)
     fh = min(1.0, 0.33 * H_m + 0.15)
     q = lambda v: int(round(v * 16))
+    if slot['id'] in LENSES:
+        back, front = LENSES[slot['id']]
+        return [q(front[0]), q(back[0]), q(front[2]), q(back[2]), q(H_m)]
     return [q(fh), q(min(fh + 0.10, 1.15)), q(0.36 * Wb), q(0.37 * Wb), q(H_m)]
 
 if __name__ == '__main__':

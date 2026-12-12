@@ -8,8 +8,6 @@ int main(int argc, char **argv)
     FILE *tf = fopen("../build/terrain.bin", "rb"); fread(terrain_m, 1, sizeof terrain_m, tf); fread(terrain_r, 1, sizeof terrain_r, tf); fread(radar_map, 1, sizeof radar_map, tf); fclose(tf);
 #ifdef NEWMAP
     { void nm_init(void); nm_init(); }         /* new map: load build/newmap/newmap.bin */
-#endif
-#ifdef NEWMAP
     if (argc > 1 && argv[1][0] == 'g') {
         /* Verify the broad phase against the exact tables, including bridge
            segments with water on just one side and inclusive rail bounds. */
