@@ -107,6 +107,14 @@ int main(int argc, char **argv)
     { void nm_init(void); nm_init(); }
     game_init();
     golf_palette();
+    for (int i = 0; i <= 15; i++) {
+        int err = swing_error(i);
+        if (err != -swing_error(-i) || err > i || (err == 0) != (i <= GOLF_YELLOW)
+            || (i && err < swing_error(i-1)) || (i >= 12 && err != i)) {
+            printf("Bad swing assist at %d: %d\n", i, err);
+            return 1;
+        }
+    }
     /* An early accuracy press must not teleport the club from the top to impact. */
     golf_start();
     int dt = TICKS / 30;

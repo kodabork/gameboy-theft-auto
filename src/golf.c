@@ -381,9 +381,9 @@ static int ball_step(void)
     roll_x += vx_; roll_y += vy_;
     bx_ += roll_x / 64; by_ += roll_y / 64;
     roll_x %= 64; roll_y %= 64;
-    if (c == C_GREEN) {                                    /* the cup: 10.8 cm, the ball drops in below about 1.6 m/s */
-        s32 dx = (bx_ - P8(H_()->px)) >> 2, dy = (by_ - P8(H_()->py)) >> 2;
-        if (dx * dx + dy * dy < 5 * 5 && sp < 420) { holed = 1; vx_ = vy_ = 0; return 0; }
+    if (c == C_GREEN) {                                    /* Allow a slow putt to catch the lip, but keep fast putts rolling. */
+        s32 dx = bx_ - P8(H_()->px), dy = by_ - P8(H_()->py);
+        if (dx * dx + dy * dy < 23 * 23 && sp < 420) { holed = 1; vx_ = vy_ = 0; return 0; }
     }
     return 1;
 }
@@ -449,6 +449,18 @@ static void golf_start(void)
     ghole = 0; gtot = ctot = 0; gwon = 0;
     golf_hole_start();
 }
+enum { GOLF_YELLOW = 4 };
+
+static int swing_error(int timing)
+{
+    /* Forgive the entire yellow zone, then fade the assist out by 12. */
+    int miss = timing < 0 ? -timing : timing;
+    if (miss <= GOLF_YELLOW) return 0;
+    if (miss >= 12) return timing;
+    int error = (miss - GOLF_YELLOW) * 12 / (12 - GOLF_YELLOW);
+    return timing < 0 ? -error : error;
+}
+
 static void launch(void)
 {
     const Club *cl = &clubs[gclub];
@@ -458,7 +470,7 @@ static void launch(void)
     else if (lie == C_SAND) lf = gclub == 6 ? 88 : 55;
     /* launch speed: carry grows a little faster than speed, so take the square root of the power */
     int v = cl->v0 * isqrt((u32)(p * lf * 100)) / 1000;
-    int err = sw_acc;                                       /* hook (+, early) or slice (-, late) */
+    int err = swing_error(sw_acc);                                       /* hook (+, early) or slice (-, late) */
     if (sw_pow > 100) err += (int)(rnd() % (u32)(2 * (sw_pow - 100) + 1)) - (sw_pow - 100);
     int a = (gaim - err * 6) & 4095;
     int lc = icos(cl->loft), ls = isin(cl->loft);
@@ -557,7 +569,7 @@ static int golf_update(u16 keys, u16 pressed, int dt)
             }
         } else if (sw_st == SW_DOWN || sw_st == SW_COMMIT) {
             sw_t += dt;
-            sw_m = sw_pow - 177 * sw_t / TICKS;
+            sw_m = sw_pow - 160 * sw_t / TICKS;
             sw_fr = sw_m <= 0 ? 0 : (sw_m > 100 ? 100 : sw_m) * SW_TOP_FRAME / 100;
             /* An early tap locks the error but the hands still travel to the ball. */
             if (sw_st == SW_DOWN && ((pressed & KEY_A) || sw_m <= -15)) {
@@ -655,7 +667,7 @@ static void draw_meter(void)
     hud_rect(MX(100), 141, MX(110) - MX(100), 7, COL_RED);
     for (int k = 25; k <= 100; k += 25)
         hud_rect(MX(k), 141, 1, 3, COL_BLACK);
-    hud_rect(MX(-3), 141, MX(3) - MX(-3), 7, COL_YELLOW);
+    hud_rect(MX(-GOLF_YELLOW), 141, MX(GOLF_YELLOW) - MX(-GOLF_YELLOW) + 1, 7, COL_YELLOW);
     if (sw_st >= SW_DOWN) hud_rect(MX(sw_pow), 139, 1, 11, COL_WHITE);
     int m = sw_st == SW_READY ? 0 : sw_st >= SW_COMMIT ? sw_acc : sw_m;
     hud_rect(MX(m) - 1, 138, 3, 13, COL_WHITE);

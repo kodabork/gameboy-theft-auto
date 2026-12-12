@@ -28,8 +28,9 @@ The vehicle sprites are made from CC BY 4.0 models; their creators are credited 
 
 Choose **Minigames → Golf** at the title screen. Aim with left/right and select a club
 with up/down. Press A to address the ball, then A to start, A to set power and A in
-the yellow zone for accuracy. An early press locks the error while the club finishes
-the downswing. Each hole shows only its own playing surface.
+the yellow zone for accuracy. The whole yellow zone now gives a clean strike.
+Wind and power above 100% can still bend the shot. The downswing is a little slower,
+and slow putts can catch more of the cup's edge. Each hole shows only its own playing surface.
 
 The preview also changes bowling aim and hook precision. Small lateral movements
 accumulate during the roll, so a slightly off-centre throw can miss the pocket.
