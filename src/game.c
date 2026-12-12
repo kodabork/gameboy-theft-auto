@@ -5166,7 +5166,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         if (dd >= 0) {
             int rel = ((pl.head >> 8) - view) & 4095;
             int dir = ((rel + 256) >> 9) & 7;
-            if (pl.dead_t > 0 && pl.dead_kind == 0) push(plx(), ply(), PED_GREY + PED_DOWN + dir);
+            if (pl.dead_t > 0 && pl.dead_kind == 0) push(plx(), ply(), PED_PLAYER + PED_DOWN + dir);
             else if (pl.aim_t > 0 && pl.weapon >= 2) {     /* two-handed stance for the SMG, shotgun, rifle, rocket launcher */
                 int d = ((rel + 128) >> 8) & 15, flip = 0;
                 if (d > 8) { d = 16 - d; flip = 0x8000; }

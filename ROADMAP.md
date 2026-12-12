@@ -2,9 +2,15 @@
 
 ## Gameplay priorities
 
-Test 10 adds vehicle customization and three camera distances. Verify tuning,
+Test 11 updates the street player. Check the walk and run cycles, foot contact
+on slopes and jacket contrast at night on a GBA. The next character pass should
+cover pedestrians and story characters. The golfer has a separate model.
+
+Test 10 added vehicle customization and three camera distances. Verify tuning,
 six-bay transfers and camera settings on hardware. Check wheel and wing placement
-across the fleet and look for camera clipping on hills with tall vehicles. The next priority is repeatable side jobs, starting with fares
+across the fleet and look for camera clipping on hills with tall vehicles.
+
+The next gameplay priority is repeatable side jobs, starting with fares
 or deliveries that give players a reason to visit the outer islands.
 
 Follow with combat feedback, map waypoints, a dedicated

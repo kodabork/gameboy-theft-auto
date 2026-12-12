@@ -26,6 +26,17 @@ The vehicle sprites are made from CC BY 4.0 models; their creators are credited 
 
 ## Codex preview (unreleased)
 
+### Test 11 • Street player
+
+The street player now wears a blue jacket with a contrasting collar, faded
+jeans and leather boots. All 401 poses use higher-resolution sprites. The
+revised stride gives the ankles more flex and the elbows more room to swing.
+The player keeps the same outfit when knocked down. Try **START → CAMERA →
+Close** and hold **Up + B** to see the run cycle.
+
+This preview retains Test 10's pedestrians, props and cars. Golf and the other
+minigames use their own artwork. Save data and controls are unchanged.
+
 ### Test 10 • Camera options and garage customs
 
 Open **START → CAMERA** and press left, right or A to cycle through **Close**,
@@ -879,8 +890,12 @@ Built on v0.44, the last version that boots on real hardware (v0.45 was withdraw
   doors and footsteps (DirectSound), plus an original radio loop on the PSG channels
 
 ## Rebuilding the art
-`tools/sprites_sdf.py` holds the models. Change shapes or colours there, then run
-`REGEN_ASSETS=1 ./build.sh` (about 1 minute).
+Run `python3 tools/fetch_cc0.py` to fetch the MakeHuman mesh and rig before
+regenerating the street player. The build uses the simpler fallback mesh if
+these files are absent. Keep `MH_PEOPLE` enabled. The player uses the poses in
+`tools/sprites_people.py`, clothing geometry in `tools/mh_pose.py` and fabric
+shading in `tools/mh_street.py`. Run `REGEN_ASSETS=1 ./build.sh` after changes.
+A cold render can take considerably longer than a cached build.
 
 ## Engine notes
 - Mode 4 page-flipped, rendered at 120x160 with double-wide pixels

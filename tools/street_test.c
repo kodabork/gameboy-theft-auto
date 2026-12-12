@@ -34,6 +34,36 @@ int main(int argc, char **argv)
     }
 #endif
     game_init(); new_game_state(); gstate = GS_PLAY; mission = NMISSIONS;      /* free roam */
+    if (argc > 1 && argv[1][0] == 'p') {
+        /* Every mirrored direction must stay in its own motion block. */
+        for (int d = 0; d < 16; d++) {
+            int base = PED_PLAYER + (d > 8 ? 16-d : d)*PED_DIR_FRAMES;
+            for (int k = 0; k < PED_CYCLE; k++) {
+                int phase = k*512/PED_CYCLE;
+                int walk_id = ped_frame(PED_PLAYER, d*256, 1, 0, 0, phase, 0);
+                int run_id = ped_frame(PED_PLAYER, d*256, 1, 1, 0, phase, 0);
+                assert((walk_id & 0x7fff) == base + PED_IDLE + k);
+                assert((run_id & 0x7fff) == base + PED_IDLE + PED_CYCLE + k);
+                assert(!!(walk_id & 0x8000) == (d > 8));
+            }
+        }
+        Camera camera;
+        Sprite scene[MAX_SPRITES];
+        int count;
+        pl.in_car = -1;
+        for (camera_view = VIEW_CLOSE; camera_view < VIEW_COUNT; camera_view++) {
+            for (int down = 0; down < 2; down++) {
+                pl.dead_t = down*TICKS; pl.dead_kind = 0;
+                game_build_scene(&camera, scene, &count);
+                assert(count > 0);
+                int id = scene[0].frame & 0x7fff;
+                assert(id >= PED_PLAYER && id < PED_PLAYER + PED_TUMBLE);
+                assert((id >= PED_PLAYER + PED_DOWN) == down);
+            }
+        }
+        puts("Player walk, run and fallen poses passed across all camera modes");
+        return 0;
+    }
     if (argc > 1 && argv[1][0] == 'b') {
         SaveData d;
         /* Start with no other traffic so every model has the same test street. */

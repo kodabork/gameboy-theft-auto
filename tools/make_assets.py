@@ -117,28 +117,31 @@ group()
 # (8 directions) and 24 ragdoll tumble frames (3 views: from behind, side, front x 8 pitch angles).
 PED_DIRS, PED_IDLE, PED_CYCLE = 9, 4, 16
 PED_DIR_FRAMES = PED_IDLE + 2 * PED_CYCLE + 1
-def ped_block(outfit, elev, s_, w, up, dn):
+def ped_block(outfit, elev, s_, w, up, dn, samples=PED_SS):
     for d in range(PED_DIRS):
         yaw = d * 2 * np.pi / 16
-        for f in range(PED_IDLE): add(HUMAN(outfit, f * 2 * np.pi / PED_IDLE, mode='idle'), yaw, np.radians(elev), s_, w, up, dn, ss=PED_SS)
-        for f in range(PED_CYCLE): add(HUMAN(outfit, f * 2 * np.pi / PED_CYCLE, mode='walk'), yaw, np.radians(elev), s_, w, up, dn, ss=PED_SS)
-        for f in range(PED_CYCLE): add(HUMAN(outfit, f * 2 * np.pi / PED_CYCLE, mode='run'), yaw, np.radians(elev), s_, w, up, dn, ss=PED_SS)
-        add(HUMAN(outfit, 0, mode='aim'), yaw, np.radians(elev), s_, w, up, dn, ss=PED_SS)
+        for f in range(PED_IDLE): add(HUMAN(outfit, f * 2 * np.pi / PED_IDLE, mode='idle'), yaw, np.radians(elev), s_, w, up, dn, ss=samples)
+        for f in range(PED_CYCLE): add(HUMAN(outfit, f * 2 * np.pi / PED_CYCLE, mode='walk'), yaw, np.radians(elev), s_, w, up, dn, ss=samples)
+        for f in range(PED_CYCLE): add(HUMAN(outfit, f * 2 * np.pi / PED_CYCLE, mode='run'), yaw, np.radians(elev), s_, w, up, dn, ss=samples)
+        add(HUMAN(outfit, 0, mode='aim'), yaw, np.radians(elev), s_, w, up, dn, ss=samples)
     for d in range(8):
-        add(HUMAN(outfit, 0, mode='down', down_seed=d % 3), d * 2 * np.pi / 8, np.radians(elev), s_, int(w * 2), up // 3, dn * 2, ss=PED_SS)
+        add(HUMAN(outfit, 0, mode='down', down_seed=d % 3), d * 2 * np.pi / 8, np.radians(elev), s_, int(w * 2), up // 3, dn * 2, ss=samples)
     for view in (0.0, np.pi / 2, np.pi):
         for k in range(8):
-            add(HUMAN(outfit, mode='tumble', tumble=k * 2 * np.pi / 8), view, np.radians(elev), s_, int(w * 2), int(up * 1.15), dn, shadow=False, ss=PED_SS)
+            add(HUMAN(outfit, mode='tumble', tumble=k * 2 * np.pi / 8), view, np.radians(elev), s_, int(w * 2), int(up * 1.15), dn, shadow=False, ss=samples)
 PED_DOWN = PED_DIRS * PED_DIR_FRAMES
 PED_TUMBLE = PED_DOWN + 8
 PED_BLOCK = PED_TUMBLE + 24
-begin('PED_PLAYER'); ped_block('player', 17, 0.022, 56, 92, 8)
+# The near camera projects the player at about 100 px. Keep a full stride
+# and the grounded shadow inside the source canvas at every heading.
+begin('PED_PLAYER')
+ped_block('player', 17, 0.016, 128, 132, 24, samples=2)
 # the player's two-handed weapon stances, stored after the player's (only) block:
 # PED_PLAYER + PED_STANCE + direction * PED_NSTANCE + (SMG, shotgun, rifle, rocket launcher)
 STANCES = ('smg', 'shotgun', 'rifle', 'rocket')
 for d in range(PED_DIRS):
     for wpn in STANCES:
-        add(HUMAN('player', 0, mode='aim', weapon=wpn), d * 2 * np.pi / 16, np.radians(17), 0.022, 100, 96, 8, ss=PED_SS)
+        add(HUMAN('player', 0, mode='aim', weapon=wpn), d * 2 * np.pi / 16, np.radians(17), 0.016, 156, 132, 24, ss=2)
 print('PED_PLAYER', round(time.time() - t0, 1), flush=True)
 for name, outfit in (('PED_GREY', 'grey'), ('PED_RED', 'red'), ('PED_NAVY', 'navy'), ('PED_SUIT', 'suit'),
                      ('PED_GREEN', 'green'), ('PED_WHITE', 'white'), ('PED_COP', 'cop'),

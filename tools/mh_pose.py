@@ -206,6 +206,13 @@ class MHPosed(MeshHuman):
             bare = lg & ~sk
             th[bare] = 0.0; tags_v[bare] = 'skin'
         self.vtags = tags_v
+        if self.name == "player":
+            # Room in the jacket and straight-cut trousers below the knee.
+            z = P[:, 2]
+            th[REG == "top"] += 0.012
+            th[REG == "sleeve"] += 0.009
+            lg = REG == "legs"
+            th[lg] += np.interp(z[lg], [.12,.34,.51,.70,.95], [.026,.012,.016,.009,.004])
         P2 = P + N * th[:, None]
         sole = REG == 'shoes'
         P2[sole, 2] = np.maximum(P2[sole, 2], 0.0) - 0.012 * (P[sole, 2] < 0.03)
@@ -248,6 +255,7 @@ class MHPosed(MeshHuman):
         nb = len(vid)
         hair = hairv[vid].sum(1) >= 2
         self.tags[:nb][hair] = 'hair'
+        if self.name == "player": self.rest = P[vid].astype(np.float32)
         self.H.J['head'] = Q[P[:, 2] > top - 0.25].mean(0)
         nrm_ = np.cross(self.tris[:, 1] - self.tris[:, 0], self.tris[:, 2] - self.tris[:, 0])
         fn = nrm_ / np.maximum(np.linalg.norm(nrm_, axis=1, keepdims=True), 1e-9)

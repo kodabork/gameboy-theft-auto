@@ -99,3 +99,48 @@ class StreetMH(MHPosed):
         up = J['head'] - J['neck0']; up /= np.linalg.norm(up)
         fw = np.array((1.0, 0, 0)); fw -= (fw @ up) * up; fw /= np.linalg.norm(fw)
         return np.stack([fw, np.cross(up, fw), up], 1)
+
+    def render_mesh(self, yaw, elev, s, w_sq, rows_up, rows_down, shadow=True):
+        if self.name != 'player':
+            return super().render_mesh(yaw, elev, s, w_sq, rows_up, rows_down, shadow)
+        if not self._built:
+            self.build()
+            self._built = True
+        return self.render_studio(yaw, elev, s, w_sq, rows_up, rows_down, shadow)
+
+    def shade(self, p, n, view, tag, ao):
+        if self.name != 'player':
+            return super().shade(p, n, view, tag, ao)
+        rgb = super().shade(p, n, view, tag, ao)
+        x, y, z = self.cloth_xyz.T
+        side = np.abs(y)
+        # Leather bomber with a raised collar, shoulder yoke and ribbed waist.
+        fabric = (tag == 'top') | (tag == 'legs')
+        jacket = fabric & (z > .955)
+        body = jacket & (side < .193)
+        rgb[jacket] = (.22,.315,.395)
+        rgb[body & (z > 1.34 + .38*side)] = (.35,.44,.51)
+        rgb[body & (np.abs(z - 1.34 - .38*side) < .009)] = (.115,.125,.15)
+        rgb[body & (z < 1.005)] = (.115,.14,.17)
+        rgb[body & (x > .045) & (side < .045)] = (.64,.18,.105)
+        rgb[body & (x > .045) & (np.abs(side-.052)<.006)] = (.65,.62,.54)
+        rgb[jacket & (z > 1.47) & (side < .106)] = (.60,.47,.32)
+        folds = np.sin(54*z+10*y+2*np.sin(19*y))
+        rgb[jacket] *= (1+.115*folds*np.exp(-((z-1.08)/.11)**2))[jacket,None]
+        # Faded denim, canvas seams and a contrasting sole.
+        denim = fabric & ~jacket
+        rgb[denim] = (.285,.315,.345)
+        rgb[denim & (side > .159)] *= .73
+        rgb[denim] *= (1+.16*np.sin(86*z+18*side)*np.exp(-((z-.5)/.12)**2))[denim,None]
+        shoe = tag == 'shoes'
+        rgb[shoe] = (.52,.315,.17)
+        rgb[shoe & (z < .032)] = (.135,.105,.09)
+        rgb[shoe & (np.abs(z-.04)<.008)] = (.73,.64,.49)
+        rgb[tag == 'hair'] = (.14,.10,.085)
+        rgb[(tag == 'face') & (z < 1.61) & (x > .055)] *= .71
+        # Broad key light from upper left and a cool grazing highlight.
+        vx, vy, _ = view[0]
+        key = n @ np.array([-.58*vy-.4*vx, .58*vx-.4*vy, .72])
+        rim = (1-np.clip(-(n*view).sum(1),0,1))**3
+        light = (.58+.65*np.maximum(0,key)+.15*n[:,2])*ao
+        return np.clip(rgb*light[:,None]+rim[:,None]*[.115,.14,.17],0,1)

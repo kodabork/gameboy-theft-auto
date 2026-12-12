@@ -217,6 +217,9 @@ class MeshCar:
     # ------------------------------------------------------------ render
     def render_mesh(self, yaw, elev, s, w_sq, rows_up, rows_down, shadow=True):
         if PR: return self.render_pr(yaw, elev, s, w_sq, rows_up, rows_down, shadow)
+        return self.render_studio(yaw, elev, s, w_sq, rows_up, rows_down, shadow)
+
+    def render_studio(self, yaw, elev, s, w_sq, rows_up, rows_down, shadow=True):
         H = rows_up + rows_down
         with tempfile.TemporaryDirectory() as td:
             tp, vp, op = os.path.join(td, 't.bin'), os.path.join(td, 'v.txt'), os.path.join(td, 'o.bin')
@@ -253,6 +256,10 @@ class MeshCar:
             ao = np.clip(ao, 0.35, 1)
             ao[tri >= 0] = np.where(self.tags[tri[tri >= 0]] == 'box', 1.0, ao[tri >= 0])
             ao = ao[hit]
+            if hasattr(self, "rest"):
+                # Bind garment patterns to the undeformed surface, including in a tumble.
+                uv = self.rest[np.minimum(ti, len(self.rest)-1)]
+                self.cloth_xyz = uv[:,0]*w0 + uv[:,1]*w1 + uv[:,2]*w2
             rgb[hit] = self.shade(P, Nn, np.tile(dl, (len(P), 1)), self.tags[ti], ao)
         # ground shadow like sprites_sdf.render
         j, i = np.mgrid[0:H, 0:w_sq].astype(f32)
