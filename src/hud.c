@@ -909,23 +909,18 @@ static __attribute__((noinline)) void radar_compass(u32 *t, int c, int s)
 /* Built a quarter of the disc per frame (part 0..3) from values latched at part 0, so the cost is
    spread evenly instead of landing on one frame; the finished picture is shown after part 3. */
 #ifdef NEWMAP
-_Static_assert(NM_RADAR_W / 32 == 48, "radar_px_row (wallcol.s) multiplies by 48");
+_Static_assert(NM_RADAR_W == 1536 && NM_LEN_RADAR_PIXELS == 1536*768, "wallcol.s radar stride");
 #ifdef HOST
-/* n radar pixels of a row that lies inside the map, stepped by (sxx, sxy) in 16.16 texels (wallcol.s on the GBA) */
-static void radar_px_row(u8 *row, int n, u32 u, u32 v, int sxx, int sxy, const u16 *rtab, const u8 *rchunk)
+static void radar_px_row(u8 *row, int n, u32 u, u32 v, int sxx, int sxy, const u8 *map)
 {
-    u32 cu = ~u, cv = v;
-    const u8 *cp = 0;
+    (void)map;
     do {
-        if (((u ^ cu) | (v ^ cv)) >= (1u << 21)) { cu = u; cv = v; cp = rchunk + rtab[(v >> 21) * (NM_RADAR_W / 32) + (u >> 21)] * 512; }
-        u32 b = cp[((v >> 12) & 0x1F0) + ((u >> 17) & 15)];
-        if (u & 0x10000) b >>= 4;
-        *row++ = (u8)(b & 15);
+        *row++ = nm_radar(u >> 16, v >> 16);
         u += (u32)sxx; v += (u32)sxy;
     } while (--n > 0);
 }
 #else
-void radar_px_row(u8 *row, int n, u32 u, u32 v, int sxx, int sxy, const u16 *rtab, const u8 *rchunk);
+void radar_px_row(u8 *row, int n, u32 u, u32 v, int sxx, int sxy, const u8 *map);
 #endif
 #endif
 IWRAM_ARM void radar_build(u32 *t, int part)
@@ -966,17 +961,13 @@ IWRAM_ARM void radar_build(u32 *t, int part)
         if (x <= hi) {
             int ue = u + (hi - x) * sxx, ve = v + (hi - x) * sxy;   /* linear: both ends inside means all inside */
 #ifdef NEWMAP
-            /* new map: radar chunks of 32 x 32 texels, 4 bits each; the chunk pointer is kept while the row stays in it */
-            unsigned ck = ~0u; const u8 *cp = 0;
-#define RADAR_PX(mx, my) ({ unsigned k_ = ((my) >> 5) * (NM_RADAR_W / 32) + ((mx) >> 5); \
-                if (k_ != ck) { ck = k_; cp = nm_rchunk + nm_rtab[k_] * 512; } \
-                (cp[(((my) & 31) << 4) + (((mx) & 31) >> 1)] >> (((mx) & 1) << 2)) & 15; })
+#define RADAR_PX(mx, my) nm_radar(mx, my)
 #else
 #define RADAR_PX(mx, my) MM_PX(mx, my)
 #endif
             if ((unsigned)u >> 16 < MM_W && (unsigned)v >> 16 < MM_W && (unsigned)ue >> 16 < MM_W && (unsigned)ve >> 16 < MM_W) {
 #ifdef NEWMAP
-                radar_px_row(row + 32 + x, hi - x + 1, (u32)u, (u32)v, sxx, sxy, nm_rtab, nm_rchunk);
+                radar_px_row(row + 32 + x, hi - x + 1, (u32)u, (u32)v, sxx, sxy, nm_radar_pixels);
                 x = hi + 1;
 #else
                 for (; x <= hi; x++, u += sxx, v += sxy) row[32 + x] = RADAR_PX((unsigned)u >> 16, (unsigned)v >> 16);
@@ -991,8 +982,14 @@ IWRAM_ARM void radar_build(u32 *t, int part)
         }
         for (; x <= xo; x++) row[32 + x] = (x < -span_r[ay] || x > span_r[ay]) ? 1 : 4;
         for (int w = w0; w <= w1; w++) {
-            const u8 *q = row + w * 8;
-            trow[w * 8] = q[0] | (q[1] << 4) | (q[2] << 8) | (q[3] << 12) | (q[4] << 16) | (q[5] << 20) | (q[6] << 24) | ((u32)q[7] << 28);
+            /* Compact two words of four byte-sized indices into eight nibbles. */
+            u32 a, b;
+            __builtin_memcpy(&a, row + w*8, 4);
+            __builtin_memcpy(&b, row + w*8 + 4, 4);
+            a = (a | (a >> 4)) & 0x00ff00ff;
+            b = (b | (b >> 4)) & 0x00ff00ff;
+            trow[w * 8] = (u16)(a | (a >> 8)) | (b << 16) | ((b << 8) & 0xff000000);
+
         }
     }
     if (part != 3) return;

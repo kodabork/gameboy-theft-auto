@@ -10,7 +10,7 @@
 #endif
 #include "sound.h"
 
-SoundState g_snd;
+EWRAM_BSS SoundState g_snd;
 volatile unsigned music_phase;
 
 #ifndef HOST
@@ -345,7 +345,7 @@ static const GunRecipe recipes[7] = {
     {  70, 6, 110, 11, 3, 100, 10, 80, 12, 5,  55, 28 },   /* rocket launch: thump and a long breathy whoosh */
 };
 typedef struct { int ec, eb, ebo, et, lb, lt; u32 ph, f, f1; u8 kc, kb, kbo, kt, lpb, lpt; } GunVoice;
-static GunVoice gv[2]; static int gv_next;
+EWRAM_BSS static GunVoice gv[2]; static int gv_next;
 
 __attribute__((noinline, section(".romcode"))) static void gun_trigger(int type, int vol)   /* once per shot: ROM */
 {
@@ -391,7 +391,7 @@ static const SfxNote *const sfx_list[NSFX] = { sfx_tune, sfx_pickup, sfx_glass, 
                                                sfx_pump, sfx_bolt, sfx_shell, sfx_launch, sfx_dry, sfx_swap };
 typedef struct { u32 ph, f, f1; int env, lp; u8 wave, decay, glide; } SfxVoice;
 #define NSV 4
-static SfxVoice sv[NSV]; static int sv_next;
+EWRAM_BSS static SfxVoice sv[NSV]; static int sv_next;
 typedef struct { const SfxNote *n; u8 wait; } SfxPend;
 EWRAM_BSS static SfxPend sfx_pend[8];
 
@@ -580,18 +580,25 @@ static void mix(s8 *out)
         if (v->env < 256) continue;
         u32 ph = v->ph, f = v->f; const u32 f1 = v->f1; int env = v->env, lp = v->lp;
         const int w = v->wave, kd = v->decay, kg = v->glide;
-        for (i = 0; i < SAMPLES && env >= 256; i++) {
-            int x;
-            ph += f;
-            if (kg) f += (u32)((int)(f1 - f) >> kg);
-            if (w == W_SINE) x = sin_tab[ph >> 20] >> 7;
-            else if (w == W_SQUARE) x = (ph >> 31) ? 100 : -100;
-            else if (w == W_TRI) { int t = (int)(ph >> 23); x = (t < 256 ? t : 511 - t) - 128; }
-            else if (w == W_NOISE_LO) { lp += (noise() - lp) >> 2; x = lp * 2; }
-            else x = noise();
-            acc[i] += (x * (env >> 8)) >> 7;
-            env -= (env >> kd) | 1;                        /* | 1: always reaches silence */
+        /* Dispatch once per voice. In particular, overlapping noise and
+           sine effects used to run a jump table for every PCM sample. */
+#define MIX_VOICE(sample) do { \
+            for (i = 0; i < SAMPLES && env >= 256; i++) { \
+                ph += f; \
+                if (kg) f += (u32)((int)(f1 - f) >> kg); \
+                int x = (sample); \
+                acc[i] += (x * (env >> 8)) >> 7; \
+                env -= (env >> kd) | 1; \
+            } \
+        } while (0)
+        switch (w) {
+        case W_SINE: MIX_VOICE(sin_tab[ph >> 20] >> 7); break;
+        case W_SQUARE: MIX_VOICE((ph >> 31) ? 100 : -100); break;
+        case W_TRI: MIX_VOICE((int)((ph >> 31) ? 511 - (ph >> 23) : ph >> 23) - 128); break;
+        case W_NOISE_LO: MIX_VOICE((lp += (noise() - lp) >> 2) * 2); break;
+        default: MIX_VOICE(noise()); break;
         }
+#undef MIX_VOICE
         if (i < SAMPLES) env = 0;
         v->ph = ph; v->f = f; v->env = env; v->lp = lp;
     }

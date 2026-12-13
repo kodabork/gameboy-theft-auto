@@ -58,8 +58,7 @@ extern const u8 nm_blob[];             /* newmap.s */
 #define nm_lstart NM_T(u16, LAMP_START)
 #define nm_lamps  NM_T(NmLamp, LAMPS)
 #define nm_hmap   NM_T(u8, HMAP)
-#define nm_rtab   NM_T(u16, RADAR_TAB)
-#define nm_rchunk NM_T(u8, RADAR_CHUNKS)
+#define nm_radar_pixels NM_T(u8, RADAR_PIXELS)
 #define nm_nnodes NM_T(NmNode, NAV_NODES)
 #define nm_nlinks NM_T(u16, NAV_NEDGES)
 #define nm_nedges NM_T(NmEdge, NAV_EDGES)
@@ -79,6 +78,7 @@ static inline int nm_cell(int x, int y)
 {
     if ((unsigned)x >= NM_UNITS || (unsigned)y >= NM_UNITS) return NM_WATER;
     int tile = nm_index[(y >> 7) * (NM_NC * 8) + (x >> 7)];
+    if (tile & 0x8000) return ~(tile & 0x7fff);
     int word = nm_tiles[tile * 16 + ((y >> 5) & 3) * 4 + ((x >> 5) & 3)];
     if (word < 0x8000) return ~word;
     return word >= 0xff00 ? NM_JUNCTION : word >> 8;
@@ -95,7 +95,7 @@ int nm_surface(int x, int y);
 static inline int nm_radar(int tx, int ty)
 {
     if ((unsigned)tx >= NM_RADAR_W || (unsigned)ty >= NM_RADAR_W) return 3;
-    const u8 *c = nm_rchunk + nm_rtab[(ty >> 5) * (NM_RADAR_W / 32) + (tx >> 5)] * 512;
-    return (c[((ty & 31) << 4) + ((tx & 31) >> 1)] >> ((tx & 1) << 2)) & 15;
+    u8 pair = nm_radar_pixels[ty * (NM_RADAR_W / 2) + (tx >> 1)];
+    return (pair >> ((tx & 1) << 2)) & 15;
 }
 #endif

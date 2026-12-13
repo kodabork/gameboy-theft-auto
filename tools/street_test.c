@@ -45,8 +45,14 @@ int main(int argc, char **argv)
         for (int y = 0; y < NM_UNITS; y += 32)
             for (int x = 0; x < NM_UNITS; x += 32) {
                 int tile = nm_index[(y >> 7) * (NM_UNITS >> 7) + (x >> 7)];
-                assert(tile < NM_LEN_GROUND_DATA / 32);
-                int word = nm_tiles[tile * 16 + ((y >> 5) & 3) * 4 + ((x >> 5) & 3)];
+                int word;
+                if (tile & 0x8000) {
+                    word = tile & 0x7fff;
+                    assert(word < NM_N_SEGS);
+                } else {
+                    assert(tile < NM_LEN_GROUND_DATA / 32);
+                    word = nm_tiles[tile * 16 + ((y >> 5) & 3) * 4 + ((x >> 5) & 3)];
+                }
                 int c = nm_cell(x, y), wet = c == NM_WATER;
                 if (c < NM_JUNCTION) {
                     assert(~c == word && word < NM_N_SEGS);
@@ -137,7 +143,7 @@ int main(int argc, char **argv)
         follow_on_foot(0, TICKS/20);
         assert(foot_travel == 0);
         cam_ang = pl.head = 0;
-        for (camera_view = VIEW_CLOSE; camera_view < VIEW_COUNT; camera_view++) {
+        for (foot_view = VIEW_CLOSE; foot_view < VIEW_COUNT; foot_view++) {
             for (int down = 0; down < 2; down++) {
                 pl.dead_t = down*TICKS; pl.dead_kind = 0;
                 game_build_scene(&camera, scene, &count);
@@ -165,13 +171,16 @@ int main(int argc, char **argv)
         load_game(&d);
         assert(pl.money == 3141 && st.play_s == 19 && cst.tips == 80);
         assert(pl.in_car == 0 && !garage.bay[0]);
-        assert(camera_view == VIEW_MEDIUM);
+        assert(drive_view == VIEW_CLOSE && foot_view == VIEW_MEDIUM);
         gstate = GS_PAUSE; menu_sel = 6;
-        meta_update(0, KEY_LEFT, 0); assert(camera_view == VIEW_CLOSE);
-        meta_update(0, KEY_LEFT, 0); assert(camera_view == VIEW_FAR);
-        meta_update(0, KEY_A, 0); assert(camera_view == VIEW_CLOSE && gstate == GS_PAUSE);
-        meta_update(0, KEY_RIGHT, 0); assert(camera_view == VIEW_MEDIUM);
-        meta_update(0, KEY_RIGHT, 0); assert(camera_view == VIEW_FAR);
+        meta_update(0, KEY_LEFT, 0); assert(drive_view == VIEW_FAR);
+        meta_update(0, KEY_A, 0); assert(drive_view == VIEW_CLOSE && gstate == GS_PAUSE);
+        meta_update(0, KEY_RIGHT, 0); assert(drive_view == VIEW_MEDIUM);
+        meta_update(0, KEY_RIGHT, 0); assert(drive_view == VIEW_FAR);
+        pl.in_car = -1;
+        meta_update(0, KEY_LEFT, 0);
+        assert(foot_view == VIEW_CLOSE && drive_view == VIEW_FAR);
+        pl.in_car = 0;
         gstate = GS_PLAY;
         g_hud.garage_open = 1;
         garage_menu(0, KEY_SELECT, 0);
@@ -211,7 +220,7 @@ int main(int argc, char **argv)
             assert(pl.in_car < 0 && !cars[0].active);
         }
         save_write(); assert(save_read(&d)); load_game(&d);
-        assert(pl.in_car < 0 && camera_view == VIEW_FAR);
+        assert(pl.in_car < 0 && foot_view == VIEW_CLOSE && drive_view == VIEW_FAR);
         for (int i = 0; i < GARAGE_BAYS; i++)
             assert(setups.bay[i] == i+1 && garage.bay[i] == ((i+1)<<10) + 101 + 100*i);
         assert(!garage_exchange(0));
@@ -238,6 +247,12 @@ int main(int argc, char **argv)
         cars[pl.in_car].mods = 0x2bf3;
         save_write(); assert(save_read(&d)); load_game(&d);
         assert(pl.in_car == 0 && cars[0].mods == 0x2bf3 && setups.bay[1] == 1);
+        ModSave old = setups;
+        old.version = 1; old.view = VIEW_MEDIUM; old.sum = setup_sum(&old);
+        for (unsigned i = 0; i < sizeof old; i++) sram_sim[MOD_AT+i] = ((u8 *)&old)[i];
+        load_game(&d);
+        assert(drive_view == VIEW_CLOSE && foot_view == VIEW_MEDIUM);
+        assert(cars[0].mods == 0x2bf3 && setups.bay[1] == 1);
         sram_sim[MOD_AT] ^= 1;
         load_game(&d);
         assert(!cars[0].mods && !setups.bay[1] && garage.bay[1]);

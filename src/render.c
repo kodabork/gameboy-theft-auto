@@ -316,7 +316,11 @@ static inline u16 *texcol_c(u16 *p, int n, const u8 *ca, const u8 *cb, u32 t, u3
 u16 *texcol1(u16 *p, int n, const u8 *c, u32 t, u32 dt);              /* vfill.s: one variant, dt < 1 texel */
 static inline u16 *texcol1_c(u16 *p, int n, const u8 *c, u32 t, u32 dt)
 {
-    for (int i = 0; i < n; i++, p += SCR_W, t += dt) *p = PIX2(c[t >> 16]);
+    const u8 *pair = tex_pixels + TEX_BYTES/3 + 2*(c - tex_pixels);
+    for (int i = 0; i < n; i++, p += SCR_W, t += dt) {
+        const u8 *q = pair + 2*(t >> 16);
+        *p = q[0] | (q[1] << 8);
+    }
     return p;
 }
 #ifdef HOST
@@ -1234,7 +1238,7 @@ int backdrop_valid;
 static int reuse_city, save_city;
 __attribute__((section(".romcode"))) static void check_city(void)
 {
-    static Camera last;
+    EWRAM_BSS static Camera last;
     static int bottom, seen;
     int same = seen && C->x == last.x && C->y == last.y && C->c == last.c &&
                C->s == last.s && C->h == last.h && C->gh == last.gh &&

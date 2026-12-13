@@ -62,6 +62,7 @@ nm_run_a:
 
 @ ---- a new cell at pixel r0 (r6 low half belongs to it)
 .Lcell:
+    bic     r10, r10, #7
     add     r2, r2, r10
     add     r3, r3, r11
     mov     r10, r2, lsr #21
@@ -82,6 +83,8 @@ nm_run_a:
     add     lr, lr, r10, lsr #23
     ldrh    lr, [lr]
     add     r12, r12, #0x48000
+    tst     lr, #0x8000
+    bne     .Lwhole
     add     r12, r12, lr, lsl #5
     and     lr, r11, #0x00600000
     add     r12, r12, lr, lsr #18
@@ -90,6 +93,8 @@ nm_run_a:
     ldrh    r12, [r12]
     tst     r12, #0x8000
     bne     .Lbg
+    orr     r10, r10, #1
+.Lroad:
     ldr     lr, [sp, #RS_SEGS]
     add     r12, lr, r12, lsl #4        @ the segment
     ldr     lr, [sp, #RS_SEG]
@@ -118,8 +123,8 @@ nm_run_a:
     @ that all four samples fit and we can advance without a second test.
     add     r12, r2, r4, lsl #2
     add     lr, r3, r5, lsl #2
-    cmp     r12, #CELL
-    cmpcc   lr, #CELL
+    cmp     r12, r10, lsl #21
+    cmpcc   lr, r10, lsl #21
     add     r12, r0, #8
     cmpcc   r12, r1
     bcs     .Lseg0
@@ -149,8 +154,8 @@ nm_run_a:
     add     r7, r7, r8
     add     r2, r2, r4
     add     r3, r3, r5
-    cmp     r2, #CELL
-    cmpcc   r3, #CELL
+    cmp     r2, r10, lsl #21
+    cmpcc   r3, r10, lsl #21
     cmpcc   r0, r1
     bcs     .Lodd
     ldrb    r12, [r9, r7, asr #17]
@@ -161,11 +166,24 @@ nm_run_a:
     add     r7, r7, r8
     add     r2, r2, r4
     add     r3, r3, r5
-    cmp     r2, #CELL
-    cmpcc   r3, #CELL
+    cmp     r2, r10, lsl #21
+    cmpcc   r3, r10, lsl #21
     cmpcc   r0, r1
     bcc     .Lseg0
     b       .Lchk
+
+@ r10 bits 0..2 hold the span width in cells. Shifting by 21
+@ drops the aligned origin and folds the width into each limit test.
+.Lwhole:
+    bic     r12, lr, #0x8000
+    and     lr, r10, #0x600000
+    add     r2, r2, lr
+    sub     r10, r10, lr
+    and     lr, r11, #0x600000
+    add     r3, r3, lr
+    sub     r11, r11, lr
+    orr     r10, r10, #4
+    b       .Lroad
 
 @ ---- background or junction cell: code in r12
 .Lsegnew:
@@ -240,7 +258,8 @@ nm_run_a:
     push    {r0-r3, r12, lr}
     str     r0, [sp, #24 + RS_P0]
     mov     r1, r12
-    add     r2, r2, r10
+    bic     lr, r10, #7
+    add     r2, r2, lr
     add     r3, r3, r11
     add     r0, sp, #24
     bl      nm_seg_ld

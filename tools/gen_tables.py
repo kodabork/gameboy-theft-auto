@@ -94,10 +94,15 @@ def panorama():
             top = max(h*(1-((i-c)/r)**2) for c,r,h in lobes)
             h = round((max(0,top)+1)*math.sin(math.pi*i/w)**.55)
             if h < 1: continue
-            base = y+round(math.sin(i*.13+k))
-            rect(x+i,base-h,1,h,7)
-            if h >= 2: rect(x+i,base-h,1,max(1,h*2//3),6)
-            if h > 5: rect(x+i,base-1,1,1,4)
+            # Soft shelf beneath the lobes, with a second bank of
+            # sunlit tufts crossing the shaded side of the cloud.
+            base = y+round(.6*math.sin(i*.13+k))
+            crown = base-h
+            shelf = min(base, crown+max(1,round(h*.49+1.4*math.sin(i*.28+k))))
+            rect(x+i,crown,1,shelf-crown,6)
+            rect(x+i,shelf,1,base-shelf,7)
+            if h >= 4:
+                rect(x+i,base-1,1,1,SKY[min(12,9+y//16)])
         rect(x+w+3,y-2,rng.randrange(3,10),1,7)
         rect(x+w//3,y+2,rng.randrange(5,16),1,7)
 

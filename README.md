@@ -17,6 +17,25 @@ written from scratch in C. It's inspired by the GTA IV look but has no Rockstar 
 | START | Pause menu (map, save, radio, stats, garage, camera, quit) | Same |
 | SELECT + START | Toggle FPS counter (off at startup) | |
 
+## Overdrive
+
+Driving starts in **Close**. On foot, a new game starts in **Medium**.
+Use **Start → Camera** to change the current view, then save to keep
+both settings. Older saves keep their previous distance for walking
+and start in Close for driving.
+
+Nearby facades now use separate left and right pixels for window frames,
+brickwork and reflections. The texture generator prepares these pairs
+from the source artwork so the GBA can draw them with a single halfword
+store. Distant walls still use the smaller textures. The speed display
+has new digits and the sky has a deeper blue gradient.
+
+The road renderer skips redundant lookups on uniform eight-metre tiles.
+The radar reads packed rows directly and the sound mixer chooses the
+waveform once per effect. Across 600 scripted driving frames in emulation,
+including hills and bends, Medium rose from 21.82 to 22.04 FPS. Close
+averaged 22.15 FPS. Hardware timing remains unverified.
+
 ## Bay Two
 
 Niko Belnyk arrives in New York with a brass key to his cousin Roman’s
@@ -27,7 +46,7 @@ continue at the same mission.
 On foot, hold **Left** or **Right** while standing still to see Niko
 from every side. Walk forward about 0.75 m and the camera begins to
 swing behind him. Backing up keeps the viewing angle. Use **Start →
-Camera** to change distance. Close keeps the original driving position.
+Camera** to change the distance for the current mode.
 
 ## License
 This project is under the **PolyForm Noncommercial License 1.0.0** (see `LICENSE.md`). You may play it,

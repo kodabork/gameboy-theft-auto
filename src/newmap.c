@@ -15,7 +15,7 @@ void nm_init(void)
     for (int i = 0; !f && i < 2; i++) f = fopen(tries[i], "rb");
     if (!f) { fprintf(stderr, "newmap.bin not found (set NEWMAP_BIN)\n"); exit(1); }
     u8 *b = malloc(NM_BLOB_SIZE);
-    if (fread(b, 1, NM_BLOB_SIZE, f) != NM_BLOB_SIZE || b[0] != 'N' || b[1] != 'M' || b[2] != 'A' || b[3] != 'P' || b[4] != 2) { fprintf(stderr, "newmap.bin: wrong size or format (re-run gen_map.py)\n"); exit(1); }
+    if (fread(b, 1, NM_BLOB_SIZE, f) != NM_BLOB_SIZE || b[0] != 'N' || b[1] != 'M' || b[2] != 'A' || b[3] != 'P' || b[4] != 3) { fprintf(stderr, "newmap.bin: wrong size or format (re-run gen_map.py)\n"); exit(1); }
     fclose(f);
     nm_blob_p = b;
 }

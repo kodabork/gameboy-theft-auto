@@ -121,7 +121,7 @@ static int heat; static u32 last_crime_frame;     /* next version: stars come fr
 static int nitro = 1000;
 static int drifting, boosting;
 enum { VIEW_CLOSE, VIEW_MEDIUM, VIEW_FAR, VIEW_COUNT };
-static int camera_view = VIEW_MEDIUM;
+static int drive_view = VIEW_CLOSE, foot_view = VIEW_MEDIUM;
 static int cam_ang, cam_dist = M(7);
 static int foot_travel;  /* uninterrupted forward travel in Q8 world units */
 static int impact;
@@ -3933,7 +3933,8 @@ static u32 setup_sum(const ModSave *s)
 }
 static void setup_write(void)
 {
-    setups.version = 1; setups.view = camera_view;
+    /* Both view preferences fit the existing byte next to the garage data. */
+    setups.version = 2; setups.view = drive_view + VIEW_COUNT * foot_view;
     setups.driven = pl.in_car < 0 ? 0 : cars[pl.in_car].mods;
     setups.sum = setup_sum(&setups);
     for (unsigned i = 0; i < sizeof setups; i++) SRAM_B(MOD_AT+i) = ((u8 *)&setups)[i];
@@ -3948,8 +3949,15 @@ static void setup_read(void)
 {
     ModSave s;
     for (unsigned i = 0; i < sizeof s; i++) ((u8 *)&s)[i] = SRAM_B(MOD_AT+i);
-    if (s.version != 1 || s.view >= VIEW_COUNT || s.sum != setup_sum(&s)) return;
-    camera_view = s.view;
+    if (s.sum != setup_sum(&s)) return;
+    if (s.version == 1 && s.view < VIEW_COUNT) {
+        /* Migrate the old shared setting. Start driving in Close. */
+        drive_view = VIEW_CLOSE;
+        foot_view = s.view;
+    } else if (s.version == 2 && s.view < VIEW_COUNT * VIEW_COUNT) {
+        drive_view = s.view % VIEW_COUNT;
+        foot_view = s.view / VIEW_COUNT;
+    } else return;
     for (int i = 0; i < GARAGE_BAYS; i++)
         if (garage.bay[i] && valid_setup(s.bay[i])) setups.bay[i] = s.bay[i];
     if (valid_setup(s.driven)) setups.driven = s.driven;
@@ -4022,7 +4030,7 @@ static void new_game_state(void)
 {
     for (int i = 0; i < GARAGE_BAYS; i++) garage.bay[i] = setups.bay[i] = 0;
     setups.driven = g_hud.tuning = 0;
-    camera_view = VIEW_MEDIUM;
+    drive_view = VIEW_CLOSE; foot_view = VIEW_MEDIUM;
     g_hud.garage_open = g_hud.bay = 0;
     cst.tips = 0; cst.dances = 0;
     { u8 *z = (u8 *)&st; for (unsigned i = 0; i < sizeof st; i++) z[i] = 0; }
@@ -4398,14 +4406,15 @@ static void meta_update(u16 keys, u16 pressed, int dt)
         if (up && menu_sel > 0) { menu_sel--; g_snd.step = 1; }
         if (down && menu_sel < 7) { menu_sel++; g_snd.step = 1; }
         g_hud.menu_sel = menu_sel;
+        int *current_view = pl.in_car >= 0 ? &drive_view : &foot_view;
         if (menu_sel == 6 && (pressed & (KEY_LEFT | KEY_RIGHT | KEY_A))) {
-            camera_view = (camera_view + (pressed & KEY_LEFT ? VIEW_COUNT-1 : 1)) % VIEW_COUNT;
+            *current_view = (*current_view + (pressed & KEY_LEFT ? VIEW_COUNT-1 : 1)) % VIEW_COUNT;
             g_snd.step = 1;
             menu_note = 0;
             pressed &= ~KEY_A;
         }
-        g_hud.menu_item[6] = views[camera_view];
-        if (menu_sel == 6) g_hud.menu_note = "DRIVING AND ON FOOT";
+        g_hud.menu_item[6] = views[*current_view];
+        if (menu_sel == 6) g_hud.menu_note = pl.in_car >= 0 ? "DRIVING CAMERA" : "ON FOOT CAMERA";
         if (pressed & KEY_START) { gstate = GS_PLAY; return; }
         if (pressed & KEY_B) { gstate = GS_PLAY; return; }
         if (pressed & KEY_A) {
@@ -5128,8 +5137,8 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         /* Preserve the original Close framing, including its fixed-point rounding. */
         static const int distance[VIEW_COUNT] = { M(8.6)-M(1.6), M(7.8125), M(9.125) };
         static const int height[VIEW_COUNT] = { M(2.6)-M(0.5), M(2.375), M(2.75) };
-        want = distance[camera_view] + v * M(1.7) / 70;
-        camh = height[camera_view];
+        want = distance[drive_view] + v * M(1.7) / 70;
+        camh = height[drive_view];
         {   /* tall or long vehicles (vans, trucks, ambulances): a higher, further camera sees over the roof */
             int set = car_set_of(cars[pl.in_car].model), hl, hw;
             int ex = car_lamps[set < 0 ? 0 : set][4] - M(1.5);
@@ -5141,7 +5150,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         tx = plx(); ty = ply();
         static const int distance[VIEW_COUNT] = { M(3.6875), M(4.0), M(4.625) };
         static const int height[VIEW_COUNT] = { M(1.375), M(1.5), M(1.75) };
-        want = distance[camera_view]; camh = height[camera_view];
+        want = distance[foot_view]; camh = height[foot_view];
     }
     int a = cam_ang >> 8;
     int c = icos(a), s = isin(a);

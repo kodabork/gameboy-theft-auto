@@ -32,26 +32,27 @@ void key_latch(void) { key_seen |= (u16)(~REG_KEYINPUT & 0x03FF); }
 /* tells emulators and flash carts that this cartridge has 32 KB of battery SRAM */
 __attribute__((used, aligned(4))) const char sram_tag[] = "SRAM_V113";
 
-/* 3x5 glyphs: digits 0-9, then 'R', 'F' */
-static const u16 glyph[14] = {
-    075557, 022232, 071747, 071717, 055711, 074717, 074757, 071111, 075757, 075717,
-    075655, 074644, 077777, 070007,
+/* Six rows with single-pixel counters. These share the same 8x8
+   hardware tiles for the speedometer, FPS display and enter prompt. */
+static const u8 glyph[12][6] = {
+    {14,27,27,27,27,14}, {4,12,4,4,4,14}, {30,3,6,12,24,31},
+    {30,3,14,3,3,30}, {6,14,22,31,6,6}, {31,24,30,3,3,30},
+    {14,24,30,27,27,14}, {31,3,6,12,12,12}, {14,27,14,27,27,14},
+    {14,27,27,15,3,14}, {30,27,30,28,30,27}, {31,24,30,24,24,24}
 };
 
 static void make_tiles(void)
 {
-    for (int g = 0; g < 14; g++) {
+    for (int g = 0; g < 12; g++) {
         u8 px[8][8] = {{0}};
-        for (int y = 0; y < 5; y++)
-        for (int x = 0; x < 3; x++)
-            if ((glyph[g] >> ((4 - y) * 3 + (2 - x))) & 1) {
-                for (int oy = -1; oy <= 1; oy++)          /* dark outline */
-                for (int ox = -1; ox <= 1; ox++)
-                    if (!px[y + 2 + oy][x * 2 + 1 + ox]) px[y + 2 + oy][x * 2 + 1 + ox] = 2;
+        for (int y = 0; y < 6; y++)
+        for (int x = 0; x < 5; x++)
+            if (glyph[g][y] & (16 >> x)) {
+                for (int oy = 0; oy < 3; oy++)
+                for (int ox = 0; ox < 3; ox++)
+                    if (!px[y + oy][x + ox]) px[y + oy][x + ox] = 2;
+                px[y+1][x+1] = 1;
             }
-        for (int y = 0; y < 5; y++)
-        for (int x = 0; x < 3; x++)
-            if ((glyph[g] >> ((4 - y) * 3 + (2 - x))) & 1) { px[y + 2][x * 2 + 1] = 1; px[y + 2][x * 2 + 2] = 1; }
         for (int y = 0; y < 8; y++) {
             u32 row = 0;
             for (int x = 0; x < 8; x++) row |= (u32)px[y][x] << (x * 4);
@@ -455,7 +456,7 @@ int main(void)
         gauge(0, hide ? -1 : g_hud.hp < 0 ? 0 : g_hud.hp, g_hud.hurt_t > 0);
         gauge(1, hide ? -1 : g_hud.car_hp, 0);
         if (g_hud.in_car && !hide) {
-            draw_number(4, 197, 149, g_hud.speed_mph, 3);
+            draw_number(4, 198, 150, g_hud.speed_mph, 3);
             OAM[16*4] = 0x4000 | 150;  /* horizontal 16x8 */
             OAM[16*4+1] = 219;
             OAM[16*4+2] = 512 + 14;

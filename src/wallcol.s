@@ -128,7 +128,11 @@ tex_column:
     cmp     r6, #0x10000
     bhs     .Lgeneral
     str     r7, [sp, #4]
-    mov     r7, r2
+    @ Same index in the paired bank. One halfword transfer per pair.
+    ldr     r7, =tex_pixels
+    sub     r2, r2, r7
+    ldr     r7, =tex_pairs
+    add     r7, r7, r2, lsl #1
     ldr     r8, [sp, #RE1]
 .Lnear:
     mov     r0, #80
@@ -145,10 +149,10 @@ tex_column:
     adds    r2, r2, r10, lsl #16
     movmi   r2, #0
     umull   r1, r3, r2, r6
-    add     r2, r7, r3
+    add     r2, r7, r3, lsl #1
     sub     r3, r0, r10
     mov     r10, r0
-    ldrb    r12, [r2]
+    ldrh    r12, [r2]
     rsb     lr, r3, #0
     and     lr, lr, #7
     add     lr, lr, lr, lsl #1
@@ -156,9 +160,9 @@ tex_column:
     nop
 1:
     .rept 8
-    strb    r12, [r11], #240
+    strh    r12, [r11], #240
     adds    r1, r1, r6, lsl #16
-    ldrbcs  r12, [r2, #1]!
+    ldrhcs  r12, [r2, #2]!
     .endr
     subs    r3, r3, #8
     bgt     1b
@@ -316,9 +320,13 @@ tex_column:
     bhs     .Lrunm
 @ one variant, dvt < 1 texel: reload only when the fraction carries (texcol1)
     add     r2, r2, r1, lsr #16
+    ldr     r12, =tex_pixels
+    sub     r2, r2, r12
+    ldr     r12, =tex_pairs
+    add     r2, r12, r2, lsl #1
     mov     r1, r1, lsl #16
     mov     r3, r6, lsl #16
-    ldrb    r12, [r2]
+    ldrh    r12, [r2]
 @ Enter an eight-row loop partway through for the short first group.
 @ All callers pass n > 0. Each row occupies exactly three instructions.
     rsb     lr, r0, #0
@@ -328,9 +336,9 @@ tex_column:
     nop
 1:
     .rept 8
-    strb    r12, [r11], #240
+    strh    r12, [r11], #240
     adds    r1, r1, r3
-    ldrbcs  r12, [r2, #1]!
+    ldrhcs  r12, [r2, #2]!
     .endr
     subs    r0, r0, #8
     bgt     1b
@@ -362,46 +370,25 @@ tex_column:
     ldr     pc, [sp], #4
     .ltorg
 
-@ void radar_px_row(u8 *row, int n, u32 u, u32 v, int sxx, int sxy, const u16 *rtab, const u8 *rchunk)
-@ (hud.c, new map): n >= 1 radar pixels of a row inside the map, the same values as RADAR_PX. Radar
-@ chunks are 32 x 32 texels of 4 bits (rchunk + rtab[(v >> 21) * 48 + (u >> 21)] * 512); u, v are
-@ 16.16 texels; the chunk is looked up again only when the point leaves it.
+@ Inside-map row, 16.16 texels. Each 1536-pixel scanline is 768
+@ bytes. Offset = 3*y*256 + x/2, with bit 16 of u selecting the nibble.
     .global radar_px_row
 radar_px_row:
-    push    {r4-r10, lr}
-    ldr     r4, [sp, #32]               @ sxx
-    ldr     r5, [sp, #36]               @ sxy
-    ldr     r10, [sp, #40]              @ rtab
-    mvn     r6, r2                      @ cu: forces a lookup first
-    mov     r7, r3                      @ cv
-    mov     r9, #0x1F0
-1:  eor     r12, r2, r6
-    eor     lr, r3, r7
-    orr     r12, r12, lr
-    cmp     r12, #0x200000
-    bhs     3f
-2:  and     r12, r9, r3, lsr #12        @ (my & 31) << 4
-    and     lr, r2, #0x1E0000
-    add     r12, r12, lr, lsr #17       @ + (mx & 31) >> 1
-    ldrb    r12, [r8, r12]
+    push    {r4-r6, lr}
+    ldr     r4, [sp, #16]
+    ldr     r5, [sp, #20]
+    ldr     r6, [sp, #24]
+1:  mov     r12, r3, lsr #16
+    add     r12, r12, r12, lsl #1
+    add     r12, r6, r12, lsl #8
+    ldrb    r12, [r12, r2, lsr #17]
     tst     r2, #0x10000
     movne   r12, r12, lsr #4
-    and     r12, r12, #15
+    andeq   r12, r12, #15
     strb    r12, [r0], #1
     add     r2, r2, r4
     add     r3, r3, r5
     subs    r1, r1, #1
     bgt     1b
-    pop     {r4-r10, lr}
+    pop     {r4-r6, lr}
     bx      lr
-3:  mov     r6, r2
-    mov     r7, r3
-    mov     r12, r3, lsr #21
-    add     r12, r12, r12, lsl #1
-    mov     r12, r12, lsl #4            @ * 48
-    add     r12, r12, r2, lsr #21
-    add     r12, r10, r12, lsl #1
-    ldrh    r12, [r12]
-    ldr     r8, [sp, #44]               @ rchunk
-    add     r8, r8, r12, lsl #9
-    b       2b

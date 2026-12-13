@@ -1474,10 +1474,16 @@ def ground_tiles(chunks, table):
             grid[mask] += (colour + shade[mask]).astype(np.uint16)
     grid[grid == 0xff00] += 9 + MATN['ASPHALT'] * 8
     blocks = grid.reshape(size//4, 4, size//4, 4).transpose(0, 2, 1, 3).reshape(-1, 16)
+    # Inline a road segment ID when it covers the full eight-metre tile.
+    # Mixed tiles and background still use the 16-entry dictionary.
+    uniform = (blocks[:,0] < 0x8000) & (blocks == blocks[:,:1]).all(axis=1)
     unique = {}
-    indices = [unique.setdefault(block.tobytes(), len(unique)) for block in blocks.astype('<u2')]
-    if len(unique) > 65536:
-        raise ValueError('ground tile dictionary exceeds 16-bit indices')
+    indices = np.empty(len(blocks), dtype='<u2')
+    indices[uniform] = blocks[uniform,0] | 0x8000
+    indices[~uniform] = [unique.setdefault(block.tobytes(), len(unique))
+                         for block in blocks[~uniform].astype('<u2')]
+    if len(unique) > 32768:
+        raise ValueError('ground tile dictionary exceeds 15-bit indices')
     return np.asarray(indices, dtype='<u2').tobytes(), b''.join(unique)
 
 
@@ -1569,32 +1575,26 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
     tk = bytes(k for x, y, k in tflat) + b'\0' * ((-len(tflat)) % 4)
     lflat, lstart = bucket(lamps, lambda l: (l[0], l[1]))
     lb = b''.join(struct.pack('<HHhH', int(round(x * U)), int(round(y * U)), int(round(hd / (2 * math.pi) * 4096)) & 4095, 0) for x, y, hd in lflat)
-    # radar: 32 x 32 texel chunks of 4 bits, deduped
-    N = radar.shape[0]; RT = 32; RN = N // RT
-    rchunks = bytearray(); rindex = {}; rtab = []
-    for j in range(RN):
-        for i in range(RN):
-            blk = radar[j * RT:(j + 1) * RT, i * RT:(i + 1) * RT]
-            pk = (blk[:, 0::2] | (blk[:, 1::2] << 4)).astype(np.uint8).tobytes()
-            if pk not in rindex: rindex[pk] = len(rchunks) // 512; rchunks += pk
-            rtab.append(rindex[pk])
-    rt = struct.pack('<%dH' % len(rtab), *rtab)
+    # Packed pairs in scanline order. A rotated sample now needs one
+    # ROM access, even when a row straddles several map districts.
+    assert radar.max() < 16 and radar.shape == (1536,1536)
+    radar_px = (radar[:, ::2] | (radar[:, 1::2] << 4)).astype(np.uint8).tobytes()
     shb = b''.join(struct.pack('<HHbbBB', int(round(x * U)), int(round(y * U)), int(round(ex * U)), int(round(ey * U)), t, 0) for x, y, ex, ey, t in shops)
     secs = [('chunk_tab', ct), ('chunk_rec', bytes(cb)), ('ground_index', ground_index), ('ground_data', ground_data), ('seg_refs', bytes(refs)), ('segs', bytes(sb)),
             ('bld_start', bstart), ('blds', bytes(bb)), ('tree_start', tstart), ('trees', tb), ('tree_kind', tk),
-            ('lamp_start', lstart), ('lamps', lb), ('hmap', HC.tobytes()), ('radar_tab', rt), ('radar_chunks', bytes(rchunks)), ('shops', shb), ('dist_chunk', dist[0]), ('tower_start', wstart), ('towers', bytes(wb))] + list(navsecs)
+            ('lamp_start', lstart), ('lamps', lb), ('hmap', HC.tobytes()), ('radar_pixels', radar_px), ('shops', shb), ('dist_chunk', dist[0]), ('tower_start', wstart), ('towers', bytes(wb))] + list(navsecs)
     secs.append(('collision', collision_grid(chunks, table, side, bb)))
     HDR = 8 + 8 * len(secs)
     out = bytearray(); offs = []
     pos = HDR
     for name, data in secs:
         pos = (pos + 3) & ~3; offs.append((pos, len(data))); pos += len(data)
-    out += struct.pack('<4sI', b'NMAP', 2)
+    out += struct.pack('<4sI', b'NMAP', 3)
     for o, n in offs: out += struct.pack('<II', o, n)
     for (name, data), (o, n) in zip(secs, offs):
         out += b'\0' * (o - len(out)); out += data
     open(path, 'wb').write(out)
-    counts = dict(segs=len(segs), chunks=len(chunks), blds=len(bflat), trees=len(tflat), lamps=len(lflat), radar_chunks=len(rchunks) // 512, shops=len(shops))
+    counts = dict(segs=len(segs), chunks=len(chunks), blds=len(bflat), trees=len(tflat), lamps=len(lflat), shops=len(shops))
     if navcounts: counts.update(navcounts)
     print('blob', path, len(out), 'bytes', counts)
     # the header the game reads: section order and counts
@@ -1606,7 +1606,7 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
         f.write('#define NM_BLOB_SIZE %d\n' % len(out))
         f.write('#define NM_NC %d          /* 64 m chunks per side */\n' % NC)
         f.write('#define NM_HMAP_W %d     /* height map: %d m cells, (height + 1 m) * 4 */\n' % (HC.shape[0], HCELL))
-        f.write('#define NM_RADAR_W %d    /* radar: 2 m texels, chunks of 32 x 32 (4 bits) */\n' % radar.shape[0])
+        f.write('#define NM_RADAR_W %d    /* radar: 2 m texels, two per byte */\n' % radar.shape[0])
         f.write('#define NM_CLS_W8 { %s }   /* half width of each road class, 1/8 m: lane street edge avenue highway */\n' %
                 ', '.join(str(int(W[c] / 2 * 8)) for c in ('lane', 'street', 'edge', 'avenue', 'highway')))
         f.write('enum { %s, NM_NDIST };\n' % ', '.join('NM_D_' + n.upper() for n in DIST_IDS))
