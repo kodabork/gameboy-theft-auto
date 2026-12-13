@@ -5,6 +5,8 @@
 
    usage: gbaprof rom.gba seconds "frames:keys,frames:keys,..." [dump_flip,dump_flip,...] [outprefix]
           keys = hex GBA key bits (1=A 2=B 4=SEL 8=START 10=R 20=L 40=U 80=D 100=R-shoulder 200=L-sh.)
+   PROF=file records cycles by PC. PROF_MIN_VBLANKS=N restricts this to
+   completed frames taking N or more refreshes in the HIST=first-last range.
    prints flips, fps, and per-second fps. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -741,7 +743,20 @@ int main(int argc, char **argv)
     if (getenv("CALLEE")) callee_addr = (u32)strtoul(getenv("CALLEE"), 0, 16) & ~1u;
     const char *profp = getenv("PROF");
     u64 *hrom = profp ? calloc(romsize / 2 + 1, 8) : 0, *hiw = profp ? calloc(0x4000, 8) : 0;
+    if (profp && (!hrom || !hiw)) { perror("profile counters"); return 1; }
     u64 prof_from = (u64)(getenv("PROF_FROM") ? atof(getenv("PROF_FROM")) * 16777216.0 : 0);
+    /* For targeted profiling keep one frame of samples until its duration
+       is known. Use the same flip indices as the HIST summary below. */
+    long min_vbl = getenv("PROF_MIN_VBLANKS") ? atol(getenv("PROF_MIN_VBLANKS")) : 0;
+    long first = 0, last = 0, selected = 0;
+    if (min_vbl && (!profp || min_vbl < 1 || !getenv("HIST") ||
+                    sscanf(getenv("HIST"), "%ld-%ld", &first, &last) != 2 ||
+                    first < 0 || first >= last || last >= 100000)) {
+        fprintf(stderr, "PROF_MIN_VBLANKS requires PROF and HIST=first-last\n");
+        return 1;
+    }
+    struct Sample { u64 *counter; u64 cost; } *samples = NULL;
+    size_t used = 0, capacity = 0;
     while (cycles < limit) {
         /* video timing */
         while (cycles >= frame_start + FRAME_CYC) { frame_start += FRAME_CYC; vframe++; next_vbl = frame_start + 160 * LINE_CYC; keys_now = keys_for_frame(vframe); }
@@ -754,6 +769,7 @@ int main(int argc, char **argv)
             continue;
         }
         u32 pc = r[15];
+        long frame = flips;
         u64 c0 = cycles;
         if (mode == 0x1F && r[13] < min_sp && r[13] > 0x03000000) { min_sp = r[13]; min_sp_pc = pc; min_sp_lr = r[14]; memcpy(min_stack, &iwram[0x7E00 - 0x800], 0x800); }
         if (mode == 0x12 && r[13] < min_isp && r[13] > 0x03000000) min_isp = r[13];
@@ -776,13 +792,40 @@ int main(int argc, char **argv)
             arm_step(op, pc);
         }
         if (wait_hi && pc >= wait_lo && pc < wait_hi) wait_acc += cycles - c0;
-        if (profp && c0 >= prof_from) {
-            if ((pc >> 24) >= 8) { u32 o = (pc & 0x1FFFFFF) >> 1; if (o <= romsize / 2) hrom[o] += cycles - c0; }
-            else if ((pc >> 24) == 3) hiw[(pc & 0x7FFF) >> 1] += cycles - c0;
+        if (profp && (!min_vbl || (frame > first && frame <= last))) {
+            u64 *counter = NULL;
+            if ((pc >> 24) >= 8) {
+                u32 o = (pc & 0x1FFFFFF) >> 1;
+                if (o <= romsize / 2) counter = hrom + o;
+            } else if ((pc >> 24) == 3) counter = hiw + ((pc & 0x7FFF) >> 1);
+            if (counter && c0 >= prof_from) {
+                if (!min_vbl) *counter += cycles - c0;
+                else {
+                    if (used == capacity) {
+                        /* Bound memory if the game hangs without flipping. */
+                        if (capacity >= 1u << 23) { fprintf(stderr, "Frame too long to profile\n"); return 1; }
+                        capacity = capacity ? 2 * capacity : 65536;
+                        samples = realloc(samples, capacity * sizeof(*samples));
+                        if (!samples) { perror("frame profile"); return 1; }
+                    }
+                    samples[used++] = (struct Sample){counter, cycles - c0};
+                }
+            }
+            if (min_vbl && frame != flips) {
+                u64 duration = flip_cyc[frame] - flip_cyc[frame - 1];
+                if ((duration + FRAME_CYC / 2) / FRAME_CYC >= (u64)min_vbl) {
+                    for (size_t i = 0; i < used; i++) *samples[i].counter += samples[i].cost;
+                    selected++;
+                }
+                used = 0;
+            }
         }
     }
+    free(samples);
     if (profp) {
+        if (min_vbl) fprintf(stderr, "Profiled %ld frames taking at least %ld refreshes\n", selected, min_vbl);
         FILE *pf_ = fopen(profp, "w");
+        if (!pf_) { perror(profp); return 1; }
         for (u32 i = 0; i <= romsize / 2; i++) if (hrom[i]) fprintf(pf_, "%08x %llu\n", 0x08000000 + i * 2, (unsigned long long)hrom[i]);
         for (u32 i = 0; i < 0x4000; i++) if (hiw[i]) fprintf(pf_, "%08x %llu\n", 0x03000000 + i * 2, (unsigned long long)hiw[i]);
         fclose(pf_);

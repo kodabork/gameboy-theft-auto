@@ -82,17 +82,7 @@ nm_run_a:
     add     r12, r12, lr, lsl #4        @ chunk key = cy * 48 + cx
     ldr     lr, [sp, #RS_KEY]
     cmp     r12, lr
-    beq     .Lhavechunk
-    str     r12, [sp, #RS_KEY]
-    ldr     lr, =nm_ground_chunks
-    add     lr, lr, r12, lsl #3
-    ldmia   lr, {r12, lr}
-    str     r12, [sp, #RS_CELLS]
-    str     lr, [sp, #RS_LIST]
-    mov     lr, #255
-    strb    lr, [sp, #RS_LOCAL]
-    b       .Lreadcell
-.Lhavechunk:
+    bne     .Lnewchunk
     ldr     r12, [sp, #RS_CELLS]
 .Lreadcell:
     and     lr, r11, #0x03E00000
@@ -135,15 +125,13 @@ nm_run_a:
 @ to both pixels of the aligned halfword, just like the wall renderer. The cell test and the end of the row
 @ share one flag test (carry: left the cell, or reached e).
 .Lwide:
-    @ Four adjacent pixels: both coordinates vary monotonically, so
-    @ the fourth pixel alone proves the entire group is in this cell.
-    add     r12, r4, r4, lsl #1
-    add     r12, r2, r12
-    add     lr, r5, r5, lsl #1
-    add     lr, r3, lr
+    @ Check the next group's first pixel. Monotone coordinates mean
+    @ that all four samples fit and we can advance without a second test.
+    add     r12, r2, r4, lsl #2
+    add     lr, r3, r5, lsl #2
     cmp     r12, #CELL
     cmpcc   lr, #CELL
-    add     r12, r0, #6
+    add     r12, r0, #8
     cmpcc   r12, r1
     bcs     .Lseg0
     .rept 2
@@ -162,11 +150,7 @@ nm_run_a:
     .endr
     add     r2, r2, r4, lsl #2
     add     r3, r3, r5, lsl #2
-    cmp     r2, #CELL
-    cmpcc   r3, #CELL
-    cmpcc   r0, r1
-    bcc     .Lwide
-    b       .Lchk
+    b       .Lwide
 .Lseg0:
     ldrb    r12, [r9, r7, asr #17]
     cmp     r12, #0xF0
@@ -274,6 +258,17 @@ nm_run_a:
     ldrbeq  r12, [r12, #8 - 0xF2]
     pop     {r8, r9}
     bx      lr
+
+.Lnewchunk:
+    str     r12, [sp, #RS_KEY]
+    ldr     lr, =nm_ground_chunks
+    add     lr, lr, r12, lsl #3
+    ldmia   lr, {r12, lr}
+    str     r12, [sp, #RS_CELLS]
+    str     lr, [sp, #RS_LIST]
+    mov     lr, #255
+    strb    lr, [sp, #RS_LOCAL]
+    b       .Lreadcell
 
 @ ---- the segment changed: segment in r12
 .Lsegld:

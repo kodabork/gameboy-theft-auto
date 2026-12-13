@@ -72,8 +72,11 @@ static inline int fog_pick(int f16, int dither)
    from an add per column; texture u and depth z are divided out once every 4 columns. */
 /* Per inverse-depth bucket and column parity, pack both fog variants
    exactly where wallcol.s expects them. Bit 0 marks distant solid walls. */
-static u16 wall_fog[128][2];
-static u16 col_ang[SCR_W];          /* view angle of each column, 1024 per turn */
+/* Closer buckets are all clear. Keep only the range beyond 30 m. */
+#define ZK (FY * 65536)
+#define WALL_FOG_COUNT (((ZK / 480) >> 8) + 1)
+static u16 wall_fog[WALL_FOG_COUNT][2];
+EWRAM_BSS static u16 col_ang[SCR_W];          /* view angle of each column, 1024 per turn */
 
 
 void vfill(u16 *dst, int rows, u16 c0, u16 c1);
@@ -117,7 +120,6 @@ static inline int band(u16 *col, int cr, int re, int until, u16 c0, u16 c1)
 
 
 
-#define ZK (FY * 65536)
 static s16 col_gfl[SCR_W];               /* first row of ground below the nearest wall */
 #ifdef HILLS
 /* Hills, the way racing games draw them: the height profile straight ahead of the camera (hp_tab) is
@@ -515,7 +517,7 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
         if (nym < 0) cols_left--;
         if (rs > re) continue;
 
-        unsigned fog = izc >= (127 << 8) ? 0 : wall_fog[izc >> 8][c & 1];
+        unsigned fog = izc >= (WALL_FOG_COUNT << 8) ? 0 : wall_fog[izc >> 8][c & 1];
         u16 *col = FB + c;
         if (fog & 1) {
             int fe = (fog >> 6) & 3, fo = fog >> 14;
@@ -925,10 +927,9 @@ void gen_run2(u16 *p, u16 *e, u32 u, u32 v, u32 su8, u32 sv8, u32 pp0, u32 pp1);
    |lat| in 1/8 m picks the colour from the class's zone table: asphalt, lane lines, kerb, sidewalk,
    or the surface beyond the sidewalk. */
 #include "newmap.h"
-enum { NZ_SIDE = 0xF0, NZ_DASHY, NZ_DASHW };
-EWRAM_BSS u8 nm_zone[2][5][128];                   /* [lane lines on][class][|lat| in 1/8 m] -> palette base or NZ_* */
-/* nm_zs: the same by signed lat, [lat >> 17] for lat within +-32 m (index + 256): the side becomes 0xF0
-   (lat >= 0, side0... see nm_seg_px) or 0xF1, the dashes 0xF2 (yellow) and 0xF3 (white). Road cells lie
+enum { NZ_SIDE = 0xF0, NZ_DASHY = 0xF2, NZ_DASHW = 0xF3 };
+/* Index by signed lat >> 17 within +/-32 m, biased by 256. The two
+   verges use 0xF0 (lat >= 0) and 0xF1 (lat < 0). Road cells lie
    within about 15 m of their segment's centre line (gen_map.py build_vector), so no clamp is needed. */
 EWRAM_BSS u8 nm_zs[2][5][512];
 /* nm_pal8: palette bases [background code & 7] (0..6), [7] asphalt, [8] yellow line, [9] white line */
@@ -983,16 +984,14 @@ __attribute__((section(".romcode"))) static void nm_zones_init(void)
             else if (a <= w + 2) z = 8 + MAT_SIDEWALK * 8;                /* kerb */
             else if (a < w + 24) z = 8 + MAT_SIDEWALK * 8 + 1;        /* 3 m sidewalk */
             else z = NZ_SIDE;
-            nm_zone[ln][c][a] = (u8)z;
+            /* A negative lat shifts down, so -1 mirrors 0. Write both
+               halves directly and extend the outermost band to the ends. */
+            nm_zs[ln][c][256 + a] = (u8)z;
+            nm_zs[ln][c][255 - a] = (u8)(z == NZ_SIDE ? z + 1 : z);
         }
-        for (int i = 0; i < 512; i++) {
-            int L = i - 256, a = L >= 0 ? L : -L - 1;
-            if (a > 127) a = 127;
-            int z = nm_zone[ln][c][a];
-            if (z == NZ_SIDE) z = L >= 0 ? 0xF0 : 0xF1;
-            else if (z == NZ_DASHY) z = 0xF2;
-            else if (z == NZ_DASHW) z = 0xF3;
-            nm_zs[ln][c][i] = (u8)z;
+        for (int a = 128; a < 256; a++) {
+            nm_zs[ln][c][256 + a] = nm_zs[ln][c][383];
+            nm_zs[ln][c][255 - a] = nm_zs[ln][c][128];
         }
     }
 }
@@ -1548,30 +1547,23 @@ static void draw_ground(void)
 static void draw_sky(void)
 {
     int heading = iatan2(C->s, C->c) >> 2;
+#ifndef HOST
+    extern void sky_columns(u16 *, const s16 *, const u16 *, int, int);
+    sky_columns(FB, col_ymax, col_ang, heading, SKY_B);
+#else
     for (int x = 0; x < SCR_W; x++) {
         int end = col_ymax[x];
         if (end < 0) continue;
         if (end > SKY_B) end = SKY_B;
         const u32 *sky = sky_panorama + ((heading + col_ang[x]) & 1023) * 21;
         u16 *dst = FB + x;
-        /* Read four rows at once. GBA bitmap VRAM duplicates byte stores. */
-        int y = 0;
-#ifndef HOST
-        for (; y + 3 <= end; y += 4, dst += SCR_W * 4) {
-            u32 v = *sky++;
-            volatile u8 *p = (volatile u8 *)dst;
-            p[0] = v;
-            p[SCR_W*2] = v >> 8;
-            p[SCR_W*4] = v >> 16;
-            p[SCR_W*6] = v >> 24;
-        }
-#endif
-        for (; y <= end; y++, dst += SCR_W) {
+        for (int y = 0; y <= end; y++, dst += SCR_W) {
             u8 pixel = sky[0] >> ((y & 3) * 8);
             *dst = PIX2(pixel);
             if ((y & 3) == 3) sky++;
         }
     }
+#endif
 }
 
 /* -------------------------------------------------------------- sprites */
@@ -2075,7 +2067,7 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
         int level = fog16(z);
         for (int p = 0; p < 2; p++) {
             int even = fog_pick(level, bayer[p]), odd = fog_pick(level, bayer[p | 2]);
-            wall_fog[i][p] = (u16)((even << 6) | (odd << 14) | (level >= 40));
+            if (i < WALL_FOG_COUNT) wall_fog[i][p] = (u16)((even << 6) | (odd << 14) | (level >= 40));
         }
         for (int p = 0; p < 2; p++) {
             int f = fog16(i * 32 + 16);

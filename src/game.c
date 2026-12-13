@@ -4748,18 +4748,23 @@ static Camera *cm;
 static int cam_gh, cam_gh_init, cam_rel_h = M(2.6);
 
 static int view_lim = 0x7fffffff;
+static inline __attribute__((always_inline)) int visible_distance(const Camera *cam, int dx, int dy, int limit)
+{
+    if ((unsigned)dx + (unsigned)limit > 2u * limit ||
+        (unsigned)dy + (unsigned)limit > 2u * limit) return -1;
+    int z = (dx * cam->c + dy * cam->s) >> 14;
+    if (z < M(1)) return -1;
+    int d = dist_approx(dx, dy);
+    if (d > limit) return -1;
+    int xs = (dx * cam->s - dy * cam->c) >> 14;
+    if (iabs(xs) * FX > z * 95 + M(3) * FX) return -1;
+    return d;
+}
 static int view_dist(int x, int y, int *rel_view)
 {
     int dx = x - cm->x, dy = y - cm->y;
-    if (iabs(dx) > view_lim || iabs(dy) > view_lim) return -1;     /* cheap reject first */
-    int z = (dx * cm->c + dy * cm->s) >> 14;
-    if (z < M(1)) return -1;
-    int d = dist_approx(dx, dy);
-    if (d > view_lim) return -1;
-    /* also reject things well outside the left/right edges of the view */
-    int xs = (dx * cm->s - dy * cm->c) >> 14;
-    if (iabs(xs) * FX > z * 95 + M(3) * FX) return -1;
-    if (rel_view) *rel_view = iatan2(dy, dx);                    /* only when the caller needs the angle */
+    int d = visible_distance(cm, dx, dy, view_lim);
+    if (d >= 0 && rel_view) *rel_view = iatan2(dy, dx);
     return d;
 }
 
@@ -4780,6 +4785,27 @@ static void push_h(int x, int y, int frame, int h)
     sp[nsp].x = x; sp[nsp].y = y; sp[nsp].frame = (u16)frame; sp[nsp].h = (s16)h; sp[nsp].mods = 0; nsp++;
 }
 static void push(int x, int y, int frame) { push_h(x, y, frame, 0); }
+
+#ifdef NEWMAP
+/* Tree rows can contain hundreds of candidates. Reject by distance before
+   fetching the street/park type from ROM or projecting onto the screen. */
+#ifndef HOST
+__attribute__((section(".iwram"), noinline))
+#endif
+static void scene_trees(int first, int end)
+{
+    const Camera *cam = cm;
+    for (int i = first; i < end; i++) {
+        int tx = nm_trees[i].x, ty = nm_trees[i].y;
+        int dx = tx - cam->x, dy = ty - cam->y;
+        int d = visible_distance(cam, dx, dy, M(120));
+        if (d < 0) continue;
+        int street = nm_tkind[i] == 1;
+        if (street && d > M(55)) continue;
+        push(tx, ty, street ? PROP_STREETTREE : TREE);
+    }
+}
+#endif
 
 /* a street lamp after dark: the lamp head glows and its light lands on the ground under it */
 static void lamp_glow(int x, int y, int head)
@@ -5324,21 +5350,13 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
 #ifdef NEWMAP
     {   /* new map: trees (park, yard and street trees), lamps and roof water towers from the ROM tables, by 64 m chunk */
         int ccx = cm->x >> 10, ccy = cm->y >> 10;
-        view_lim = M(120);
         for (int j = clampi(ccy - 2, 0, NM_NC - 1); j <= clampi(ccy + 2, 0, NM_NC - 1); j++)
-        for (int i = nm_tstart[j * NM_NC + clampi(ccx - 2, 0, NM_NC - 1)], ie = nm_tstart[j * NM_NC + clampi(ccx + 2, 0, NM_NC - 1) + 1]; i < ie; i++) {
-            int tx = nm_trees[i].x, ty = nm_trees[i].y;
-            int street = nm_tkind[i] == 1;
-            if (iabs(tx - cm->x) > (street ? M(55) : M(120)) || iabs(ty - cm->y) > (street ? M(55) : M(120))) continue;
-            int dd = view_dist(tx, ty, 0);
-            if (dd < 0 || dd > (street ? M(55) : M(120))) continue;
-            push(tx, ty, street ? PROP_STREETTREE : TREE);
-        }
+            scene_trees(nm_tstart[j * NM_NC + clampi(ccx - 2, 0, NM_NC - 1)],
+                        nm_tstart[j * NM_NC + clampi(ccx + 2, 0, NM_NC - 1) + 1]);
         view_lim = M(70);
         for (int j = clampi(ccy - 1, 0, NM_NC - 1); j <= clampi(ccy + 1, 0, NM_NC - 1); j++)
         for (int i = nm_lstart[j * NM_NC + clampi(ccx - 1, 0, NM_NC - 1)], ie = nm_lstart[j * NM_NC + clampi(ccx + 1, 0, NM_NC - 1) + 1]; i < ie; i++) {
             const NmLamp *l = &nm_lamps[i];
-            if (iabs(l->x - cm->x) > M(70) || iabs(l->y - cm->y) > M(70)) continue;
             int dd = view_dist(l->x, l->y, &view);
             if (dd < 0) continue;
             int rel = (l->head - view) & 4095;
@@ -5350,7 +5368,6 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         for (int i = nm_wstart[j * NM_NC + clampi(ccx - 3, 0, NM_NC - 1)], ie = nm_wstart[j * NM_NC + clampi(ccx + 3, 0, NM_NC - 1) + 1]; i < ie; i++) {
             const NmTower *w = &nm_towers[i];          /* roof water towers (their own table, bucketed like the buildings) */
             int rx = w->x, ry = w->y;
-            if (iabs(rx - cm->x) > M(170) || iabs(ry - cm->y) > M(170)) continue;
             if (view_dist(rx, ry, 0) < 0) continue;
             push_h(rx, ry, PROP_WATERTOWER, w->bld);   /* h carries the building: the renderer stands it on that roof */
         }
