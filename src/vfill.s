@@ -714,3 +714,41 @@ sky_columns:
     blo     .Lskycol
     pop     {r4-r11, lr}
     bx      lr
+
+@ Copy a preprojected chase view. Zero count ends the opaque runs.
+@ Masked pairs preserve the scene through windows, trim and shadow gaps.
+    .global chase_copy
+chase_copy:
+    push    {r4-r7, lr}
+1:  ldr     r2, [r1], #4
+    movs    r3, r2, lsr #16
+    beq     4f
+    bic     r2, r2, r3, lsl #16
+    add     r2, r0, r2
+2:  cmp     r3, #4
+    ldmiage r1!, {r4-r7}
+    stmiage r2!, {r4-r7}
+    subge   r3, r3, #4
+    bge     2b
+    cmp     r3, #0
+    beq     1b
+3:  ldr     r4, [r1], #4
+    str     r4, [r2], #4
+    subs    r3, r3, #1
+    bne     3b
+    b       1b
+4:  ldr     r2, [r1], #4
+    movs    r3, r2, lsr #16
+    beq     5f
+    bic     r2, r2, r3, lsl #16
+    ldrh    r4, [r0, r2]
+    tst     r3, #255
+    andeq   r5, r4, #255
+    orreq   r3, r3, r5
+    tst     r3, #0xff00
+    andeq   r5, r4, #0xff00
+    orreq   r3, r3, r5
+    strh    r3, [r0, r2]
+    b       4b
+5:  pop     {r4-r7, lr}
+    bx      lr

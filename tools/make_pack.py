@@ -21,6 +21,13 @@ tabsize = 4 * n + sum(4 * (1 + f[0]) for f in fr)
 tab = np.zeros(n, np.uint32); blocks = []; pix = bytearray(); pos = 4 * n
 for i, (w, h, ox, oy, upx, off) in enumerate(fr):
     a = d[off:off + w * h].reshape(w, h)
+    # Some compact minivan views include a sliver of the next sheet
+    # row below the shadow. Keep everything through the ground contact.
+    if 1800 <= i < 1900:
+        gaps = np.flatnonzero(~a.any(axis=0))
+        below = gaps[gaps > -oy]
+        if below.size:
+            a[:, below[0]:] = 0
     base = tabsize + len(pix); cols = np.zeros(w, np.uint32); rel = 0
     # Close cars often span two source columns per output pair.
     # Pad those columns once so the inner loop can skip bounds checks.

@@ -20,15 +20,18 @@ if [ -n "$REGEN_ASSETS" ] || [ ! -f build/assets.bin ] || [ tools/fleet.py -nt b
     python3 tools/append_fx.py src/assets.c src/assets.h build/assets.bin
 fi
 # Keep scratch files separate: material masks refer to unshared columns.
-if [ ! -f build/sprpack.bin ] || [ ! -f build/mods.bin ] || [ ! -f build/packed.stamp ] ||
+if [ ! -f build/finished.raw ] || [ ! -f build/sprpack.bin ] || [ ! -f build/mods.bin ] || [ ! -f build/packed.stamp ] ||
    [ build/assets.bin -nt build/packed.stamp ] || [ tools/make_pack.py -nt build/packed.stamp ] ||
-   [ tools/make_mods.py -nt build/packed.stamp ] || [ tools/share_columns.py -nt build/packed.stamp ] ||
+   [ tools/car_finish.py -nt build/packed.stamp ] || [ tools/make_mods.py -nt build/packed.stamp ] || [ tools/share_columns.py -nt build/packed.stamp ] ||
    [ tools/pack_masks.py -nt build/packed.stamp ]; then
     python3 tools/make_pack.py src/assets.c build/assets.bin build/columns.raw
-    python3 tools/make_mods.py src/assets.c build/columns.raw build/masks.raw
-    python3 tools/share_columns.py src/assets.h build/columns.raw build/masks.raw build/sprpack.bin build/masks.shared
+    python3 tools/make_mods.py src/assets.c build/columns.raw build/masks.raw build/finished.raw
+    python3 tools/share_columns.py src/assets.h build/finished.raw build/masks.raw build/sprpack.bin build/masks.shared
     python3 tools/pack_masks.py build/masks.shared build/mods.bin
     touch build/packed.stamp
+fi
+if [ ! -f build/chase.bin ] || [ build/finished.raw -nt build/chase.bin ] || [ tools/chase_views.py -nt build/chase.bin ]; then
+    python3 tools/chase_views.py src/assets.c build/finished.raw build/chase.bin
 fi
 # The new map is the default since v1.4; NEWMAP=0 ./build.sh builds the old grid map. gen_map.py writes the data and src/newmap_gen.h.
 NEWMAP=${NEWMAP:-1}; [ "$NEWMAP" = 0 ] && NEWMAP=

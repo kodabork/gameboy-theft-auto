@@ -8,6 +8,7 @@ import sys
 import numpy as np
 from PIL import Image, ImageDraw
 import fleet
+from car_finish import Finish
 
 
 def hubs(slot, parts):
@@ -25,7 +26,7 @@ def hubs(slot, parts):
         yield axle, radius
 
 
-def material(slot, axes, rect, parts, frame, view):
+def material(slot, axes, rect, parts, frame, view, finish, image):
     x,y,w,h,ox,oy = rect
     W,H,L = slot['dims_m']
     fw,fh,fx,fy = frame[:4]
@@ -58,6 +59,8 @@ def material(slot, axes, rect, parts, frame, view):
             tags[rim] = 4
             tags[rim & ((dist > .60) | (dist < .16) | (np.cos(5*np.arctan2(u,v)) > .53))] = 5
 
+    finish.apply(image, tags, m, sx, sy, slot, sn, cs, se, ce, scale)
+
     # Project the two supports and horizontal blade onto the rear deck.
     # Tall vans use the top edge of the rear door.
     wing = Image.new('L',(fw,fh))
@@ -75,7 +78,7 @@ def material(slot, axes, rect, parts, frame, view):
     return tags, np.asarray(wing)
 
 
-def generate(src, packed, dest):
+def generate(src, packed, dest, finished):
     text = Path(src).read_text()
     frames = [tuple(map(int,v.split(','))) for v in re.findall(r'\{([-0-9,]+)\}', text.split('spr_frames')[1].split('};')[0])]
     pal = np.array(list(map(int,re.findall('[0-9]+',text.split('spr_palette')[1].split('};')[0].split('{')[1]))))
@@ -92,6 +95,7 @@ def generate(src, packed, dest):
         col = np.minimum(248,shade[:,None]*target)
         ramp[104:223] = 104 + ((col[:,None]-rgb)**2).sum(-1).argmin(-1)
         ramps.extend(ramp.tobytes())
+    finish = Finish(rgb)
     data = np.fromfile(packed,np.uint8)
     words = data[:len(data)//4*4].view('<u4')
     blob = bytearray()
@@ -102,15 +106,22 @@ def generate(src, packed, dest):
         for rect,view in zip(slot['rects'],fleet.headings()):
             i = len(offsets)
             w,h,*_ = frames[i]
-            mask,wing = material(slot,axes,rect,parts,frames[i],view)
             p = words[i]//4
             cols = words[p+1:p+1+w]
             row = np.arange(h)[None,:]
             keep = (row >= ((cols[:,None]>>16)&255)) & (row < (cols[:,None]>>24))
-            tags = mask.T[keep]
             base = words[p]
-            assert len(tags) == words[words[i+1]//4]-base and len(tags) <= 15000
-            pixels = data[base:base+len(tags)]
+            size = int(keep.sum())
+            assert size == words[words[i+1]//4]-base and size <= 15000
+            pixels = data[base:base+size]
+            image = np.zeros((h,w), np.uint8)
+            image.T[keep] = pixels
+            mask,wing = material(slot,axes,rect,parts,frames[i],view,finish,image)
+            tags = mask.T[keep]
+            result = image.T[keep]
+            assert np.array_equal(result == 0, pixels == 0)
+            assert np.array_equal(result == 223, pixels == 223)
+            pixels[:] = result
             tags[(pixels==0)|(pixels==223)] = 0
             overlay = wing.T[keep]
             extra = np.flatnonzero(overlay)
@@ -129,6 +140,7 @@ def generate(src, packed, dest):
             blob += struct.pack('<HH',len(runs),len(extra)) + indices.astype('<u2').tobytes() + runs
             if len(blob)&1: blob.append(0)
     assert len(offsets)==3900
+    data.tofile(finished)
     tab = np.array(offsets,dtype='<u4') + 4*len(offsets) + len(ramps)
     Path(dest).write_bytes(tab.tobytes()+ramps+blob)
     print('Tuning data', Path(dest).stat().st_size, 'bytes')

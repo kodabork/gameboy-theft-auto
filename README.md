@@ -36,22 +36,35 @@ towers. Nearby solid lane lines and kerbs also get separate edge samples.
 The ground renderer writes two rows together in the clear foreground.
 Building visibility and wall projection skip redundant calculations.
 
+### Cars
+
+The fleet now has brighter rims, sky reflections on the glass, paint
+highlights and model-specific rear lamps. Where the rear panel has room,
+there is a gold New York–style plate. The AE86 keeps its white upper body
+and black trim. The build applies these details to all 3,900 car sprites.
+
+The Close camera can use 256 precomputed rear views across 39 cars.
+The renderer checks the exact angle, depth, height and visibility first.
+Other views, partially hidden cars and cosmetic upgrades use the normal
+sprite renderer. The build checks every precomputed view against its
+projected sprite on a solid background.
+
 ### Driving performance
 
-With Close selected for both runs, the same 600 scripted driving frames
-averaged 22.15 FPS before this pass and 22.52 FPS after it. Frames taking
-four display refreshes fell from ten to eight. These are emulator estimates.
+With Close selected, 600 scripted driving frames averaged 22.52 FPS
+before the car update and 22.78 FPS after it. Frames taking four display
+refreshes fell from eight to seven. These are emulator estimates.
 The 23 FPS minimum and 30 FPS target remain open, as does hardware testing.
 
 | Route | Previous FPS | Current FPS |
 |---|---:|---:|
-| City | 21.56 | 21.97 |
-| Hills | 22.25 | 22.70 |
-| Cliffside | 24.40 | 25.08 |
-| Gull Island | 22.31 | 22.49 |
-| Hill bends | 21.37 | 21.79 |
+| City | 21.97 | 22.49 |
+| Hills | 22.70 | 22.70 |
+| Cliffside | 25.08 | 25.22 |
+| Gull Island | 22.49 | 23.00 |
+| Hill bends | 21.79 | 21.79 |
 
-Separate 186-frame checks averaged 22.31 FPS at dusk and 20.69 FPS at night.
+Separate 186-frame checks averaged 22.81 FPS at dusk and 21.08 FPS at night.
 
 ## Bay Two
 

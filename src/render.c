@@ -75,7 +75,7 @@ static inline int fog_pick(int f16, int dither)
 /* Closer buckets are all clear. Keep only the range beyond 30 m. */
 #define ZK (FY * 65536)
 #define WALL_FOG_COUNT (((ZK / 480) >> 8) + 1)
-static u16 wall_fog[WALL_FOG_COUNT][2];
+EWRAM_BSS static u16 wall_fog[WALL_FOG_COUNT][2];
 EWRAM_BSS static u16 col_ang[SCR_W];          /* view angle of each column, 1024 per turn */
 
 
@@ -1977,6 +1977,33 @@ static __attribute__((noinline)) void prepare_sprites(const Sprite *spr, int n)
     sprite_count = nv;
 }
 
+#if defined(NEWMAP) && !defined(HOST) && !defined(NO_CHASE_CACHE)
+extern const u8 chase_data[];
+extern void chase_copy(u16 *dst, const u8 *runs);
+static FAST_CODE(1) __attribute__((THUMB_FN)) const u8 *chase_pose(int frame, int z, int sb8)
+{
+    if ((unsigned)frame >= CAR_NSETS*CAR_SET_FRAMES) return 0;
+    /* Exact division by 100 for frame indices 0..3899. The table stores
+       the view in the high byte and a ROM-relative offset below it. */
+    unsigned set = (unsigned)frame * 41944 >> 22;
+    const u8 *poses = chase_data + ((const u32 *)chase_data)[set];
+    unsigned k = z - poses[0];
+    if (k >= poses[2]) return 0;
+    u32 entry = ((const u32 *)poses)[1+k];
+    if (frame - set*CAR_SET_FRAMES != entry >> 24) return 0;
+    int iz = recip_z[z];
+    if (sb8 != (HORIZON<<8) + ((poses[1]*iz)>>8)) return 0;
+    const u8 *p = chase_data + (entry & 0xffffff);
+#ifdef HILLS
+    if (p[2] > spr_ylim) return 0;
+#endif
+    for (int c = p[0]; c < p[1]; c++) {
+        if (col_wiz[c] > iz || col_liz[c] > iz) return 0;
+    }
+    return p+4;
+}
+#endif
+
 static void draw_sprites(const Sprite *spr)
 {
     int nv = sprite_count;
@@ -2003,6 +2030,12 @@ static void draw_sprites(const Sprite *spr)
 #endif
         if ((s->frame & 0x7FFF) >= SPR_LIGHT) { lamp_dot(sx8, sb8, z, (s->frame & 0x7FFF) - SPR_LIGHT); continue; }
         if (s->frame & SPR_OUTLINE) { blit_outline(&spr_frames[s->frame & 0x3FFF], sx8, sb8, z, s->frame >> 15); continue; }
+#if defined(NEWMAP) && !defined(HOST) && !defined(NO_CHASE_CACHE)
+        if (i == C->focus && !x && !(s->mods & 255)) {
+            const u8 *pose = chase_pose(s->frame, z, sb8);
+            if (pose) { chase_copy(FB, pose); continue; }
+        }
+#endif
         blit(&spr_frames[s->frame & 0x7FFF], sx8, sb8, z, s->frame >> 15, s->mods);
     }
 }

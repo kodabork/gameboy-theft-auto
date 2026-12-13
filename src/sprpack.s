@@ -8,3 +8,8 @@ spr_pack:
     .global mod_data
 mod_data:
     .incbin "build/mods.bin"
+
+    .align 2
+    .global chase_data
+chase_data:
+    .incbin "build/chase.bin"
