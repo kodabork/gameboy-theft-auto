@@ -570,51 +570,39 @@ sprcol1:
     .align 2
     .global sprcol2
 sprcol2:
-    push    {r4-r8, lr}
-    ldr     r12, [sp, #24]              @ v
-    ldr     r7, [sp, #28]               @ inv (lr is used by the partial-row call)
-    tst     r1, #1
-    bne     1f
-0:  ldrb    r4, [r2, r12, lsr #16]      @ two rows per pass (row count even here)
-    ldrb    r5, [r3, r12, lsr #16]
-    add     r12, r12, r7
+    push    {r4-r7, lr}
+    add     r7, sp, #20
+    ldmia   r7, {r6, r7}               @ v, inv
+    @ Enter the four-row loop with a partial group. The transparent
+    @ helper preserves the saved source positions and advances dst.
+    rsb     r12, r1, #0
+    and     r12, r12, #3
+    add     pc, pc, r12, lsl #5
+    nop
+1:
+    .rept 4
+    ldrb    r4, [r2, r6, lsr #16]
+    ldrb    r5, [r3, r6, lsr #16]
+    add     r6, r6, r7
     cmp     r4, #0
     cmpne   r5, #0
-    beq     5f
-    orr     r4, r4, r5, lsl #8          @ both opaque
-    strh    r4, [r0], #240
-6:  sub     r1, r1, #1
-1:  ldrb    r4, [r2, r12, lsr #16]      @ (odd count: start here)
-    ldrb    r5, [r3, r12, lsr #16]
-    add     r12, r12, r7
-    cmp     r4, #0
-    cmpne   r5, #0
-    beq     3f
-    orr     r4, r4, r5, lsl #8
-    strh    r4, [r0], #240
-    subs    r1, r1, #1
-    bgt     0b
-    pop     {r4-r8, lr}
+    orrne   r4, r4, r5, lsl #8
+    strhne  r4, [r0], #240
+    bleq    2f
+    .endr
+    subs    r1, r1, #4
+    bgt     1b
+    pop     {r4-r7, lr}
     bx      lr
-3:  bl      7f                          @ partial row (second of the pair)
-    subs    r1, r1, #1
-    bgt     0b
-    pop     {r4-r8, lr}
-    bx      lr
-5:  bl      7f                          @ partial row (first of the pair)
-    b       6b
-    @ one row with at least one transparent pixel: keep the other framebuffer byte
-7:  orrs    r8, r4, r5
-    beq     8f                          @ both transparent
-    ldrh    r8, [r0]
+2:  orrs    r12, r4, r5, lsl #8
+    addeq   r0, r0, #240
+    bxeq    lr
+    ldrh    r5, [r0]
     cmp     r4, #0
-    bicne   r8, r8, #0xFF
-    addne   r8, r8, r4
-    cmp     r5, #0
-    bicne   r8, r8, #0xFF00
-    addne   r8, r8, r5, lsl #8
-    strh    r8, [r0]
-8:  add     r0, r0, #240
+    andeq   r5, r5, #255
+    andne   r5, r5, #0xff00
+    orr     r12, r12, r5
+    strh    r12, [r0], #240
     bx      lr
 
 @ sprcol2c(u16 *dst, int rows, const u8 *sa, const u8 *sb, u32 v, u32 inv, u32 rng): like sprcol2 for two

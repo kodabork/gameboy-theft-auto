@@ -343,6 +343,16 @@ static inline __attribute__((always_inline)) u16 *tex_run(u16 *p, int cr, int r1
 /* the textured part of one wall column: parapet, storeys and ground floor (rows rs..re) */
 typedef struct { const TexStyle *TS; int H, camh, seed; int bay, shu, kmax; const TexTile *Tst; int gb; const TexTile *Tgr; } WallK;   /* bay..Tst: storey tile of the last bay */
 #ifndef HOST
+/* Resolve addresses and per-mip column strides once. The assembly reads
+   this compact table from RAM, leaving the texture pixels in ROM. */
+typedef struct {
+    u8 w, h;
+    u16 rw;
+    u8 width[4], stride[4];
+    const u8 *pixels[32];
+} WallTile;
+EWRAM_BSS WallTile wall_tiles[sizeof tex_tiles / sizeof tex_tiles[0]];
+_Static_assert(sizeof(WallTile) == 140 && offsetof(WallTile, pixels) == 12, "wallcol.s tile layout");
 _Static_assert(offsetof(WallK, H) == 4 && offsetof(WallK, bay) == 16 && offsetof(WallK, Tst) == 28 && offsetof(WallK, Tgr) == 36
                && sizeof(TexTile) == 132 && offsetof(TexTile, off) == 4 && offsetof(TexStyle, st) == 2 && offsetof(TexStyle, gr) == 6
                && offsetof(TexStyle, co) == 14 && TEX_PAD == 6 && HORIZON == 80, "wallcol.s");
@@ -759,6 +769,7 @@ static void draw_buildings(void)
 /* ---------------------------------------------------------------- ground */
 EWRAM_BSS static s32 col_k[SCR_W];                     /* column slope (2x-119)/(2FX), 16.16 */
 EWRAM_BSS static u8 fogpair[128][2][2];                  /* palette fog offsets [z>>5][column parity][row parity] */
+#ifndef NEWMAP
 #define GRID_LIM GRID_U
 #define LOTW (NB + 1)
 
@@ -905,6 +916,7 @@ static __attribute__((noinline)) void gen_run2(u16 *p, u16 *e, u32 u, u32 v, u32
 void gen_run(u16 *p, u16 *e, u32 u, u32 v, u32 su8, u32 sv8, u32 pp);               /* vfill.s */
 void gen_run2(u16 *p, u16 *e, u32 u, u32 v, u32 su8, u32 sv8, u32 pp0, u32 pp1);
 #endif
+#endif
 #ifdef NEWMAP
 /* ------------------------------------------------ new map ground (newmap.h)
    Per pixel: the 2 m cell under it (reused while the pixel stays in the same cell). Background cells
@@ -925,8 +937,21 @@ const NmSeg *nm_segs_p;
 #define NB_ASPH (8 + MAT_ASPHALT * 8 + 1)
 #define NB_YEL (8 + MAT_YELLOW * 8 + 1)
 #define NB_WHITE (8 + MAT_SILVER * 8 + 1)
+#ifndef HOST
+/* Resolve chunk offsets once. nmrun.s reads both pointers with one LDM. */
+typedef struct { const u8 *cells; const u16 *list; } NmGroundChunk;
+_Static_assert(sizeof(NmGroundChunk) == 8, "nmrun.s chunk stride");
+EWRAM_BSS NmGroundChunk nm_ground_chunks[NM_NC * NM_NC];
+#endif
 __attribute__((section(".romcode"))) static void nm_zones_init(void)
 {
+#ifndef HOST
+    for (int key = 0; key < NM_NC * NM_NC; key++) {
+        const NmChunk *ch = &nm_crec[nm_ctab[key]];
+        nm_ground_chunks[key].cells = nm_cells + ch->cells;
+        nm_ground_chunks[key].list = nm_refs + ch->list;
+    }
+#endif
     static const u8 w8s[5] = NM_CLS_W8;
     static const u8 bg8[7] = { 8 + MAT_CONCRETE * 8, 8 + MAT_WATER * 8, 8 + MAT_GRASS * 8, 8 + MAT_SAND * 8, 8 + MAT_GRASS * 8, 8 + MAT_SIDEWALK * 8,
                                8 + MAT_GRASS * 8 + 1 };   /* 4 fairway, 6 green (lit grass) */
@@ -1016,9 +1041,15 @@ static inline __attribute__((always_inline)) u32 nm_seg_px(const NmSegRun *R)
 static inline __attribute__((always_inline)) int nm_cell_uv(u32 u, u32 v, const NmSeg **sp)
 {
     if (u >= ((u32)NM_UNITS << 16) || v >= ((u32)NM_UNITS << 16)) return NM_WATER;
+#ifndef HOST
+    const NmGroundChunk *ch = &nm_ground_chunks[(v >> 26) * NM_NC + (u >> 26)];
+    int c = ch->cells[(((v >> 21) & 31) << 5) + ((u >> 21) & 31)];
+    if (c < NM_JUNCTION) *sp = &nm_segs[ch->list[c]];
+#else
     const NmChunk *ch = &nm_crec[nm_ctab[(v >> 26) * NM_NC + (u >> 26)]];
     int c = nm_cells[ch->cells + (((v >> 21) & 31) << 5) + ((u >> 21) & 31)];
     if (c < NM_JUNCTION) *sp = &nm_segs[nm_refs[ch->list + c]];
+#endif
     return c;
 }
 #if defined(HOST) || defined(NM_C)
@@ -1044,7 +1075,7 @@ static void nm_run(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, int lan
 }
 #endif
 #ifndef HOST
-/* nmrun.s keeps this state on its stack and calls the two helpers below when the chunk or segment changes */
+/* nmrun.s keeps this state on its stack and calls nm_seg_ld when the segment changes */
 typedef struct {
     u32 su, sv; s32 key; const u8 *cells; const u16 *list; const NmSeg *seg;
     s32 lat0, dlat; u16 *p0; s32 lon0, dlon; const u8 *zt; u8 sb[2], ok, pad0[2], lanes, pad1[2]; const NmSeg *segs;
@@ -1052,11 +1083,6 @@ typedef struct {
 _Static_assert(offsetof(NmRS, key) == 8 && offsetof(NmRS, seg) == 20 && offsetof(NmRS, p0) == 32 && offsetof(NmRS, zt) == 44
                && offsetof(NmRS, sb) == 48 && offsetof(NmRS, lanes) == 53 && offsetof(NmRS, segs) == 56 && sizeof(NmRS) == 60, "nmrun.s NmRS");
 void nm_run_a(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, u32 lanes);
-void nm_chunk_ld(NmRS *rs, u32 key)
-{
-    const NmChunk *ch = &nm_crec[nm_ctab[key]];
-    rs->key = (s32)key; rs->cells = nm_cells + ch->cells; rs->list = nm_refs + ch->list;
-}
 void nm_seg_ld(NmRS *rs, const NmSeg *s, u32 u, u32 v)
 {
     NmSegRun R; nm_seg_setup(&R, s, u, v, rs->su, rs->sv, rs->lanes);
@@ -1075,8 +1101,16 @@ static inline __attribute__((always_inline)) int nm_px(u32 u, u32 v, int lanes)
     const NmSeg *s = 0;
     int c = nm_cell_uv(u, v, &s);
     if (c >= NM_JUNCTION) return (int)nm_bg(c, u, v);
-    NmSegRun R; nm_seg_setup(&R, s, u, v, 0, 0, lanes);
-    return (int)nm_seg_px(&R);
+    /* A single exposed pixel needs no stepping. Only dashed lines need
+       distance along the road, and only verges need a background shade. */
+    s32 dx = (s32)(u - ((u32)s->mx << 16)), dy = (s32)(v - ((u32)s->my << 16));
+    int tx = s->tx, ty = s->ty;
+    s32 lat = (s32)(((s64)dx * -ty + (s64)dy * tx) >> 14);
+    int z = nm_zs[lanes][s->cls][256 + (lat >> 17)];
+    if (z < 0xF0) return z;
+    if (z < 0xF2) return nm_bg(z == 0xF0 ? s->side1 : s->side0, u, v);
+    u32 lon = (u32)(((s64)dx * tx + (s64)dy * ty) >> 14) + ((u32)s->s0 << 16);
+    return (lon & (1u << 22)) ? NB_ASPH : nm_pal8[z - 0xF2 + 8];
 }
 static void gen_span(u16 *row, int x, int x1, int gu, int gv, int su, int sv, int fe, int fo, int lanes)
 {
@@ -1119,6 +1153,7 @@ static __attribute__((noinline)) ROM_THUMB int ground_base(int gu, int gv, int l
     return gen_slow((u32)(gu << 3) + GRID_U0, (u32)(gv << 3) + GRID_U0, lanes);
 }
 #endif
+#ifndef NEWMAP
 /* Tight span loops, kept out of draw_ground so every variable stays in a register:
    n column pairs of on-grid ground, one texture sample per column. */
 #ifdef HOST
@@ -1149,6 +1184,7 @@ static __attribute__((noinline)) void grid_span2(u32 *dst, int n, int gu, int gv
 void grid_span(u32 *dst, int n, int gu, int gv, int su, int sv, u32 pp);              /* vfill.s */
 void grid_span2(u32 *dst, int n, int gu, int gv, int su, int sv, u32 pp0, u32 pp1);
 #endif
+#endif
 
 /* index of the single set bit of x (de Bruijn) */
 static inline int ctz32(u32 x)
@@ -1171,6 +1207,7 @@ static HILL_FN void hill_gaps(int gu0, int gv0, int du0, int dv0, int ddu, int d
     }
 }
 #endif
+#ifndef NEWMAP
 __attribute__((noinline, section(".romcode"))) static void lots_init(void)
 {
     for (int i = 0; i < LOTW * LOTW; i++) {
@@ -1178,6 +1215,7 @@ __attribute__((noinline, section(".romcode"))) static void lots_init(void)
         tile_pal[128 * 128 + (i / LOTW) * 32 + i % LOTW] = lot_base[i];
     }
 }
+#endif
 #ifdef NEWMAP
 int ground_bottom = SCR_H;
 int backdrop_valid;
@@ -1323,7 +1361,9 @@ static void draw_ground(void)
 #else
     const int c = C->c, s = C->s, camh = C->h, gy0 = HORIZON + 1;
 #endif
+#ifndef NEWMAP
     if (!lot_base[0]) lots_init();                           /* the lots never change: build once */
+#endif
     const int gu0 = C->x << 13, gv0 = C->y << 13;            /* texel 16.16 */
     const int du0 = (c << 2) + ((s * col_k[0]) >> 14), dv0 = (s << 2) - ((c * col_k[0]) >> 14);   /* units 16.16 per z */
     const int kst = col_k[1] - col_k[0];
@@ -1948,7 +1988,21 @@ static void draw_sprites(const Sprite *spr)
 __attribute__((section(".romcode"))) void render_init(void)   /* runs once: lives in ROM, not IWRAM */
 {
 
+#ifndef HOST
+    for (unsigned i = 0; i < sizeof tex_tiles / sizeof tex_tiles[0]; i++) {
+        const TexTile *t = tex_tiles + i;
+        WallTile *w = wall_tiles + i;
+        w->w = t->w; w->h = t->h; w->rw = t->rw;
+        for (int m = 0; m < 4; m++) {
+            w->width[m] = t->w >> m;
+            w->stride[m] = (t->h >> m) + TEX_PAD;
+        }
+        for (int v = 0; v < 32; v++) w->pixels[v] = tex_pixels + t->off[v];
+    }
+#endif
+#ifndef NEWMAP
     for (int t = 0; t < 128 * 8; t++) zone_of_t[t] = (u8)lane_zone(t);
+#endif
 #ifdef NEWMAP
     nm_init();
     nm_zones_init();
@@ -2008,7 +2062,9 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
         cflat[cy * CFW + cx] = (u16)v;
     }
 #endif
+#ifndef NEWMAP
     for (int i = 0; i < 128 * 128; i++) tile_pal[i] = tile_base[ground_tile[i]];
+#endif
     for (int x = 0; x < SCR_W; x++) {
         col_ang[x] = (u16)(-(iatan2(2 * x + 1 - SCR_W, 2 * FX) >> 2));
         col_k[x] = ((2 * x + 1 - SCR_W) * 65536) / (2 * FX);

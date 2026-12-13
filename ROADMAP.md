@@ -11,7 +11,9 @@ six-bay transfers and camera settings on hardware. Check wheel and wing placemen
 across the fleet and look for camera clipping on hills with tall vehicles.
 
 Before adding side jobs, improve moving frame times on the Heights bend and Gull Island.
-Test 15 averages 19.07 and 18.99 FPS respectively. Retest both after each change.
+Test 16 averages 19.56 and 19.39 FPS respectively. Gull Island still takes four or more
+refreshes on 30 of 186 frames. Profile those frames next and retest both routes
+after each change. Aim for 30 FPS with a minimum of 23 while moving.
 
 The next gameplay priority is repeatable side jobs, starting with fares
 or deliveries that give players a reason to visit the outer islands.

@@ -1,7 +1,7 @@
 @ New map ground (NEWMAP builds): one row of pixels, the same picture as nm_run in render.c.
 @ void nm_run_a(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, u32 lanes)
-@ Map point (u, v): 1 m = 1 << 20; a 2 m cell is u >> 21. Each pixel is one halfword: palette base * 0x0101
-@ plus the fog/dither pair pp (low half for even pixels from p, high half for odd: ror #16).
+@ Map point (u, v): 1 m = 1 << 20; a 2 m cell is u >> 21. Mode 4 VRAM duplicates byte stores
+@ across a halfword. Add fog/dither pp before storing (low half for even pixels, high for odd).
 @
 @ Registers in the pixel loops:
 @   r0 p, r1 e, r2 du = u - cell floor, r3 dv, r4 su, r5 sv, r6 pp (low half = the pixel at cell entry),
@@ -9,7 +9,7 @@
 @ A pixel leaves its cell when du or dv (unsigned) reaches 2 m: both are tested with one cmp/cmpcc pair.
 @ In a segment's cells lat steps by dlat per pixel; it is recomputed at each cell entry from the value
 @ at the pixel where the segment was set up (lat0 + pixels * dlat: the same sum, so the same result).
-@ State (NmRS in render.c) lives in this function's stack frame; nm_chunk_ld and nm_seg_ld (C) fill it.
+@ State (NmRS in render.c) lives in this function's stack frame; nm_seg_ld (C) fills segment data.
     .syntax unified
     .section .iwram, "ax", %progbits
     .arm
@@ -82,8 +82,19 @@ nm_run_a:
     add     r12, r12, lr, lsl #4        @ chunk key = cy * 48 + cx
     ldr     lr, [sp, #RS_KEY]
     cmp     r12, lr
-    blne    .Lchunk
+    beq     .Lhavechunk
+    str     r12, [sp, #RS_KEY]
+    ldr     lr, =nm_ground_chunks
+    add     lr, lr, r12, lsl #3
+    ldmia   lr, {r12, lr}
+    str     r12, [sp, #RS_CELLS]
+    str     lr, [sp, #RS_LIST]
+    mov     lr, #255
+    strb    lr, [sp, #RS_LOCAL]
+    b       .Lreadcell
+.Lhavechunk:
     ldr     r12, [sp, #RS_CELLS]
+.Lreadcell:
     and     lr, r11, #0x03E00000
     add     r12, r12, lr, lsr #16       @ + ((v >> 21) & 31) << 5
     and     lr, r10, #0x03E00000
@@ -120,7 +131,8 @@ nm_run_a:
     mla     r7, r12, r8, lr             @ lat at this pixel
 
 @ ---- segment pixels, unrolled by two for the fog phase. Zone codes < 0x80 are palette bases, codes
-@ 0xF0.. (negative as signed bytes) are resolved by .Lspecial. The cell test and the end of the row
+@ 0xF0.. are resolved by .Lspecial. Bitmap VRAM replicates each byte store
+@ to both pixels of the aligned halfword, just like the wall renderer. The cell test and the end of the row
 @ share one flag test (carry: left the cell, or reached e).
 .Lwide:
     @ Four adjacent pixels: both coordinates vary monotonically, so
@@ -135,19 +147,17 @@ nm_run_a:
     cmpcc   r12, r1
     bcs     .Lseg0
     .rept 2
-    mov     r12, r7, asr #17
-    ldrsb   r12, [r9, r12]
-    orrs    r12, r12, r12, lsl #8
-    blmi    .Lspecial
+    ldrb    r12, [r9, r7, asr #17]
+    cmp     r12, #0xF0
+    blhs    .Lspecial
     add     r12, r12, r6
-    strh    r12, [r0], #2
+    strb    r12, [r0], #2
     add     r7, r7, r8
-    mov     r12, r7, asr #17
-    ldrsb   r12, [r9, r12]
-    orrs    r12, r12, r12, lsl #8
-    blmi    .Lspecial
+    ldrb    r12, [r9, r7, asr #17]
+    cmp     r12, #0xF0
+    blhs    .Lspecial
     add     r12, r12, r6, ror #16
-    strh    r12, [r0], #2
+    strb    r12, [r0], #2
     add     r7, r7, r8
     .endr
     add     r2, r2, r4, lsl #2
@@ -158,12 +168,11 @@ nm_run_a:
     bcc     .Lwide
     b       .Lchk
 .Lseg0:
-    mov     r12, r7, asr #17
-    ldrsb   r12, [r9, r12]
-    orrs    r12, r12, r12, lsl #8
-    blmi    .Lspecial
+    ldrb    r12, [r9, r7, asr #17]
+    cmp     r12, #0xF0
+    blhs    .Lspecial
     add     r12, r12, r6
-    strh    r12, [r0], #2
+    strb    r12, [r0], #2
     add     r7, r7, r8
     add     r2, r2, r4
     add     r3, r3, r5
@@ -171,12 +180,11 @@ nm_run_a:
     cmpcc   r3, #CELL
     cmpcc   r0, r1
     bcs     .Lodd
-    mov     r12, r7, asr #17
-    ldrsb   r12, [r9, r12]
-    orrs    r12, r12, r12, lsl #8
-    blmi    .Lspecial
+    ldrb    r12, [r9, r7, asr #17]
+    cmp     r12, #0xF0
+    blhs    .Lspecial
     add     r12, r12, r6, ror #16
-    strh    r12, [r0], #2
+    strb    r12, [r0], #2
     add     r7, r7, r8
     add     r2, r2, r4
     add     r3, r3, r5
@@ -245,13 +253,11 @@ nm_run_a:
     pop     {r4-r11, lr}
     bx      lr
 
-@ ---- zone codes 0xF0.. : side surfaces and dashes (r12 in: code in the low byte, out: palette base * 0x0101)
+@ ---- zone codes 0xF0.. : side surfaces and dashes (r12 in: code in the low byte, out: palette index)
 .Lspecial:
-    and     r12, r12, #0xFF
     cmp     r12, #0xF2
     addlo   r12, r12, sp
     ldrblo  r12, [r12, #RS_SB - 0xF0]
-    orrlo   r12, r12, r12, lsl #8
     bxlo    lr
     push    {r8, r9}
     ldr     r8, [sp, #8 + RS_P0]
@@ -266,19 +272,7 @@ nm_run_a:
     ldrbne  r12, [r9, #7]
     addeq   r12, r12, r9
     ldrbeq  r12, [r12, #8 - 0xF2]
-    orr     r12, r12, r12, lsl #8
     pop     {r8, r9}
-    bx      lr
-
-@ ---- the chunk changed: key in r12
-.Lchunk:
-    push    {r0-r3, r12, lr}
-    mov     r0, #255
-    strb    r0, [sp, #24 + RS_LOCAL]
-    add     r0, sp, #24
-    mov     r1, r12
-    bl      nm_chunk_ld
-    pop     {r0-r3, r12, lr}
     bx      lr
 
 @ ---- the segment changed: segment in r12

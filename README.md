@@ -26,6 +26,26 @@ The vehicle sprites are made from CC BY 4.0 models; their creators are credited 
 
 ## Codex preview (unreleased)
 
+### Test 16 • Driving performance
+
+The renderer prepares wall texture addresses and map chunk pointers at startup.
+It draws nearby storeys and transparent sprite edges in batches, and skips
+unneeded road calculations for single pixels beside buildings.
+
+| Driving section | Test 15 FPS | Test 16 FPS | Frames taking four or more refreshes |
+|---|---:|---:|---:|
+| City | 18.99 | 19.50 | 14 → 9 |
+| Heights | 19.82 | 20.26 | 6 → 2 |
+| Cliffside | 21.51 | 22.04 | 2 → 1 |
+| Gull Island | 18.99 | 19.39 | 37 → 30 |
+| Heights bend | 19.07 | 19.56 | 23 → 12 |
+
+These are the same fixed-clock emulator drives as Test 15. Car position,
+heading and speed matched. All 209 sampled scenes matched outside the HUD
+and radar, with differences in those areas in six captures. The standard
+460-frame run including waiting and dialogue rose from 23.89 to 24.44 FPS.
+Driving still falls short of 23 FPS. Physical GBA testing remains open.
+
 ### Test 15 • Driving performance
 
 The renderer draws four road samples together when they share a cell, skips

@@ -283,7 +283,7 @@ open(OUT_H, 'w').write('''#ifndef TEXTURES_H
    each column of a mip (h >> mip texels) is followed by TEX_PAD copies of its last texel */
 typedef struct { unsigned char w, h; unsigned short rw; unsigned int off[32]; } TexTile;  /* texels; rw = ceil(2^20 / w); off[(light*4 + fog)*4 + mip] */
 typedef struct { unsigned char ns, ng, st[4], gr[8], co; } TexStyle;
-extern const TexTile tex_tiles[];
+extern const TexTile tex_tiles[%d];
 extern const unsigned short tex_palette[];
 extern const TexStyle tex_styles[];
 extern const unsigned char tex_pixels[];
@@ -294,7 +294,7 @@ extern const unsigned char tex_pixels[];
 #define TEX_TPM %d          /* texels per metre */
 #define TEX_BYTES %d
 #endif
-''' % (TEX_PAD, TEX_PAL_BASE, TEX_NCOL, SIGN_BASE, TEX, len(blob)))
+''' % (len(meta), TEX_PAD, TEX_PAL_BASE, TEX_NCOL, SIGN_BASE, TEX, len(blob)))
 # preview: lit side, no fog, quantised
 pal_full = np.zeros((256, 3)); pal_full[pal_idx] = pal_rgb
 def pad(img, h, w):

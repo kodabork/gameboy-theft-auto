@@ -3,7 +3,7 @@
 @ storey edge, first texel, which loop) costs a few instructions and the texel loops run inline.
 @ void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt, u32 dvt0, int mv, int tu)
 @ WallK: TS 0, H 4, camh 8, seed 12, bay 16, shu 20, kmax 24, Tst 28, gb 32, Tgr 36 (pinned in render.c)
-@ TexTile: w 0, h 1, rw 2, off[32] 4, 132 bytes. TexStyle: st[4] 2, gr[8] 6, co 14.
+@ WallTile: w 0, h 1, rw 2, mip widths 4, strides 8, pixel pointers 12. TexStyle: st[4] 2, gr[8] 6, co 14.
     .syntax unified
     .section .iwram, "ax", %progbits
     .arm
@@ -17,7 +17,7 @@
     .equ DVT0, 60
     .equ MV, 64
     .equ TU, 68
-    .equ TT, 132                        @ sizeof(TexTile)
+    .equ TT, 140                        @ sizeof(WallTile)
 
 tex_column:
     push    {r4-r11, lr}
@@ -44,7 +44,7 @@ tex_column:
     ble     .Lstoreys
     mul     r9, r5, r1                  @ (H - camh) * izc
     ldrb    r0, [r0, #14]               @ TS->co
-    ldr     r1, =tex_tiles
+    ldr     r1, =wall_tiles
     mov     r2, #TT
     mla     r0, r2, r0, r1              @ T
     ldrh    r1, [r0, #2]                @ x = tu mod w (MODW)
@@ -76,7 +76,7 @@ tex_column:
     ldr     r0, [r7]
     add     r0, r0, r3, lsr #30
     ldrb    r0, [r0, #2]                @ TS->st[...]
-    ldr     r1, =tex_tiles
+    ldr     r1, =wall_tiles
     mov     r2, #TT
     mla     r0, r2, r0, r1
     str     r0, [r7, #28]               @ Tst
@@ -134,6 +134,57 @@ tex_column:
     mul     r3, r1, r2
     sub     r1, r8, r3
     bl      .Ltile
+    @ A single fog variant and a step below one texel are common on
+    @ nearby buildings. Keep the column and clip limit across storeys.
+    cmp     r2, r3
+    bne     .Lgeneral
+    cmp     r6, #0x10000
+    bhs     .Lgeneral
+    str     r7, [sp, #4]
+    mov     r7, r2
+    ldr     r8, [sp, #RE1]
+.Lnear:
+    mov     r0, #80
+    sub     r0, r0, r5, asr #16
+    cmp     r0, r10
+    ble     .Lnextnear
+    cmp     r0, r8
+    movgt   r0, r8
+    @ Product high word is the first texel, low word holds the
+    @ fractional phase. Starting before the top clamps both to zero.
+    add     r2, r5, r9
+    sub     r2, r2, #0x500000
+    add     r2, r2, #32768
+    adds    r2, r2, r10, lsl #16
+    movmi   r2, #0
+    umull   r1, r3, r2, r6
+    add     r2, r7, r3
+    sub     r3, r0, r10
+    mov     r10, r0
+    ldrb    r12, [r2]
+    rsb     lr, r3, #0
+    and     lr, lr, #7
+    add     lr, lr, lr, lsl #1
+    add     pc, pc, lr, lsl #2
+    nop
+1:
+    .rept 8
+    strb    r12, [r11], #240
+    adds    r1, r1, r6, lsl #16
+    ldrbcs  r12, [r2, #1]!
+    .endr
+    subs    r3, r3, #8
+    bgt     1b
+    cmp     r10, r8
+    bge     .Ldone
+.Lnextnear:
+    sub     r5, r5, r9
+    subs    r4, r4, #1
+    bge     .Lnear
+    ldr     r7, [sp, #4]
+    ldr     r8, [sp, #TU]
+    b       .Lground
+.Lgeneral:
     str     r2, [sp, #SCE]
     str     r3, [sp, #SCO]
 .Lsloop:
@@ -177,7 +228,7 @@ tex_column:
     ldr     r0, [r7]
     add     r0, r0, r12, lsr #29
     ldrb    r0, [r0, #6]                @ TS->gr[...]
-    ldr     r2, =tex_tiles
+    ldr     r2, =wall_tiles
     mov     r3, #TT
     mla     r0, r3, r0, r2
     str     r0, [r7, #36]               @ Tgr
@@ -211,29 +262,24 @@ tex_column:
 .Ltile:
     ldr     r12, [sp, #MV]
     and     r12, r12, #15               @ mip
-    ldrb    r2, [r0, #0]
-    mov     r2, r2, lsr r12             @ wm
-    mov     r1, r1, asr r12             @ xm
+    add     r3, r0, r12
+    ldrb    r2, [r3, #4]               @ mip width
+    mov     r1, r1, asr r12
     cmp     r1, r2
     subge   r1, r2, #1
     cmp     r1, #0
     movlt   r1, #0
-    ldrb    r2, [r0, #1]
-    mov     r2, r2, lsr r12
-    add     r2, r2, #6                  @ hm + TEX_PAD
+    ldrb    r2, [r3, #8]               @ mip height + padding
     mul     r3, r1, r2
-    ldr     r1, =tex_pixels
-    add     r3, r3, r1                  @ tex_pixels + xo
     ldr     r12, [sp, #MV]
-    mov     r1, r12, lsr #12            @ vo
-    mov     r12, r12, lsr #4
-    and     r12, r12, #255              @ ve
-    add     r0, r0, #4
-    ldr     r2, [r0, r12, lsl #2]
-    add     r2, r2, r3                  @ ce
-    cmp     r1, r12
+    mov     r1, r12, lsr #12
+    and     r12, r12, #0xff0
+    add     r0, r0, #12
+    ldr     r2, [r0, r12, lsr #2]
+    add     r2, r2, r3
+    cmp     r12, r1, lsl #4
     ldrne   r1, [r0, r1, lsl #2]
-    addne   r3, r3, r1                  @ co
+    addne   r3, r3, r1
     moveq   r3, r2
     bx      lr
 
