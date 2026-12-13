@@ -7,6 +7,10 @@
           keys = hex GBA key bits (1=A 2=B 4=SEL 8=START 10=R 20=L 40=U 80=D 100=R-shoulder 200=L-sh.)
    PROF=file records cycles by PC. PROF_MIN_VBLANKS=N restricts this to
    completed frames taking N or more refreshes in the HIST=first-last range.
+   FRAME_HASH=1 prints a checksum of each displayed Mode 4 page before
+   hardware sprites are composited. Use with FIXDT to compare motion.
+   CHECK_GAPS=1 checks that the Mode 4 code regions from gba.ld remain
+   unchanged after the first flip.
    prints flips, fps, and per-second fps. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -36,6 +40,7 @@ static int vblank_done;
    The standard drives keep the player in car slot zero. */
 static u32 trace_car;
 static int car_state[100000][4];
+static int frame_hash, check_gaps;
 static long flips; static u64 flip_cyc[100000], wait_cyc[100000]; static u64 wait_acc; static u32 wait_lo, wait_hi;
 static u32 min_sp = 0xFFFFFFFF, min_isp = 0xFFFFFFFF, min_sp_pc, min_sp_lr; static u8 min_stack[0x800];
 static u32 callee_addr; static u32 call_hist[1000000]; static long ncall_hist;
@@ -150,7 +155,22 @@ static void io_wr16(u32 a, u16 v)
         *(u16 *)&io[0] = v;
         if ((old ^ v) & 0x10) {
             if (flips < 100000) { flip_cyc[flips] = cycles; wait_cyc[flips] = wait_acc; }
+            if (check_gaps) {
+                static const u32 begin[] = {0x9600, 0x13600, 0x16080};
+                static const u32 end[] = {0xA000, 0x14000, 0x17000};
+                static u8 initial[sizeof vram];
+                if (!flips) memcpy(initial, vram, sizeof vram);
+                for (int i = 0; i < 3; i++)
+                    if (memcmp(initial + begin[i], vram + begin[i], end[i] - begin[i]))
+                        fatal("VRAM code region changed", 0x06000000 + begin[i]);
+            }
             flips++;
+            if (frame_hash) {
+                const u8 *page = vram + ((v & 0x10) ? 0xA000 : 0);
+                u64 hash = 14695981039346656037ull;
+                for (int i = 0; i < 240 * 160; i++) hash = (hash ^ page[i]) * 1099511628211ull;
+                printf("page %ld %016llx\n", flips, (unsigned long long)hash);
+            }
             for (int i = 0; i < ndump; i++) if (dump_list[i] == flips) dump_page(flips);
         }
         return;
@@ -720,6 +740,8 @@ int main(int argc, char **argv)
         trace_car = (u32)strtoul(getenv("TRACE_CAR"), 0, 16);
         if (trace_car < 0x02000000 || trace_car > 0x0203fff0) return 2;
     }
+    check_gaps = getenv("CHECK_GAPS") != NULL;
+    frame_hash = getenv("FRAME_HASH") != NULL;
     if (getenv("FIXDT")) fixdt = atoi(getenv("FIXDT"));
     for (char *p = argv[3]; *p && nscript < 4096; ) {
         script_n[nscript] = (int)strtol(p, &p, 10); if (*p == ':') p++;
@@ -743,7 +765,8 @@ int main(int argc, char **argv)
     if (getenv("CALLEE")) callee_addr = (u32)strtoul(getenv("CALLEE"), 0, 16) & ~1u;
     const char *profp = getenv("PROF");
     u64 *hrom = profp ? calloc(romsize / 2 + 1, 8) : 0, *hiw = profp ? calloc(0x4000, 8) : 0;
-    if (profp && (!hrom || !hiw)) { perror("profile counters"); return 1; }
+    u64 *hvideo = profp ? calloc(sizeof vram / 2, sizeof(u64)) : NULL;
+    if (profp && (!hrom || !hiw || !hvideo)) { perror("profile counters"); return 1; }
     u64 prof_from = (u64)(getenv("PROF_FROM") ? atof(getenv("PROF_FROM")) * 16777216.0 : 0);
     /* For targeted profiling keep one frame of samples until its duration
        is known. Use the same flip indices as the HIST summary below. */
@@ -798,6 +821,7 @@ int main(int argc, char **argv)
                 u32 o = (pc & 0x1FFFFFF) >> 1;
                 if (o <= romsize / 2) counter = hrom + o;
             } else if ((pc >> 24) == 3) counter = hiw + ((pc & 0x7FFF) >> 1);
+            else if ((pc >> 24) == 6) counter = hvideo + (vptr(pc) - vram) / 2;
             if (counter && c0 >= prof_from) {
                 if (!min_vbl) *counter += cycles - c0;
                 else {
@@ -828,6 +852,7 @@ int main(int argc, char **argv)
         if (!pf_) { perror(profp); return 1; }
         for (u32 i = 0; i <= romsize / 2; i++) if (hrom[i]) fprintf(pf_, "%08x %llu\n", 0x08000000 + i * 2, (unsigned long long)hrom[i]);
         for (u32 i = 0; i < 0x4000; i++) if (hiw[i]) fprintf(pf_, "%08x %llu\n", 0x03000000 + i * 2, (unsigned long long)hiw[i]);
+        for (u32 i = 0; i < sizeof vram / 2; i++) if (hvideo[i]) fprintf(pf_, "%08x %llu\n", 0x06000000 + i * 2, (unsigned long long)hvideo[i]);
         fclose(pf_);
     }
     if (callee_addr) { FILE *cf = fopen("callers.txt", "w"); for (long i = 0; i < ncall_hist; i++) fprintf(cf, "%08x\n", call_hist[i]); fclose(cf); }

@@ -21,6 +21,13 @@
 #define EWRAM_BSS __attribute__((section(".ewram")))
 #endif
 
+/* Thumb instruction fetches fit the 16-bit video bus. See gba.ld. */
+#if defined(NEWMAP) && !defined(HOST) && !defined(NO_VRAM_CODE)
+#define FAST_CODE(n) __attribute__((section(".fast" #n), noinline))
+#else
+#define FAST_CODE(n)
+#endif
+
 typedef unsigned char  u8;  typedef signed char  s8;
 typedef unsigned short u16; typedef signed short s16;
 typedef unsigned int   u32; typedef signed int   s32;

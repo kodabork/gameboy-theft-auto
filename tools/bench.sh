@@ -48,6 +48,6 @@ if [ ! -x tools/gbaprof ] || [ tools/gbaprof.c -nt tools/gbaprof ]; then
 fi
 FIXDT=819 HIST="$from-$to" tools/gbaprof "$ROM" 45 "$route" |
     awk -v expected="$((to-from))" '
-        /^drive |mean busy cycles/ {print}
+        /^page |^drive |mean busy cycles/ {print}
         /vblanks per frame/ {print; ok = ($(NF-1) == expected)}
         END {if (!ok) {print "Incomplete drive" > "/dev/stderr"; exit 1}}'

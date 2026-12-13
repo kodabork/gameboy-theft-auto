@@ -3,6 +3,11 @@ ENTRY(_start)
 MEMORY {
     ROM   (rx)  : ORIGIN = 0x08000000, LENGTH = 32M
     IWRAM (rwx) : ORIGIN = 0x03000000, LENGTH = 0x7A00
+    /* Mode 4 has 0x9600 visible bytes per 0xA000-byte page.
+       OBJ tiles 260..383 are between the HUD art and portraits. */
+    GAP0 (rx) : ORIGIN = 0x06009600, LENGTH = 0xA00
+    GAP1 (rx) : ORIGIN = 0x06013600, LENGTH = 0xA00
+    GAP2 (rx) : ORIGIN = 0x06016080, LENGTH = 0xF80
     EWRAM (rwx) : ORIGIN = 0x02000000, LENGTH = 256K
 }
 SECTIONS {
@@ -24,6 +29,27 @@ SECTIONS {
         __iwram_end = .;
     } > IWRAM AT > ROM
     __iwram_lma = LOADADDR(.iwram);
+    .fast0 : {
+        __fast0_start = .;
+        *(.fast0)
+        . = ALIGN(4);
+        __fast0_end = .;
+    } > GAP0 AT > ROM
+    __fast0_lma = LOADADDR(.fast0);
+    .fast1 : {
+        __fast1_start = .;
+        *(.fast1)
+        . = ALIGN(4);
+        __fast1_end = .;
+    } > GAP1 AT > ROM
+    __fast1_lma = LOADADDR(.fast1);
+    .fast2 : {
+        __fast2_start = .;
+        *(.fast2)
+        . = ALIGN(4);
+        __fast2_end = .;
+    } > GAP2 AT > ROM
+    __fast2_lma = LOADADDR(.fast2);
     .bss (NOLOAD) : {
         __bss_start = .;
         *(.bss .bss.* COMMON)

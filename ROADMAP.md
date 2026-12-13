@@ -16,29 +16,42 @@ Target 30 FPS with a 23 FPS minimum during driving, including hills and turns.
 Hold ROM distribution until the full retail build meets the target. Check full
 assets, normal startup, saves, timing and sound on physical hardware before release.
 
-The current internal build streams the sky in 16-row blocks, filters trees before
-reading their type, shortens the road loop and mixes impact sounds in fast RAM.
-Fixed-clock emulator results with the same preview assets and inputs follow.
+The internal build runs selected Thumb loops in the unused space after each
+Mode 4 video page and between HUD and portrait tiles. Car movement and brake
+lights now share one planning pass. Each car keeps the same collision order
+and movement substeps.
+
+Fixed-clock emulator drives with identical preview assets and inputs follow.
 Long frames took at least four display refreshes.
 
-| Driving section | Frames | Test 16 FPS | Current FPS | Long frames before → after |
+| Driving section | Frames | Previous FPS | Current FPS | Long frames before → after |
 |---|---:|---:|---:|---:|
-| City | 96 | 19.50 | 19.70 | 9 → 6 |
-| Heights | 76 | 20.26 | 20.63 | 2 → 1 |
-| Cliffside | 76 | 22.04 | 22.70 | 1 → 0 |
-| Gull Island | 186 | 19.39 | 20.27 | 30 → 21 |
-| Heights bend | 166 | 19.56 | 19.87 | 12 → 8 |
+| City | 96 | 19.70 | 20.41 | 6 → 2 |
+| Heights | 76 | 20.63 | 21.21 | 1 → 0 |
+| Cliffside | 76 | 22.70 | 23.52 | 0 → 0 |
+| Gull Island | 186 | 20.27 | 20.92 | 21 → 14 |
+| Heights bend | 166 | 19.87 | 20.49 | 8 → 4 |
 
-The car followed the same path at the same speed. All 209 sampled scenes
-matched outside the HUD and radar. Five captures differed in those regions.
-The mixed 460-frame run reached 24.62 FPS and includes stationary scenes.
+All 600 driving frames matched the previous build's framebuffer checksums
+before hardware sprites, car position, heading and speed. The mixed 460-frame
+run reached 25.28 FPS and includes stationary scenes.
 
-Next, profile pedestrian updates and traffic collisions during Gull Island's
-21 long frames. Check every change on the Heights bend as well. With a matching
-Gull Island benchmark build, isolate those frames using the following commands.
+Of 209 screenshot comparisons including hardware sprites, four had minor
+differences confined to the HUD or radar. The three reserved regions stayed
+unchanged during the five drives. A control build with VRAM code disabled
+averaged 20.07 FPS on the bend and produced the same framebuffer checksums.
+
+The profiler models a single cycle for Thumb fetches in video memory. Verify
+the gain on hardware, especially under heavy sprite load. Compare against
+a build with `-DNO_VRAM_CODE` in EXTRA_CF to isolate video bus contention.
+Keep the two page gaps and OBJ tiles 260–383 reserved when changing HUD art.
+
+Next, target the cost of projecting ground cells and rendering walls. Retest
+Gull Island and the Heights bend. With a matching Gull Island benchmark build,
+check the code regions and profile only the long frames using these commands.
 
 ```sh
-ROUTE=gull PROF=build/gull.prof PROF_MIN_VBLANKS=4 tools/bench.sh
+ROUTE=gull CHECK_GAPS=1 FRAME_HASH=1 PROF=build/gull.prof PROF_MIN_VBLANKS=4 tools/bench.sh > build/gull.trace
 python3 tools/profsym.py build/steelharbor.elf build/gull.prof
 ```
 

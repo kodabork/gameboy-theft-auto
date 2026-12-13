@@ -197,6 +197,23 @@ __attribute__((section(".romcode"), noinline)) static void ewram_fast(void)
     }
     if (!ok) *mc = 0x0D000020;
 }
+/* Copy executable Thumb code only during forced blank. No byte writes to
+   video memory. The linker bounds each section to its unused interval. */
+_Static_assert(SCR_W * SCR_H * sizeof(u16) == 0x9600, "Mode 4 page size");
+_Static_assert(160 + HUD_ART_NTILES <= 260, "HUD overlaps fast code");
+static void load_fast_code(void)
+{
+    extern u32 __fast0_start[], __fast0_end[], __fast0_lma[];
+    for (unsigned i = 0; __fast0_start + i < __fast0_end; i++)
+        ((volatile u32 *)__fast0_start)[i] = __fast0_lma[i];
+    extern u32 __fast1_start[], __fast1_end[], __fast1_lma[];
+    for (unsigned i = 0; __fast1_start + i < __fast1_end; i++)
+        ((volatile u32 *)__fast1_start)[i] = __fast1_lma[i];
+    extern u32 __fast2_start[], __fast2_end[], __fast2_lma[];
+    for (unsigned i = 0; __fast2_start + i < __fast2_end; i++)
+        ((volatile u32 *)__fast2_start)[i] = __fast2_lma[i];
+}
+
 int main(void)
 {
 #ifdef DIV_TEST
@@ -210,6 +227,7 @@ int main(void)
     ewram_fast();                             /* EWRAM 1 wait state where the hardware takes it */
 #endif
     REG_DISPCNT = 0x0080;                     /* forced blank during setup */
+    load_fast_code();
     EWRAM_BSS static u16 pal[256];   /* the working palette (static: off the stack) */
     palette_build(pal);
     render_init();

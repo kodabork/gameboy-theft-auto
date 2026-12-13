@@ -379,7 +379,7 @@ static void spawn_traffic_near(Car *c)
 EWRAM_BSS static u8 ped_near[MAX_PEDS];
 static int n_ped_near;
 /* a pedestrian in the car's path within its stopping distance (plus a margin): traffic brakes for people */
-static int ped_ahead(const Car *c)
+FAST_CODE(1) static int ped_ahead(const Car *c)
 {
     int hx = icos(c->head >> 8), hy = isin(c->head >> 8);
     int cx = c->x >> 8, cy = c->y >> 8;
@@ -402,7 +402,7 @@ static int ped_ahead(const Car *c)
     return 0;
 }
 
-static int obstacle_ahead(int self, const Car *c)
+FAST_CODE(1) static int obstacle_ahead(int self, const Car *c)
 {
     int hx = icos(c->head >> 8), hy = isin(c->head >> 8);
     int cx = c->x >> 8, cy = c->y >> 8;
@@ -421,7 +421,7 @@ static int obstacle_ahead(int self, const Car *c)
     return 0;
 }
 
-static void steer_to(Car *c, int tx, int ty, int rate, int dt, int *diff_out)
+FAST_CODE(1) static void steer_to(Car *c, int tx, int ty, int rate, int dt, int *diff_out)
 {
     int x = c->x >> 8, y = c->y >> 8;
     int want = iatan2(ty - y, tx - x);
@@ -806,7 +806,7 @@ static void add_spin(Car *c, int rx, int ry, int nx10, int ny10, int j)
     c->spin += ds;
 }
 
-static void move_car(Car *c, int dt)
+FAST_CODE(0) static void move_car(Car *c, int dt)
 {
     int player = is_player_car(c);
     int moving = player || c->speed || c->kx || c->ky || c->spin;
@@ -936,7 +936,7 @@ static void car_explode(Car *c)
     }
 }
 
-static void update_damage(int dt)
+FAST_CODE(1) static void update_damage(int dt)
 {
     for (int i = 0; i < ncars; i++) {
         Car *c = &cars[i];
@@ -948,7 +948,7 @@ static void update_damage(int dt)
 }
 
 /* separating-axis test between two oriented boxes; resolves overlap and exchanges impulse */
-static void collide_pair(Car *A, Car *B)
+__attribute__((noinline)) static void collide_pair(Car *A, Car *B)
 {
     int ahl, ahw, bhl, bhw;
     dims_of(A->model, &ahl, &ahw); dims_of(B->model, &bhl, &bhw);
@@ -1012,7 +1012,7 @@ static void collide_pair(Car *A, Car *B)
     }
 }
 
-static void car_car_collisions(void)
+FAST_CODE(0) static void car_car_collisions(void)
 {
     /* cheap bounding-square reject first: most pairs are far apart */
     EWRAM_BSS static int px[MAX_CARS], py[MAX_CARS], pr[MAX_CARS];
@@ -1024,7 +1024,7 @@ static void car_car_collisions(void)
     for (int a = 0; a < n_near; a++)
         for (int b = a + 1; b < n_near; b++) {
             int reach = pr[a] + pr[b], dx = px[b] - px[a], dy = py[b] - py[a];
-            if (dx > reach || dx < -reach || dy > reach || dy < -reach) continue;
+            if ((unsigned)(dx + reach) > 2u * reach || (unsigned)(dy + reach) > 2u * reach) continue;
             collide_pair(&cars[near_cars[a]], &cars[near_cars[b]]);
         }
 }
@@ -1149,7 +1149,7 @@ static const u16 civ_models[NCIV_MODELS] = { PED_GREY, PED_WOMAN_A, PED_RED, PED
 /* new map: people walk the middle of the sidewalk of a road edge, on the right (or left) of the way they go,
    and pick another street at each junction (never a highway: no sidewalks there) */
 #define PED_SIDE(e) ((e)->w8 * 2 + M(1.5))                /* the sidewalk's middle, from the road centre */
-static void ped_nav_target(const Ped *p, int *tx, int *ty)
+FAST_CODE(1) static void ped_nav_target(const Ped *p, int *tx, int *ty)
 {
     const NmEdge *e = &nm_nedges[p->ne];
     const NmPt *P = nm_npts + e->p0;
@@ -1334,7 +1334,7 @@ static void kill_ped(Ped *p, int vx, int vy, int by_player, int fling_m)
 
 /* ragdoll step: gravity, bounces off the road with damping, rebounds off walls, slides to rest
    and settles flat, then hands over to the lying-down pose */
-static void update_ragdoll(Ped *p, int dt)
+__attribute__((noinline)) static void update_ragdoll(Ped *p, int dt)
 {
     const int G = Q8(M(9.8));
     int ox = p->x >> 8, oy = p->y >> 8;
@@ -1396,7 +1396,7 @@ static void panic(int x, int y, int range)
     car_panic(x, y, range < M(40) ? range : M(40));
 }
 
-static void ped_move(Ped *p, int head_target, int speed, int dt, int collide)
+FAST_CODE(1) static void ped_move(Ped *p, int head_target, int speed, int dt, int collide)
 {
     int diff = angdiff(head_target, p->head >> 8);
     int mt = 1000 * dt / TICKS + 1;              /* turn rate: ~100 degrees per second, no snapping */
@@ -1439,7 +1439,7 @@ static void ped_shoot_at_player(Ped *p, int dt, int d)
 
 static void street_mug(Ped *p, int i, int dt);
 static void street_copchase(Ped *p, int dt);
-static void update_peds(int dt0)
+FAST_CODE(2) static void update_peds(int dt0)
 {
     {   /* a street person who could not be placed (no sidewalk within reach: a bridge, the sea, a highway)
            tries again, one slot a frame, so the streets fill back up once there are streets nearby */
@@ -1639,7 +1639,7 @@ static void crime_happens(Ped *p, int x, int y)
     g_snd.sfx |= SFX_YELP;
     dispatch_police(x, y);
 }
-static void street_mug(Ped *p, int i, int dt)
+__attribute__((noinline)) static void street_mug(Ped *p, int i, int dt)
 {
     int x = p->x >> 8, y = p->y >> 8;
     if (p->tgt >= 100) {                             /* a carjacking: run to the driver's door */
@@ -1672,7 +1672,7 @@ static void street_mug(Ped *p, int i, int dt)
     crime_happens(p, x, y);
     (void)i;
 }
-static void street_copchase(Ped *p, int dt)
+__attribute__((noinline)) static void street_copchase(Ped *p, int dt)
 {
     if (p->tgt < 0) { p->state = S_WALK; return; }
     Ped *t = &peds[p->tgt];
@@ -4434,6 +4434,71 @@ static void title_back(void)
     gstate = GS_TITLE; title_sub = 1; menu_sel = 0;
 }
 
+/* Plan the substeps and brake lights in one pass. near_cars is sorted
+   by slot. Keep its stationary cars in the plan because a collision on
+   an earlier substep can put one in motion before its final step. */
+FAST_CODE(2) static void step_cars(const int *mdt)
+{
+    typedef struct { u8 slot, count, phase, pad; u16 part, last; } Step;
+    EWRAM_BSS static Step plan[MAX_CARS];
+    int n = 1, used = 0, k = 0;
+    for (int i = 0; i < ncars; i++) {
+        Car *c = &cars[i];
+        int cur = c->speed, drop = brk_prev[i] - cur;
+        brk_prev[i] = cur;
+        int near = k < n_near && near_cars[k] == i;
+        k += near;
+        int ticks = mdt[i];
+        if (!ticks) continue;
+        if (c->active) {
+            if (cur > 0 && drop > ((Q8(M(2.5)) >> 6) * (ticks >> 2) >> 6)) brk_t[i] = 6;
+            else if (c->ai != AI_NONE && i != pl.in_car && cur >= 0 && cur < Q8(M(0.5))) brk_t[i] = 2;
+            else if (brk_t[i]) brk_t[i]--;
+        }
+        int count = 1;
+        if (near) {
+            int vx, vy;
+            car_vel(c, &vx, &vy);
+            int len = dist_approx(vx >> 8, vy >> 8) * ticks >> 14;
+            count = ((len * 7282) >> 16) + 1;   /* about 0.6 m per step */
+            if (count > 8) count = 8;
+            if (count > n) n = count;
+        } else if (i != pl.in_car && !(cur | c->kx | c->ky | c->spin)) continue;
+        int part = count == 1 ? ticks : ticks / count;
+        Step *p = plan + used++;
+        p->slot = i;
+        p->count = count;
+        p->phase = 0;
+        p->part = part;
+        p->last = ticks - part * (count - 1);
+    }
+    for (int st = 1; st <= n; st++) {
+        for (Step *p = plan; p < plan + used; p++) {
+            int part = p->last;
+            if (st != n) {
+                if (p->count == 1) continue;
+                p->phase += p->count;
+                if (p->phase < n) continue;
+                p->phase -= n;
+                part = p->part;
+            }
+            Car *c = &cars[p->slot];
+            if (part && c->active) move_car(c, part);
+        }
+        car_car_collisions();
+    }
+}
+
+FAST_CODE(0) static void nearby_lists(int pbx, int pby)
+{
+    n_near = 0;
+    for (int i = 0; i < ncars; i++)
+        if (cars[i].active && dist_approx((cars[i].x >> 8) - pbx, (cars[i].y >> 8) - pby) < M(70)) near_cars[n_near++] = (u8)i;
+    n_ped_near = 0;
+    for (int i = 0; i < MAX_PEDS; i++)
+        if (peds[i].active && !peds[i].down && dist_approx((peds[i].x >> 8) - pbx, (peds[i].y >> 8) - pby) < M(80)) ped_near[n_ped_near++] = (u8)i;
+}
+
 void game_update(u16 keys, int dt)
 {
     if (dt > TICKS / 8) dt = TICKS / 8;
@@ -4487,12 +4552,7 @@ void game_update(u16 keys, int dt)
     impact = 0;
     int pspeed_before = pl.in_car >= 0 ? cars[pl.in_car].speed : 0;
     int pbx = plx(), pby = ply();
-    n_near = 0;
-    for (int i = 0; i < ncars; i++)
-        if (cars[i].active && dist_approx((cars[i].x >> 8) - pbx, (cars[i].y >> 8) - pby) < M(70)) near_cars[n_near++] = (u8)i;
-    n_ped_near = 0;
-    for (int i = 0; i < MAX_PEDS; i++)
-        if (peds[i].active && !peds[i].down && dist_approx((peds[i].x >> 8) - pbx, (peds[i].y >> 8) - pby) < M(80)) ped_near[n_ped_near++] = (u8)i;
+    nearby_lists(pbx, pby);
 #ifdef NEWMAP
     {   /* a traffic slot left empty (no free spot when it was recycled): try again, one slot per frame */
         static int rs;
@@ -4505,16 +4565,17 @@ void game_update(u16 keys, int dt)
     }
 #endif
     EWRAM_BSS static int mdt[MAX_CARS];
-    for (int i = 0; i < ncars; i++) mdt[i] = 0;
     for (int i = 0; i < ncars; i++) {
+        mdt[i] = 0;
         Car *c = &cars[i];
         if (!c->active) continue;
         if (i == pl.in_car) drive(c, keys, dt);
         else if (c->ai == AI_TRAFFIC) {
-            int far = dist_approx((c->x >> 8) - pbx, (c->y >> 8) - pby) > M(80);
+            int distance = dist_approx((c->x >> 8) - pbx, (c->y >> 8) - pby);
+            int far = distance > M(80);
             if (far && ((frame_no + i) & 1)) continue;          /* distant traffic: half rate */
             int dts = far ? dt * 2 : dt;
-            if (i >= SLOT_TRAFFIC0 && i < SLOT_TRAFFIC0 + NTRAFFIC && dist_approx((c->x >> 8) - pbx, (c->y >> 8) - pby) > M(150)) {
+            if (i >= SLOT_TRAFFIC0 && i < SLOT_TRAFFIC0 + NTRAFFIC && distance > M(150)) {
                 spawn_traffic_near(c);
                 c->mods = 0; c->model = traffic_model();
             }
@@ -4531,58 +4592,7 @@ void game_update(u16 keys, int dt)
         }
         mdt[i] = dt;
     }
-    /* brake lights: lit while a car slows harder than 2.5 m/s^2 (and a moment after), and while traffic waits */
-    for (int i = 0; i < ncars; i++) {
-        Car *c = &cars[i];
-        int cur = c->speed, drop = brk_prev[i] - cur;
-        brk_prev[i] = cur;
-        if (!c->active || mdt[i] == 0) continue;
-        if (cur > 0 && drop > ((Q8(M(2.5)) >> 6) * (mdt[i] >> 2) >> 6)) brk_t[i] = 6;       /* Q8(M(2.5)) * dt / TICKS */
-        else if (c->ai != AI_NONE && i != pl.in_car && cur >= 0 && cur < Q8(M(0.5))) brk_t[i] = 2;
-        else if (brk_t[i]) brk_t[i]--;
-    }
-    /* move in sub-steps short enough that a fast car can't jump through another one between checks */
-    {
-        /* each car gets its own number of sub-steps (parked and slow cars need one); the fastest
-           car sets how many collision passes run, and slower cars move on a spread of those passes */
-        EWRAM_BSS static u8 nst[MAX_CARS];
-        EWRAM_BSS static s16 acc_[MAX_CARS];
-        for (int i = 0; i < ncars; i++) { nst[i] = 1; acc_[i] = 0; }
-        int n = 1;
-        for (int k = 0; k < n_near; k++) {
-            int i = near_cars[k];
-            Car *c = &cars[i];
-            int vx, vy; car_vel(c, &vx, &vy);
-            int v = dist_approx(vx >> 8, vy >> 8);                 /* units per second */
-            int step_len = v * mdt[i] >> 14;                       /* TICKS = 16384: units moved this frame */
-            int ni = ((step_len * 7282) >> 16) + 1;                /* / M(0.6) */
-            if (ni > 8) ni = 8;
-            nst[i] = (u8)ni;
-            if (ni > n) n = ni;
-        }
-        /* the cars that move this frame (mdt does not change below) and each one's step, worked out once */
-        EWRAM_BSS static u8 mv[MAX_CARS];
-        EWRAM_BSS static int mpart[MAX_CARS], mlast[MAX_CARS];
-        int nmv = 0;
-        for (int i = 0; i < ncars; i++) {
-            if (!mdt[i]) continue;
-            int ni = nst[i], part = ni == 1 ? mdt[i] : mdt[i] / ni;
-            mv[nmv++] = (u8)i; mpart[i] = part; mlast[i] = mdt[i] - part * (ni - 1);
-        }
-        for (int st = 0; st < n; st++) {
-            for (int k = 0; k < nmv; k++) {
-                int i = mv[k];
-                if (!cars[i].active) continue;
-                int ni = nst[i];
-                acc_[i] += ni;
-                if (acc_[i] < n) continue;
-                acc_[i] -= n;
-                int part = st == n - 1 ? mlast[i] : mpart[i];
-                if (part > 0) move_car(&cars[i], part);
-            }
-            car_car_collisions();
-        }
-    }
+    step_cars(mdt);
     update_peds(dt);
     update_damage(dt);
     if (pl.in_car < 0) {
@@ -4760,7 +4770,7 @@ static inline __attribute__((always_inline)) int visible_distance(const Camera *
     if (iabs(xs) * FX > z * 95 + M(3) * FX) return -1;
     return d;
 }
-static int view_dist(int x, int y, int *rel_view)
+FAST_CODE(0) static int view_dist(int x, int y, int *rel_view)
 {
     int dx = x - cm->x, dy = y - cm->y;
     int d = visible_distance(cm, dx, dy, view_lim);

@@ -1,4 +1,4 @@
-/* The new map (NEWMAP builds): loading (PC build) and the slower lookups. Thumb code in ROM. */
+/* The new map (NEWMAP builds): loading (PC build) and surface queries. */
 #include "engine.h"
 #include "newmap.h"
 #ifdef NEWMAP
@@ -23,7 +23,7 @@ void nm_init(void)
 void nm_init(void) {}
 #endif
 
-int nm_surface(int x, int y)
+FAST_CODE(0) int nm_surface(int x, int y)
 {
     int c = nm_cell(x, y);
     if (c >= NM_JUNCTION) return c;
