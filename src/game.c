@@ -4793,19 +4793,29 @@ static Camera *cm;
 static int cam_gh, cam_gh_init, cam_rel_h = M(2.6);
 
 static int view_lim = 0x7fffffff;
-static inline __attribute__((always_inline)) int visible_distance(const Camera *cam, int dx, int dy, int limit)
+#if defined(NEWMAP) && !defined(HOST)
+#define VIEW_ARM __attribute__((target("arm")))
+#define VIEW_CODE VIEW_ARM __attribute__((section(".iwram"), noinline))
+#else
+#define VIEW_ARM
+#define VIEW_CODE
+#endif
+static inline VIEW_ARM __attribute__((always_inline)) int visible_distance(const Camera *cam, int dx, int dy, int limit)
 {
     if ((unsigned)dx + (unsigned)limit > 2u * limit ||
         (unsigned)dy + (unsigned)limit > 2u * limit) return -1;
     int z = (dx * cam->c + dy * cam->s) >> 14;
     if (z < M(1)) return -1;
-    int d = dist_approx(dx, dy);
+    int ax = __builtin_abs(dx), ay = __builtin_abs(dy);
+    int d = ax > ay ? ax + (ay >> 1) : ay + (ax >> 1);
     if (d > limit) return -1;
     int xs = (dx * cam->s - dy * cam->c) >> 14;
-    if (iabs(xs) * FX > z * 95 + M(3) * FX) return -1;
+    if (__builtin_abs(xs) * FX > z * 95 + M(3) * FX) return -1;
     return d;
 }
-FAST_CODE(1) static int view_dist(int x, int y, int *rel_view)
+/* Test hundreds of candidates per frame. Keep the multiply-heavy
+   projection next to iatan2 so visible objects need no mode switch. */
+static VIEW_CODE int view_dist(int x, int y, int *rel_view)
 {
     int dx = x - cm->x, dy = y - cm->y;
     int d = visible_distance(cm, dx, dy, view_lim);
@@ -4834,10 +4844,7 @@ static void push(int x, int y, int frame) { push_h(x, y, frame, 0); }
 #ifdef NEWMAP
 /* Tree rows can contain hundreds of candidates. Reject by distance before
    fetching the street/park type from ROM or projecting onto the screen. */
-#ifndef HOST
-__attribute__((section(".iwram"), noinline))
-#endif
-static void scene_trees(int first, int end)
+static VIEW_CODE void scene_trees(int first, int end)
 {
     const Camera *cam = cm;
     for (int i = first; i < end; i++) {

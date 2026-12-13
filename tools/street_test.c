@@ -20,6 +20,19 @@ int main(int argc, char **argv)
                    (slot >= 88 && slot <= 94 && !(slot & 1)));
             for (int j = 0; j < i; j++) assert(slot != sky_slots[j]);
         }
+        /* Every paired column must join its neighbour, including the
+           wrap from bearing zero to 1023. Check both rows of each word. */
+        int distinct = 0;
+        for (int x = 0; x < 1024; x++) {
+            for (int y = 0; y <= HORIZON; y++) {
+                int shift = (y & 1) * 16;
+                u16 pair = sky_panorama[x*41 + y/2] >> shift;
+                u16 prev = sky_panorama[((x+1023)&1023)*41 + y/2] >> shift;
+                assert((pair >> 8) == (prev & 255));
+                distinct += (pair >> 8) != (pair & 255);
+            }
+        }
+        assert(distinct > 0);
         for (int m = 0; m < 1440; m++) {
             for (int i = 0; i < 256; i++) live[i] = 0xffff;
             palette_tod(live, day, m);

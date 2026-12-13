@@ -41,12 +41,12 @@ tex_column:
     ble     .Lstoreys
     mul     r9, r5, r1                  @ (H - camh) * izc
     ldr     r0, [r0, #48]               @ TS->co
-    ldrh    r1, [r0, #2]                @ x = tu mod w (MODW)
+    @ All parapets repeat at 20 texels.
+    ldr     r1, =52429
     mul     r1, r8, r1
     mov     r1, r1, lsr #20
-    ldrb    r2, [r0, #0]
-    mul     r3, r1, r2
-    sub     r1, r8, r3
+    add     r1, r1, r1, lsl #2
+    sub     r1, r8, r1, lsl #2
     bl      .Ltile
     rsb     r12, r9, #0x500000          @ y16 = HORIZON << 16 - (H - camh) * izc
     mov     r0, r4
@@ -82,9 +82,11 @@ tex_column:
     mov     r2, r12, asr #16
     str     r2, [r7, #24]               @ kmax
 .Lbayok:
-    ldr     r0, [r7, #28]               @ T
-    ldr     r1, [r7, #20]               @ shu
-    ldr     r2, [r7, #24]               @ k
+    add     r3, r7, #20
+    ldmia   r3, {r1,r2,r4}             @ shu, kmax, tile
+    mov     r0, r4
+    cmp     r2, #1                      @ clipping can only reduce k to >= 1
+    ble     1f
     rsb     r3, r10, #80                @ height at row cr: camh + ((80 - cr) * dvt0 * 26215) >> 30
     ldr     r12, =26215
     mul     r4, r3, r12
@@ -114,12 +116,12 @@ tex_column:
     sub     r3, r3, r12
     mul     r12, r5, r3
     mov     r5, r12                     @ r5 pb = (64 + k * shu - camh) * izc
-    ldrh    r1, [r0, #2]
-    mul     r1, r8, r1
-    mov     r1, r1, lsr #20
-    ldrb    r2, [r0, #0]
-    mul     r3, r1, r2
-    sub     r1, r8, r3
+    @ A 40-texel storey spans one bay, an 80-texel tower two.
+    cmp     r1, #56
+    ldr     r1, [r7, #16]
+    bicne   r1, r1, #1
+    add     r1, r1, r1, lsl #2
+    sub     r1, r8, r1, lsl #3
     bl      .Ltile
     @ A single fog variant and a step below one texel are common on
     @ nearby buildings. Keep the column and clip limit across storeys.
@@ -129,9 +131,7 @@ tex_column:
     bhs     .Lgeneral
     str     r7, [sp, #4]
     @ Same index in the paired bank. One halfword transfer per pair.
-    ldr     r7, =tex_pixels
-    sub     r2, r2, r7
-    ldr     r7, =tex_pairs
+    ldr     r7, =tex_pair_bias
     add     r7, r7, r2, lsl #1
     ldr     r8, [sp, #RE1]
 .Lnear:
@@ -252,22 +252,14 @@ tex_column:
     ldr     r0, [r0, r12, lsl #2]       @ TS->gr
     str     r0, [r7, #36]               @ Tgr
 2:  ldr     r2, [r7, #8]
-    rsb     r3, r2, #0
+    @ The caller clips re+1 to floor(base), already <= ceil(base).
     ldr     r12, [sp, #IZC]
-    mul     lr, r3, r12
-    mov     r4, #80
-    sub     r4, r4, lr, asr #16
-    ldr     r3, [sp, #RE1]
-    cmp     r4, r3
-    movgt   r4, r3
-    cmp     r4, r10
-    ble     .Ldone
+    ldr     r4, [sp, #RE1]
     rsb     r9, r2, #64
     mul     lr, r9, r12
     rsb     r9, lr, #0x500000           @ y16 = HORIZON << 16 - (64 - camh) * izc
-    mov     r3, #60
-    mul     r2, r1, r3
-    sub     r1, r8, r2                  @ x = tu - gb * 60
+    rsb     r2, r1, r1, lsl #4
+    sub     r1, r8, r2, lsl #2                  @ x = tu - gb * 60
     bl      .Ltile
     mov     r12, r9
     mov     r0, r4
@@ -285,8 +277,6 @@ tex_column:
     add     r2, r2, r3, lsl #8
     cmp     r1, #0
     movlt   r1, #0
-    cmp     r1, #127
-    movgt   r1, #127
     add     r2, r2, r1, lsl #1
     ldrh    r3, [r2]
     mov     r1, r12, lsr #12
@@ -320,9 +310,7 @@ tex_column:
     bhs     .Lrunm
 @ one variant, dvt < 1 texel: reload only when the fraction carries (texcol1)
     add     r2, r2, r1, lsr #16
-    ldr     r12, =tex_pixels
-    sub     r2, r2, r12
-    ldr     r12, =tex_pairs
+    ldr     r12, =tex_pair_bias
     add     r2, r12, r2, lsl #1
     mov     r1, r1, lsl #16
     mov     r3, r6, lsl #16

@@ -620,9 +620,10 @@ static __attribute__((noinline)) int bld_list(void)
             to_cam((b->x0 + b->x1) >> 1, (b->y0 + b->y1) >> 1, &xm, &zm);
             if (zm + r < NEARZ) continue;                                      /* every corner behind */
             if ((xm - r) * FX > (zm + r) * 62 || (-xm - r) * FX > (zm + r) * 62) continue;   /* all right / all left */
-            /* the whole box in front and inside the view: no corner is behind, right or left, so the
-               corner test below would pass */
-            if (zm - r >= NEARZ && (xm + r) * FX <= (zm - r) * 62 && (r - xm) * FX <= (zm - r) * 62) goto inview;
+            /* The box centre lies in the convex hull of its extrema.
+               If inside, no plane can reject all corners. Leave three
+               units for midpoint and fixed-point camera rounding. */
+            if (zm >= NEARZ + 3 && ((xm < 0 ? -xm : xm) + 3)*FX <= (zm - 3)*62) goto inview;
         }
         /* Reject only if all corners share an outside plane. As soon
            as none remain, the other corners cannot change the result. */
@@ -954,6 +955,7 @@ enum { NZ_SIDE = 0xF0, NZ_DASHY = 0xF2, NZ_DASHW = 0xF3 };
    verges use 0xF0 (lat >= 0) and 0xF1 (lat < 0). Road cells lie
    within about 15 m of their segment's centre line (gen_map.py build_vector), so no clamp is needed. */
 EWRAM_BSS u8 nm_zs[2][5][512];
+EWRAM_BSS static u8 road_detail[5][2048];
 /* nm_pal8: palette bases [background code & 7] (0..6), [7] asphalt, [8] yellow line, [9] white line */
 u8 nm_pal8[16];
 const NmSeg *nm_segs_p;
@@ -1013,6 +1015,18 @@ __attribute__((section(".romcode"))) static void nm_zones_init(void)
             nm_zs[ln][c][256 + a] = nm_zs[ln][c][383];
             nm_zs[ln][c][255 - a] = nm_zs[ln][c][128];
         }
+        /* Four subcells per stripe texel. Only the outside quarters at
+           a paint boundary need two samples in the near-road loop. */
+        if (ln) {
+            const u8 *z = nm_zs[1][c];
+            for (int i = 0; i < 2048; i++) {
+                int k = i >> 2, here = z[k];
+                int j = (i & 3) == 0 ? k-1 : (i & 3) == 3 ? k+1 : k;
+                int adj = j >= 0 && j < 512 ? z[j] : here;
+                int paint = here == NB_WHITE || here == NB_YEL || adj == NB_WHITE || adj == NB_YEL;
+                road_detail[c][i] = paint && here != adj && here < 128 && adj < 128 ? here | 128 : here;
+            }
+        }
     }
 }
 static inline u32 nm_shade(u32 u, u32 v) { return ((u >> 21) * 0x9E3779B1u ^ (v >> 21) * 0x85EBCA77u) >> 31; }
@@ -1036,7 +1050,7 @@ static inline __attribute__((always_inline)) void nm_seg_setup(NmSegRun *R, cons
     R->lon = (s32)(((s64)dx * tx + (s64)dy * ty) >> 14) + ((s32)s->s0 << 16);
     R->dlat = (s32)(((s64)(s32)su * -ty + (s64)(s32)sv * tx) >> 14);
     R->dlon = (s32)(((s64)(s32)su * tx + (s64)(s32)sv * ty) >> 14);
-    R->zt = nm_zs[lanes][s->cls] + 256;
+    R->zt = lanes == 2 ? road_detail[s->cls] + 1024 : nm_zs[lanes][s->cls] + 256;
     /* Both sides share the same cell shade. Golf surfaces and junctions
        have their own shading rules, handled by the reference path. */
     int a = s->side1, b = s->side0;
@@ -1048,10 +1062,9 @@ static inline __attribute__((always_inline)) void nm_seg_setup(NmSegRun *R, cons
         R->sb[0] = (u8)nm_bg(a, u, v); R->sb[1] = (u8)nm_bg(b, u, v);
     }   /* [0]: lat >= 0, [1]: lat < 0 (side0) */
 }
-static inline __attribute__((always_inline)) u32 nm_seg_px(const NmSegRun *R)
+static inline __attribute__((always_inline)) u32 nm_seg_px(const NmSegRun *R, int z)
 {
-    u32 z = R->zt[R->lat >> 17];
-    if (z < 0xF0) return z;
+    if (z < 0xF0) return z & 127;
     if (z < 0xF2) return R->sb[z - 0xF0];
     if ((R->lon >> 22) & 1) return NB_ASPH;
     return nm_pal8[z - 0xF2 + 8];
@@ -1080,7 +1093,14 @@ static void nm_run(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, int lan
             if (c >= NM_JUNCTION) { mode = 0; cb = nm_bg(c, u, v) * 0x0101; }
             else { mode = 1; if (s != R.s) nm_seg_setup(&R, s, u, v, su, sv, lanes); }
         }
-        if (mode) cb = nm_seg_px(&R) * 0x0101;
+        if (mode) {
+            int zone = R.zt[R.lat >> (lanes == 2 ? 15 : 17)];
+            cb = nm_seg_px(&R, zone) * 0x0101;
+            if (zone >= 128 && zone < 240) {
+                int q = R.dlat >> 2;
+                cb = (R.zt[(R.lat-q)>>15] & 127) | ((R.zt[(R.lat+q)>>15] & 127) << 8);
+            }
+        }
         p[0] = (u16)(cb + pp);
     }
 }
@@ -1129,16 +1149,16 @@ static void gen_span(u16 *row, int x, int x1, int gu, int gv, int su, int sv, in
     u32 pp = (x & 1) ? po | (pe << 16) : pe | (po << 16);
     nm_run(row + x, row + x1, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, pp, lanes);
 }
-static void gen_span2(u32 *dst, int n, int gu, int gv, int su, int sv, u32 pp0, u32 pp1, int lanes)
+static void gen_span2(u32 *dst, int n, int gu, int gv, int su, int sv)
 {
-    nm_run((u16 *)dst, (u16 *)dst + 2 * n, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, pp0, lanes);
-    /* row y + 1: the same colours with its own fog offsets (whole words: ground bases + fog never carry) */
-#ifdef HOST
-    const u32 k = pp1 - pp0;
-    for (u32 *d = dst, *de = dst + n; d < de; d++) d[SCR_W / 2] = *d + k;
+    /* All paired spans have z < 448. Even the far edge of the last
+       depth bin is inside the 480-unit fog start. The ARM loop writes
+       both scanlines directly and uses bit 31 as a two-row flag. */
+#if defined(HOST) || defined(NM_C)
+    nm_run((u16 *)dst, (u16 *)dst + 2*n, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, 0, 2);
+    for (int i = 0; i < n; i++) dst[i + SCR_W/2] = dst[i];
 #else
-    void nm_copy2(u32 *d, int n, u32 k);
-    if (n > 0) nm_copy2(dst, n, pp1 - pp0);
+    nm_run_a((u16 *)dst, (u16 *)dst + 2*n, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, 0x80000000u, 2);
 #endif
 }
 static __attribute__((noinline)) int ground_base(int gu, int gv, int lanes) { return nm_px((u32)gu << 3, (u32)gv << 3, lanes); }
@@ -1294,12 +1314,10 @@ static void draw_ground(void)
         u16 *row = FB + y * SCR_W;
         if (z < 448 && y + 1 < SCR_H) {        /* near rows: one sample per column, shared by two rows */
             const int y1 = y + 1;
-            const int fe1 = fogpair[z >> 5][0][y1 & 1], fo1 = fogpair[z >> 5][1][y1 & 1];
-            const u32 pp0 = (u32)(fe * 0x0101) | ((u32)(fo * 0x0101) << 16), pp1 = (u32)(fe1 * 0x0101) | ((u32)(fo1 * 0x0101) << 16);
             u32 *r0 = (u32 *)row;
             const u32 nL0 = L0 ^ gtog[y1][0], nL1 = L1 ^ gtog[y1][1], nR0 = R0 ^ gtog[y1][2], nR1 = R1 ^ gtog[y1][3];
             const u32 f0 = L0 & R0 & nL0 & nR0, f1 = L1 & R1 & nL1 & nR1;   /* all four pixels of the pair are ground */
-            if (f0 == FULL0 && f1 == FULL1) gen_span2(r0, SCR_W / 2, gu, gv, su, sv, pp0, pp1, lanes);
+            if (f0 == FULL0 && f1 == FULL1) gen_span2(r0, SCR_W / 2, gu, gv, su, sv);
             else {
                 u32 w1x = f1;                              /* word 1, less any run carried over from word 0 */
                 for (int wd = 0; wd < 2; wd++) {
@@ -1312,7 +1330,7 @@ static void draw_ground(void)
                             j = nb1 ? 32 + ctz32(nb1) : 64;
                             w1x &= ~(nb1 - 1);
                         }
-                        gen_span2(r0 + i, j - i, gu + su * 2 * i, gv + sv * 2 * i, su, sv, pp0, pp1, lanes);
+                        gen_span2(r0 + i, j - i, gu + su * 2 * i, gv + sv * 2 * i, su, sv);
                         w &= ~(nb - lb);
                     }
                 }
@@ -1325,12 +1343,12 @@ static void draw_ground(void)
                         int gx = gu + su * 2 * i, gy = gv + sv * 2 * i;
                         int b0 = ((la | lb_) & bit) ? ground_base(gx, gy, lanes) : 0;
                         int b1 = ((ra | rb) & bit) ? ground_base(gx + su, gy + sv, lanes) : 0;
-                        u32 bb = (u32)b0 * 0x0101u | ((u32)b1 * 0x0101u << 16), p0 = bb + pp0, p1 = bb + pp1;
+                        u32 bb = (u32)b0 * 0x0101u | ((u32)b1 * 0x0101u << 16);
                         u16 *q0 = row + i * 2, *q1 = q0 + SCR_W;
-                        if (la & bit) q0[0] = (u16)p0;
-                        if (ra & bit) q0[1] = (u16)(p0 >> 16);
-                        if (lb_ & bit) q1[0] = (u16)p1;
-                        if (rb & bit) q1[1] = (u16)(p1 >> 16);
+                        if (la & bit) q0[0] = (u16)bb;
+                        if (ra & bit) q0[1] = (u16)(bb >> 16);
+                        if (lb_ & bit) q1[0] = (u16)bb;
+                        if (rb & bit) q1[1] = (u16)(bb >> 16);
                     }
                 }
             }
@@ -1567,12 +1585,10 @@ static void draw_sky(void)
         int end = col_ymax[x];
         if (end < 0) continue;
         if (end > SKY_B) end = SKY_B;
-        const u32 *sky = sky_panorama + ((heading + col_ang[x]) & 1023) * 21;
+        const u32 *sky = sky_panorama + ((heading + col_ang[x]) & 1023) * 41;
         u16 *dst = FB + x;
         for (int y = 0; y <= end; y++, dst += SCR_W) {
-            u8 pixel = sky[0] >> ((y & 3) * 8);
-            *dst = PIX2(pixel);
-            if ((y & 3) == 3) sky++;
+            *dst = (u16)(sky[y >> 1] >> ((y & 1) * 16));
         }
     }
 #endif
@@ -2087,7 +2103,7 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
     for (int i = 0; i < 128 * 128; i++) tile_pal[i] = tile_base[ground_tile[i]];
 #endif
     for (int x = 0; x < SCR_W; x++) {
-        col_ang[x] = (u16)(-(iatan2(2 * x + 1 - SCR_W, 2 * FX) >> 2));
+        col_ang[x] = (u16)((2 - iatan2(4 * x + 1 - 2 * SCR_W, 4 * FX)) >> 2);
         col_k[x] = ((2 * x + 1 - SCR_W) * 65536) / (2 * FX);
     }
     for (int i = 0; i < 128; i++) {

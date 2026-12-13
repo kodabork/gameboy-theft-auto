@@ -661,8 +661,7 @@ sprcol2c:
     bx      lr
 
 @ sky_columns(dst, col_ymax, col_ang, heading, last_sky_row)
-@ Sample the same 84-byte panorama columns as the host. Stream 16 rows
-@ per ROM burst, then finish with one word at a time up to the roof.
+@ Two horizontal samples per row, two rows per word. Stop at the roof.
     .section .iwram, "ax", %progbits
     .arm
     .align 2
@@ -674,46 +673,40 @@ sky_columns:
     add     r6, r0, #240
 .Lskycol:
     ldrsh   lr, [r1], #2
-    ldrh    r7, [r2], #2
     cmp     lr, r5
     movgt   lr, r5
     cmp     lr, #0
+    addlt   r2, r2, #2
     blt     .Lskynext
+    ldrh    r7, [r2], #2
     add     r7, r7, r3
     mov     r7, r7, lsl #22
     mov     r7, r7, lsr #22
     add     r8, r7, r7, lsl #2
-    add     r7, r7, r8, lsl #2
+    add     r7, r7, r8, lsl #3         @ 41 words per bearing
     add     r7, r4, r7, lsl #2
     mov     r12, r0
-    cmp     lr, #15
+    cmp     lr, #7
     blt     .Lskytail
-.Lsky16:
+.Lsky8:
     ldmia   r7!, {r8-r11}
     .irp reg,r8,r9,r10,r11
-    strb    \reg, [r12], #240
-    .rept 3
-    mov     \reg, \reg, lsr #8
-    strb    \reg, [r12], #240
+    strh    \reg, [r12], #240
+    mov     \reg, \reg, lsr #16
+    strh    \reg, [r12], #240
     .endr
-    .endr
-    sub     lr, lr, #16
-    cmp     lr, #15
-    bge     .Lsky16
+    sub     lr, lr, #8
+    cmp     lr, #7
+    bge     .Lsky8
     cmp     lr, #0
     blt     .Lskynext
 .Lskytail:
     ldr     r8, [r7], #4
-    strb    r8, [r12], #240
+    strh    r8, [r12], #240
     cmp     lr, #1
-    movge   r8, r8, lsr #8
-    strbge  r8, [r12], #240
-    movgt   r8, r8, lsr #8
-    strbgt  r8, [r12], #240
-    cmp     lr, #3
-    movge   r8, r8, lsr #8
-    strbge  r8, [r12], #240
-    subs    lr, lr, #4
+    movge   r8, r8, lsr #16
+    strhge  r8, [r12], #240
+    subs    lr, lr, #2
     bge     .Lskytail
 .Lskynext:
     add     r0, r0, #2

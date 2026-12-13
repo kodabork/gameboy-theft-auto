@@ -45,6 +45,10 @@ nm_run_a:
     ldr     r12, =nm_index_p
     ldr     r12, [r12]
     str     r12, [sp, #RS_INDEX]
+    @ For two-row spans preserve the flag across halfword rotations.
+    tst     r6, #0x80000000
+    movne   r6, #0x80000000
+    orrne   r6, r6, #0x8000
     mov     r12, #0
     str     r12, [sp, #RS_SEG]
     ldr     r12, =nm_segs_p
@@ -119,6 +123,9 @@ nm_run_a:
 @ to both pixels of the aligned halfword, just like the wall renderer. The cell test and the end of the row
 @ share one flag test (carry: left the cell, or reached e).
 .Lwide:
+    cmp     r6, #0
+    bmi     .Lpairwide
+.Lsingle:
     @ Check the next group's first pixel. Monotone coordinates mean
     @ that all four samples fit and we can advance without a second test.
     add     r12, r2, r4, lsl #2
@@ -144,7 +151,7 @@ nm_run_a:
     .endr
     add     r2, r2, r4, lsl #2
     add     r3, r3, r5, lsl #2
-    b       .Lwide
+    b       .Lsingle
 .Lseg0:
     ldrb    r12, [r9, r7, asr #17]
     cmp     r12, #0xF0
@@ -171,6 +178,78 @@ nm_run_a:
     cmpcc   r0, r1
     bcc     .Lseg0
     b       .Lchk
+
+.Lpairwide:
+    @ Check the next group's first pixel. Monotone coordinates mean
+    @ that all four samples fit and we can advance without a second test.
+    add     r12, r2, r4, lsl #2
+    add     lr, r3, r5, lsl #2
+    cmp     r12, r10, lsl #21
+    cmpcc   lr, r10, lsl #21
+    add     r12, r0, #8
+    cmpcc   r12, r1
+    bcs     .Lpair0
+    .rept 2
+    ldrb    r12, [r9, r7, asr #15]
+    cmp     r12, #0x80
+    blhs    .Ldetail
+    strb    r12, [r0, #240]
+    strb    r12, [r0], #2
+    add     r7, r7, r8
+    ldrb    r12, [r9, r7, asr #15]
+    cmp     r12, #0x80
+    blhs    .Ldetail
+    strb    r12, [r0, #240]
+    strb    r12, [r0], #2
+    add     r7, r7, r8
+    .endr
+    add     r2, r2, r4, lsl #2
+    add     r3, r3, r5, lsl #2
+    b       .Lpairwide
+.Lpair0:
+    ldrb    r12, [r9, r7, asr #15]
+    cmp     r12, #0x80
+    blhs    .Ldetail
+    strb    r12, [r0, #240]
+    strb    r12, [r0], #2
+    add     r7, r7, r8
+    add     r2, r2, r4
+    add     r3, r3, r5
+    cmp     r2, r10, lsl #21
+    cmpcc   r3, r10, lsl #21
+    cmpcc   r0, r1
+    bcs     .Lodd
+    ldrb    r12, [r9, r7, asr #15]
+    cmp     r12, #0x80
+    blhs    .Ldetail
+    strb    r12, [r0, #240]
+    strb    r12, [r0], #2
+    add     r7, r7, r8
+    add     r2, r2, r4
+    add     r3, r3, r5
+    cmp     r2, r10, lsl #21
+    cmpcc   r3, r10, lsl #21
+    cmpcc   r0, r1
+    bcc     .Lpair0
+    b       .Lchk
+
+@ High contrast edges use the two physical sample centres. Both
+@ neighbours are regular road colours here (never a dash or verge).
+.Ldetail:
+    cmp     r12, #0xF0
+    bhs     .Lspecial
+    sub     r12, r7, r8, asr #2
+    ldrb    r12, [r9, r12, asr #15]
+    add     r6, r7, r8, asr #2
+    ldrb    r6, [r9, r6, asr #15]
+    orr     r12, r12, r6, lsl #8
+    bic     r12, r12, #0x8000
+    bic     r12, r12, #0x80
+    mov     r6, #0x80000000
+    orr     r6, r6, #0x8000
+    strh    r12, [r0, #240]
+    strh    r12, [r0], #2
+    add     pc, lr, #8                  @ replace both replicated byte stores
 
 @ r10 bits 0..2 hold the span width in cells. Shifting by 21
 @ drops the aligned origin and folds the width into each limit test.
@@ -208,6 +287,8 @@ nm_run_a:
     mov     r8, #0
     strb    r8, [sp, #RS_OK]
 .Lbg0:
+    cmp     r6, #0
+    strbmi  r7, [r0, #240]
     add     r12, r7, r6
     strb    r12, [r0], #2
     add     r2, r2, r4
@@ -216,6 +297,8 @@ nm_run_a:
     cmpcc   r3, #CELL
     cmpcc   r0, r1
     bcs     .Lodd
+    cmp     r6, #0
+    strbmi  r7, [r0, #240]
     add     r12, r7, r6, ror #16
     strb    r12, [r0], #2
     add     r2, r2, r4
@@ -266,45 +349,3 @@ nm_run_a:
     pop     {r0-r3, r12, lr}
     bx      lr
     .ltorg
-
-@ void nm_copy2(u32 *d, int n, u32 k): the row below gets the same colours with its own fog offsets,
-@ d[i + 60] = d[i] + k for i < n (n >= 1; whole words, so no byte carries: see gen_span2)
-    .global nm_copy2
-nm_copy2:
-    push    {r4-r10}
-    cmp     r2, #0
-    bne     5f
-    @ Identical fog on both rows: copy eight words with no colour math.
-    add     r12, r0, #240
-    subs    r1, r1, #8
-    blt     2f
-6:  ldmia   r0!, {r3-r10}
-    stmia   r12!, {r3-r10}
-    subs    r1, r1, #8
-    bge     6b
-    b       2f
-5:  subs    r1, r1, #8
-    blt     2f
-1:  ldmia   r0, {r3-r10}
-    add     r3, r3, r2
-    add     r4, r4, r2
-    add     r5, r5, r2
-    add     r6, r6, r2
-    add     r7, r7, r2
-    add     r8, r8, r2
-    add     r9, r9, r2
-    add     r10, r10, r2
-    add     r12, r0, #240
-    stmia   r12, {r3-r10}
-    add     r0, r0, #32
-    subs    r1, r1, #8
-    bge     1b
-2:  adds    r1, r1, #8
-    beq     3f
-4:  ldr     r3, [r0], #4
-    add     r3, r3, r2
-    str     r3, [r0, #236]
-    subs    r1, r1, #1
-    bne     4b
-3:  pop     {r4-r10}
-    bx      lr

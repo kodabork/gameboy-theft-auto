@@ -1,4 +1,4 @@
-# GTA (Gameboy Theft Auto): New York
+# Gameboy Theft Auto New York
 
 An original open-city game for Game Boy Advance, with a third-person chase camera,
 written from scratch in C. It's inspired by the GTA IV look but has no Rockstar code or assets.
@@ -17,7 +17,7 @@ written from scratch in C. It's inspired by the GTA IV look but has no Rockstar 
 | START | Pause menu (map, save, radio, stats, garage, camera, quit) | Same |
 | SELECT + START | Toggle FPS counter (off at startup) | |
 
-## Overdrive
+## Camera settings and rendering
 
 Driving starts in **Close**. On foot, a new game starts in **Medium**.
 Use **Start → Camera** to change the current view, then save to keep
@@ -30,11 +30,28 @@ from the source artwork so the GBA can draw them with a single halfword
 store. Distant walls still use the smaller textures. The speed display
 has new digits and the sky has a deeper blue gradient.
 
-The road renderer skips redundant lookups on uniform eight-metre tiles.
-The radar reads packed rows directly and the sound mixer chooses the
-waveform once per effect. Across 600 scripted driving frames in emulation,
-including hills and bends, Medium rose from 21.82 to 22.04 FPS. Close
-averaged 22.15 FPS. Hardware timing remains unverified.
+The skyline now samples a separate bearing for each pixel in a pair.
+Look across the water for thinner bridge cables, deck lights and stepped
+towers. Nearby solid lane lines and kerbs also get separate edge samples.
+The ground renderer writes two rows together in the clear foreground.
+Building visibility and wall projection skip redundant calculations.
+
+### Driving performance
+
+With Close selected for both runs, the same 600 scripted driving frames
+averaged 22.15 FPS before this pass and 22.52 FPS after it. Frames taking
+four display refreshes fell from ten to eight. These are emulator estimates.
+The 23 FPS minimum and 30 FPS target remain open, as does hardware testing.
+
+| Route | Previous FPS | Current FPS |
+|---|---:|---:|
+| City | 21.56 | 21.97 |
+| Hills | 22.25 | 22.70 |
+| Cliffside | 24.40 | 25.08 |
+| Gull Island | 22.31 | 22.49 |
+| Hill bends | 21.37 | 21.79 |
+
+Separate 186-frame checks averaged 22.31 FPS at dusk and 20.69 FPS at night.
 
 ## Bay Two
 

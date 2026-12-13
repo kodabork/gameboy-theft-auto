@@ -140,20 +140,40 @@ def panorama():
         rect(x,74-h,1,7,76)
         rect(x,74-h,1,1,73)
 
+    # Two stepped crowns with narrow lit ribs and a rooftop beacon.
+    for x, top in [(8, 44), (573, 48)]:
+        rect(x, top, 1, 9, 76)
+        rect(x, top, 1, 1, 73)
+        for step,half in enumerate((1,2,3,4,6)):
+            y = top+8+step*3
+            rect(x-half,y,half*2+1,81-y,76)
+            rect(x-half,y,half,81-y,77)
+            rect(x-half,y,half*2+1,1,78)
+            for j in range(-half+1,half,2):
+                rect(x+j,y+1,1,2,75 if j%3 else 74)
+        for j in range(top+22,80,2):
+            for i in range(-5,6,2):
+                if (i*7+j*13) % 11 < 4: rect(x+i,j,1,1,75)
+
     # Cable bridge across a gap in the distant waterfront.
     for i in range(-46,47):
         y = 58 + round(12*(1-(i/25)**2)) if abs(i)<25 else 58+round((abs(i)-25)*.78)
-        rect(966+i,y,1,2,74)
+        rect(966+i,y,1,1,74)
         if i%4 == 0: rect(966+i,y,1,74-y,76)
     rect(920,74,93,2,74)
+    for i in range(924,1011,7): rect(i,73,1,1,75)
     for x in (941,991):
         rect(x-2,56,5,25,74)
         rect(x-1,61,3,13,78)
+        rect(x-1,65,3,1,74)
+        rect(x-1,70,3,1,74)
         rect(x-2,56,1,25,75)
         rect(x-2,55,1,1,73)
-    # Four consecutive rows per aligned ARM load, with the last word padded.
-    return [int.from_bytes(bytes(column[y:y+4]), 'little')
-            for column in sky for y in range(0, 81, 4)]
+    # One adjacent bearing per physical pixel. Increasing screen x
+    # decreases the bearing, including at the north seam. Two rows/word.
+    pairs = [[col[y] | (sky[x-1][y] << 8) for y in range(81)] + [0]
+             for x,col in enumerate(sky)]
+    return [col[y] | (col[y+1] << 16) for col in pairs for y in range(0,82,2)]
 
 arr("unsigned char", "sky_slots", SKY + CLOUD)
 arr("unsigned int", "sky_panorama", panorama(), 10)

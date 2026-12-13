@@ -21,6 +21,8 @@ SECTIONS {
         *(EXCLUDE_FILE(*render.o *collide.o) .rodata .rodata.*)
         . = ALIGN(4);
     } > ROM
+    /* Map an absolute byte-texture pointer to its paired halfword. */
+    tex_pair_bias = ABSOLUTE(tex_pairs) - 2 * ABSOLUTE(tex_pixels);
     .iwram : {
         __iwram_start = .;
         *render.o(.text .text.* .rodata .rodata.*)
