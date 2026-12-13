@@ -24,42 +24,68 @@ class Finish:
     def __init__(self, rgb):
         def closest(c):
             return 104 + ((np.asarray(c)[...,None,:] - rgb)**2 @ [.30,.59,.11]).argmin(-1)
-        self.lens = closest([[89,13,19],[214,20,24],[252,67,45],[252,145,52]])
-        self.plate = closest([[23,25,33],[235,191,81],[248,221,135]])
-        self.glass = closest([[24,34,46],[36,52,71],[49,74,95],[68,96,119],[98,130,150],[152,179,196]])
-        self.lum = rgb @ [.30,.59,.11]
-        self.rim = closest(rgb*1.42+10)
-        self.white = closest(rgb*1.19+6)
-        self.coat = closest(rgb*.81 + [39,43,48])
+        self.lens = closest([[89,13,19],[174,24,29],[225,47,39],[238,125,45]])
+        self.plate = closest([[27,28,32],[198,163,80],[230,200,124]])
+        self.rgb = rgb
+        # Quantize once for the cartridge's shared 119-colour sprite ramp.
+        grid = np.indices((32,32,32)).reshape(3,-1).T*8
+        self.lookup = np.concatenate([closest(chunk) for chunk in np.array_split(grid,32)])
+        self.carbon = closest([[25,28,33],[54,62,68],[80,90,98]])
 
-    def apply(self, pixels, tags, parts, sx, sy, slot, sn, cs, se, ce, scale):
-        """Project in the car's local coordinates, using the original material mask."""
+    def apply(self, pixels, tags, parts, sx, sy, slot, sn, cs, se, ce, scale, raw):
         body = (pixels != 0) & (pixels != 223)
-        idx = np.maximum(pixels.astype(int)-104, 0)
-        idx[~body] = 0
         model = slot['id']
         _,height,length = slot['dims_m']
         z, lat, halfw, halfh, plate = REAR[model]
-        # Cabin glass catches the sky at its upper edge and a narrow
-        # diagonal reflection. Keep low glass (lamps) and dark trim intact.
-        pane = (parts == 2) & body & (sy > height*.55*ce - abs(cs)*se*length*.20)
-        if pane.any():
-            v = np.clip((sy-sy[pane].min()) / max(.20, np.ptp(sy[pane])), 0, 1)
-            band = abs(sx + .65*sy - .45)
-            light = .5 + 2.9*v + np.clip(self.lum[idx]/75-.6,-.4,1)
-            light += np.clip(1-band/.23,0,1)*1.85
-            pixels[pane] = self.glass[np.clip(light[pane].astype(int),0,5)]
-            tags[pane] = 0
-        rim = body & (tags == 5)
-        pixels[rim] = self.rim[idx[rim]]
-        # Catch light along the upper crease without bleaching white roofs.
-        edge = (parts == 1) & body & (np.roll(parts,1,axis=0) != 1)
-        edge &= (sy > height*.47) & (self.lum[idx] > 45) & (self.lum[idx] < 190)
-        edge[0] = False
-        pixels[edge] = self.coat[idx[edge]]
-        if model == 32:  # White AE86 upper panels, retain the black lower trim.
-            lacquer = (parts == 1) & body & (self.lum[idx] > 105)
-            pixels[lacquer] = self.white[idx[lacquer]]
+        # Use the authored render for lighting. The nearby paint codes
+        # carry the game's body colour, stripes and service liveries.
+        active = body & (parts>0)
+        original = raw[active].astype(float)
+        base = self.rgb[pixels[active]-104].astype(float)
+        src = original @ [.30,.59,.11]
+        value = base @ [.30,.59,.11]
+        paint = parts[active]==1
+        neutral = (base.max(1)-base.min(1)) < 34
+        # Preserve stripes, service liveries and the AE86's white paint.
+        metal = base*.64 + original*.36
+        color = base*.74 + value[:,None]*.12 + src[:,None]*.14
+        color += ((src-134)*.18)[:,None]
+        color = np.where(neutral[:,None],metal,color)
+        if model==32:
+            color[neutral & (value>145)] *= 1.09
+        if model==25:
+            # Preserve the original metallic blue-grey finish of the coupe.
+            color = original*.92
+            color[src<32] = [17,22,27]
+        base[paint] = color[paint]
+        pane = (parts[active]==2) & (sy[active] > height*.54*ce - abs(cs)*se*length*.20)
+        base[pane] = [9,15,22]+original[pane]*.30
+        # Retain wheel spoke detail and dark tyre sidewalls.
+        rim = (tags[active]==5)|(parts[active]==4)
+        base[rim] = base[rim]*.52 + original[rim]*.52
+        q = np.clip((base+4)//8,0,31).astype(int)
+        pixels[active] = self.lookup[q @ [1024,32,1]]
+        # Suppress isolated paint sparkles at native resolution while
+        # leaving the silhouette, lamps, trim and material boundaries alone.
+        solid = body & (parts==1)
+        mid = pixels[1:-1,1:-1]
+        keep = solid[1:-1,1:-1].copy()
+        for a,b in [(0,1),(1,0),(2,1),(1,2)]:
+            keep &= solid[a:a+mid.shape[0],b:b+mid.shape[1]]
+        if keep.any():
+            values = np.stack([p[keep] for p in (pixels[:-2,1:-1],pixels[2:,1:-1],
+                               pixels[1:-1,:-2],pixels[1:-1,2:],mid)])
+            levels = self.rgb[values-104] @ [.30,.59,.11]
+            order = np.argsort(levels,axis=0)[2]
+            k = np.arange(len(order))
+            mid[keep] = np.where(abs(levels[order,k]-levels[-1])>38,values[order,k],values[-1])
+        if model==25:
+            # The wing's underside is in shadow behind the cabin.
+            upper = sy > 1.23*ce - 1.85*cs*se
+            if cs < -.45:
+                blade = upper & body & (sy > 1.34*ce)
+                pixels[blade] = self.carbon[np.clip(raw[blade,1]//80,0,2)]
+                tags[blade] = 0
         if cs < .38:
             return
         # Recover lateral coordinate and height on the rear face.
@@ -74,13 +100,13 @@ class Finish:
         elif model in (10,12,14):
             lens &= abs(abs(dx)-halfw*.33) > max(.021, scale*.45)
         surround = visible & (abs(dx)<halfw+.026) & (abs(dy)<halfh+.032)
-        pixels[surround] = self.plate[0]
+        pixels[surround & (parts != 1)] = self.plate[0]
         tags[surround] = 0
         pixels[lens] = self.lens[1]
         pixels[lens & (dy < -.48*halfh)] = self.lens[0]
         pixels[lens & (dy > .14*halfh)] = self.lens[2]
         pixels[lens & (dx > .66*halfw) & (dy > 0)] = self.lens[3]
-        if plate and cs > .58:
+        if plate and cs > .64:
             frame = body & (abs(u) < .212) & (abs(h-plate) < .104)
             pixels[frame] = self.plate[0]
             tags[frame] = 0

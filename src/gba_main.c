@@ -25,6 +25,20 @@ extern void irq_handler(void);
 #define PAGE1    ((u16 *)0x0600A000)
 
 EWRAM_BSS static Sprite sprs[MAX_SPRITES];
+/* Four tiles per iteration, leaving both HBlank DMA channels available. */
+static __attribute__((noinline)) void copy_radar(const u32 *src)
+{
+    volatile u32 *dst = OBJ_TILES + 16*8;
+    for (int i = 0; i < 512; i += 32) {
+        __asm__ volatile(
+            ".rept 8\n"
+            "ldmia %0!, {r2-r5}\n"
+            "stmia %1!, {r2-r5}\n"
+            ".endr\n"
+            : "+l"(src), "+l"(dst) : : "r2","r3","r4","r5","memory");
+    }
+}
+
 volatile u8 flip_req;
 /* buttons are latched at every VBlank, so a quick tap is never lost between game frames */
 volatile u16 key_seen;
@@ -465,7 +479,7 @@ int main(void)
             OAM[16*4] = 0x0200;
         }
         set_sprite(7, 116, 150, g_hud.near_car && !hide ? 10 : -1);
-        if (radar_new) for (int i = 0; i < 64 * 8; i++) OBJ_TILES[16 * 8 + i] = radar_buf[i];    /* radar tiles 528.. */
+        if (radar_new) copy_radar(radar_buf);
         text_objs();
         {   /* cutscene portrait: a 64x64 8bpp sprite at tiles 896.., colours in OBJ palette 96..255 */
             static int face_loaded = -1;

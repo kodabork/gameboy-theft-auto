@@ -9,6 +9,8 @@
 #                               empty neighbourhood is top 255, end 0)
 #   pixel bytes of every frame, column after column: palette index (value + PAL_BASE), 0 = transparent
 import re, sys, numpy as np
+import fleet
+from PIL import Image
 src, binf, out = sys.argv[1:4]
 PAL_BASE = 103                                       # SPR_PAL_BASE: stored values are palette indices
 PAD_R = 1                                            # render.c SPR_PAD_R
@@ -17,17 +19,54 @@ body = txt.split('spr_frames')[1].split('};')[0]
 fr = [tuple(map(int, m)) for m in re.findall(r'\{(-?\d+),(-?\d+),(-?\d+),(-?\d+),(-?\d+),(\d+)\}', body)]
 d = np.fromfile(binf, np.uint8)
 n = len(fr)
+slots = fleet.load('art/fleet')['slots']
+views = fleet.headings()
 tabsize = 4 * n + sum(4 * (1 + f[0]) for f in fr)
 tab = np.zeros(n, np.uint32); blocks = []; pix = bytearray(); pos = 4 * n
 for i, (w, h, ox, oy, upx, off) in enumerate(fr):
     a = d[off:off + w * h].reshape(w, h)
-    # Some compact minivan views include a sliver of the next sheet
-    # row below the shadow. Keep everything through the ground contact.
-    if 1800 <= i < 1900:
-        gaps = np.flatnonzero(~a.any(axis=0))
-        below = gaps[gaps > -oy]
-        if below.size:
-            a[:, below[0]:] = 0
+    if i < len(slots)*len(views):
+        model,angle = divmod(i,len(views))
+        slot = slots[model]
+        lv,heading,yaw,_ = views[angle]
+        scale = fleet.detail_scale(lv,heading)
+        # Rebuild a solid contact shadow inside the wheel tracks. The
+        # checkerboard fringe in the sheets aliases during projection.
+        core,_ = fleet.shadow(w,h,ox,oy,scale,fleet.ELEV[lv][0],yaw,
+                              slot['dims_m'][2],fleet.body_w(slot))
+        a[a==223-PAL_BASE] = 0
+        if slot['id'] in (9,25):
+            yy,xx = np.indices((h,w))
+            sx,sy = (xx+ox+.5)*scale,-(yy+oy+.5)*scale
+        if slot['id']==9:
+            # Stray strips of the next atlas cell and long horizontal
+            # spikes. Clip against the actual footprint, retaining mirrors.
+            sn,cs = np.sin(yaw),np.cos(yaw)
+            bound = abs(cs)*.762+sn*1.66
+            solid = a.T!=0
+            gaps = np.flatnonzero(~solid.any(axis=1))
+            below = gaps[gaps > -oy]
+            if below.size:
+                solid[below[0]:] = False
+            solid &= abs(sx)<bound
+            # A thin projection with no support above or below is a
+            # streak. Restrict this to the outside of the wheel tracks.
+            pad = np.pad(solid,((2,2),(0,0)))
+            thin = ~pad[:-4] & ~pad[4:]
+            solid &= ~(thin & (abs(sx)>bound-.22))
+            a.T[~solid]=0
+        elif slot['id']==25:
+            # The colour sheet drops the two wing uprights. Recover
+            # their exact silhouettes from the model's material pass.
+            if angle==0:
+                parts=np.asarray(Image.open('art/fleet/'+slot['parts']))
+            x,y,rw,rh,rx,ry=slot['rects'][angle]
+            u=np.floor(sx/fleet.ELEV[lv][1]).astype(int)-rx
+            v=np.floor(-sy/fleet.ELEV[lv][1]).astype(int)-ry
+            valid=(u>=0)&(u<rw)&(v>=0)&(v<rh)
+            valid[valid] = parts[y+v[valid],x+u[valid]]!=0
+            a.T[valid & (a.T==0) & (sy>1.0)] = 1
+        a.T[core & (a.T==0)] = 223-PAL_BASE
     base = tabsize + len(pix); cols = np.zeros(w, np.uint32); rel = 0
     # Close cars often span two source columns per output pair.
     # Pad those columns once so the inner loop can skip bounds checks.

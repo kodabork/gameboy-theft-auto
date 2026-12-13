@@ -69,7 +69,12 @@ def fire_escape(f):
     blk = C(28, 28, 30)
     f.fill(0.2, 2.9, 3.8, 3.02, blk, 0.6)
     for x in np.arange(0.25, 3.8, 0.18): f.fill(x, 2.25, x + 0.03, 2.9, blk, 0.62)
-    f.fill(0.2, 2.2, 3.8, 2.25, blk, 0.62)
+    f.fill(0.2, 2.2, 3.8, 2.28, blk, 0.62)
+    # A ladder linking the landings, thick enough for the 10 texel/m tile.
+    for x in (1.70,2.30):
+        f.fill(x,0,x+.08,3.5,blk,.66)
+    for y in np.arange(.08,3.5,.36):
+        f.fill(1.70,y,2.38,y+.066,blk,.68)
     return f
 def ground_shop(name, wall, metres, tint=None, awning=None, board=C(28, 30, 34), ink=C(244, 214, 110), seed=4):
     f = MF.shopfront(name, lambda ff: surf(ff, 0, 0, 6, 4, wall, metres, tint, ox=seed * 29), awning, board, ink, seed)
@@ -83,6 +88,11 @@ def ground_stoop(wall, metres, seed=6):
     f.window(2.5, 1.0, 3.5, 1.6, frame=C(60, 38, 26), depth=0.1, bars=0, seed=seed + 2)
     for k in range(5):                                         # stone stoop: each step a little further out
         surf(f, 1.9 - k * 0.12, 3.3 + k * 0.14, 4.1 + k * 0.12, 3.44 + k * 0.14, 'Bricks076A', 1.2, z=0.2 + k * 0.25)
+    for x in (2.48,3.08):
+        for y in (1.80,2.58):
+            f.fill(x,y,x+.44,y+.54,C(92,57,37),-.10)
+            f.fill(x+.06,y+.06,x+.38,y+.49,C(54,34,23),-.11)
+    f.fill(3.38,2.15,3.53,2.28,C(203,160,78),-.03)
     f.weather(seed, 0.12)
     return f
 def ground_garage(seed=7):
@@ -91,6 +101,12 @@ def ground_garage(seed=7):
     f.fill(0.5, 0.8, 4.2, 4.0, C(186, 160, 80), -0.05)
     for y in np.arange(0.9, 4.0, 0.22): f.fill(0.5, y, 4.2, y + 0.04, C(140, 118, 56), -0.06)
     f.fill(4.7, 1.6, 5.6, 4.0, C(80, 86, 92), -0.04)
+    # Frame the loading door and add a high strip of inspection windows.
+    for x in (.40,4.20):
+        f.fill(x,.7,x+.12,4,C(56,55,53),.08)
+    for x in np.arange(.76,3.97,.84):
+        f.fill(x,1.56,x+.64,1.96,C(39,45,49),.02)
+        f.fill(x+.06,1.62,x+.58,1.88,C(91,111,124),.01)
     f.weather(seed, 0.2)
     return f
 def ground_lobby(seed=8):
@@ -148,11 +164,8 @@ def shrink(f):
     h, w = t.shape[:2]
     y, x = np.mgrid[:h, :w]
     glass = glass_mask(f, w, h)
-    # A broad reflection survives projection better than repeating bright
-    # pinstripes. Trace the frame from the glass mask before downsampling.
-    streak = np.maximum(0, 1 - abs((x + .48*y) % 31 - 15)/5)
-    reflection = .035 + .25*(1-y/h)**2 + .14*streak**2
-    t[glass] += reflection[glass, None] * np.array([.46, .83, 1.0])
+    # Keep the glazing recessed under its lintel without painted streaks.
+    t[glass] += (.04 + .15*(1-y[glass]/h)**2)[:,None]*[.52,.76,1.]
     above = np.roll(glass, 1, axis=0)
     above[0] = False
     t[glass & ~above] *= .68
@@ -205,7 +218,12 @@ def mips(t):
     for m in range(1, 4):
         im = Image.fromarray((t * 255).astype(np.uint8))
         w, h = max(1, t.shape[1] >> m), max(1, t.shape[0] >> m)
-        out.append(np.asarray(im.resize((w, h), Image.LANCZOS)).astype(np.float32) / 255)
+        small = np.asarray(im.resize((w,h),Image.LANCZOS),np.float32)/255
+        # Retain the main vertical frames between windows at middle distance.
+        if m <= 2:
+            smooth = (np.roll(small,1,axis=1)+np.roll(small,-1,axis=1))*.5
+            small = np.clip(small+.14*(small-smooth),0,1)
+        out.append(small)
     return out
 
 base_rgb = [(64,72,88),(184,176,161),(255,194,51),(72,138,83),(124,62,48),(98,72,58),(136,135,132),(176,156,122),(80,103,126),(26,113,145),(239,236,218),(56,52,50)]
@@ -280,7 +298,7 @@ for tile, t in enumerate(tiles):
     for l in (0, 1):
         for fg in range(4):
             for m, img in enumerate(ms):
-                q = quant(variant(img, l, fg), amp=.026 / (1 + m + fg))
+                q = quant(variant(img, l, fg), amp=0)
                 if lights[m] is not None:
                     q[lights[m]] = 73 + 2*fg
                 if NS <= tile < NS+NG and fg == 0 and m <= 2:

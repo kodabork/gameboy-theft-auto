@@ -38,33 +38,40 @@ Building visibility and wall projection skip redundant calculations.
 
 ### Cars
 
-The fleet now has brighter rims, sky reflections on the glass, paint
-highlights and model-specific rear lamps. Where the rear panel has room,
-there is a gold New York–style plate. The AE86 keeps its white upper body
-and black trim. The build applies these details to all 3,900 car sprites.
+All 39 cars use the original model shading, darker glass and solid contact
+shadows. The sprite builder suppresses isolated paint speckles and trims
+stray pixels from the compact minivan. The AE86 keeps its white body and
+black trim. The widebody coupe uses the original blue-grey paint and has
+its wing supports restored. Its full model replacement is still pending.
 
-The Close camera can use 256 precomputed rear views across 39 cars.
-The renderer checks the exact angle, depth, height and visibility first.
-Other views, partially hidden cars and cosmetic upgrades use the normal
-sprite renderer. The build checks every precomputed view against its
-projected sprite on a solid background.
+The Close camera uses 802 precomputed projections. All cars have straight
+rear views, and the starter car has additional views for hills and turns.
+When the angle, depth, relative height or visibility does not match, the
+normal sprite renderer takes over. Cosmetic upgrades also use that path.
+The build checks each encoded projection against its source on a solid
+background.
 
 ### Driving performance
 
-With Close selected, 600 scripted driving frames averaged 22.52 FPS
-before the car update and 22.78 FPS after it. Frames taking four display
-refreshes fell from eight to seven. These are emulator estimates.
-The 23 FPS minimum and 30 FPS target remain open, as does hardware testing.
+The same 600 scripted daytime frames in Close averaged 23.83 FPS, up from
+22.78 FPS. Five frames took four display refreshes, down from seven.
+The figures are route averages from the GBA profiler. Individual frames
+still drop below 23 FPS. Sustained 30 FPS and hardware validation remain open.
 
 | Route | Previous FPS | Current FPS |
 |---|---:|---:|
-| City | 21.97 | 22.49 |
-| Hills | 22.70 | 22.70 |
-| Cliffside | 25.08 | 25.22 |
-| Gull Island | 22.49 | 23.00 |
-| Hill bends | 21.79 | 21.79 |
+| City | 22.49 | 23.50 |
+| Hills | 22.70 | 24.02 |
+| Cliffside | 25.22 | 26.39 |
+| Gull Island | 23.00 | 23.74 |
+| Hill bends | 21.79 | 23.00 |
 
-Separate 186-frame checks averaged 22.81 FPS at dusk and 21.08 FPS at night.
+Separate 186-frame checks averaged 23.44 FPS at dusk and 22.00 FPS at night.
+
+The renderer now checks groups of street props and moving actors in ARM
+code. The radar draws compass letters a row at a time and uploads four
+tiles per iteration. Street textures include fire escape ladders, recessed
+door panels and garage windows, with less texture noise at a distance.
 
 ## Bay Two
 

@@ -4823,6 +4823,29 @@ static VIEW_CODE int view_dist(int x, int y, int *rel_view)
     return d;
 }
 
+/* Walk rejected candidates in ARM without a Thumb/ARM trampoline per
+   actor. Return matches in slot order to preserve equal-depth sorting. */
+typedef struct { int x, y, distance, view; } VisibleActor;
+static VIEW_CODE int next_actor(int first, int end, int walking, VisibleActor *out)
+{
+    for (int i = first; i < end; i++) {
+        int x, y;
+        if (walking) {
+            if (!peds[i].active) continue;
+            x = peds[i].x >> 8; y = peds[i].y >> 8;
+        } else {
+            if (!cars[i].active) continue;
+            x = cars[i].x >> 8; y = cars[i].y >> 8;
+        }
+        int d = view_dist(x, y, &out->view);
+        if (d >= 0) {
+            out->x = x; out->y = y; out->distance = d;
+            return i;
+        }
+    }
+    return end;
+}
+
 /* night lights on the ground (street lamps, fires, explosions): collected while the scene is built,
    turned into OBJ-window shapes by game_lights */
 typedef struct { int x, y, r, lv; } Glow;          /* ground centre, radius (units), brightness 1..16 */
@@ -4842,19 +4865,38 @@ static void push_h(int x, int y, int frame, int h)
 static void push(int x, int y, int frame) { push_h(x, y, frame, 0); }
 
 #ifdef NEWMAP
-/* Tree rows can contain hundreds of candidates. Reject by distance before
-   fetching the street/park type from ROM or projecting onto the screen. */
-static VIEW_CODE void scene_trees(int first, int end)
+static void lamp_glow(int x, int y, int head);
+/* All three chunk tables begin with a pair of world coordinates. Walk
+   the selected range in ARM code and only load detail for visible props. */
+enum { TREES, LAMPS, TOWERS };
+static VIEW_CODE void scene_props(int first, int end, int kind, int lights)
 {
     const Camera *cam = cm;
-    for (int i = first; i < end; i++) {
-        int tx = nm_trees[i].x, ty = nm_trees[i].y;
-        int dx = tx - cam->x, dy = ty - cam->y;
-        int d = visible_distance(cam, dx, dy, M(120));
+    int limit = kind == TREES ? M(120) : kind == LAMPS ? M(70) : M(170);
+    const u8 *base = kind == TREES ? (const u8 *)nm_trees :
+                     kind == LAMPS ? (const u8 *)nm_lamps : (const u8 *)nm_towers;
+    int stride = kind == TREES ? sizeof(NmTree) : sizeof(NmLamp);
+    _Static_assert(sizeof(NmLamp)==sizeof(NmTower), "prop stride");
+    const u8 *p = base + first*stride;
+    for (int i = first; i < end; i++, p+=stride) {
+        u32 xy;
+        __builtin_memcpy(&xy, __builtin_assume_aligned(p,4), 4);
+        int x = xy & 65535, y = xy >> 16;
+        int dx = x - cam->x, dy = y - cam->y;
+        int d = visible_distance(cam, dx, dy, limit);
         if (d < 0) continue;
-        int street = nm_tkind[i] == 1;
-        if (street && d > M(55)) continue;
-        push(tx, ty, street ? PROP_STREETTREE : TREE);
+        if (kind == TREES) {
+            int street = nm_tkind[i] == 1;
+            if (street && d > M(55)) continue;
+            push(x, y, street ? PROP_STREETTREE : TREE);
+        } else if (kind == LAMPS) {
+            int head = ((const NmLamp *)p)->head;
+            int rel = (head - iatan2(dy, dx)) & 4095;
+            push(x, y, LAMP + (((rel + 256) >> 9) & 7));
+            if (lights) lamp_glow(x, y, head);
+        } else {
+            push_h(x,y,PROP_WATERTOWER,((const NmTower *)p)->bld);
+        }
     }
 }
 #endif
@@ -5276,11 +5318,10 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     view_lim = M(110);
     const int lights = tod_daylight(game_tod()) < 200;
     nglow = 0; glow_night = lights ? 200 - tod_daylight(game_tod()) : 0;
-    for (int i = 0; i < ncars; i++) {
-        if (!cars[i].active) continue;
-        int x = cars[i].x >> 8, y = cars[i].y >> 8;
-        int dd = view_dist(x, y, &view);
-        if (dd < 0 || dd > M(110)) continue;
+    VisibleActor actor;
+    for (int i = 0; (i = next_actor(i,ncars,0,&actor)) < ncars; i++) {
+        int x = actor.x, y = actor.y, dd = actor.distance;
+        view = actor.view;
         if (chase && i == pl.in_car) {
             cam->focus = nsp;
             view = a;
@@ -5325,13 +5366,11 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         if (cars[i].police && wanted > 0 && dd < M(90))
             push_h(x, y, FX_SIREN + ((frame_no >> 2) & 1), car_lamps[car_set_of(cars[i].model) < 0 ? 0 : car_set_of(cars[i].model)][4] + 2);
     }
-    for (int i = 0; i < MAX_PEDS; i++) {
+    view_lim = M(50);
+    for (int i = 0; (i = next_actor(i,MAX_PEDS,1,&actor)) < MAX_PEDS; i++) {
         Ped *p = &peds[i];
-        if (!p->active) continue;
-        int x = p->x >> 8, y = p->y >> 8;
-        view_lim = M(50);
-        int dd = view_dist(x, y, &view);
-        if (dd < 0) continue;
+        int x = actor.x, y = actor.y, dd = actor.distance;
+        view = actor.view;
         int rel = ((p->head >> 8) - view) & 4095;
         int dir = ((rel + 256) >> 9) & 7;
         int base = p->model + (dd > M(13) ? PED_BLOCK : 0);
@@ -5423,27 +5462,16 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     }
 #ifdef NEWMAP
     {   /* new map: trees (park, yard and street trees), lamps and roof water towers from the ROM tables, by 64 m chunk */
-        int ccx = cm->x >> 10, ccy = cm->y >> 10;
-        for (int j = clampi(ccy - 2, 0, NM_NC - 1); j <= clampi(ccy + 2, 0, NM_NC - 1); j++)
-            scene_trees(nm_tstart[j * NM_NC + clampi(ccx - 2, 0, NM_NC - 1)],
-                        nm_tstart[j * NM_NC + clampi(ccx + 2, 0, NM_NC - 1) + 1]);
-        view_lim = M(70);
-        for (int j = clampi(ccy - 1, 0, NM_NC - 1); j <= clampi(ccy + 1, 0, NM_NC - 1); j++)
-        for (int i = nm_lstart[j * NM_NC + clampi(ccx - 1, 0, NM_NC - 1)], ie = nm_lstart[j * NM_NC + clampi(ccx + 1, 0, NM_NC - 1) + 1]; i < ie; i++) {
-            const NmLamp *l = &nm_lamps[i];
-            int dd = view_dist(l->x, l->y, &view);
-            if (dd < 0) continue;
-            int rel = (l->head - view) & 4095;
-            push(l->x, l->y, LAMP + (((rel + 256) >> 9) & 7));
-            if (lights) lamp_glow(l->x, l->y, l->head);
-        }
-        view_lim = M(170);
-        for (int j = clampi(ccy - 3, 0, NM_NC - 1); j <= clampi(ccy + 3, 0, NM_NC - 1); j++)
-        for (int i = nm_wstart[j * NM_NC + clampi(ccx - 3, 0, NM_NC - 1)], ie = nm_wstart[j * NM_NC + clampi(ccx + 3, 0, NM_NC - 1) + 1]; i < ie; i++) {
-            const NmTower *w = &nm_towers[i];          /* roof water towers (their own table, bucketed like the buildings) */
-            int rx = w->x, ry = w->y;
-            if (view_dist(rx, ry, 0) < 0) continue;
-            push_h(rx, ry, PROP_WATERTOWER, w->bld);   /* h carries the building: the renderer stands it on that roof */
+        for (int kind = TREES; kind <= TOWERS; kind++) {
+            int radius = kind == TREES ? 2 : kind == LAMPS ? 1 : 3;
+            int cx = cm->x >> 10, cy = cm->y >> 10;
+            int x0 = clampi(cx-radius,0,NM_NC-1), x1 = clampi(cx+radius,0,NM_NC-1);
+            int y0 = clampi(cy-radius,0,NM_NC-1), y1 = clampi(cy+radius,0,NM_NC-1);
+            const u16 *start = kind == TREES ? nm_tstart : kind == LAMPS ? nm_lstart : nm_wstart;
+            for (int j = y0; j <= y1; j++) {
+                int first = start[j*NM_NC+x0], end = start[j*NM_NC+x1+1];
+                if (first != end) scene_props(first,end,kind,lights);
+            }
         }
     }
     *nout = nsp;

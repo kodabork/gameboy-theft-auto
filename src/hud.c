@@ -867,33 +867,48 @@ static void radar_icons(u32 *t, int c, int s, int px0, int py0)
     }
 }
 
-/* N (red), E, S, W just inside the rim, turning with the radar (the player always faces up). Each letter,
-   with its dark outline, is a list of pixels worked out once (cheap to draw every 4th frame) */
-static u8 cmp_n[4]; EWRAM_BSS static s8 cmp_px[4][64][2]; EWRAM_BSS static u8 cmp_col[4][64];
-static void compass_init(void)
-{
-    static const char let[4][5][6] = {
-        { "#...#", "##..#", "#.#.#", "#..##", "#...#" },    /* N */
-        { "####",  "#...",  "###.",  "#...",  "####"  },    /* E */
-        { ".###",  "#...",  ".##.",  "...#",  "###."  },    /* S */
-        { "#...#", "#...#", "#.#.#", "##.##", "#...#" } };  /* W */
-    for (int k = 0; k < 4; k++) {
-        int w = k == 0 || k == 3 ? 5 : 4, n = 0;
-        for (int y = -1; y <= 5; y++) for (int x = -1; x <= w; x++) {
-            int on = y >= 0 && y < 5 && x >= 0 && x < w && let[k][y][x] == '#', near = 0;
-            for (int b = -1; b <= 1; b++) for (int a = -1; a <= 1; a++) {
-                int u = x + a, v = y + b;
-                if (v >= 0 && v < 5 && u >= 0 && u < w && let[k][v][u] == '#') near = 1;
-            }
-            if (!on && !near) continue;
-            cmp_px[k][n][0] = (s8)(x - w / 2); cmp_px[k][n][1] = (s8)(y - 2); cmp_col[k][n] = on ? (k == 0 ? 14 : 4) : 1; n++;
-        }
-        cmp_n[k] = (u8)n;
+/* Compass letters, including their outline. Each seven-pixel scanline
+   touches at most two OBJ tile words. Zero mask nibbles preserve the map. */
+static const struct { u32 mask, pixels; } compass[4][7] = {
+    { /* N */
+        {0xfff0fff,0x1110111},
+        {0xfffffff,0x1e111e1},
+        {0xfffffff,0x1e11ee1},
+        {0xfffffff,0x1e1e1e1},
+        {0xfffffff,0x1ee11e1},
+        {0xfffffff,0x1e111e1},
+        {0xfff0fff,0x1110111}
+    },
+    { /* E */
+        {0x0ffffff,0x0111111},
+        {0x0ffffff,0x0144441},
+        {0x0ffffff,0x0111141},
+        {0x00fffff,0x0014441},
+        {0x0ffffff,0x0111141},
+        {0x0ffffff,0x0144441},
+        {0x0ffffff,0x0111111}
+    },
+    { /* S */
+        {0x0fffff0,0x0111110},
+        {0x0ffffff,0x0144411},
+        {0x0ffffff,0x0111141},
+        {0x0ffffff,0x0114411},
+        {0x0ffffff,0x0141111},
+        {0x0ffffff,0x0114441},
+        {0x00fffff,0x0011111}
+    },
+    { /* W */
+        {0xfff0fff,0x1110111},
+        {0xfff0fff,0x1410141},
+        {0xfffffff,0x1411141},
+        {0xfffffff,0x1414141},
+        {0xfffffff,0x1441441},
+        {0xfffffff,0x1411141},
+        {0xfff0fff,0x1110111}
     }
-}
+};
 static __attribute__((noinline)) void radar_compass(u32 *t, int c, int s)
 {
-    if (!cmp_n[0]) compass_init();
     const int RL = 23;
     for (int k = 0; k < 4; k++) {
         /* world direction k as radar x, y. North is +y: the 3D view and this radar put the right of
@@ -902,7 +917,17 @@ static __attribute__((noinline)) void radar_compass(u32 *t, int c, int s)
         int ux = k == 0 ? -c : k == 1 ? s : k == 2 ? c : -s;
         int uy = k == 0 ? -s : k == 1 ? -c : k == 2 ? s : c;
         int x0 = 32 + ((ux * RL) >> 14), y0 = 32 + ((uy * RL) >> 14);
-        for (int q = 0; q < cmp_n[k]; q++) rpx(t, x0 + cmp_px[k][q][0], y0 + cmp_px[k][q][1], cmp_col[k][q]);
+        int x = x0 - 3, shift = (x & 7)*4;
+        for (int q = 0; q < 7; q++) {
+            int y = y0 - 3 + q;
+            u32 *word = t + (y >> 3)*64 + (x >> 3)*8 + (y & 7);
+            u32 mask = compass[k][q].mask, bits = compass[k][q].pixels;
+            *word = (*word & ~(mask << shift)) | (bits << shift);
+            if (shift >= 8) {
+                int right = 32-shift;
+                word[8] = (word[8] & ~(mask >> right)) | (bits >> right);
+            }
+        }
     }
 }
 
@@ -953,8 +978,9 @@ IWRAM_ARM void radar_build(u32 *t, int part)
         int lo = xi < 0 ? xo + 1 : -xi, hi = xi < 0 ? xo : xi;
         u8 row[64] __attribute__((aligned(4)));
         int w0 = (32 - xo) >> 3, w1 = (32 + xo) >> 3;
-        u32 *rz = (u32 *)(row + w0 * 8);
-        for (int k = 0; k < (w1 - w0 + 1) * 2; k++) rz[k] = 0;
+        /* The disc fills every interior byte, only edge words need padding. */
+        __builtin_memset(row + w0*8, 0, 8);
+        __builtin_memset(row + w1*8, 0, 8);
         int x = -xo;
         for (; x < lo; x++) row[32 + x] = (x < -span_r[ay] || x > span_r[ay]) ? 1 : 4;
         u += (x + xo) * sxx; v += (x + xo) * sxy;

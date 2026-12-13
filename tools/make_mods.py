@@ -39,6 +39,7 @@ def material(slot, axes, rect, parts, frame, view, finish, image):
     v = np.floor((np.arange(fh)+fy+.5)*(scale/source_scale)).astype(int)-oy
     rows, cols = np.flatnonzero((v>=0)&(v<h)), np.flatnonzero((u>=0)&(u<w))
     m[np.ix_(rows,cols)] = parts[np.ix_(y+v[rows],x+u[cols])]
+    samples = np.ix_(y+v[rows],x+u[cols])
     sn,cs = math.sin(yaw),math.cos(yaw)
     se,ce = math.sin(math.radians(elev)),math.cos(math.radians(elev))
     yy,xx = np.mgrid[:fh,:fw]
@@ -59,7 +60,12 @@ def material(slot, axes, rect, parts, frame, view, finish, image):
             tags[rim] = 4
             tags[rim & ((dist > .60) | (dist < .16) | (np.cos(5*np.arctan2(u,v)) > .53))] = 5
 
-    finish.apply(image, tags, m, sx, sy, slot, sn, cs, se, ce, scale)
+    def sample(source):
+        result = np.zeros((fh,fw,3),np.uint8)
+        result[np.ix_(rows,cols)] = source[samples]
+        return result
+    finish.apply(image, tags, m, sx, sy, slot, sn, cs, se, ce, scale,
+                 sample(finish.source))
 
     # Project the two supports and horizontal blade onto the rear deck.
     # Tall vans use the top edge of the rear door.
@@ -102,6 +108,7 @@ def generate(src, packed, dest, finished):
     offsets = []
     for slot in fleet.load('art/fleet')['slots']:
         parts = np.asarray(Image.open('art/fleet/'+slot['parts']))
+        finish.source = np.asarray(Image.open('art/fleet/'+slot['sheet']).convert('RGBA'))[:,:,:3]
         axes = list(hubs(slot,parts))
         for rect,view in zip(slot['rects'],fleet.headings()):
             i = len(offsets)

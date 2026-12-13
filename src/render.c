@@ -608,16 +608,19 @@ static __attribute__((noinline)) int bld_list(void)
     }
     for (; i < ie; i++) {
         const NmBld *b = &nm_blds[i];
-        int qx = cx < b->x0 ? b->x0 : (cx > b->x1 ? b->x1 : cx);
-        int qy = cy < b->y0 ? b->y0 : (cy > b->y1 ? b->y1 : cy);
-        int ax = cx - qx, ay = cy - qy;
-        if (ax < 0) ax = -ax;
-        if (ay < 0) ay = -ay;
+        /* Two aligned ROM reads cover the entire bounding box. Keep
+           each axis in registers for both distance and projection. */
+        u32 lo, hi;
+        __builtin_memcpy(&lo, __builtin_assume_aligned(&b->x0,4),4);
+        __builtin_memcpy(&hi, __builtin_assume_aligned(&b->x1,4),4);
+        int x0 = lo & 65535, y0 = lo >> 16, x1 = hi & 65535, y1 = hi >> 16;
+        int ax = cx < x0 ? x0-cx : (cx > x1 ? cx-x1 : 0);
+        int ay = cy < y0 ? y0-cy : (cy > y1 ? cy-y1 : 0);
         int d = ax > ay ? ax + (ay >> 1) : ay + (ax >> 1);
         if (d > FARZ) continue;
-        {   /* quick reject from the bounding box centre: the box lies within r of it (r >= half the diagonal) */
-            int r = ((b->x1 - b->x0) + (b->y1 - b->y0)) >> 1, xm, zm;
-            to_cam((b->x0 + b->x1) >> 1, (b->y0 + b->y1) >> 1, &xm, &zm);
+        {
+            int r = ((x1-x0)+(y1-y0)) >> 1, xm, zm;
+            to_cam((x0+x1) >> 1, (y0+y1) >> 1, &xm, &zm);
             if (zm + r < NEARZ) continue;                                      /* every corner behind */
             if ((xm - r) * FX > (zm + r) * 62 || (-xm - r) * FX > (zm + r) * 62) continue;   /* all right / all left */
             /* The box centre lies in the convex hull of its extrema.
@@ -1360,11 +1363,18 @@ static void draw_ground(void)
            setting up the road segment individually for every pair. */
         const u32 f0 = L0 & R0, f1 = L1 & R1;
         if (f0 == FULL0 && f1 == FULL1) { gen_span(row, 0, SCR_W, gu, gv, su, sv, fe, fo, lanes); continue; }
+        u32 rest = f1;
         for (int wd = 0; wd < 2; wd++) {
-            u32 w = wd ? f1 : f0;
+            u32 w = wd ? rest : f0;
             while (w) {                        /* runs of pairs that are all ground */
                 u32 lb = w & -w, t = w | (lb - 1), nb = (t + 1) & ~t;
                 int i = (wd << 5) + ctz32(lb), j = nb ? (wd << 5) + ctz32(nb) : (wd << 5) + 32;
+                /* Carry a continuous road across the 32-bit mask boundary. */
+                if (!wd && !nb && (rest & 1)) {
+                    u32 stop = (rest + 1) & ~rest;
+                    j = 32 + ctz32(stop);
+                    rest &= ~(stop-1);
+                }
                 gen_span(row, 2 * i, 2 * j, gu + su * 2 * i, gv + sv * 2 * i, su, sv, fe, fo, lanes);
                 w &= ~(nb - lb);
             }
@@ -1980,20 +1990,32 @@ static __attribute__((noinline)) void prepare_sprites(const Sprite *spr, int n)
 #if defined(NEWMAP) && !defined(HOST) && !defined(NO_CHASE_CACHE)
 extern const u8 chase_data[];
 extern void chase_copy(u16 *dst, const u8 *runs);
-static FAST_CODE(1) __attribute__((THUMB_FN)) const u8 *chase_pose(int frame, int z, int sb8)
+static FAST_CODE(1) __attribute__((THUMB_FN)) const u8 *chase_pose(int frame, int z, int height)
 {
-    if ((unsigned)frame >= CAR_NSETS*CAR_SET_FRAMES) return 0;
-    /* Exact division by 100 for frame indices 0..3899. The table stores
-       the view in the high byte and a ROM-relative offset below it. */
-    unsigned set = (unsigned)frame * 41944 >> 22;
-    const u8 *poses = chase_data + ((const u32 *)chase_data)[set];
-    unsigned k = z - poses[0];
-    if (k >= poses[2]) return 0;
-    u32 entry = ((const u32 *)poses)[1+k];
-    if (frame - set*CAR_SET_FRAMES != entry >> 24) return 0;
+    const u32 *index = (const u32 *)chase_data;
+    const u8 *p;
+    unsigned angle = (frame & 0x7fff) - 33;
+    if (angle < 3 && (unsigned)(height-32) < 8 && (unsigned)(z-112) < 14) {
+        /* Five near-rear headings per height, including mirrored turns.
+           The camera's height is relative to the car's own ground. */
+        if (frame & 0x8000) {
+            if (!angle) return 0;
+            angle += 2;
+        }
+        unsigned k = ((height-32)*5 + angle)*14 + (z-112);
+        p = chase_data + index[CAR_NSETS+k];
+    } else {
+        if ((unsigned)frame >= CAR_NSETS*CAR_SET_FRAMES) return 0;
+        /* Exact division by 100 for frame indices 0..3899. */
+        unsigned set = (unsigned)frame * 41944 >> 22;
+        const u8 *poses = chase_data + index[set];
+        unsigned k = z - poses[0];
+        if (k >= poses[2] || height != poses[1]) return 0;
+        u32 entry = ((const u32 *)poses)[1+k];
+        if (frame - set*CAR_SET_FRAMES != entry >> 24) return 0;
+        p = chase_data + (entry & 0xffffff);
+    }
     int iz = recip_z[z];
-    if (sb8 != (HORIZON<<8) + ((poses[1]*iz)>>8)) return 0;
-    const u8 *p = chase_data + (entry & 0xffffff);
 #ifdef HILLS
     if (p[2] > spr_ylim) return 0;
 #endif
@@ -2024,15 +2046,16 @@ static void draw_sprites(const Sprite *spr)
             gz = tower_base(sh, gz); sh = nm_blds[sh].h;
         }
 #endif
-        int sb8 = (HORIZON << 8) + (int)(((s64)(C->h - sh - gz) * recip_z[z]) >> 8);
+        int height = C->h - sh - gz;
 #else
-        int sb8 = (HORIZON << 8) + (int)(((s64)(C->h - s->h) * recip_z[z]) >> 8);
+        int height = C->h - s->h;
 #endif
+        int sb8 = (HORIZON << 8) + (int)(((s64)height * recip_z[z]) >> 8);
         if ((s->frame & 0x7FFF) >= SPR_LIGHT) { lamp_dot(sx8, sb8, z, (s->frame & 0x7FFF) - SPR_LIGHT); continue; }
         if (s->frame & SPR_OUTLINE) { blit_outline(&spr_frames[s->frame & 0x3FFF], sx8, sb8, z, s->frame >> 15); continue; }
 #if defined(NEWMAP) && !defined(HOST) && !defined(NO_CHASE_CACHE)
         if (i == C->focus && !x && !(s->mods & 255)) {
-            const u8 *pose = chase_pose(s->frame, z, sb8);
+            const u8 *pose = chase_pose(s->frame, z, height);
             if (pose) { chase_copy(FB, pose); continue; }
         }
 #endif

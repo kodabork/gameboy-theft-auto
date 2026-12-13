@@ -1,4 +1,4 @@
-"""Preproject straight-ahead chase poses from the finished cartridge sprites.
+"""Preproject common chase poses from the finished cartridge sprites.
 
 Use the same integer sampling as render.c:blit. Each pose is a sequence
 of fully opaque words followed by masked pairs for trim and shadows.
@@ -10,8 +10,11 @@ from pathlib import Path
 import numpy as np
 
 
-def project(image, frame, z, height):
+def project(image, frame, z, height, flip=False):
     w,h,ox,oy,upx,_ = frame
+    if flip:
+        ox = -(ox+w)
+        image = image[:,::-1]
     inv = ((z << 16)//upx)*64//43
     i4 = inv >> 4
     ri = (1 << 30)//i4
@@ -81,7 +84,33 @@ def generate(src,raw,dest):
     data = Path(raw).read_bytes()
     cars = list(zip(table('car_lamps'),table('car_dims')))
     assert len(cars) == 39
-    blob = bytearray(len(cars)*4)
+    # The starter car gets an extended grid for hills and near-rear
+    # steering angles. Layout matches chase_pose in render.c.
+    angles = (33,34,35,34|0x8000,35|0x8000)
+    grid = len(cars)*4
+    blob = bytearray(grid + 8*len(angles)*14*4)
+    offsets = {}
+
+    def add(index, z, height, flip=False):
+        key = (index,z,height,flip)
+        if key in offsets:
+            return offsets[key]
+        frame = frames[index]
+        w,h = frame[:2]
+        offset, = struct.unpack_from('<I',data,4*index)
+        start, = struct.unpack_from('<I',data,offset)
+        im = np.zeros((h,w),np.uint8)
+        for x in range(w):
+            rel,t,e = struct.unpack_from('<HBB',data,offset+4+x*4)
+            if t<e:
+                im[t:e,x] = np.frombuffer(data,'u1',e-t,start+rel)
+        projected = project(im,frame,z,height,flip)
+        encoded = encode(*projected)
+        verify(encoded, *projected)
+        offsets[key] = len(blob)
+        blob.extend(encoded)
+        return offsets[key]
+
     for i,(lamps,dims) in enumerate(cars):
         extra = max(0,lamps[4]-24)
         ht = 33 + extra*5//4
@@ -94,20 +123,16 @@ def generate(src,raw,dest):
             z = z0+k
             dh = ht-8
             pose = 0 if dh*100>z*24 else 33 if dh*1000>z*158 else 66
-            frame = frames[i*100+pose]
-            w,h = frame[:2]
-            offset, = struct.unpack_from('<I',data,4*(i*100+pose))
-            start, = struct.unpack_from('<I',data,offset)
-            im = np.zeros((h,w),np.uint8)
-            for x in range(w):
-                rel,t,e = struct.unpack_from('<HBB',data,offset+4+x*4)
-                if t<e:
-                    im[t:e,x] = np.frombuffer(data,'u1',e-t,start+rel)
-            struct.pack_into('<I',blob,base+4+k*4,len(blob) | (pose<<24))
-            projected = project(im,frame,z,ht)
-            encoded = encode(*projected)
-            verify(encoded, *projected)
-            blob += encoded
+            address = add(i*100+pose,z,ht)
+            struct.pack_into('<I',blob,base+4+k*4,address | (pose<<24))
+
+    for height in range(32,40):
+        for pose in angles:
+            for z in range(112,126):
+                address = add(pose & 0x7fff,z,height,bool(pose & 0x8000))
+                struct.pack_into('<I',blob,grid,address)
+                grid += 4
+    print(len(offsets),'unique projections')
     print('Chase views',len(blob),'bytes')
     Path(dest).write_bytes(blob)
 
