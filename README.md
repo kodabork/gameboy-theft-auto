@@ -15,7 +15,7 @@ written from scratch in C. It's inspired by the GTA IV look but has no Rockstar 
 | R | Get out (when slow, or any speed if the car is burning); with A held it is the handbrake | Get in the nearest car (any car) |
 | SELECT | Horn | |
 | START | Pause menu (map, save, radio, stats, garage, camera, quit) | Same |
-| SELECT + START | Toggle FPS counter | |
+| SELECT + START | Toggle FPS counter (off at startup) | |
 
 ## License
 This project is under the **PolyForm Noncommercial License 1.0.0** (see `LICENSE.md`). You may play it,
@@ -24,7 +24,22 @@ cartridges or ROMs of it, or use it in anything commercial without written permi
 copyright holder (kodabork).
 The vehicle sprites are made from CC BY 4.0 models; their creators are credited in `art/fleet/CREDITS.md`.
 
-## Codex preview (unreleased)
+## Waterfront visual update
+
+The title camera glides along the waterfront. The city now has a 14-step
+sky gradient, a suspension bridge on the horizon, stepped towers, stars
+and warm windows after dark. Shop signs use hand-drawn lettering at half
+resolution. A double yellow line separates traffic on wide roads.
+
+The dashboard shows speed in MPH alongside shaded health and vehicle
+condition gauges. Use **START** to see the new pause panel, map and stats.
+Hold **SELECT** and tap **START** to show the frame rate.
+
+For physical play, use the standard build with a 32 KiB SRAM save.
+Keep a backup of any existing save before trying a new build. The cartridge
+ID and save format are unchanged.
+
+## Earlier development builds
 
 ### Test 16 • Driving performance
 

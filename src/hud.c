@@ -122,6 +122,7 @@ void hud_glyph_tile(int g, u32 *tile)       /* 4bpp: 1 = colour, 2 = shadow */
         if (font[g][r] & (16 >> b)) px[r][b] = 1;
     for (int y = 0; y < 8; y++) { u32 row = 0; for (int x = 0; x < 8; x++) row |= (u32)px[y][x] << (x * 4); tile[y] = row; }
 }
+_Static_assert(80 + sizeof font / sizeof font[0] <= 136, "font overlaps gauge tiles");
 int hud_nglyphs(void) { return (int)(sizeof font / sizeof font[0]); }
 #define text text_fb
 #endif
@@ -289,7 +290,7 @@ void hud_px(int x, int y, int c) { put_px(x, y, c); }
 #define MM_ORIGIN TMAP_ORIGIN
 #endif
 #define MAP_PX 160
-static const u16 radar_rgb[16] = { 0, 0x1484, 0x318C, 0x5145, 0x7FFF, 0x7EBA, 0x13FF, 0x13E4, 0x033F, 0x7D08, 0x2529, 0x1A46, 0x3ED8, 0x7FE4, 0x0C7F, 0x7C1F };
+static const u16 radar_rgb[16] = { 0, 0x2082, 0x7399, 0x55C1, 0x7FFF, 0x7EBA, 0x13FF, 0x13E4, 0x033F, 0x7D08, 0x4569, 0x3644, 0x3ED8, 0x7FE4, 0x0C7F, 0x7C1F };
 static int pal_near(const u16 *pal, int r, int g, int b)    /* closest day-palette entry, 5-bit channels */
 {
     int best = 255, bd = 1 << 30;
@@ -418,15 +419,20 @@ static void map_draw(void)
     text(MAP_X0 + MAP_PX - 10, 7, "N", COL_RED, 1);
     /* legend down the two side panels, controls at the bottom */
     static const char *names[10] = { "YOU", "JOB", "BOWL", "POOL", "GUNS", "STORE", "PAWN", "CARS", "CLUBS", "GOLF" };
+    rect(2, 15, 36, 1, COL_YELLOW);
+    rect(202, 15, 36, 1, COL_YELLOW);
+    rect(2, 114, 36, 1, WPAL(MAT_GLASS, 0, 0));
+    rect(202, 114, 36, 1, WPAL(MAT_GLASS, 0, 0));
     text(4, 4, "MAP", COL_YELLOW, 1);
+    text(202, 4, "SHOPS", COL_YELLOW, 1);
     for (int i = 0; i < 10; i++) {
         int px = i < 4 ? 2 : MAP_X0 + MAP_PX + 2, py = 22 + (i < 4 ? i : i - 4) * 14;
         rect(px, py, 5, 5, i == 0 ? COL_WHITE : map_icol[i]);
         text(px + 7, py, names[i], COL_WHITE, 1);
     }
-    text(2, 120, "PAD", COL_WHITE, 1); text(2, 130, "MOVE", COL_WHITE, 1);
-    text(MAP_X0 + MAP_PX + 2, 120, "L/R", COL_WHITE, 1); text(MAP_X0 + MAP_PX + 2, 130, "ZOOM", COL_WHITE, 1);
-    text(MAP_X0 + MAP_PX + 2, 142, "SEL", COL_WHITE, 1); text(MAP_X0 + MAP_PX + 2, 151, "YOU", COL_WHITE, 1);
+    text(2, 120, "PAD", COL_YELLOW, 1); text(2, 130, "MOVE", COL_WHITE, 1);
+    text(MAP_X0 + MAP_PX + 2, 120, "L/R", COL_YELLOW, 1); text(MAP_X0 + MAP_PX + 2, 130, "ZOOM", COL_WHITE, 1);
+    text(MAP_X0 + MAP_PX + 2, 142, "SEL", COL_YELLOW, 1); text(MAP_X0 + MAP_PX + 2, 151, "YOU", COL_WHITE, 1);
     text(2, 151, "B:BACK", COL_WHITE, 1);
 }
 
@@ -563,6 +569,41 @@ static void garage_draw(void)
     text_center(150, h->menu_note ? h->menu_note : preview >= 0 ? "SELECT CUSTOMIZE    SAVE GAME TO KEEP" : "USE SAVE GAME TO KEEP CHANGES", COL_YELLOW, 1);
 }
 
+/* The pause panel leaves the edges of the live view uncovered. Its
+   header uses the same stepped skyline and amber accents as the city. */
+static void city_pause(void)
+{
+    static const u8 towers[] = { 4, 7, 5, 11, 8, 15, 10, 7, 12, 5, 8, 4 };
+    const int slate = WPAL(MAT_ASPHALT, 0, 0);
+    const int ink = WPAL(MAT_GLASS, 0, 0);
+    rect(30, 10, 180, 140, COL_BLACK);
+    rect(32, 12, 176, 24, slate);
+    for (int i = 0; i < 12; i++) {
+        int x = 148 + 5*i, h = towers[i];
+        rect(x, 35-h, 5, h, COL_BLACK);
+        rect(x, 35-h, 1, h, ink);
+        if (h >= 10) rect(x+2, 32-h, 1, 3, COL_BLACK);
+    }
+    rect(32, 35, 176, 1, COL_YELLOW);
+    rect(42, 17, 3, 13, COL_YELLOW);
+    rect(48, 17, 3, 13, COL_YELLOW);
+    text(59, 17, g_hud.menu_title, COL_WHITE, 2);
+    for (int i = 0; i < g_hud.menu_n; i++) {
+        int selected = i == g_hud.menu_sel;
+        int y = 40 + 11*i;
+        if (selected) {
+            rect(32, y-2, 176, 11, ink);
+            rect(32, y-2, 4, 11, COL_YELLOW);
+            text(43, y, ">", COL_YELLOW, 1);
+        }
+        text(56, y, g_hud.menu_item[i], selected ? COL_YELLOW : COL_WHITE, 1);
+    }
+    rect(32, 129, 176, 1, ink);
+    const char *note = g_hud.menu_note;
+    if (note && text_width(note, 1) > 174) rect(16, 132, 208, 15, COL_BLACK);
+    text_center(136, note ? note : "A SELECT     B BACK", note ? COL_YELLOW : COL_WHITE, 1);
+}
+
 void hud_draw(u16 *fb)
 {
     FBH = fb;
@@ -588,7 +629,20 @@ void hud_draw(u16 *fb)
         int step = g_hud.menu_n > 2 ? 17 : 19;
         for (int i = 0; i < g_hud.menu_n; i++) {
             const Img *im = lab[g_hud.title_id[i]][i == g_hud.menu_sel];
-            blit_img(im, (240 - im->w) / 2, img_logo.h + 3 + i * step);   /* just under the logo */
+            int y = img_logo.h + 3 + i * step;
+            int left = (240 - im->w) / 2;
+            if (i == g_hud.menu_sel) {
+                /* Mirrored chevrons stay clear of the logo and labels. */
+                int cy = y + im->h / 2;
+                for (int j = -4; j <= 4; j++) {
+                    int dx = (j < 0 ? -j : j) + 5;
+                    rect(left-dx-2, cy+j, 4, 2, COL_BLACK);
+                    rect(238-left+dx, cy+j, 4, 2, COL_BLACK);
+                    rect(left-dx-1, cy+j, 2, 1, COL_YELLOW);
+                    rect(239-left+dx, cy+j, 2, 1, COL_YELLOW);
+                }
+            }
+            blit_img(im, left, y);   /* just under the logo */
         }
         if (g_hud.menu_n > 2) return;            /* three items fill the space of the hint */
         blit_img(&img_press, (240 - img_press.w) / 2, 143);
@@ -597,8 +651,10 @@ void hud_draw(u16 *fb)
     if (g_hud.dlg_l1) {                          /* story dialogue: RPG-style box with the speaker's portrait */
         /* portraits are switched off until there is art the owner likes (SHOW_PORTRAITS) */
         int face = SHOW_PORTRAITS ? face_of(g_hud.dlg_who) : -1;
-        if (g_hud.cutscene) { rect(0, 0, 240, 12, COL_BLACK); rect(0, 107, 240, 53, COL_BLACK); }
-        else shade_band(107, 160);
+        if (g_hud.cutscene) rect(0, 0, 240, 12, COL_BLACK);
+        rect(0, 107, 240, 53, COL_BLACK);
+        rect(0, 107, 240, 1, WPAL(MAT_GLASS, 0, 0));
+        rect(0, 107, 40, 1, COL_YELLOW);
         int tx = 8, width = 37;
         if (face >= 0) {
             /* 64x64 portrait in a white frame, standing a little above the box like an RPG */
@@ -670,16 +726,18 @@ void hud_draw(u16 *fb)
     }
     if (g_hud.map) { map_draw(); return; }
     if (g_hud.stats_n) {                         /* pause menu > STATS */
-        shade_band(0, 160);
-        text_center(4, "STATS", COL_YELLOW, 2);
-        for (int i = 0; i < g_hud.stats_n; i++) text(20, 22 + i * 9, g_hud.stats_line[i], i & 1 ? COL_WHITE : COL_YELLOW, 1);
+        rect(12, 0, 216, 160, COL_BLACK);
+        text_center(3, "STATS", COL_YELLOW, 2);
+        rect(14, 19, 212, 1, COL_YELLOW);
+        for (int i = 0; i < g_hud.stats_n; i++) {
+            int y = 23 + i*9;
+            if (!(i & 1)) rect(14, y-1, 212, 9, WPAL(MAT_ASPHALT, 0, 0));
+            text(20, y, g_hud.stats_line[i], COL_WHITE, 1);
+        }
         return;
     }
     if (g_hud.menu_n) {                          /* pause menu */
-        shade_band(23, 151);
-        text_center(27, g_hud.menu_title, COL_YELLOW, 2);
-        draw_menu(47);
-        if (g_hud.menu_note) text_center(139, g_hud.menu_note, COL_WHITE, 1);
+        city_pause();
         return;
     }
     if (g_hud.radio_t > 0 && g_hud.radio_name) text_center(4, g_hud.radio_name, COL_YELLOW, 1);   /* radio station */
@@ -695,6 +753,7 @@ void hud_draw(u16 *fb)
         big_num(XR, 16, buf, 1);
         int y = 33;
         spr(XL - 9, y - 1, HA_HEART, 0);                 /* health bar, as wide as the money */
+#ifdef HOST
         rect(XL, y, W, 5, COL_BLACK);
         rect(XL + 1, y + 1, g_hud.hp * (W - 2) / 100, 3, g_hud.hurt_t > 0 ? COL_WHITE : COL_RED);
         y += 7;
@@ -709,6 +768,9 @@ void hud_draw(u16 *fb)
             rect(XL + 1, y + 1, ch * (W - 2) / 100, 2, ch < 12 ? COL_RED : ch < 35 ? COL_YELLOW : COL_WHITE);
             y += 6;
         }
+#else
+        y += g_hud.car_hp >= 0 ? 13 : 7;
+#endif
         if (g_hud.wanted > 0)                            /* stars spread across the column, right-aligned */
             for (int i = 0; i < 5; i++) spr(XR - 8 - (4 - i) * 11, y + 1, i < g_hud.wanted ? HA_STAR_ON : HA_STAR_OFF, 0);
         if (g_hud.weapon >= 0 && g_hud.car_hp < 0) {    /* on foot: the weapon, left of the clock; its ammo left of the money */

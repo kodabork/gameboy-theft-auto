@@ -216,7 +216,14 @@ begin('LAMP')
 for i in range(8): add(Lamp(), i * 2 * np.pi / 8, np.radians(9), 0.05, 96, 145, 8)
 group()
 print('rendering', len(jobs), 'frames', flush=True)
-done = run_all(jobs, os.path.join(os.path.dirname(OUT_BIN), 'cache'))
+# Posed models keep their mesh after rendering. Bound the live meshes
+# by retiring the worker pool between batches, including on a cold build.
+# Consume jobs in order so the palette samples and frame IDs stay stable.
+cache = os.path.join(os.path.dirname(OUT_BIN), 'cache')
+done = []
+while jobs:
+    done.extend(run_all(jobs[:256], cache, procs=min(8, os.cpu_count() or 1)))
+    del jobs[:256]
 frames = [done[f] if isinstance(f, int) else f for f in frames]
 print('rendered', round(time.time() - t0, 1), flush=True)
 

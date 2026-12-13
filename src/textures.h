@@ -10,8 +10,8 @@ extern const TexStyle tex_styles[6];
 extern const unsigned char tex_pixels[];
 #define TEX_PAD 6           /* padding copies of each column's last texel */
 #define TEX_PAL_BASE 224
-#define TEX_NCOL 28
-#define TEX_SIGN_BASE 249
+#define TEX_NCOL 26
+#define TEX_SIGN_BASE 247
 #define TEX_TPM 10          /* texels per metre */
 #define TEX_BYTES 851608
 #endif

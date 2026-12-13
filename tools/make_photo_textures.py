@@ -9,11 +9,12 @@ import sys, os, numpy as np
 from PIL import Image
 sys.path.insert(0, os.path.dirname(__file__))
 import make_facades as MF
+from sky_palette import SKY, STARS
 from make_facades import Facade, C, RES
 
 SRC, OUT_C, OUT_H, PREVIEW = sys.argv[1:5]
 TEX = 10                                   # texels per metre in the game
-TEX_PAL_BASE, TEX_NCOL = 224, 28
+TEX_PAL_BASE, TEX_NCOL = 224, 26  # 250 and 251 are reserved for stars
 # Dedicated colours for near lightboxes. Keep them out of the general
 # texture quantizer so that brickwork and sky reflections never light up.
 NEON = np.array([(225, 43, 52), (255, 224, 145), (83, 202, 240)], np.float32)/255
@@ -141,8 +142,14 @@ def shrink(f):
     y, x = np.mgrid[:h, :w]
     glass = glass_mask(f, w, h)
     # Cool sky highlights across the panes, broken up by frames and blinds.
-    glint = ((2*x + y) % 37 < 6)
-    t[glass] += (0.05 + 0.14*glint[glass, None]) * np.array([0.46, 0.85, 1.0])
+    glint = ((2*x + y) % 37 < 5)
+    reflection = .04 + .15*(1-y/h)**2 + .19*glint
+    t[glass] += reflection[glass, None] * np.array([0.38, 0.84, 1.0])
+    if h == 40:
+        # Contact shade where the facade meets the pavement. Keep the
+        # shop fascia clear for the painted and illuminated signs.
+        t[-4:] *= np.array([.97,.88,.76,.63])[:,None,None]
+        t[12:16] *= np.array([.68,.78,.90,.96])[:,None,None]
     return np.clip(t, 0, 1)
 
 def glass_mask(f, w, h):
@@ -168,10 +175,10 @@ STYLES = [((0, 0, 1, 2), (0, 1, 2, 3), 0),          # 0 brick tenement
           ((8,), (11,), 4)]                         # 5 warehouse
 
 # ------------------------------------------------------------------ variants, palette, data
-haze = np.array((188, 207, 218), np.float32) / 255
+haze = np.array((209, 225, 232), np.float32) / 255
 fog_pct = (0, 20, 46, 80)
-SUN = np.array((1.23, 1.13, 1.01), np.float32)
-SHADE = np.array((0.74, 0.85, 1.01), np.float32)
+SUN = np.array((1.27, 1.15, 1.01), np.float32)
+SHADE = np.array((0.75, 0.87, 1.06), np.float32)
 def variant(rgb, light, fog):
     grey = rgb.mean(-1, keepdims=True)
     c = np.clip((grey + 1.35*(rgb-grey)) * (SUN if light else SHADE), 0, 1)
@@ -185,9 +192,9 @@ def mips(t):
         out.append(np.asarray(im.resize((w, h), Image.BOX)).astype(np.float32) / 255)
     return out
 
-base_rgb = [(68,73,82),(164,160,148),(242,188,58),(77,117,60),(124,62,48),(98,72,58),(136,135,132),(176,156,122),(82,100,116),(43,90,119),(220,222,218),(56,52,50)]
-dark_pct = (76, 83, 80, 88, 74, 74, 78, 76, 66, 86, 82, 74)
-hz = (188, 207, 218)
+base_rgb = [(64,72,88),(184,176,161),(255,194,51),(72,138,83),(124,62,48),(98,72,58),(136,135,132),(176,156,122),(80,103,126),(26,113,145),(239,236,218),(56,52,50)]
+dark_pct = (85, 81, 80, 86, 74, 74, 78, 76, 70, 83, 82, 74)
+hz = (209, 225, 232)
 fixed = {}
 for m in range(12):
     for fg in range(4):
@@ -196,7 +203,7 @@ for m in range(12):
             c = [v[k] + (hz[k] - v[k]) * fog_pct[fg] // 100 for k in range(3)]
             fixed[8 + m * 8 + fg * 2 + l] = (np.clip(np.array(c) // 8, 0, 31) * 8)
 # Reserve warm night colours for actual windows, keeping masonry unlit.
-fix_idx = np.array(sorted(set(fixed) - {73, 75, 77, 79})); fix_rgb = np.array([fixed[i] for i in fix_idx], np.float32) / 255
+fix_idx = np.array(sorted(set(fixed) - set(SKY) - {73, 75, 77, 79})); fix_rgb = np.array([fixed[i] for i in fix_idx], np.float32) / 255
 W_ = np.array((1.0, 1.25, 0.8), np.float32)
 def lab(c): return np.sqrt(np.clip(c, 0, 1)) * W_
 samp = []
@@ -219,7 +226,7 @@ free_rgb = np.clip(((free / W_) ** 2 * 31).round() / 31, 0, 1)
 pal_idx = np.concatenate([fix_idx, np.arange(TEX_PAL_BASE, TEX_PAL_BASE + NATURAL)])
 pal_rgb = np.concatenate([fix_rgb, free_rgb]); P = lab(pal_rgb)
 BAYER = (np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]], np.float32) + 0.5) / 16 - 0.5
-def quant(img, amp=0.035):
+def quant(img, amp=0.026):
     H, W = img.shape[:2]
     yy, xx = np.mgrid[0:H, 0:W]
     d = np.clip(img + (BAYER[yy & 3, xx & 3] * amp)[..., None], 0, 1)
@@ -230,13 +237,26 @@ def quant(img, amp=0.035):
 blob = bytearray(); meta = []; preview = []
 for tile, t in enumerate(tiles):
     ms = mips(t)
+    if NS <= tile < NS+NG:
+        signs.small_sign(ms[1], GSIGN[tile-NS])
     lights = []
     for img in ms:
         h, w = img.shape[:2]
         if tile in (0, 2, 4, 7):
             y, x = np.mgrid[:h, :w]
             pane = x < w//2 if tile in (0, 7) else x >= w//2
-            lights.append(glass_mask(STOREY[tile], w, h) & pane & (y < h*0.62))
+            # Leave the sash and blinds visible across lit panes.
+            lit = glass_mask(STOREY[tile], w, h) & pane & (y < h*.63)
+            if w >= 20:
+                lit &= (x != (w*11//40 if tile in (0,7) else w*29//40)) & (y != h*3//7)
+            lights.append(lit)
+        elif tile >= NS + NG + NC:
+            # Keep the mullions in the scan. Only illuminate cool,
+            # mid-tone glass in a few irregular groups of offices.
+            y, x = np.mgrid[:h, :w]
+            r, g, b = img.transpose(2,0,1)
+            rooms = ((x*8//w)*13 + (y*4//h)*7 + tile*3) % 11
+            lights.append((rooms < 4) & (b > r*1.04) & (g > .22) & (g < .64))
         else:
             lights.append(None)
     offs = []
@@ -250,6 +270,8 @@ for tile, t in enumerate(tiles):
                     # Restrict light to painted sign pixels at close range.
                     mask = sign_masks[tile-NS].resize((img.shape[1],img.shape[0]), Image.BOX)
                     sign = np.asarray(mask) > 145
+                    if m == 1 and GSIGN[tile-NS] in signs.SMALL_SIGNS:
+                        sign[:7,2:-2] = True
                     r, g, b = img.transpose(2,0,1)
                     q[sign & (r > .58) & (g < .55*r)] = SIGN_BASE
                     q[sign & (r > .80) & (g > .65)] = SIGN_BASE+1
@@ -261,6 +283,7 @@ for tile, t in enumerate(tiles):
                 qt = q.T.astype(np.uint8)                              # column-major, one column per row
                 blob += np.concatenate([qt] + [qt[:, -1:]] * TEX_PAD, 1).tobytes()   # + TEX_PAD copies of the last texel
     meta.append((t.shape[1], t.shape[0], offs))
+assert set(blob).isdisjoint(SKY + STARS)
 L = ['/* generated by tools/make_photo_textures.py from CC0 photo textures (art/cc0) and original details */',
      '#include "textures.h"', '']
 # wall_columns in render.c indexes these shapes by width.

@@ -105,3 +105,34 @@ def garage(t):
     put(t, 'NO PARKING', 'cond', 6, 19, 5, C(250, 250, 250), outline=C(170, 20, 20), maxw=34)
 SIGNS = {'pizza': sals_pizza, 'deli': lucky_deli, 'bodega': bodega, 'laundry': suds, 'bar': rusty_nail, 'diner': rosas_diner,
          'nails': nails, 'grocery': fresh_market, 'cafe': cafe_luna, 'hardware': bolt_hardware, 'lobby': lobby_number, 'garage': garage}
+
+# At half resolution a 9 px typeface turns into a blur. Hand-set the short
+# names on a three by five grid instead. Each octal digit describes one row.
+SMALL_TYPE = dict(A='25755', B='65656', C='34443', D='65556', E='74647',
+                  F='74644', G='34553', H='55755', I='72227', L='44447',
+                  N='57775', O='25552', P='65644', R='65655', S='34216',
+                  T='72222', U='55552', Z='71247')
+SMALL_SIGNS = {
+    'deli': ('DELI', (245,240,207), (12,64,44)),
+    'pizza': ('PIZZA', (153,22,32), (255,218,118)),
+    'bodega': ('BODEGA', (251,207,73), (98,25,25)),
+    'laundry': ('SUDS', (19,61,123), (157,231,255)),
+    'bar': ('BAR', (32,25,47), (255,67,88)),
+    'diner': ('DINER', (246,228,180), (174,25,32)),
+    'nails': ('NAILS', (249,172,181), (81,28,60)),
+    'grocery': ('FRESH', (17,84,55), (246,237,190)),
+    'cafe': ('CAFE', (40,28,36), (255,213,125)),
+    'hardware': ('BOLT', (241,131,41), (40,24,21)),
+}
+
+def small_sign(img, key):
+    if key not in SMALL_SIGNS: return
+    word, board, ink = SMALL_SIGNS[key]
+    start = (img.shape[1] - len(word)*4 + 1)//2
+    img[:7, 2:-2] = C(*board)
+    img[7, 2:-2] *= .55
+    for i, ch in enumerate(word):
+        for y, bits in enumerate(SMALL_TYPE[ch]):
+            for x in range(3):
+                if int(bits) & (4 >> x):
+                    img[1+y, start+i*4+x] = C(*ink)

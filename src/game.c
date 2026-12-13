@@ -5189,12 +5189,21 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         cam->x = cx; cam->y = cy;
         cam->gh = ground_h(cx, cy); cam->h = cam->gh + M(0.85); cam_rel_h = M(0.85);   /* low, so both stand above the subtitles */
     }
-    if (gstate == GS_TITLE) {               /* slow orbit over the city */
+    if (gstate == GS_TITLE) {
         int a = (title_t >> 7) & 4095;
+#ifdef NEWMAP
+        /* Glide along the harbour without crossing buildings or the shore. */
+        int angle = 170 + (isin(a) >> 6);
+        cam->c = icos(angle); cam->s = isin(angle);
+        cam->x = M(730) + ((icos(a) * M(18)) >> 14);
+        cam->y = M(1460) + ((isin(a) * M(75)) >> 14);
+        cam->gh = ground_h(cam->x, cam->y); cam->h = cam->gh + M(5); cam_rel_h = M(5);
+#else
         int cx = 4 * 1024 + M(6), cy = 4 * 1024 + M(6);
         cam->c = icos(a + 2048 + 300); cam->s = isin(a + 2048 + 300);
         cam->x = cx + ((icos(a) * M(70)) >> 14); cam->y = cy + ((isin(a) * M(70)) >> 14);
         cam->gh = ground_h(cam->x, cam->y); cam->h = cam->gh + M(14); cam_rel_h = M(14);
+#endif
     }
 
     sp = out; nsp = 0; cm = cam;

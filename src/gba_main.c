@@ -58,11 +58,25 @@ static void make_tiles(void)
             OBJ_TILES[g * 8 + y] = row;
         }
     }
-    PAL_OBJ[1] = 0x7FFF; PAL_OBJ[2] = 0x0842;
+    PAL_OBJ[1] = 0x7FFF; PAL_OBJ[2] = 0x1461;
+    /* Speed units in the two free tiles just before the radar. */
+    static const char mph[5][16] = {
+        "#...# ###  #.#", "##.## #..# #.#", "#.#.# ###  ###",
+        "#...# #    #.#", "#...# #    #.#"
+    };
+    for (int y = 0; y < 8; y++) for (int half = 0; half < 2; half++) {
+        u32 bits = 0;
+        for (int x = 0; x < 8; x++) {
+            int i = x + 8*half;
+            int ink = y >= 1 && y <= 5 && i && mph[y-1][i-1] == '#';
+            bits |= (u32)(ink ? 4 : y == 7 ? 5 : 2) << (4*x);
+        }
+        OBJ_TILES[(14+half)*8+y] = bits;
+    }
     /* Eight individually shaded boost cells. The dark inset stays visible
        over pale road surfaces even with an empty tank. */
     for (int y = 0; y < 8; y++) {
-        u32 fill = y == 2 ? 0x24444442 : y == 5 ? 0x25555552 : 0x23333332;
+        u32 fill = y == 2 ? 0x24444422 : y == 5 ? 0x22555552 : y == 3 ? 0x23333322 : 0x22333332;
         OBJ_TILES[12 * 8 + y] = y >= 2 && y <= 5 ? fill : 0x22222222;
         OBJ_TILES[13 * 8 + y] = y >= 2 && y <= 5 ? 0x26666662 : 0x22222222;
     }
@@ -70,6 +84,16 @@ static void make_tiles(void)
     PAL_OBJ[4] = (31 << 10) | (31 << 5) | 20;
     PAL_OBJ[5] = (22 << 10) | (15 << 5) | 2;
     PAL_OBJ[6] = (10 << 10) | (6 << 5) | 4;
+    /* The final nine colours of bank zero are reserved for the gauges. */
+    static const u16 gauge_pal[] = {
+        0x39ff, 0x14fe, 0x0c74, 0x6ef2, 0x1bff, 0x08fb, 0x4dc9, 0x4e18, 0x34c4
+    };
+    for (int i = 0; i < 9; i++) PAL_OBJ[7+i] = gauge_pal[i];
+    static const u32 rear_view[] = {
+        0x00222200, 0x02111120, 0x21dddd12, 0x21111112,
+        0x288ee882, 0x22222222, 0x02000020, 0
+    };
+    for (int y = 0; y < 8; y++) OBJ_TILES[152*8+y] = rear_view[y];
     /* HUD text glyphs (tiles 592..), palette banks 2 white, 3 yellow, 4 red, 5 black */
     for (int g = 0; g < hud_nglyphs(); g++) { u32 t[8]; hud_glyph_tile(g, t); for (int y = 0; y < 8; y++) OBJ_TILES[(80 + g) * 8 + y] = t[y]; }
     static const u16 tcol[4] = { 0x7FFF, 0x03FF, 0x10DF, 0x0000 };
@@ -82,8 +106,11 @@ static void make_tiles(void)
 
 static void text_objs(void)
 {
-    int n = g_ntxt;
-    for (int i = 0; i < MAX_TXT; i++) {
+    /* All unused objects start hidden. Retire only last frame's surplus. */
+    static int last_count;
+    int n = g_ntxt, limit = n > last_count ? n : last_count;
+    last_count = n;
+    for (int i = 0; i < limit; i++) {
         volatile u16 *o = OAM + (24 + i) * 4;
         if (i >= n) { o[0] = 0x0200; continue; }
         const TxtObj *t = &g_txt[i];
@@ -101,6 +128,45 @@ static void set_sprite(int i, int x, int y, int glyph_id)
     o[0] = (u16)(y & 255);
     o[1] = (u16)(x & 511);
     o[2] = (u16)(512 + glyph_id);
+}
+
+/* Two 32x8 objects per gauge. Local tiles 136..151 sit between
+   the font and HUD art. Only rewrite their pixels when the value changes. */
+static void gauge(int car, int value, int flash)
+{
+    static int previous[2];
+    int state = value < 0 ? 0 : 1 + value + (flash << 8);
+    if (state == previous[car]) return;
+    previous[car] = state;
+    int tile = 136 + car*8;
+    int first = car ? 21 : 17;
+    if (car) set_sprite(19, 164, 38, state ? 152 : -1);
+    for (int half = 0; half < 2; half++) {
+        volatile u16 *o = OAM + (first + half)*4;
+        o[0] = state ? 0x4000 | (car ? 39 : 32) : 0x0200;
+        o[1] = 0x4000 | (173 + half*32);
+        o[2] = 512 + tile + half*4;
+    }
+    if (!state) return;
+    int end = 1 + (value*62 + 50)/100;
+    int red = car ? value < 12 : !flash;
+    int amber = car && !red && value < 35;
+    u32 top = red ? 7 : amber ? 11 : 1;
+    u32 body = red ? 8 : amber ? 11 : 10;
+    u32 bottom = red ? 9 : amber ? 12 : 13;
+    for (int i = 0; i < 8; i++) {
+        volatile u32 *p = OBJ_TILES + (tile+i)*8;
+        int n = end - 8*i;
+        u32 mask = n >= 8 ? ~0u : n <= 0 ? 0 : (1u << (4*n))-1;
+        u32 edge = i == 0 ? 15 : i == 7 ? 0xf0000000 : 0;
+        u32 fill = mask & ~edge & 0x11111111;
+        u32 back = (0x66666666 & ~(mask | edge)) | (0x22222222 & edge);
+        p[0] = p[4] = 0x22222222;
+        p[1] = back | fill*top;
+        p[2] = back | fill*body;
+        p[3] = back | fill*bottom;
+        p[5] = p[6] = p[7] = 0;
+    }
 }
 
 static void draw_number(int first, int x, int y, int v, int digits)
@@ -255,12 +321,12 @@ int main(void)
     REG16(0x04000208) = 1;                /* IME */
     REG_TM2D = 0; REG_TM2CNT = 0x0083;          /* 16384 Hz free-running timer */
     u16 last = REG_TM2D;
-    int fps_acc = 0, fps_frames = 0, fps = 0, show_fps = 1;
+    int fps_acc = 0, fps_frames = 0, fps = 0, show_fps = 0;
     u16 prev = 0;
     EWRAM_BSS static u32 radar_buf[64 * 8];
     u32 frame_n = 0;
     /* 13 gun pickup (cyan), 14 health cross (red), 15 gun outline (white) */
-    static const u16 radar_pal[16] = { 0, 0x1861, 0x66F3, 0x59E0, 0x7FFF, 0x7EBA, 0x13FF, 0x13E4, 0x033F, 0x7D08, 0x3547, 0x2685, 0x3ED8, 0x7FE4, 0x0C7F, 0x7C1F };
+    static const u16 radar_pal[16] = { 0, 0x2082, 0x7399, 0x55C1, 0x7FFC, 0x7EBA, 0x13FF, 0x13E4, 0x033F, 0x7D08, 0x4569, 0x3644, 0x3ED8, 0x7FE4, 0x0C7F, 0x7C1F };
     for (int i = 0; i < 16; i++) PAL_OBJ[16 + i] = radar_pal[i];
     REG_DISPCNT = 0x0004 | 0x0400 | 0x1000 | 0x0040;   /* mode 4, BG2, OBJ, 1D */
 #if defined(BENCH) || defined(DEBUG_SWEEP)
@@ -318,6 +384,9 @@ int main(void)
         game_update(keys, dt);
         {   /* day and night: re-tint the palette whenever the minute changes (daylight on the 2D screens) */
             int m = game_daylight_screen() ? 12 * 60 : game_tod();
+            /* Full daylight and deep night have constant palettes. */
+            if (m >= 450 && m <= 1050) m = 720;
+            else if (m < 270 || m >= 1260) m = 0;
             if (m != tod_shown) { tod_shown = m; palette_tod(PAL_BG, day_pal, m); }
             static int map_pal;                  /* the city map borrows sky entries 1..6 for its markers */
             if (g_hud.map) { for (int i = 0; i < 7; i++) PAL_BG[1 + i] = map_marker_rgb[i]; map_pal = 1; }
@@ -362,8 +431,17 @@ int main(void)
         if (show_fps && !g_hud.title && !g_hud.mini && !g_hud.map && !g_hud.garage_open) { set_sprite(0, 4, 4, 11); draw_number(1, 12, 4, fps, 2); }
         else for (int i = 0; i < 3; i++) set_sprite(i, 0, 0, -1);
         int hide = g_hud.title || g_hud.dlg_l1 || g_hud.menu_n || g_hud.shop || g_hud.mini || g_hud.stats_n || g_hud.map || g_hud.garage_open;
-        if (g_hud.in_car && !hide) draw_number(4, 212, 148, g_hud.speed_mph, 3);
-        else for (int i = 4; i < 7; i++) set_sprite(i, 0, 0, -1);
+        gauge(0, hide ? -1 : g_hud.hp < 0 ? 0 : g_hud.hp, g_hud.hurt_t > 0);
+        gauge(1, hide ? -1 : g_hud.car_hp, 0);
+        if (g_hud.in_car && !hide) {
+            draw_number(4, 197, 149, g_hud.speed_mph, 3);
+            OAM[16*4] = 0x4000 | 150;  /* horizontal 16x8 */
+            OAM[16*4+1] = 219;
+            OAM[16*4+2] = 512 + 14;
+        } else {
+            for (int i = 4; i < 7; i++) set_sprite(i, 0, 0, -1);
+            OAM[16*4] = 0x0200;
+        }
         set_sprite(7, 116, 120, g_hud.near_car && !hide ? 10 : -1);
         if (radar_new) for (int i = 0; i < 64 * 8; i++) OBJ_TILES[16 * 8 + i] = radar_buf[i];    /* radar tiles 528.. */
         text_objs();
@@ -380,7 +458,7 @@ int main(void)
             } else o[0] = 0x0200;
         }
         { volatile u16 *o = OAM + 20 * 4; o[0] = hide ? 0x0200 : (u16)(94 & 255); o[1] = (u16)(2 | 0xC000); o[2] = (u16)((512 + 16) | (1 << 12)); }
-        for (int i = 0; i < 8; i++)            /* nitro bar, bottom left */
+        for (int i = 0; i < 8; i++)            /* nitro bar, bottom centre */
             set_sprite(8 + i, 88 + i * 8, 150, g_hud.in_car && !hide ? (g_hud.nitro > i * 125 + 62 ? 12 : 13) : -1);
     }
 }

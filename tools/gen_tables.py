@@ -1,5 +1,6 @@
 # Generates lookup tables for the engine (sin, reciprocal depth, row distance, ground tile, atan).
 import math, sys
+from sky_palette import SKY, CLOUD
 FX, FY, HORIZON = 86, 172, 80
 out = []
 def arr(ctype, name, vals, per=16):
@@ -55,37 +56,59 @@ for k in (40, 72, 104):
 def panorama():
     width = 1024
     rng = random.Random(71)
-    sky = [[min(5, (y+6)//14) for y in range(81)] for x in range(width)]
+    # Use the extra palette steps instead of spatial dithering. The
+    # angular sampling skips columns at the centre of the screen, which
+    # makes regular dithers shimmer while turning.
+    row = [SKY[min(len(SKY)-1, y//5)] for y in range(81)]
+    sky = [row.copy() for x in range(width)]
 
     def rect(x, y, w, h, p):
         for i in range(x,x+w):
             for j in range(max(y,0),min(y+h,81)):
                 sky[i % width][j] = p
 
-    # Wind-swept banks with a bright upper rim and a blue-grey underside.
-    for k in range(28):
-        x = k*37+rng.randrange(-8,9)
-        y = rng.choice([13,21,31,42,50,56])+rng.randrange(-3,4)
-        w = rng.randrange(22,67)
-        lobes = [(rng.randrange(w), rng.randrange(4,13), rng.randrange(2,10)) for _ in range(7)]
+    # Two star colours exactly track the underlying zenith bands by day.
+    # Place before clouds, so no stars ever shine through a cloud bank.
+    for x in range(0,width,8):
+        i, y = x+rng.randrange(8), rng.randrange(10)
+        if sky[i][y] < 2:
+            sky[i][y] += 250
+
+    # A low sun over the harbour. The cool rim becomes moonlight at night.
+    for dx in range(-20,21):
+        for dy in range(-20,21):
+            r = math.hypot(dx,dy)
+            x,y = 994+dx,37+dy
+            if r < 7: sky[x][y] = 254
+            elif r < 8: sky[x][y] = 6
+            elif r < 16:
+                sky[x][y] = SKY[min(13, y//5 + round((16-r)*.55))]
+
+    # Layered cumulus, with broken horizontal wisps below the cloud deck.
+    for k in range(24):
+        x = k*43+rng.randrange(-12,12)
+        y = rng.choice([15,25,36,46,52,57])+rng.randrange(-3,4)
+        w = rng.randrange(29,77)
+        lobes = [(rng.randrange(w), rng.randrange(4,14), rng.randrange(3,13)) for _ in range(8)]
         for i in range(w):
             top = max(h*(1-((i-c)/r)**2) for c,r,h in lobes)
-            h = round((max(0,top)+1)*math.sin(math.pi*i/w)**.5)
+            h = round((max(0,top)+1)*math.sin(math.pi*i/w)**.55)
             if h < 1: continue
-            base = y+round(math.sin(i*.17+k))
+            base = y+round(math.sin(i*.13+k))
             rect(x+i,base-h,1,h,7)
             if h >= 2: rect(x+i,base-h,1,max(1,h*2//3),6)
-            if h > 4 and i % 3: rect(x+i,base,1,1,4)
+            if h > 5: rect(x+i,base-1,1,1,4)
         rect(x+w+3,y-2,rng.randrange(3,10),1,7)
+        rect(x+w//3,y+2,rng.randrange(5,16),1,7)
 
-    # Two depths of distant, stepped buildings with rooftop equipment.
-    # Indices 72..79 are the glass material, with four fog levels.
+    # The glass fog ramps give three depths of skyline. Light-facing
+    # windows warm up with the same palette entries as the street facades.
     for layer in range(2):
         x = 0
         while x < width:
-            w = rng.randrange(4,11)
-            height = rng.randrange(4,13) if layer == 0 else rng.randrange(3,9)
-            if rng.random() < .14: height += rng.randrange(4,10)
+            w = rng.randrange(5,13)
+            height = rng.randrange(5,16) if layer == 0 else rng.randrange(3,10)
+            if 925 < x < 1010: height = max(2,height//2)
             y = 81-height
             shade, sun = (78,79) if layer == 0 else (76,77)
             rect(x,y,w,height,shade)
@@ -98,10 +121,36 @@ def panorama():
             for j in range(y+2,80,3):
                 if rng.random() < .6: rect(x+w//2,j,1,1,sun)
             x += w+rng.randrange(1,5)
+
+    # Setbacks, aerials and unevenly lit floors on landmark towers.
+    for x,h in [(13,25),(138,21),(362,27),(388,19),(580,23),(785,26),(893,20)]:
+        for inset, rise in [(0,0),(1,5),(3,9)]:
+            y = 81-h+rise
+            half = 2+inset
+            rect(x-half,y,half*2+1,81-y,76)
+            rect(x-half,y,half,81-y,77)
+            for j in range(y+1, min(y+rise+4,81),2):
+                for i in range(x,x+half,2):
+                    if rng.randrange(3)==0: rect(i,j,1,1,75)
+        rect(x,74-h,1,7,76)
+        rect(x,74-h,1,1,73)
+
+    # Cable bridge across a gap in the distant waterfront.
+    for i in range(-46,47):
+        y = 58 + round(12*(1-(i/25)**2)) if abs(i)<25 else 58+round((abs(i)-25)*.78)
+        rect(966+i,y,1,2,74)
+        if i%4 == 0: rect(966+i,y,1,74-y,76)
+    rect(920,74,93,2,74)
+    for x in (941,991):
+        rect(x-2,56,5,25,74)
+        rect(x-1,61,3,13,78)
+        rect(x-2,56,1,25,75)
+        rect(x-2,55,1,1,73)
     # Four consecutive rows per aligned ARM load, with the last word padded.
     return [int.from_bytes(bytes(column[y:y+4]), 'little')
             for column in sky for y in range(0, 81, 4)]
 
+arr("unsigned char", "sky_slots", SKY + CLOUD)
 arr("unsigned int", "sky_panorama", panorama(), 10)
 arr("unsigned char", "ground_tile", t, 32)
 arr("int", "recip_atan", [0] + [round((256 << 16) / n) for n in range(1, 512)], 8)

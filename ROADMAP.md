@@ -13,41 +13,41 @@ across the fleet and look for camera clipping on hills with tall vehicles.
 ## Driving performance and release
 
 Target 30 FPS with a 23 FPS minimum during driving, including hills and turns.
-Hold ROM distribution until the full retail build meets the target. Check full
-assets, normal startup, saves, timing and sound on physical hardware before release.
+The owner requested a retail build for hardware playtesting after this visual
+pass. Verify startup, game saves, timing, sound and the gauges on a physical
+GBA before publishing a release.
 
-The map now shares identical 4 × 4 blocks of ground cells. Each cell stores
-a global road segment ID or its surface and base colour. Regenerate
-`build/newmap/newmap.bin` with `tools/gen_map.py` when updating from format 1.
-The map shrank by 312,032 bytes. All 2,359,296 cells matched the previous
-segment, surface and colour data. Wall rendering uses some of the freed RAM
-for texture offsets and style pointers. Building visibility checks can stop
-as soon as the corners rule out every rejection plane.
-
-Fixed-clock emulator drives compare d590163 with this revision using identical
-preview assets and inputs. Long frames took at least four display refreshes.
+The waterfront build uses the complete sprite set. A fixed-clock emulator
+replayed the same inputs as 72a7548. The city run uses the unmodified retail
+ROM. Other routes change only the starting location. Long frames took at
+least four display refreshes.
 
 | Driving section | Frames | Previous FPS | Current FPS | Long frames before → after |
 |---|---:|---:|---:|---:|
-| City | 96 | 20.41 | 20.70 | 2 → 2 |
-| Heights | 76 | 21.21 | 21.62 | 0 → 0 |
-| Cliffside | 76 | 23.52 | 23.89 | 0 → 0 |
-| Gull Island | 186 | 20.92 | 21.57 | 14 → 10 |
-| Heights bend | 166 | 20.49 | 20.87 | 4 → 1 |
-| Combined | 600 | 21.04 | 21.50 | 20 → 13 |
+| City | 96 | 20.70 | 21.00 | 2 → 1 |
+| Heights | 76 | 21.62 | 21.93 | 0 → 0 |
+| Cliffside | 76 | 23.89 | 24.15 | 0 → 0 |
+| Gull Island | 186 | 21.57 | 21.83 | 10 → 9 |
+| Heights bend | 166 | 20.87 | 21.14 | 1 → 1 |
+| Combined | 600 | 21.50 | 21.77 | 13 → 11 |
 
-All 600 driving frames matched the previous build's framebuffer checksums
-before hardware sprites, car position, heading and speed. Of 209 screenshots
-including hardware sprites, three differed within the HUD or radar only.
-The three code regions in video memory stayed unchanged during the five drives.
-The mixed 460-frame city run reached 25.65 FPS and includes stationary scenes.
+Position, heading and speed matched for all 600 driving frames. Repeating
+the visual pass with the previous sprite set gave the same route averages.
+The three code regions in video memory stayed unchanged. The retail ROM
+is 29,299,972 bytes. An emulator smoke test saved a game, restarted with
+the resulting SRAM and loaded it through Continue.
+
+The 14 sky steps share palette slots with unused near brick and shaded
+silver variants. Keep these slots out of the facade quantizer and road
+markings. Local OBJ tiles 136–152 hold the health and condition gauges
+and the car icon. They update only when their values or visibility change.
 
 The profiler models a single cycle for Thumb fetches in video memory. Verify
 the gain on hardware, especially under heavy sprite load. Compare against
 a build with `-DNO_VRAM_CODE` in EXTRA_CF to isolate video bus contention.
 Keep the two page gaps and OBJ tiles 260–383 reserved when changing HUD art.
 
-Gull Island accounts for ten of the thirteen long frames. Profile wall texture
+Gull Island accounts for nine of the eleven long frames. Profile wall texture
 sampling and sprite drawing there, then retest the Heights bend. With a matching Gull Island benchmark build,
 check the code regions and profile only the long frames using these commands.
 

@@ -977,10 +977,13 @@ __attribute__((section(".romcode"))) static void nm_zones_init(void)
                    colour is a cooler asphalt tone and never glows at night. */
                 int lane = (c == NM_C_AVENUE || c == NM_C_HIGHWAY) ? w / 2 : w;
                 int offset = a >= lane ? a - lane : a;
-                z = (offset >= lane/2 - 4 && offset < lane/2 + 4) ? 8 + MAT_GLASS * 8 : NB_ASPH;
+                int track = offset - lane/2;
+                if (track < 0) track = -track;
+                z = track < 5 ? 8 + MAT_GLASS * 8 : NB_ASPH;
+                if (track == 6) z = NB_ASPH - 1;
                 if (ln) {
                     if (c == NM_C_AVENUE || c == NM_C_HIGHWAY) {
-                        if (a == 0) z = NB_YEL;                       /* double yellow centre line */
+                        if (a == 1) z = NB_YEL;                       /* double yellow centre line */
                         else if (a == w / 2 || a == w / 2 + 1) z = NZ_DASHW;            /* lane divider */
                         else if (c == NM_C_HIGHWAY && a == w - 3) z = NB_WHITE;   /* edge line */
                     } else if (a == 0) z = NZ_DASHY;                  /* two-lane street: dashed centre line */
@@ -990,7 +993,7 @@ __attribute__((section(".romcode"))) static void nm_zones_init(void)
             } else if (c == NM_C_HIGHWAY) z = NZ_SIDE;
             else if (a == w) z = NB_WHITE;
             else if (a <= w + 2) z = 8 + MAT_SIDEWALK * 8;                /* kerb */
-            else if (a < w + 24) z = 8 + MAT_SIDEWALK * 8 + 1;        /* 3 m sidewalk */
+            else if (a < w + 24) z = 8 + MAT_SIDEWALK * 8 + (a != w+17);        /* 3 m sidewalk */
             else z = NZ_SIDE;
             /* A negative lat shifts down, so -1 mirrors 0. Write both
                halves directly and extend the outermost band to the ends. */

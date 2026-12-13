@@ -9,6 +9,33 @@ int main(int argc, char **argv)
     FILE *tf = fopen("../build/terrain.bin", "rb"); fread(terrain_m, 1, sizeof terrain_m, tf); fread(terrain_r, 1, sizeof terrain_r, tf); fread(radar_map, 1, sizeof radar_map, tf); fclose(tf);
 #ifdef NEWMAP
     { void nm_init(void); nm_init(); }         /* new map: load build/newmap/newmap.bin */
+    if (argc > 1 && argv[1][0] == 's') {
+        u16 day[256], live[256];
+        for (int i = 0; i < 256; i++) day[i] = 0xffff;
+        palette_build(day);
+        for (int i = 0; i < 256; i++) assert(day[i] <= 0x7fff);
+        for (int i = 0; i < 16; i++) {
+            int slot = sky_slots[i];
+            assert(slot < 8 || (slot >= 40 && slot <= 43) ||
+                   (slot >= 88 && slot <= 94 && !(slot & 1)));
+            for (int j = 0; j < i; j++) assert(slot != sky_slots[j]);
+        }
+        for (int m = 0; m < 1440; m++) {
+            for (int i = 0; i < 256; i++) live[i] = 0xffff;
+            palette_tod(live, day, m);
+            for (int i = 0; i < 252; i++) {
+                assert(live[i] <= 0x7fff);
+                if (m >= 450 && m <= 1050) assert(live[i] == day[i]);
+            }
+            for (int i = 252; i < 256; i++) assert(live[i] == 0xffff);
+            for (int i = 0; i < 2; i++) {
+                if (m == 0) assert(live[250+i] != live[i]);
+                if (m == 720) assert(live[250+i] == live[i]);
+            }
+        }
+        puts("All 1440 sky and city palettes restore cleanly and preserve HUD colours");
+        return 0;
+    }
     if (argc > 1 && argv[1][0] == 'g') {
         /* Verify the broad phase against the exact tables, including bridge
            segments with water on just one side and inclusive rail bounds. */
