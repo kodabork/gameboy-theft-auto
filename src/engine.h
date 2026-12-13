@@ -56,7 +56,10 @@ enum { MAT_ASPHALT, MAT_SIDEWALK, MAT_YELLOW, MAT_GRASS, MAT_BRICK, MAT_BROWN,
 
 typedef struct { s16 x0, y0, x1, y1; u16 h; s16 base; u8 mat, wmat; } Building;   /* base: ground level of the pad */
 
-typedef struct { int x, y, h, c, s, gh; } Camera;   /* h: eye height (absolute), gh: ground under it; c,s Q14 */
+typedef struct {
+    int x, y, h, c, s, gh;
+    int focus, focus_z;  /* subject index and exact boom length, zero depth for a free camera */
+} Camera;   /* h: eye height (absolute), gh: ground under it; c,s Q14 */
 
 /* A sprite to draw: world ground position + frame index into spr_frames */
 typedef struct { int x, y; u16 frame; s16 h; u16 mods; } Sprite;   /* h: absolute height of the sprite's base (units) */

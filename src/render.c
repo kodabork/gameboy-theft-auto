@@ -128,6 +128,11 @@ static s16 col_gfl[SCR_W];               /* first row of ground below the neares
    ground rises in front of them; sprites stand on it and are cut the same way. A view with no hills in
    it (hills_frame = 0) draws as flat ground at its height (href). */
 #define HILL_FN __attribute__((noinline, section(".romcode"), THUMB_FN))   /* once a frame: compact Thumb in ROM */
+#if defined(NEWMAP) && !defined(HOST) && !defined(NO_VRAM_CODE)
+#define HILL_FAST FAST_CODE(0) __attribute__((THUMB_FN))
+#else
+#define HILL_FAST HILL_FN
+#endif
 #ifdef __arm__
 #define TH_INL static inline __attribute__((always_inline, target("thumb")))
 #else
@@ -204,7 +209,7 @@ void hill_sample(s16 *out, int x16, int y16, int dx, int dy);   /* vfill.s: 18 x
 u32 hill_march(int camh, s32 yp16, s16 *row_z);                 /* vfill.s: the march in hill_prep; ycur | k << 16 */
 TH_INL u32 th_recip24(u32 d) { int sh = 0; while (d > 511) { d >>= 1; sh++; } return rcp24[d] >> sh; }
 /* is anything but flat ground in view? Then build the profile and the depth of every ground row. */
-static HILL_FN void hill_prep(void)
+static HILL_FAST void hill_prep(void)
 {
     const int c = C->c, s = C->s, far = 4000, side = 2800;
     int xs[3] = { C->x, C->x + ((c * far + s * side) >> 14), C->x + ((c * far - s * side) >> 14) };
@@ -289,7 +294,7 @@ TH_INL int th_wall_oc(int z, int iz)                /* first row of nearer groun
     if (o >= SCR_H) { int y = HORIZON + (((C->h - th_hp_at(z)) * iz) >> 16); if (y > 16000) y = 16000; if (y > o) o = y; }
     return o;
 }
-static HILL_FN s32 wall_occl(int sx0, int sx1, int z0, int z1, int iz0, int iz1, int c0, s32 *doc)   /* once per wall */
+static HILL_FAST s32 wall_occl(int sx0, int sx1, int z0, int z1, int iz0, int iz1, int c0, s32 *doc)   /* once per wall */
 {
     int o0 = th_wall_oc(z0, iz0), o1 = th_wall_oc(z1, iz1);
     int den = sx1 - sx0, num = (c0 << 8) + 128 - sx0;           /* screen x, 8.8 */
@@ -1591,7 +1596,7 @@ extern const u8 mod_data[];
 __attribute__((noinline,section(".romcode")))
 const u8 *custom_pixels(int id, unsigned mods, const u8 *src)
 {
-    EWRAM_BSS static u8 pixels[14500];
+    EWRAM_BSS static u8 pixels[15000];
     static unsigned cached;
     mods &= 255;
     if (!mods || id >= CAR_NSETS * CAR_SET_FRAMES) return src;
@@ -1785,6 +1790,7 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned 
     cent++;
     /* source columns of the pair: ((((px << 8) + 128 - xl) * i4) >> 4) >> 16, stepped by an exact add */
     const int xst = 512 * i4, xhalf = 256 * i4;
+    int pad = (f - spr_frames < CAR_NSETS * CAR_SET_FRAMES) ? 2 : SPR_PAD_R;
     int xa = (((cs << 9) + 128 - xl) * i4);
     int mt = -1, me = -1, mr0 = 0, mr1 = 0;            /* last row bounds worked out (pair path) */
     for (int c = cs; c < ce; c++, xa += xst) {
@@ -1807,7 +1813,7 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned 
         int ta = (ea >> 16) & 255, enda = ea >> 24, tb = (eb >> 16) & 255, endb = eb >> 24;
         const u8 *sa = pix + (ea & 0xFFFF) - ta, *sb = pix + (eb & 0xFFFF) - tb;
         int d = ub - ua;
-        if (va && vb && d >= -SPR_PAD_R && d <= SPR_PAD_R) {   /* one column, or neighbours: one pass */
+        if (va && vb && d >= -pad && d <= pad) {   /* one column, or neighbours: one pass */
             int t = ta > tb ? ta : tb, e = enda < endb ? enda : endb;
             if (t >= e) continue;
             if (t != mt) { mt = t; mr0 = rs + spr_row(t, v0, inv, rinv); }   /* neighbouring columns often repeat them */
@@ -1936,7 +1942,8 @@ static __attribute__((noinline)) void prepare_sprites(const Sprite *spr, int n)
     int nv = 0;
     for (int i = 0; i < n; i++) {
         int x, z;
-        to_cam(spr[i].x, spr[i].y, &x, &z);
+        if (i == C->focus && C->focus_z) { x = 0; z = C->focus_z; }
+        else to_cam(spr[i].x, spr[i].y, &x, &z);
         if (z < M(2.0) || z > 4000) continue;
         if (x * FX > z * 90 || -x * FX > z * 90) continue;
         int key = z + (IS_DECAL(spr[i].frame) ? M(3) : 0);   /* decals sort behind things standing on them */

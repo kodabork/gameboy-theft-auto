@@ -45,7 +45,7 @@ typedef u8 pkix_t;
 #endif
 #define PED_CREW0 PED_CIV_END           /* 3 cops that jump out of police cars */
 #define PED_MISSION0 (PED_CREW0 + 3)    /* 10 job targets and gunmen */
-#define PED_ACTOR (PED_MISSION0 + 10)   /* the person Nick talks to in a cutscene */
+#define PED_ACTOR (PED_MISSION0 + 10)   /* the person Niko talks to in a cutscene */
 _Static_assert(PED_ACTOR == MAX_PEDS - 1, "ped slots");
 
 enum { AI_NONE, AI_TRAFFIC, AI_POLICE, AI_RIVAL };
@@ -123,6 +123,7 @@ static int drifting, boosting;
 enum { VIEW_CLOSE, VIEW_MEDIUM, VIEW_FAR, VIEW_COUNT };
 static int camera_view = VIEW_MEDIUM;
 static int cam_ang, cam_dist = M(7);
+static int foot_travel;  /* uninterrupted forward travel in Q8 world units */
 static int impact;
 static u16 keys_prev;
 static int prev_step;
@@ -291,7 +292,7 @@ static int nav_place_seg(Car *c, int si, int nd, int along)
     return 1;
 }
 /* the ground segment nearest a point (searching the chunks round it), or -1 */
-static int nav_nearest_seg(int x, int y, int skip_hw)
+FAST_CODE(0) static int nav_nearest_seg(int x, int y, int skip_hw)
 {
     int best = -1, bd = 0x7FFFFFFF;
     for (int cy = (y >> 10) - 1; cy <= (y >> 10) + 1; cy++)
@@ -379,7 +380,7 @@ static void spawn_traffic_near(Car *c)
 EWRAM_BSS static u8 ped_near[MAX_PEDS];
 static int n_ped_near;
 /* a pedestrian in the car's path within its stopping distance (plus a margin): traffic brakes for people */
-FAST_CODE(1) static int ped_ahead(const Car *c)
+FAST_CODE(0) static int ped_ahead(const Car *c)
 {
     int hx = icos(c->head >> 8), hy = isin(c->head >> 8);
     int cx = c->x >> 8, cy = c->y >> 8;
@@ -402,7 +403,7 @@ FAST_CODE(1) static int ped_ahead(const Car *c)
     return 0;
 }
 
-FAST_CODE(1) static int obstacle_ahead(int self, const Car *c)
+FAST_CODE(0) static int obstacle_ahead(int self, const Car *c)
 {
     int hx = icos(c->head >> 8), hy = isin(c->head >> 8);
     int cx = c->x >> 8, cy = c->y >> 8;
@@ -806,7 +807,7 @@ static void add_spin(Car *c, int rx, int ry, int nx10, int ny10, int j)
     c->spin += ds;
 }
 
-FAST_CODE(0) static void move_car(Car *c, int dt)
+FAST_CODE(1) static void move_car(Car *c, int dt)
 {
     int player = is_player_car(c);
     int moving = player || c->speed || c->kx || c->ky || c->spin;
@@ -936,7 +937,7 @@ static void car_explode(Car *c)
     }
 }
 
-FAST_CODE(1) static void update_damage(int dt)
+FAST_CODE(2) static void update_damage(int dt)
 {
     for (int i = 0; i < ncars; i++) {
         Car *c = &cars[i];
@@ -1012,7 +1013,7 @@ __attribute__((noinline)) static void collide_pair(Car *A, Car *B)
     }
 }
 
-FAST_CODE(0) static void car_car_collisions(void)
+FAST_CODE(1) static void car_car_collisions(void)
 {
     /* cheap bounding-square reject first: most pairs are far apart */
     EWRAM_BSS static int px[MAX_CARS], py[MAX_CARS], pr[MAX_CARS];
@@ -1149,7 +1150,7 @@ static const u16 civ_models[NCIV_MODELS] = { PED_GREY, PED_WOMAN_A, PED_RED, PED
 /* new map: people walk the middle of the sidewalk of a road edge, on the right (or left) of the way they go,
    and pick another street at each junction (never a highway: no sidewalks there) */
 #define PED_SIDE(e) ((e)->w8 * 2 + M(1.5))                /* the sidewalk's middle, from the road centre */
-FAST_CODE(1) static void ped_nav_target(const Ped *p, int *tx, int *ty)
+FAST_CODE(2) static void ped_nav_target(const Ped *p, int *tx, int *ty)
 {
     const NmEdge *e = &nm_nedges[p->ne];
     const NmPt *P = nm_npts + e->p0;
@@ -1396,7 +1397,7 @@ static void panic(int x, int y, int range)
     car_panic(x, y, range < M(40) ? range : M(40));
 }
 
-FAST_CODE(1) static void ped_move(Ped *p, int head_target, int speed, int dt, int collide)
+FAST_CODE(2) static void ped_move(Ped *p, int head_target, int speed, int dt, int collide)
 {
     int diff = angdiff(head_target, p->head >> 8);
     int mt = 1000 * dt / TICKS + 1;              /* turn rate: ~100 degrees per second, no snapping */
@@ -1765,6 +1766,24 @@ static void player_hurt(int dmg)
             spray_blood(plx(), ply(), 0, 0); (void)fake;
         }
     }
+}
+
+/* Turning on the spot leaves the view fixed. Give the first few steps
+   room, then ease into a bounded orbit even on a full about-face. */
+static void follow_on_foot(int step, int dt)
+{
+    if (step <= 0) { foot_travel = 0; return; }
+    const int delay = Q8(M(0.75)), ramp = Q8(M(1));
+    foot_travel += step;
+    if (foot_travel <= delay) return;
+    if (foot_travel > delay + ramp) foot_travel = delay + ramp;
+    int diff = angdiff(pl.head >> 8, cam_ang >> 8);
+    int speed = diff * 4;
+    if (speed > 1600) speed = 1600;
+    if (speed < -1600) speed = -1600;
+    speed = speed * (foot_travel - delay) / ramp;
+    int delta = speed * dt / (TICKS / 256);
+    cam_ang = (cam_ang + delta) & (Q8(4096) - 1);
 }
 
 static void walk(u16 keys, int dt)
@@ -2330,77 +2349,77 @@ static void update_pickups(int dt)
 }
 
 /* ------------------------------------------------------------ story */
-/* Act One of STORY.md. Nick (Mykyta) Melnyk, a Ukrainian army sergeant, flies to New York when his
-   uncle Bohdan stops answering his phone. Bohdan runs a car shop on the waterfront; Moran's men
-   have put him in hospital, and Victor Moran says Bohdan owes him $10,000 or the shop is his.
-   Nick works it off: cars for Marta (Bohdan's shop foreman), product for Jinx, and Moran's dirty
+/* Act One of STORY.md. Niko Belnyk, a Ukrainian army sergeant, flies to New York when his
+   cousin Roman stops answering his phone. Roman runs a car shop on the waterfront; Moran's men
+   have put him in hospital, and Victor Moran says Roman owes him $10,000 or the shop is his.
+   Niko works it off: cars for Marta (Roman's shop foreman), product for Jinx, and Moran's dirty
    work, some of it ordered by Detective Shaw. Jinx steals Moran's ledger, which proves the debts
-   are invented to seize waterfront property. Nick takes Shaw's cash run apart, and Rudy comes out
-   of hiding: Moran sank the Lucky Marie, the tug of Bohdan's old friend Sal, for refusing him.
+   are invented to seize waterfront property. Niko takes Shaw's cash run apart, and Rudy comes out
+   of hiding: Moran sank the Lucky Marie, the tug of Roman's old friend Sal, for refusing him.
    It ends at the old pier, and Moran's phone points at Councilman Pryce (Act Two). */
 typedef struct { const char *who, *l1, *l2; } Page;
 static const Page *dlg; static int dlg_n, dlg_i, dlg_then;      /* dlg_then: 1 = start mission */
 #define NPAGES(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
 static const Page st_intro[] = {
-    { "", "NEW YORK. DOWN ON THE WATERFRONT,", "THE DOCKS RUN ON FAVOURS AND CASH." },
-    { "NICK", "TEN YEARS IN THE UKRAINIAN ARMY.", "NOW MY UNCLE STOPS ANSWERING." },
-    { "MARTA", "YOU'RE BOHDAN'S NEPHEW? NICK?", "I'M MARTA. I RUN HIS SHOP FLOOR." },
-    { "MARTA", "HE'S IN THE HOSPITAL. MORAN'S MEN", "BROKE BOTH HIS ARMS." },
-    { "MARTA", "MORAN SAYS BOHDAN OWES HIM", "$10,000. OR HE TAKES THE SHOP." },
-    { "NICK", "MY UNCLE NEVER BORROWED A DIME.", 0 },
-    { "MARTA", "TELL MORAN. TILL BOHDAN'S BACK,", "THE SHOP HAS WORK FOR YOU." },
-    { "MARTA", "THE KIND WE DON'T ADVERTISE.", "FOLLOW THE YELLOW MARKER." },
+    { "", "NEW YORK. THE WATERFRONT.", "FIRST SHIFT STARTS IN TEN MINUTES." },
+    { "NIKO", "TEN YEARS IN THE UKRAINIAN ARMY.", "MY COUSIN MAILS ME ONE BRASS KEY." },
+    { "NIKO", "HE STAMPED BAY TWO ON IT.", "THEN HE QUIT PICKING UP THE PHONE." },
+    { "MARTA", "NIKO BELNYK? I'M MARTA.", "ROMAN SAID YOU'D BE HERE EARLY." },
+    { "MARTA", "YOUR COUSIN'S IN THE HOSPITAL.", "MORAN'S MEN BROKE BOTH HIS ARMS." },
+    { "MARTA", "MORAN WANTS $10,000 BY FRIDAY.", "AFTER THAT HE OWNS ROMAN'S AUTO." },
+    { "NIKO", "ROMAN SAVED SIX MONTHS FOR A JACK.", "HE NEVER BORROWED A DIME." },
+    { "MARTA", "THEN HELP ME KEEP THE DOORS OPEN.", "FOLLOW THE YELLOW MARKER." },
 };
 static const Page st_m0[] = {
     { "MARTA", "A RICH KID LEFT A YELLOW SUPERCAR", "ON THE STREET. I HAVE A BUYER." },
-    { "NICK", "I DROVE TANKS, NOT SUPERCARS.", 0 },
+    { "NIKO", "I THOUGHT I WAS HERE TO FIX IT.", 0 },
     { "MARTA", "THEN LEARN FAST. BRING IT TO THE", "SHOP. AND DON'T WRECK IT." } };
 static const Page st_m1[] = {
-    { "JINX", "YOU'RE BOHDAN'S NEPHEW? I'M JINX.", "I MOVE PRODUCT FOR WHOEVER PAYS." },
+    { "JINX", "YOU'RE ROMAN'S COUSIN? I'M JINX.", "I MOVE PRODUCT FOR WHOEVER PAYS." },
     { "JINX", "A PACKAGE IS WAITING AT THE DOCKS.", "PICK IT UP. BRING IT TO THE CLUB." },
-    { "NICK", "WHAT'S IN IT?", 0 },
+    { "NIKO", "WHAT'S IN IT?", 0 },
     { "JINX", "THE KIND OF STUFF THAT GETS YOU", "TEN YEARS. SO DON'T GET CAUGHT." } };
 static const Page st_m2[] = {
-    { "MORAN", "NICK MELNYK. VICTOR MORAN.", "BOHDAN'S DEBT IS YOURS NOW." },
+    { "MORAN", "NIKO BELNYK. VICTOR MORAN.", "ROMAN'S DEBT IS YOURS NOW." },
     { "MORAN", "MY BOOKKEEPER IS TALKING TO COPS.", "THE MAN IN THE SUIT. SHUT HIM UP." },
-    { "NICK", "AND THAT COMES OFF THE DEBT?", 0 },
-    { "MORAN", "$1,500 OF IT. TELL BOHDAN TO GET", "WELL SOON. HOSPITALS AREN'T SAFE." } };
+    { "NIKO", "AND THAT COMES OFF THE DEBT?", 0 },
+    { "MORAN", "$1,500 OF IT. TELL ROMAN TO GET", "WELL SOON. HOSPITALS AREN'T SAFE." } };
 static const Page st_m3[] = {
     { "MORAN", "THE EASTSIDE KINGS ARE SELLING", "ON MY CORNER. SEND THEM A MESSAGE." },
     { "MORAN", "THREE CARS, PARKED LIKE THEY OWN", "THE STREET. BURN ALL THREE." },
-    { "NICK", "THEY'LL SHOOT BACK.", 0 },
+    { "NIKO", "THEY'LL SHOOT BACK.", 0 },
     { "MORAN", "THAT'S WHY I'M SENDING YOU.", 0 } };
 static const Page st_m4[] = {
     { "SHAW", "DETECTIVE SHAW. I WORK FOR MORAN", "WHEN THE CITY ISN'T PAYING ME." },
     { "SHAW", "TWO OF MY OFFICERS ARE DIGGING", "INTO HIS BUSINESS. HONEST ONES." },
-    { "NICK", "YOU WANT ME TO KILL COPS?", "YOUR OWN COPS?" },
-    { "SHAW", "YOUR UNCLE'S IN ROOM 12, RIGHT?", "OLD MILL. THEN LOSE THE HEAT." } };
+    { "NIKO", "YOU WANT ME TO KILL COPS?", "YOUR OWN COPS?" },
+    { "SHAW", "YOUR COUSIN'S IN ROOM 12, RIGHT?", "OLD MILL. THEN LOSE THE HEAT." } };
 static const Page st_m5[] = {
     { "MORAN", "A VAN FULL OF MY PRODUCT HAS TO", "REACH THE WEST COAST ROAD." },
     { "MORAN", "90 SECONDS. THE BUYER DOESN'T WAIT,", "AND NEITHER DO I." } };
 static const Page st_m6[] = {
-    { "JINX", "NICK! MORAN'S MEN ARE COMING.", "THEY KNOW I TOOK HIS LEDGER." },
-    { "JINX", "BOHDAN NEVER OWED HIM. NOBODY DID.", "MORAN INVENTS DEBTS TO TAKE LAND." },
-    { "NICK", "THE SHOP. THE HOMES BY THE WATER.", 0 },
+    { "JINX", "NIKO! MORAN'S MEN ARE COMING.", "THEY KNOW I TOOK HIS LEDGER." },
+    { "JINX", "ROMAN NEVER OWED HIM. NOBODY DID.", "MORAN INVENTS DEBTS TO TAKE LAND." },
+    { "NIKO", "THE SHOP. THE HOMES BY THE WATER.", 0 },
     { "JINX", "DEAL WITH HIS GUYS, THEN MEET ME", "AT THE SAFEHOUSE. LOSE THE COPS." } };
 static const Page st_m7[] = {
     { "MARTA", "THE LEDGER NAMES SHAW. TONIGHT HE", "MOVES MORAN'S CASH IN A BLACK SUV." },
     { "MARTA", "STAY ON HIS BUMPER UNTIL HE BAILS.", "THEN MAKE SURE HE STAYS DOWN." },
-    { "NICK", "MORAN WILL KNOW IT WAS ME.", 0 },
+    { "NIKO", "MORAN WILL KNOW IT WAS ME.", 0 },
     { "MARTA", "GOOD. LET HIM BE SCARED FOR ONCE.", 0 } };
 static const Page st_m8[] = {
-    { "RUDY", "I'M RUDY. I CREWED SAL'S TUG,", "THE LUCKY MARIE. BOHDAN'S FRIEND." },
+    { "RUDY", "I'M RUDY. I CREWED SAL'S TUG,", "THE LUCKY MARIE. ROMAN'S FRIEND." },
     { "RUDY", "SAL WOULDN'T RUN MORAN'S CARGO.", "SO MORAN'S MEN SANK HER. WITH HIM." },
-    { "RUDY", "YOUR UNCLE WOULD HAVE BEEN NEXT.", 0 },
-    { "NICK", "WHERE IS MORAN?", 0 },
+    { "RUDY", "YOUR COUSIN WOULD HAVE BEEN NEXT.", 0 },
+    { "NIKO", "WHERE IS MORAN?", 0 },
     { "RUDY", "THE OLD PIER, NORTHWEST. HE'S GOT", "GUNS WITH HIM. COPS ON THE WAY." },
-    { "NICK", "THEN HE PAYS. IN FULL.", 0 } };
+    { "NIKO", "THEN HE PAYS. IN FULL.", 0 } };
 static const Page st_end[] = {
-    { "RUDY", "IT'S OVER. MORAN'S GONE. BOHDAN", "CAN COME HOME. SAL CAN REST." },
-    { "NICK", "MORAN'S PHONE KEPT RINGING.", "ONE NAME. 'PRYCE'." },
+    { "RUDY", "IT'S OVER. MORAN'S GONE. ROMAN", "CAN COME HOME. SAL CAN REST." },
+    { "NIKO", "MORAN'S PHONE KEPT RINGING.", "ONE NAME. 'PRYCE'." },
     { "RUDY", "COUNCILMAN PRYCE? HE WANTS THE", "WHOLE WATERFRONT FOR A CASINO." },
-    { "NICK", "THEN THIS ISN'T OVER.", 0 },
+    { "NIKO", "THEN THIS ISN'T OVER.", 0 },
     { "", "END OF ACT ONE.", "THE CITY'S YOURS. FOR NOW." } };
 
 static const Page *const mission_intro[] = { st_m0, st_m1, st_m2, st_m3, st_m4, st_m5, st_m6, st_m7, st_m8 };
@@ -2784,7 +2803,7 @@ static void dialog(const Page *pg, int n, int then)
     dlg = pg; dlg_n = n; dlg_i = 0; dlg_then = then; gstate = GS_DIALOG; cut_on = 0;
 }
 
-/* a cutscene: the speaker stands facing Nick and the camera cuts between them */
+/* a cutscene: the speaker stands facing Niko and the camera cuts between them */
 static void cutscene(const Page *pg, int n, int then, int model)
 {
     Ped *a = &peds[PED_ACTOR];
@@ -3547,7 +3566,7 @@ static void respawn_player(void)
     if (arrested) st.busted++; else st.wasted++;
     if (pl.in_car >= 0) { cars[pl.in_car].ai = AI_NONE; pl.in_car = -1; }
     pl.x = Q8(arrested ? station_x : hosp_x); pl.y = Q8(arrested ? station_y : hosp_y); pl.head = Q8(0);
-    cam_ang = pl.head;
+    cam_ang = pl.head; foot_travel = 0;
     pl.hp = 100;
     if (arrested) { pl.owned = 0; pl.weapon = 0; pl.ammo[1] = pl.ammo[2] = pl.ammo[3] = pl.ammo[4] = pl.ammo[5] = 0; pl.money -= pl.money / 10; }
     else { pl.money -= 100; if (pl.money < 0) pl.money = 0; }
@@ -3797,7 +3816,7 @@ void game_init(void)
     setup_pickups();
     setup_missions();
     pl.in_car = 0; pl.head = 0; pl.hp = 100; pl.money = 0; pl.weapon = 0; pl.owned = 0;
-    cam_ang = p->head;
+    cam_ang = p->head; foot_travel = 0;
     msg("WALK TO THE YELLOW MARKER", "TO START A JOB.  R: EXIT CAR", 6);
 }
 
@@ -4026,7 +4045,7 @@ static void new_game_state(void)
 #ifdef NEWMAP
     p->x = Q8(NM_START_X); p->y = Q8(NM_START_Y); p->head = Q8(NM_START_HEAD);
 #endif
-    pl.x = p->x; pl.y = p->y; pl.head = 0; cam_ang = p->head;
+    pl.x = p->x; pl.y = p->y; pl.head = 0; cam_ang = p->head; foot_travel = 0;
     wanted = 0; wanted_cool = 0; heat = 0;
 #ifdef DEBUG_WANTED                            /* test builds: start with the police after you */
     wanted = DEBUG_WANTED;
@@ -4437,7 +4456,7 @@ static void title_back(void)
 /* Plan the substeps and brake lights in one pass. near_cars is sorted
    by slot. Keep its stationary cars in the plan because a collision on
    an earlier substep can put one in motion before its final step. */
-FAST_CODE(2) static void step_cars(const int *mdt)
+FAST_CODE(1) static void step_cars(const int *mdt)
 {
     typedef struct { u8 slot, count, phase, pad; u16 part, last; } Step;
     EWRAM_BSS static Step plan[MAX_CARS];
@@ -4595,8 +4614,14 @@ void game_update(u16 keys, int dt)
     step_cars(mdt);
     update_peds(dt);
     update_damage(dt);
+    int foot_step = 0;
     if (pl.in_car < 0) {
-        if (pl.dead_t <= 0) { walk(keys, dt); player_fire(keys, pressed, dt); }
+        if (pl.dead_t <= 0) {
+            int x = pl.x, y = pl.y;
+            walk(keys, dt);
+            if (keys & KEY_UP) foot_step = dist_approx(pl.x - x, pl.y - y);
+            player_fire(keys, pressed, dt);
+        }
         else pl.moving = 0;
     } else {
         pl.x = cars[pl.in_car].x; pl.y = cars[pl.in_car].y;       /* crashes never hurt the driver */
@@ -4605,7 +4630,7 @@ void game_update(u16 keys, int dt)
     update_rockets(dt);
     update_cats(dt);
     recycle_parked();
-    {   /* Bohdan's shop (Marta runs it) fixes your ride: stop in front of it */
+    {   /* Roman's shop (Marta runs it) fixes your ride: stop in front of it */
         static int in_garage;
         int near = pl.in_car >= 0 && dist_approx(garage_x - plx(), garage_y - ply()) < M(7) && !(mission == 0 && mstate == 1);
         if (near && !in_garage && iabs(cars[pl.in_car].speed) < Q8(M(3))) {
@@ -4640,18 +4665,19 @@ void game_update(u16 keys, int dt)
     update_mission(dt);
 
     /* chase camera */
-    int target = (pl.in_car >= 0) ? cars[pl.in_car].head : pl.head;
     if (pl.in_car >= 0) {
+        foot_travel = 0;
+        int target = cars[pl.in_car].head;
         Car *c = &cars[pl.in_car];
         if (c->speed > Q8(M(5))) {
             int vdir = Q8(iatan2(c->vy, c->vx));
             target = (target + angdiff(vdir >> 8, target >> 8) * 128) & (Q8(4096) - 1);
         }
-    }
-    int diff = angdiff(target >> 8, cam_ang >> 8);
-    int k = 5 * dt;
-    if (k > TICKS) k = TICKS;
-    cam_ang = (cam_ang + (Q8(diff) * (k >> 4)) / (TICKS >> 4)) & (Q8(4096) - 1);
+        int diff = angdiff(target >> 8, cam_ang >> 8);
+        int k = 5 * dt;
+        if (k > TICKS) k = TICKS;
+        cam_ang = (cam_ang + (Q8(diff) * (k >> 4)) / (TICKS >> 4)) & (Q8(4096) - 1);
+    } else follow_on_foot(foot_step, dt);
 
     /* ---- sound + HUD */
     int siren = 0;
@@ -4770,7 +4796,7 @@ static inline __attribute__((always_inline)) int visible_distance(const Camera *
     if (iabs(xs) * FX > z * 95 + M(3) * FX) return -1;
     return d;
 }
-FAST_CODE(0) static int view_dist(int x, int y, int *rel_view)
+FAST_CODE(1) static int view_dist(int x, int y, int *rel_view)
 {
     int dx = x - cm->x, dy = y - cm->y;
     int d = visible_distance(cm, dx, dy, view_lim);
@@ -4858,7 +4884,7 @@ static int elev_level(int d)
     return 3;
 }
 
-/* Headlight beams of Nick's car after dark. The lamps light a wedge of road ahead, starting as wide as the
+/* Headlight beams of Niko's car after dark. The lamps light a wedge of road ahead, starting as wide as the
    car; it is projected to the screen as one span per scanline (tab[y]: WIN0H low half, WIN1H high half) with
    a brightness per scanline (lv[y]: BLDY), bright near the car and fading with distance. The VBlank handler
    feeds both tables to the hardware by HBlank DMA and the hardware brightens the picture inside the window,
@@ -4946,7 +4972,7 @@ __attribute__((section(".romcode"))) int game_beam(u32 *tab, u16 *lv, const Came
     int gx = c->x >> 8, gy = c->y >> 8, eye = cm->h - ground_h(gx, gy);
     int top = (200 - dl) * 9 / 200 + 2;                        /* brightness right in front of the car */
     for (int y = HORIZON - 40; y < SCR_H; y++) { tab[y] = 0; lv[y] = 0; }     /* rows above are never lit */
-    /* outline of Nick's car on screen: roof line, then the body widening below it (the sprite is drawn
+    /* outline of Niko's car on screen: roof line, then the body widening below it (the sprite is drawn
        at the depth of the car's centre) */
     int car_top, car_bot, car_x, roof_w, body_w, body_r;
     {
@@ -5097,11 +5123,13 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
 {
     int tx, ty, camh, want;
     if (pl.in_car >= 0) {
-        tx = cars[pl.in_car].x >> 8; ty = cars[pl.in_car].y >> 8; camh = M(2.6);
+        tx = cars[pl.in_car].x >> 8; ty = cars[pl.in_car].y >> 8;
         int v = cars[pl.in_car].speed / 4096; if (v < 0) v = 0; if (v > 70) v = 70;
-        want = M(8.6) + v * M(1.7) / 70;  /* keep rear bumper above the boost meter */
-        if (camera_view == VIEW_CLOSE) { want -= M(1.6); camh -= M(0.5); }
-        if (camera_view == VIEW_FAR) { want += M(2.7); camh += M(0.8); }
+        /* Preserve the original Close framing, including its fixed-point rounding. */
+        static const int distance[VIEW_COUNT] = { M(8.6)-M(1.6), M(7.8125), M(9.125) };
+        static const int height[VIEW_COUNT] = { M(2.6)-M(0.5), M(2.375), M(2.75) };
+        want = distance[camera_view] + v * M(1.7) / 70;
+        camh = height[camera_view];
         {   /* tall or long vehicles (vans, trucks, ambulances): a higher, further camera sees over the roof */
             int set = car_set_of(cars[pl.in_car].model), hl, hw;
             int ex = car_lamps[set < 0 ? 0 : set][4] - M(1.5);
@@ -5111,8 +5139,8 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         }
     } else {
         tx = plx(); ty = ply();
-        static const int distance[VIEW_COUNT] = { M(3.375), M(4.25), M(6.0) };
-        static const int height[VIEW_COUNT] = { M(1.4375), M(1.8125), M(2.5625) };
+        static const int distance[VIEW_COUNT] = { M(3.6875), M(4.0), M(4.625) };
+        static const int height[VIEW_COUNT] = { M(1.375), M(1.5), M(1.75) };
         want = distance[camera_view]; camh = height[camera_view];
     }
     int a = cam_ang >> 8;
@@ -5136,7 +5164,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
 #endif
     if (d < M(1.5)) d = M(1.5);
     cam_dist += (d - cam_dist) / 3;
-    if (cam_dist > d) cam_dist = d;
+    if (d - cam_dist < 3) cam_dist = d;
     cam->x = tx - ((c * cam_dist) >> 14);
     cam->y = ty - ((s * cam_dist) >> 14);
     {   /* ride over the terrain: stay above the ground at both the target and the camera */
@@ -5153,7 +5181,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         /* cutscene: an establishing two-shot, then over-the-shoulder cuts to whoever is talking */
         const Ped *ap = &peds[PED_ACTOR];
         int ax = ap->x >> 8, ay = ap->y >> 8, ex = plx(), ey = ply();
-        int a2 = iatan2(ay - ey, ax - ex);                       /* Nick -> speaker */
+        int a2 = iatan2(ay - ey, ax - ex);                       /* Niko -> speaker */
         const char *who = dlg[dlg_i].who;
         int shot = (dlg_i == 0 || !who || !who[0]) ? 0 : is_hero(who) ? 2 : 1;
         int cx = 0, cy = 0, ok = 0;
@@ -5165,7 +5193,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
             int side = (dir + 1024) & 4095;
             cx = fx - ((icos(dir) * back) >> 14) + ((icos(side) * M(1.6)) >> 14);
             cy = fy - ((isin(dir) * back) >> 14) + ((isin(side) * M(1.6)) >> 14);
-            if (shot == 1 && pl.in_car >= 0) {                       /* Nick's car would block the view: swing round it */
+            if (shot == 1 && pl.in_car >= 0) {                       /* Niko's car would block the view: swing round it */
                 for (int k = 0; k < 2; k++) {
                     int look = (a2 + (k ? -480 : 480)) & 4095;
                     cx = ax - ((icos(look) * M(5.0)) >> 14); cy = ay - ((isin(look) * M(5.0)) >> 14);
@@ -5207,11 +5235,17 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     }
 
     sp = out; nsp = 0; cm = cam;
+    /* Project the subject directly on the camera axis. Reconstructing it
+       from integral world coordinates makes it wobble as the boom turns. */
+    int chase = gstate != GS_TITLE && !(gstate == GS_DIALOG && cut_on);
+    cam->focus = -1;
+    cam->focus_z = chase ? cam_dist : 0;
     int view;
     view_lim = 0x7fffffff;
     if (pl.in_car < 0) {
         int dd = view_dist(plx(), ply(), &view);
         if (dd >= 0) {
+            if (chase) { cam->focus = nsp; view = a; }
             int rel = ((pl.head >> 8) - view) & 4095;
             int dir = ((rel + 256) >> 9) & 7;
             if (pl.dead_t > 0 && pl.dead_kind == 0) push(plx(), ply(), PED_PLAYER + PED_DOWN + dir);
@@ -5231,6 +5265,11 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         int x = cars[i].x >> 8, y = cars[i].y >> 8;
         int dd = view_dist(x, y, &view);
         if (dd < 0 || dd > M(110)) continue;
+        if (chase && i == pl.in_car) {
+            cam->focus = nsp;
+            view = a;
+            dd = cam_dist;
+        }
         int rel = ((cars[i].head >> 8) - view) & 4095;
         int index = nsp;
         push(x, y, car_frame(cars[i].model, elev_level(dd), rel) | (i == crim_car && (frame_no & 8) ? SPR_OUTLINE : 0));   /* carjacker */
@@ -5571,7 +5610,7 @@ void game_debug_near_cat(void)              /* test: stand 4 m from the nearest 
     StreetCat *c = &street_cats[bi];
     int a = (c->head + 1024) & 4095;                       /* beside it, on the sidewalk line */
     pl.x = Q8(c->x - ((icos(c->head) * M(3)) >> 14) + ((icos(a) * M(1.6)) >> 14)); pl.y = Q8(c->y - ((isin(c->head) * M(3)) >> 14) + ((isin(a) * M(1.6)) >> 14));
-    pl.head = Q8(c->head); cam_ang = pl.head;
+    pl.head = Q8(c->head); cam_ang = pl.head; foot_travel = 0;
 }
 void game_debug_knock(int ahead_m, int age)
 {

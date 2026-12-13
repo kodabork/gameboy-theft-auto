@@ -30,11 +30,14 @@ def material(slot, axes, rect, parts, frame, view):
     W,H,L = slot['dims_m']
     fw,fh,fx,fy = frame[:4]
     m = np.zeros((fh,fw), np.uint8)
-    dx,dy = ox-fx,oy-fy
-    l,t,r,b = max(0,dx),max(0,dy),min(fw,dx+w),min(fh,dy+h)
-    m[t:b,l:r] = parts[y+t-dy:y+b-dy, x+l-dx:x+r-dx]
-    lv,_,yaw,_ = view
-    elev,scale = fleet.ELEV[lv]
+    lv,heading,yaw,_ = view
+    elev,source_scale = fleet.ELEV[lv]
+    scale = fleet.detail_scale(lv, heading)
+    # Match the axle-centred resample without blending material IDs.
+    u = np.floor((np.arange(fw)+fx+.5)*(scale/source_scale)).astype(int)-ox
+    v = np.floor((np.arange(fh)+fy+.5)*(scale/source_scale)).astype(int)-oy
+    rows, cols = np.flatnonzero((v>=0)&(v<h)), np.flatnonzero((u>=0)&(u<w))
+    m[np.ix_(rows,cols)] = parts[np.ix_(y+v[rows],x+u[cols])]
     sn,cs = math.sin(yaw),math.cos(yaw)
     se,ce = math.sin(math.radians(elev)),math.cos(math.radians(elev))
     yy,xx = np.mgrid[:fh,:fw]
@@ -106,7 +109,7 @@ def generate(src, packed, dest):
             keep = (row >= ((cols[:,None]>>16)&255)) & (row < (cols[:,None]>>24))
             tags = mask.T[keep]
             base = words[p]
-            assert len(tags) == words[words[i+1]//4]-base and len(tags) <= 14500
+            assert len(tags) == words[words[i+1]//4]-base and len(tags) <= 15000
             pixels = data[base:base+len(tags)]
             tags[(pixels==0)|(pixels==223)] = 0
             overlay = wing.T[keep]

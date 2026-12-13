@@ -17,6 +17,18 @@ written from scratch in C. It's inspired by the GTA IV look but has no Rockstar 
 | START | Pause menu (map, save, radio, stats, garage, camera, quit) | Same |
 | SELECT + START | Toggle FPS counter (off at startup) | |
 
+## Bay Two
+
+Niko Belnyk arrives in New York with a brass key to his cousin Roman’s
+garage. Roman is in hospital and someone wants the deed to the shop.
+Start a new game to see their story from the beginning. Existing saves
+continue at the same mission.
+
+On foot, hold **Left** or **Right** while standing still to see Niko
+from every side. Walk forward about 0.75 m and the camera begins to
+swing behind him. Backing up keeps the viewing angle. Use **Start →
+Camera** to change distance. Close keeps the original driving position.
+
 ## License
 This project is under the **PolyForm Noncommercial License 1.0.0** (see `LICENSE.md`). You may play it,
 read and learn from the code, change it and share it for free. You may **not** sell it, sell

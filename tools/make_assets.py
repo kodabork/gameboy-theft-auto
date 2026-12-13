@@ -135,13 +135,14 @@ PED_BLOCK = PED_TUMBLE + 24
 # The near camera projects the player at about 100 px. Keep a full stride
 # and the grounded shadow inside the source canvas at every heading.
 begin('PED_PLAYER')
-ped_block('player', 26, 0.016, 128, 132, 24, samples=2)
+PLAYER_ELEV = 21  # atan(camera height / distance) across all three foot views
+ped_block('player', PLAYER_ELEV, 0.016, 128, 132, 24, samples=2)
 # the player's two-handed weapon stances, stored after the player's (only) block:
 # PED_PLAYER + PED_STANCE + direction * PED_NSTANCE + (SMG, shotgun, rifle, rocket launcher)
 STANCES = ('smg', 'shotgun', 'rifle', 'rocket')
 for d in range(PED_DIRS):
     for wpn in STANCES:
-        add(HUMAN('player', 0, mode='aim', weapon=wpn), d * 2 * np.pi / 16, np.radians(26), 0.016, 156, 132, 24, ss=2)
+        add(HUMAN('player', 0, mode='aim', weapon=wpn), d * 2 * np.pi / 16, np.radians(PLAYER_ELEV), 0.016, 156, 132, 24, ss=2)
 print('PED_PLAYER', round(time.time() - t0, 1), flush=True)
 for name, outfit in (('PED_GREY', 'grey'), ('PED_RED', 'red'), ('PED_NAVY', 'navy'), ('PED_SUIT', 'suit'),
                      ('PED_GREEN', 'green'), ('PED_WHITE', 'white'), ('PED_COP', 'cop'),

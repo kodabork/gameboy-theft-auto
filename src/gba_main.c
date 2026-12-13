@@ -181,12 +181,25 @@ static void draw_number(int first, int x, int y, int v, int digits)
    brightness levels (fed to BLDY by HBlank DMA 3, which is free during 3D play) */
 EWRAM_BSS static u32 beam_tab[2][SCR_H];
 EWRAM_BSS static u16 beam_lv[2][SCR_H];
-static u8 beam_on[2];
+static u8 beam_on[2], foot_view[2];
+/* Lower the sight line by about three degrees on foot. Keep the city and actor
+   at native scale, using the last strip of pavement to fill the bottom.
+   DMA0 needs a RAM source and fetches one final word after line 159. */
+enum { FOOT_SHIFT = 10 };
+EWRAM_BSS static u32 foot_rows[SCR_H + 1];
 /* called from the VBlank IRQ before any page flip; page = frame-select bit of the page shown from now */
 void beam_vblank(int page)
 {
     REG16(0x040000BA) = 0;                                   /* stop DMA 0 */
+    *(volatile u32 *)0x0400002C = 0;                         /* BG2Y */
     if (!beam_on[page]) {
+        if (foot_view[page]) {
+            *(volatile u32 *)0x0400002C = foot_rows[0];
+            *(volatile u32 *)0x040000B0 = (u32)(foot_rows + 1);
+            *(volatile u32 *)0x040000B4 = 0x0400002C;
+            REG16(0x040000B8) = 1;
+            REG16(0x040000BA) = 0xA660;                      /* one BG2Y per HBlank */
+        }
         if (REG_DISPCNT & 0x6000) { REG16(0x040000DE) = 0; REG_DISPCNT &= (u16)~0x6000; REG16(0x04000050) = 0; }
         return;
     }
@@ -303,6 +316,10 @@ int main(void)
 #endif
     REG_DISPCNT = 0x0080;                     /* forced blank during setup */
     load_fast_code();
+    for (int y = 0; y <= SCR_H; y++) {
+        int shift = (SCR_H - y) / 2;
+        foot_rows[y] = (y + (shift < FOOT_SHIFT ? shift : FOOT_SHIFT)) << 8;
+    }
     EWRAM_BSS static u16 pal[256];   /* the working palette (static: off the stack) */
     palette_build(pal);
     render_init();
@@ -408,6 +425,8 @@ int main(void)
         if (city) { radar_build(radar_buf, part); render_prep(&cam, sprs, nobj); }   /* hidden on the 2D screens */
         while (flip_req) ;
         u16 *back = (REG_DISPCNT & 0x0010) ? PAGE0 : PAGE1;
+        int hide = g_hud.title || g_hud.dlg_l1 || g_hud.menu_n || g_hud.shop || g_hud.mini || g_hud.stats_n || g_hud.map || g_hud.garage_open;
+        int pitch = !hide && !g_hud.in_car;
         {   int pg = back == PAGE0 ? 0 : 1;              /* this page shows with frame-select = pg */
 #if GROUND_LIGHTS
             beam_on[pg] = (city) ? (u8)game_beam(beam_tab[pg], beam_lv[pg], &cam) : 0;
@@ -420,8 +439,11 @@ int main(void)
                 if (game_lights(beam_tab[pg], beam_lv[pg], beam_on[pg], &cam)) beam_on[pg] = 1;   /* after the walls are known */
 #endif
             }
+            pitch = pitch && !beam_on[pg];
+            foot_view[pg] = (u8)pitch;
         }
-        hud_draw(back);
+        /* Only gameplay can use the offset. Menus and dialogue use every row. */
+        hud_draw(back + (pitch ? FOOT_SHIFT * SCR_W : 0));
 
         flip_req = 1;                             /* the VBlank interrupt flips the page */
         /* HUD */
@@ -430,7 +452,6 @@ int main(void)
 #endif
         if (show_fps && !g_hud.title && !g_hud.mini && !g_hud.map && !g_hud.garage_open) { set_sprite(0, 4, 4, 11); draw_number(1, 12, 4, fps, 2); }
         else for (int i = 0; i < 3; i++) set_sprite(i, 0, 0, -1);
-        int hide = g_hud.title || g_hud.dlg_l1 || g_hud.menu_n || g_hud.shop || g_hud.mini || g_hud.stats_n || g_hud.map || g_hud.garage_open;
         gauge(0, hide ? -1 : g_hud.hp < 0 ? 0 : g_hud.hp, g_hud.hurt_t > 0);
         gauge(1, hide ? -1 : g_hud.car_hp, 0);
         if (g_hud.in_car && !hide) {
@@ -442,7 +463,7 @@ int main(void)
             for (int i = 4; i < 7; i++) set_sprite(i, 0, 0, -1);
             OAM[16*4] = 0x0200;
         }
-        set_sprite(7, 116, 120, g_hud.near_car && !hide ? 10 : -1);
+        set_sprite(7, 116, 150, g_hud.near_car && !hide ? 10 : -1);
         if (radar_new) for (int i = 0; i < 64 * 8; i++) OBJ_TILES[16 * 8 + i] = radar_buf[i];    /* radar tiles 528.. */
         text_objs();
         {   /* cutscene portrait: a 64x64 8bpp sprite at tiles 896.., colours in OBJ palette 96..255 */

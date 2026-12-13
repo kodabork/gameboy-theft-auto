@@ -456,6 +456,32 @@ def finish_car(rgb, parts, slot, ox, oy, s, e, yaw):
         rgb[lens] = (.74,.055,.055) if rear else (.68,.78,.87)
         rgb[lens & (dy > .015)] = (1,.21,.10) if rear else (.96,.96,.88)
 
+def detail_scale(level, heading):
+    """Finer grid around the chase view and approaching traffic."""
+    scale = ELEV[level][1]
+    if level < 2 and (heading <= 5 or heading >= 30):
+        return (.035, .040)[level]
+    return scale
+
+def detail_body(rgb, mask, ox, oy, ratio):
+    """Reconstruct on the new grid around the axle origin. Premultiply to
+    avoid dark fringes, then lift local contrast on trim and lamp edges."""
+    from PIL import Image
+    h, w = mask.shape
+    x0, y0 = math.floor(ox*ratio), math.floor(oy*ratio)
+    size = (math.ceil((ox+w)*ratio)-x0, math.ceil((oy+h)*ratio)-y0)
+    matrix = (1/ratio, 0, x0/ratio-ox, 0, 1/ratio, y0/ratio-oy)
+    def sample(a):
+        return np.asarray(Image.fromarray(a.astype(np.float32)).transform(
+            size, Image.Transform.AFFINE, matrix, Image.Resampling.BICUBIC))
+    alpha = sample(mask)
+    body = np.stack([sample(c*mask) for c in rgb.transpose(2,0,1)], axis=-1)
+    body /= np.maximum(.35, alpha)[...,None]
+    padded = np.pad(body, ((1,1),(1,1),(0,0)), mode='edge')
+    blur = (padded[1:-1,:-2] + padded[1:-1,2:] + padded[:-2,1:-1] + padded[2:,1:-1])*.25
+    body += np.clip((body-blur)*.36, -.055, .055) * (alpha > .95)[...,None]
+    return body.clip(0,1), alpha >= .5, x0, y0
+
 def frames(art_dir, slot):
     """(rgb, mask, smask, ox, oy, upx) for every stored frame of one car set, in the game's order"""
     from PIL import Image
@@ -496,6 +522,11 @@ def frames(art_dir, slot):
         rgb = sheet[y:y + h, x:x + w]
         if use_parts and slot['id'] in LENSES:
             finish_car(rgb, parts[y:y+h, x:x+w], slot, ox, oy, s, e, yaw)
+        scale = detail_scale(lv, i)
+        if scale != s:
+            rgb, m, ox, oy = detail_body(rgb, m, ox, oy, s/scale)
+            h, w = m.shape
+            s = scale
         # grow the box so the shadow fits round the body
         g = int(math.ceil(0.6 / s)) + 2
         H2, W2 = h + 2 * g, w + 2 * g

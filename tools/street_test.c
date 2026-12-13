@@ -114,11 +114,35 @@ int main(int argc, char **argv)
         Sprite scene[MAX_SPRITES];
         int count;
         pl.in_car = -1;
+        cam_ang = pl.head = 0;
+        n_near = 0;
+        for (int i = 0; i < 92; i++) {
+            walk(KEY_LEFT, TICKS/20);
+            follow_on_foot(0, TICKS/20);
+            assert(cam_ang == 0);
+        }
+        assert((pl.head >> 8) < 64);  /* just past a complete turn */
+        pl.head = Q8(2048);
+        for (int i = 0; i < 12; i++) follow_on_foot(Q8(1), TICKS/20);
+        assert(cam_ang == 0);
+        for (int i = 0; i < 60; i++) {
+            int old = cam_ang >> 8;
+            follow_on_foot(Q8(2), TICKS/20);
+            assert(iabs(angdiff(cam_ang >> 8, old)) <= 80);
+        }
+        assert(iabs(angdiff(cam_ang >> 8, 2048)) <= 1);
+        cam_ang = Q8(4080); pl.head = Q8(16);
+        follow_on_foot(Q8(2), TICKS/20);
+        assert(cam_ang > Q8(4080));
+        follow_on_foot(0, TICKS/20);
+        assert(foot_travel == 0);
+        cam_ang = pl.head = 0;
         for (camera_view = VIEW_CLOSE; camera_view < VIEW_COUNT; camera_view++) {
             for (int down = 0; down < 2; down++) {
                 pl.dead_t = down*TICKS; pl.dead_kind = 0;
                 game_build_scene(&camera, scene, &count);
                 assert(count > 0);
+                assert(camera.focus == 0 && camera.focus_z == cam_dist);
                 assert(camera.c == icos(cam_ang >> 8) && camera.s == isin(cam_ang >> 8));
                 int dx = plx() - camera.x, dy = ply() - camera.y;
                 assert(iabs(dx*camera.s - dy*camera.c) < 2*16384);  /* Q14 rounding */

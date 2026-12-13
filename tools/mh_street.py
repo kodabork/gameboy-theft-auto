@@ -5,7 +5,7 @@
 import sys, os
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from mh_pose import MHPosed, joints, BONES
+from mh_pose import MHPosed, joints, BONES, axis_rot
 from humanmesh import MeshHuman, Loft
 
 M, F = 'male-young', 'female-young'
@@ -46,6 +46,10 @@ class StreetMH(MHPosed):
         H = self.H
         # build upright: the game skeleton is upright in its own frame, lying down and tumbling are turns afterwards
         down, tumble = H.down, H.tumble
+        if self.name == "player" and not down and tumble is None:
+            # Lift the gaze around the neck while retaining the stride and torso lean.
+            neck = H.J["neck0"]
+            H.J["head"] = neck + axis_rot((0, 1, 0), np.radians(-11)) @ (H.J["head"] - neck)
         MHPosed.build(self)
         T = list(self.tris); G = list(self.tags); VN = list(self.vn)
         if self.bald:                                         # a bald crown: hair only round the sides and back
@@ -75,7 +79,8 @@ class StreetMH(MHPosed):
             gh = min((hnL, hnR), key=lambda h: np.linalg.norm(np.array(h) - ga))
             s = min(('L', 'R'), key=lambda s: np.linalg.norm(_hand(J, s) - np.array(gh)))
             gt += _hand(J, s) - np.array(gh)
-            extra_T = list(gt); extra_G = ['gun'] * len(gt)
+            # Preserve the folded hood already attached to this pose.
+            extra_T.extend(gt); extra_G.extend(['gun'] * len(gt))
         if self.cap:                                          # cap brim over the forehead
             lf = Loft(extra_T, extra_G)
             HD = self.H.J['head']; R = self._head_rot(); fw = R[:, 0]
@@ -125,30 +130,34 @@ class StreetMH(MHPosed):
             return self.street_clothes(rgb, n, view, tag, ao)
         x, y, z = self.cloth_xyz.T
         side = np.abs(y)
-        # Charcoal riding jacket over a brick-red sweatshirt.
+        # Waterfront workwear. Keep the yoke, patch and cuffs attached to
+        # the original fabric as the shoulders and elbows bend.
         fabric = (tag == 'top') | (tag == 'legs')
         jacket = fabric & (z > .88)
         body = jacket & (side < .205)
-        rgb[jacket] = (.175,.18,.202)
-        rgb[body & (z < .95)] = (.095,.09,.105)
-        rgb[body & (x > .04) & (side < .068)] = (.64,.12,.09)
-        rgb[body & (x > .04) & (side < .041)] = (.85,.82,.74)
-        rgb[jacket & (side > .22) & (np.abs(z-1.32)<.028)] = (.85,.78,.65)
-        rgb[jacket & (side > .22) & (np.abs(z-1.26)<.012)] = (.71,.15,.085)
-        rgb[body & (x < 0) & (np.abs(z-1.24-.23*side)<.01)] = (.32,.31,.29)
+        front = body & (x > .04)
+        rgb[jacket] = (.55,.332,.174)
+        rgb[jacket & (z > 1.35-.24*side)] = (.335,.19,.105)
+        rgb[body & (z < .95)] = (.20,.13,.092)
+        rgb[front & (side < .082)] = (.063,.28,.29)
+        rgb[front & (side < .041)] = (.77,.72,.60)
+        rgb[front & (np.abs(side-.09)<.009)] = (.82,.65,.37)
+        rgb[front & (y > .105) & (y < .19) & (np.abs(z-1.24)<.022)] = (.29,.16,.08)
+        rgb[jacket & (y > .218) & (np.abs(z-1.25)<.053) & (np.abs(x)<.052)] = (.082,.31,.32)
+        rgb[body & (x < 0) & (np.abs(z-1.33+.24*side)<.011)] = (.76,.50,.25)
         folds = np.sin(54*z+10*y+2*np.sin(19*y))
         rgb[body] *= (1+.23*folds*np.exp(-((z-1.03)/.10)**2))[body,None]
         hood = tag == 'hood'
-        rgb[hood] = (.64,.115,.085)
+        rgb[hood] = (.075,.33,.34)
         rgb[hood & (n[:,2] > .7)] *= .62
         denim = fabric & ~jacket
-        rgb[denim] = (.26,.343,.435)
+        rgb[denim] = (.18,.246,.31)
         rgb[denim & (side > .167)] *= .69
         rgb[denim] *= (1+.17*np.sin(77*z+15*side)*np.exp(-((z-.44)/.13)**2))[denim,None]
         shoe = tag == 'shoes'
-        rgb[shoe] = (.15,.14,.145)
-        rgb[shoe & (z < .048)] = (.82,.80,.71)
-        rgb[shoe & (x < -.046)] = (.67,.16,.09)
+        rgb[shoe] = (.253,.157,.096)
+        rgb[shoe & (z < .048)] = (.082,.066,.055)
+        rgb[shoe & (x < -.046)] = (.35,.218,.135)
         rgb[tag == 'hair'] = (.115,.079,.058)
         rgb[(tag == 'face') & (z < 1.60) & (x > .055)] *= .67
         return self.street_light(rgb, n, view, ao)

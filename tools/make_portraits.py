@@ -104,15 +104,15 @@ def face(a, eyes='normal', brows='normal', mouth='flat', lashes=False):
     a.pxs(M, 'mouth')
 
 # ------------------------------------------------------------------ the cast (all original)
-def eddie():
+def niko():
     a = Art(); body(a, 'jacket'); head(a)
     a.poly([(7.4, 17), (7.2, 11), (9, 6.5), (13, 4), (16, 3.6), (20, 4), (23, 6.5), (24.8, 11), (24.6, 17), (23.8, 17.4), (22.4, 13.2),
             (21.2, 10.8), (19.8, 12.8), (18.4, 10.6), (17, 12.4), (15.6, 10.4), (14.2, 12.6), (12.8, 10.6), (11.4, 12.8), (10, 10.8),
             (9.4, 13.2), (8.2, 17.4)], 'hair')                                                       # short, spiky black hair
     a.poly([(10.4, 6.6), (14, 4.8), (13, 7.2)], 'hair_hi'); a.poly([(14.6, 4.8), (18, 5), (15.6, 6.6)], 'hair_hi')
     face(a, 'normal', 'angry', 'flat')
-    return a, dict(skin=(0.93, 0.74, 0.60), hair=(0.16, 0.16, 0.22), iris=(0.36, 0.22, 0.12), cloth=(0.18, 0.19, 0.24),
-                   shirt=(0.70, 0.18, 0.16), bg=(0.25, 0.32, 0.46))
+    return a, dict(skin=(0.93, 0.74, 0.60), hair=(0.16, 0.16, 0.22), iris=(0.36, 0.22, 0.12), cloth=(0.55, 0.33, 0.17),
+                   shirt=(0.075, 0.33, 0.34), bg=(0.25, 0.32, 0.46))
 
 def marta():
     a = Art()
@@ -175,7 +175,7 @@ def rudy():
     return a, dict(skin=(0.58, 0.40, 0.29), hair=(0.12, 0.10, 0.09), iris=(0.24, 0.16, 0.10), cloth=(0.44, 0.46, 0.50),
                    shirt=(0.95, 0.95, 0.93), cap=(0.93, 0.93, 0.91), bg=(0.16, 0.40, 0.42))
 
-CAST = [('NICK', eddie), ('MARTA', marta), ('JINX', jinx), ('MORAN', moran), ('SHAW', shaw), ('RUDY', rudy)]
+CAST = [('NIKO', niko), ('MARTA', marta), ('JINX', jinx), ('MORAN', moran), ('SHAW', shaw), ('RUDY', rudy)]
 
 # ------------------------------------------------------------------ colour and shading
 def mul(c, k): return tuple(float(np.clip(v * m, 0, 1)) for v, m in zip(c, k))

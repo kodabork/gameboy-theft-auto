@@ -4,6 +4,9 @@ MEMORY {
     ROM   (rx)  : ORIGIN = 0x08000000, LENGTH = 32M
     IWRAM (rwx) : ORIGIN = 0x03000000, LENGTH = 0x7A00
     /* Mode 4 has 0x9600 visible bytes per 0xA000-byte page.
+       Keep direct VRAM calls within each bank. mGBA 0.10.5 caches
+       the instruction bank until execution leaves VRAM. GAP0 holds
+       independent routines, GAP1 and GAP2 share the upper bank.
        OBJ tiles 260..383 are between the HUD art and portraits. */
     GAP0 (rx) : ORIGIN = 0x06009600, LENGTH = 0xA00
     GAP1 (rx) : ORIGIN = 0x06013600, LENGTH = 0xA00

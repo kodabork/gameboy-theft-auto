@@ -14,7 +14,7 @@ export NEXT_ASSETS=1 CAR_PR=1 PEOPLE_PR=1 CAR_HDRI="${CAR_HDRI:-$PWD/art/hdri/wi
 [ -x tools/raster ] && [ tools/raster -nt tools/raster.c ] || cc -O2 -o tools/raster tools/raster.c -lm
 [ -f build/textures.bin ] && [ build/textures.bin -nt tools/make_photo_textures.py ] && [ build/textures.bin -nt tools/signs.py ] && [ build/textures.bin -nt tools/sky_palette.py ] || \
     python3 tools/make_photo_textures.py art/cc0 src/textures.c src/textures.h build/textures_prev.png > /dev/null
-if [ -n "$REGEN_ASSETS" ] || [ ! -f build/assets.bin ] || [ tools/fleet.py -nt build/assets.bin ]; then
+if [ -n "$REGEN_ASSETS" ] || [ ! -f build/assets.bin ] || [ tools/fleet.py -nt build/assets.bin ] || [ tools/mh_street.py -nt build/assets.bin ] || [ tools/make_assets.py -nt build/assets.bin ]; then
     python3 tools/make_assets.py src/assets.c build/assets.bin
     python3 tools/append_props.py src/assets.c src/assets.h build/assets.bin
     python3 tools/append_fx.py src/assets.c src/assets.h build/assets.bin
@@ -63,6 +63,7 @@ clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/textures.s -o build/textures_
 clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/sprpack.s -o build/sprpack_bin.o
 ld.lld -T src/gba.ld -o build/steelharbor.elf build/crt0.o build/vfill.o build/wallcol.o $HILLS_O build/gba_main.o build/game.o build/world.o \
     build/render.o build/tables.o build/divmod.o build/libc.o build/assets.o build/sound.o build/hud.o build/collide.o build/terrain.o build/terrain_bin.o build/lanez_bin.o build/tring_bin.o build/logo.o build/portraits.o build/interiors.o build/minigames.o build/minigame_art.o build/club_art.o build/textures.o build/textures_bin.o build/hudart.o build/sprpack_bin.o $NM_O
+if command -v llvm-objdump >/dev/null 2>&1; then python3 tools/check_vram.py build/steelharbor.elf; fi
 llvm-objcopy -O binary build/steelharbor.elf build/steelharbor.gba
 python3 tools/fixrom.py build/steelharbor.gba "$LOGO_ROM"
 echo "built build/steelharbor.gba"

@@ -5,7 +5,7 @@
 #   u32 tab[nframes]            offset of frame i's block
 #   frame block: u32 base       offset of the frame's pixel bytes
 #                u32 col[w]     rel | top << 16 | end << 24: column x's bytes are rows top..end-1 at
-#                               base + rel; top..end covers the opaque rows of columns x-1..x+1 (an
+#                               base + rel; top..end covers the opaque rows of columns x-radius..x+radius (an
 #                               empty neighbourhood is top 255, end 0)
 #   pixel bytes of every frame, column after column: palette index (value + PAL_BASE), 0 = transparent
 import re, sys, numpy as np
@@ -22,11 +22,14 @@ tab = np.zeros(n, np.uint32); blocks = []; pix = bytearray(); pos = 4 * n
 for i, (w, h, ox, oy, upx, off) in enumerate(fr):
     a = d[off:off + w * h].reshape(w, h)
     base = tabsize + len(pix); cols = np.zeros(w, np.uint32); rel = 0
+    # Close cars often span two source columns per output pair.
+    # Pad those columns once so the inner loop can skip bounds checks.
+    radius = 2 if i < 3900 else PAD_R
     op = a != 0
     anyc = op.any(1)
     ft = np.where(anyc, np.argmax(op, 1), 255); fe = np.where(anyc, h - np.argmax(op[:, ::-1], 1), 0)
     for x in range(w):
-        lo, hi = max(0, x - PAD_R), min(w, x + PAD_R + 1)
+        lo, hi = max(0, x - radius), min(w, x + radius + 1)
         t, e = int(ft[lo:hi].min()), int(fe[lo:hi].max())
         if t >= e: cols[x] = 255 << 16; continue
         assert rel < 65536 and e <= 255
