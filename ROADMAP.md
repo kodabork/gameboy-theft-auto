@@ -10,6 +10,9 @@ Test 10 added vehicle customization and three camera distances. Verify tuning,
 six-bay transfers and camera settings on hardware. Check wheel and wing placement
 across the fleet and look for camera clipping on hills with tall vehicles.
 
+Before adding side jobs, improve moving frame times on the Heights bend and Gull Island.
+Test 15 averages 19.07 and 18.99 FPS respectively. Retest both after each change.
+
 The next gameplay priority is repeatable side jobs, starting with fares
 or deliveries that give players a reason to visit the outer islands.
 

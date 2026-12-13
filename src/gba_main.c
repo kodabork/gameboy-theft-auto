@@ -301,6 +301,10 @@ int main(void)
         }
         Camera cam; int nobj;
         int city = !g_hud.shop && !g_hud.mini && !g_hud.map && !g_hud.garage_open;
+#ifdef NEWMAP
+        if (!city) backdrop_valid = 0;   /* golf shares the backing store */
+        ground_bottom = g_hud.dlg_l1 && g_hud.cutscene ? 107 : SCR_H;
+#endif
         if (city) game_build_scene(&cam, sprs, &nobj); else nobj = 0;
         /* the radar picture goes to its own buffer, so it is built while the last frame may still be
            waiting for its flip (time that would otherwise be spent idle) */

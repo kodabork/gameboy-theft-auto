@@ -30,6 +30,10 @@ static int romN16 = 5, romS16 = 3;
 static u16 tm_reload[4], tm_ctl[4]; static u64 tm_start[4];
 static u64 frame_start;         /* cycle when current video frame started */
 static int vblank_done;
+/* Optional car-state trace, using the address of cars from the matching ELF.
+   The standard drives keep the player in car slot zero. */
+static u32 trace_car;
+static int car_state[100000][4];
 static long flips; static u64 flip_cyc[100000], wait_cyc[100000]; static u64 wait_acc; static u32 wait_lo, wait_hi;
 static u32 min_sp = 0xFFFFFFFF, min_isp = 0xFFFFFFFF, min_sp_pc, min_sp_lr; static u8 min_stack[0x800];
 static u32 callee_addr; static u32 call_hist[1000000]; static long ncall_hist;
@@ -99,7 +103,15 @@ static u16 io_rd16(u32 a)
     switch (a) {
     case 0x004: { u16 v = *(u16 *)&io[4] & 0xFFF8; if (line >= 160 && line < 227) v |= 1; if ((fc_ % LINE_CYC) >= 960) v |= 2; if (line == (*(u16 *)&io[4] >> 8)) v |= 4; return v; }
     case 0x006: return (u16)line;
-    case 0x108: if (fixdt) { fixdt_acc += fixdt; game_frames++; return (u16)fixdt_acc; } return timer_val(2);
+    case 0x108:
+        if (!fixdt) return timer_val(2);
+        /* At a page flip the following update can be halfway through physics.
+           Snapshot at the game clock read instead and print after emulation. */
+        if (trace_car && game_frames < 100000)
+            memcpy(car_state[game_frames], ewram + (trace_car - 0x02000000), sizeof car_state[0]);
+        fixdt_acc += fixdt;
+        game_frames++;
+        return (u16)fixdt_acc;
     case 0x100: case 0x104: case 0x10C: return timer_val((a - 0x100) >> 2);
     case 0x130: return (u16)(~(fixdt ? keys_for_frame(game_frames) : keys_now) & 0x3FF);
     }
@@ -702,6 +714,10 @@ int main(int argc, char **argv)
     const char *sramf = getenv("SRAM_FILE");
     if (sramf) { FILE *sf = fopen(sramf, "rb"); if (sf) { fread(sram, 1, sizeof sram, sf); fclose(sf); } else memset(sram, 0xFF, sizeof sram); }
     double secs = atof(argv[2]);
+    if (getenv("TRACE_CAR")) {
+        trace_car = (u32)strtoul(getenv("TRACE_CAR"), 0, 16);
+        if (trace_car < 0x02000000 || trace_car > 0x0203fff0) return 2;
+    }
     if (getenv("FIXDT")) fixdt = atoi(getenv("FIXDT"));
     for (char *p = argv[3]; *p && nscript < 4096; ) {
         script_n[nscript] = (int)strtol(p, &p, 10); if (*p == ':') p++;
@@ -783,6 +799,13 @@ int main(int argc, char **argv)
     printf("\n");
     if (getenv("STACK")) printf("lowest stack: sys %08x irq %08x (at pc %08x lr %08x)\n", min_sp, min_isp, min_sp_pc, min_sp_lr);
     if (getenv("STACK")) { FILE *sf = fopen("stackdump.bin", "wb"); fwrite(min_stack, 1, 0x800, sf); fclose(sf); }
+    if (trace_car && fixdt) {
+        for (long i = 1; i < flips && i < game_frames && i < 100000; ++i) {
+            const int *pos = car_state[i];
+            printf("drive %ld %llu %d %d %d %d\n", i, (unsigned long long)(flip_cyc[i] - flip_cyc[i-1]),
+                   pos[0], pos[1], pos[2], pos[3]);
+        }
+    }
     if (getenv("HIST")) {      /* how many VBlanks each displayed frame took */
         /* HIST=seconds, or HIST=first_frame-last_frame (displayed-frame numbers) */
         long h[16] = {0}; double from = atof(getenv("HIST")) * 16777216.0;

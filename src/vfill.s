@@ -388,7 +388,13 @@ gmiss:
 @ Photo-textured wall column: one texel per row, rows alternating between two fog variants.
 @ u16 *texcol(u16 *dst, int rows, const u8 *ca, const u8 *cb, u32 t, u32 dt)   rows >= 1
 @ row i reads (i even ? ca : cb)[t >> 16] then t += dt; each texel is written to both pixels.
+    @ NEWMAP uses wallcol.s for the complete column. Keep these legacy
+    @ helpers out of the limited fast RAM.
+.ifdef NEWMAP
+    .section .romcode, "ax", %progbits
+.else
     .section .iwram, "ax", %progbits
+.endif
     .arm
     .align 2
     .global texcol
@@ -503,6 +509,7 @@ texcol1:
 4:  pop     {r4, r5, lr}
     bx      lr
 
+    .section .iwram, "ax", %progbits
 @ Sprite columns (blit in render.c). Packed pixel values are palette indices (make_pack.py adds
 @ SPR_PAL_BASE), 0 = transparent; a single pixel of a framebuffer halfword is written by halfword
 @ read-modify-write.

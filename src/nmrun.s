@@ -38,15 +38,12 @@
 
 nm_run_a:
     push    {r4-r11, lr}
-    ldr     r4, [sp, #36]
-    ldr     r5, [sp, #40]
-    ldr     r6, [sp, #44]
-    ldr     r12, [sp, #48]
+    add     lr, sp, #36
+    ldmia   lr, {r4-r6, r12}
     sub     sp, sp, #FR
     cmp     r0, r1
     bhs     .Ldone
-    str     r4, [sp, #RS_SU]
-    str     r5, [sp, #RS_SV]
+    stmia   sp, {r4, r5}
     strb    r12, [sp, #RS_LANES]
     mvn     r12, #0
     str     r12, [sp, #RS_KEY]
@@ -110,7 +107,7 @@ nm_run_a:
 .Lsame:
     ldrb    lr, [sp, #RS_OK]            @ same segment as the last cell, and no background cell since:
     cmp     lr, #0                      @ r7 (stepped every pixel), r8 and r9 still hold its values
-    bne     .Lseg0
+    bne     .Lwide
 .Lsegload:
     mov     lr, #1
     strb    lr, [sp, #RS_OK]
@@ -125,6 +122,41 @@ nm_run_a:
 @ ---- segment pixels, unrolled by two for the fog phase. Zone codes < 0x80 are palette bases, codes
 @ 0xF0.. (negative as signed bytes) are resolved by .Lspecial. The cell test and the end of the row
 @ share one flag test (carry: left the cell, or reached e).
+.Lwide:
+    @ Four adjacent pixels: both coordinates vary monotonically, so
+    @ the fourth pixel alone proves the entire group is in this cell.
+    add     r12, r4, r4, lsl #1
+    add     r12, r2, r12
+    add     lr, r5, r5, lsl #1
+    add     lr, r3, lr
+    cmp     r12, #CELL
+    cmpcc   lr, #CELL
+    add     r12, r0, #6
+    cmpcc   r12, r1
+    bcs     .Lseg0
+    .rept 2
+    mov     r12, r7, asr #17
+    ldrsb   r12, [r9, r12]
+    orrs    r12, r12, r12, lsl #8
+    blmi    .Lspecial
+    add     r12, r12, r6
+    strh    r12, [r0], #2
+    add     r7, r7, r8
+    mov     r12, r7, asr #17
+    ldrsb   r12, [r9, r12]
+    orrs    r12, r12, r12, lsl #8
+    blmi    .Lspecial
+    add     r12, r12, r6, ror #16
+    strh    r12, [r0], #2
+    add     r7, r7, r8
+    .endr
+    add     r2, r2, r4, lsl #2
+    add     r3, r3, r5, lsl #2
+    cmp     r2, #CELL
+    cmpcc   r3, #CELL
+    cmpcc   r0, r1
+    bcc     .Lwide
+    b       .Lchk
 .Lseg0:
     mov     r12, r7, asr #17
     ldrsb   r12, [r9, r12]

@@ -12,6 +12,26 @@ __aeabi_uidivmod:
     cmp     r1, #0
     moveq   r0, #0
     bxeq    lr
+    cmp     r0, r1
+    movlo   r1, r0
+    movlo   r0, #0
+    bxlo    lr
+    cmp     r1, #32768
+    bhs     .Llong
+    @ floor((2^32-1)/d) underestimates the reciprocal by at most 2^-32.
+    @ The high word therefore needs at most one correction, even for d=1.
+    ldr     r2, =.Lrecip
+    ldr     r2, [r2, r1, lsl #2]
+    umull   r12, r3, r2, r0
+    mul     r2, r3, r1
+    sub     r2, r0, r2
+    cmp     r2, r1
+    addhs   r3, r3, #1
+    subhs   r2, r2, r1
+    mov     r0, r3
+    mov     r1, r2
+    bx      lr
+.Llong:
     mov     r2, #1
     mov     r3, #0
 1:  cmp     r1, r0, lsr #4
@@ -101,3 +121,13 @@ irq_handler:
     ldmfd   sp!, {lr}
     bx      lr
     .pool
+
+    .section .romcode, "ax"
+    .align 2
+.Lrecip:
+    .word 0
+    .set divisor, 1
+    .rept 32767
+    .word 4294967295 / divisor
+    .set divisor, divisor + 1
+    .endr

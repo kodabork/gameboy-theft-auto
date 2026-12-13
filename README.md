@@ -26,6 +26,44 @@ The vehicle sprites are made from CC BY 4.0 models; their creators are credited 
 
 ## Codex preview (unreleased)
 
+### Test 15 • Driving performance
+
+The renderer draws four road samples together when they share a cell, skips
+hidden ground samples, and looks up both wall fog variants at once. A 128 KiB
+reciprocal table speeds up common divisions with an exact remainder correction.
+When the camera stays still, the renderer can reuse the city background while
+traffic, people and the HUD keep updating.
+
+Measured with gbaprof and the same input script and game clock in both builds.
+The standard run includes dialogue and waiting. The other runs measure the
+driving sections only. A long frame takes at least four screen refreshes.
+
+| Route | Test 14 FPS | Test 15 FPS | Long frames, before → after |
+|---|---:|---:|---:|
+| Standard, 460 frames | 19.05 | 23.89 | 115 → 67 |
+| City, 96 frames | 18.26 | 18.99 | 26 → 14 |
+| Heights, 76 frames | 18.91 | 19.82 | 14 → 6 |
+| Cliffside, 76 frames | 20.63 | 21.51 | 4 → 2 |
+| Gull Island, 186 frames | 17.92 | 18.99 | 61 → 37 |
+| Heights bend, 166 frames | 18.16 | 19.07 | 48 → 23 |
+
+The bend adds steering inputs to follow the curved street over a hill.
+The moving sections still fall short of the 23 FPS minimum. Physical GBA
+timings are unverified.
+
+To repeat a drive, set ROUTE to standard, city, heights, cliffside, gull or bend.
+Rebuild after changing the start location. Use a separate save for test ROMs.
+
+```sh
+export ROUTE=bend
+EXTRA_CF="$(tools/bench.sh --start-flags)" ./build.sh
+tools/bench.sh
+# Optional trace of frame index, cycles and slot-zero car x, y, heading and speed in Q8
+TRACE_CAR="$(llvm-nm build/steelharbor.elf | awk '$3=="cars" {print $1}')" tools/bench.sh
+# Automated hardware test, upper-left result in tenths of an FPS
+EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh
+```
+
 ### Test 14 • Centered on-foot camera
 
 Close, Medium and Far now follow directly behind the player. The camera
