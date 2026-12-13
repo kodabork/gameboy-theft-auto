@@ -32,6 +32,35 @@ __aeabi_uidivmod:
     mov     r1, r2
     bx      lr
 .Llong:
+    @ Close walls often divide a large texture numerator by a 16-21 bit
+    @ denominator. Use the same reciprocal table scaled down by 64, then
+    @ divide the signed residual with it. For d >= 32768, truncating d
+    @ to a multiple of 64 changes it by under 1/512. The first residual
+    @ fits in a signed word. After refinement at most one unit remains.
+    cmp     r1, #0x200000
+    bhs     .Lbinary
+    push    {r4, lr}
+    mov     r2, r1, lsr #6
+    ldr     r3, =.Lrecip
+    ldr     r3, [r3, r2, lsl #2]
+    umull   r12, lr, r0, r3
+    mov     lr, lr, lsr #6
+    mul     r2, r1, lr
+    sub     r2, r0, r2
+    smull   r12, r4, r2, r3
+    add     lr, lr, r4, asr #6
+    mul     r2, r1, lr
+    subs    r2, r0, r2
+    submi   lr, lr, #1
+    addmi   r2, r2, r1
+    cmp     r2, r1
+    addhs   r0, lr, #1
+    movlo   r0, lr
+    subhs   r2, r2, r1
+    mov     r1, r2
+    pop     {r4, lr}
+    bx      lr
+.Lbinary:
     mov     r2, #1
     mov     r3, #0
 1:  cmp     r1, r0, lsr #4

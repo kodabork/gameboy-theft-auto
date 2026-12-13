@@ -343,21 +343,32 @@ static inline __attribute__((always_inline)) u16 *tex_run(u16 *p, int cr, int r1
     return TEXCOL(p, n, (cr & 1) ? co : ce, (cr & 1) ? ce : co, t, dvt);
 }
 /* the textured part of one wall column: parapet, storeys and ground floor (rows rs..re) */
-typedef struct { const TexStyle *TS; int H, camh, seed; int bay, shu, kmax; const TexTile *Tst; int gb; const TexTile *Tgr; } WallK;   /* bay..Tst: storey tile of the last bay */
-#ifndef HOST
-/* Resolve addresses and per-mip column strides once. The assembly reads
-   this compact table from RAM, leaving the texture pixels in ROM. */
+#ifdef HOST
+typedef TexStyle WallStyle;
+typedef TexTile WallTile;
+#define wall_styles tex_styles
+#else
+/* Resolve style and mip lookups once. Tiles of the same dimensions share
+   the clamped column offsets. make_photo_textures.py checks the shapes. */
 typedef struct {
     u8 w, h;
     u16 rw;
-    u8 width[4], stride[4];
+    const u16 (*columns)[128];
+    u32 shu;
     const u8 *pixels[32];
 } WallTile;
-EWRAM_BSS WallTile wall_tiles[sizeof tex_tiles / sizeof tex_tiles[0]];
-_Static_assert(sizeof(WallTile) == 140 && offsetof(WallTile, pixels) == 12, "wallcol.s tile layout");
+typedef struct { const WallTile *st[4], *gr[8], *co; } WallStyle;
+static EWRAM_BSS WallTile wall_tiles[sizeof tex_tiles / sizeof tex_tiles[0]];
+static EWRAM_BSS WallStyle wall_styles[sizeof tex_styles / sizeof tex_styles[0]];
+static EWRAM_BSS u16 wall_columns[4][4][128];
+_Static_assert(offsetof(WallTile, columns) == 4 && offsetof(WallTile, shu) == 8 &&
+               offsetof(WallTile, pixels) == 12, "wallcol.s tile layout");
+_Static_assert(offsetof(WallStyle, gr) == 16 && offsetof(WallStyle, co) == 48, "wallcol.s style layout");
+#endif
+typedef struct { const WallStyle *TS; int H, camh, seed; int bay, shu, kmax; const WallTile *Tst; int gb; const WallTile *Tgr; } WallK;   /* bay..Tst: storey tile of the last bay */
+#ifndef HOST
 _Static_assert(offsetof(WallK, H) == 4 && offsetof(WallK, bay) == 16 && offsetof(WallK, Tst) == 28 && offsetof(WallK, Tgr) == 36
-               && sizeof(TexTile) == 132 && offsetof(TexTile, off) == 4 && offsetof(TexStyle, st) == 2 && offsetof(TexStyle, gr) == 6
-               && offsetof(TexStyle, co) == 14 && TEX_PAD == 6 && HORIZON == 80, "wallcol.s");
+               && HORIZON == 80, "wallcol.s");
 void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt, u32 dvt0, int mv, int tu);   /* wallcol.s */
 #else
 static __attribute__((noinline)) void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt, u32 dvt0, int mv, int tu)
@@ -477,7 +488,7 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
     int ua = 0, ub = 0, blk = -1, cstart = 0;
     u32 dva = 0, dvb = 0; int izb_last = -1;             /* dvb = K / izb_last: reused when the next block starts there */
 
-    WallK K = { &tex_styles[style], H, camh, seed, -1, 0, 0, 0, -1, 0 };
+    WallK K = { &wall_styles[style], H, camh, seed, -1, 0, 0, 0, -1, 0 };
     for (int c = c0; c < c1; c++, iz += izstep, uz += uzstep OC_STEP) {
         int ym = col_ymax[c];
         if (ym < 0) continue;
@@ -531,22 +542,21 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
             if (b == blk + 1 && c == cstart + 4) ua = ub;
             else ua = uz / (izc >> 4 > 0 ? izc >> 4 : 1);
             ub = (uz + uzstep * 4) / (izb >> 4 > 0 ? izb >> 4 : 1);
+            /* Vertical step uses the same four-column endpoints. Limit
+               extrapolation past the wall only for the vertical samples. */
+            if (izb < (izc >> 1)) izb = izc >> 1;
+            dva = izc == izb_last ? dvb : 2684354560u / (u32)izc;
+            dvb = izb == izc ? dva : 2684354560u / (u32)izb;
+            izb_last = izb;
             blk = b; cstart = c;
         }
         int u = ua + (((ub - ua) * (c - cstart)) >> 2);
         if (u < 0) u = 0;
         if (u > L) u = L;                 /* past the wall's end (edge of screen, near plane): stay on the wall */
-        /* photo-textured facade (make_photo_textures.py): one texel lookup per row pair-pixel */
-        /* texels per screen row (16.16) = units per row * 10/16; units per row = 65536 / izc */
-        if (c == cstart) {                                            /* texels per row: exact every 4 columns, linear between */
-            int izb = iz + izstep * 4; if (izb < (izc >> 1)) izb = izc >> 1; if (izb < 64) izb = 64;   /* never extrapolate wildly past the wall */
-            dva = izc == izb_last ? dvb : 2684354560u / (u32)izc;
-            dvb = izb == izc ? dva : 2684354560u / (u32)izb; izb_last = izb;
-        }
         u32 dvt = dva + (u32)(((s32)(dvb - dva) * (c - cstart)) >> 2);
         const u32 dvt0 = dvt;
-        int mip = 0;
-        while (dvt > 0x10000 && mip < 3) { dvt >>= 1; mip++; }
+        int mip = (dvt > 0x10000) + ((dvt >> 1) > 0x10000) + ((dvt >> 2) > 0x10000);
+        dvt >>= mip;
         /* Each variant has a two-bit mip, two-bit fog and one light bit. */
         const unsigned variants = fog | (light << 8) | (light << 16) | (mip * 0x1011);
         tex_column(&K, col + rs * SCR_W, rs, re, izc, dvt, dvt0, variants, (u * 5) >> 3);
@@ -605,15 +615,18 @@ static __attribute__((noinline)) int bld_list(void)
                corner test below would pass */
             if (zm - r >= NEARZ && (xm + r) * FX <= (zm - r) * 62 && (r - xm) * FX <= (zm - r) * 62) goto inview;
         }
-        int behind = 0, right = 0, left = 0;
+        /* Reject only if all corners share an outside plane. As soon
+           as none remain, the other corners cannot change the result. */
+        unsigned outside = 7;
 #pragma clang loop unroll(disable)
         for (int k = 0; k < 4; k++) {
             int xs, zs; to_cam(b->x[k], b->y[k], &xs, &zs);
-            if (zs < NEARZ) behind++;
-            if (xs * FX > zs * 62) right++;
-            if (-xs * FX > zs * 62) left++;
+            if (zs >= NEARZ) outside &= ~1u;
+            if (xs * FX <= zs * 62) outside &= ~2u;
+            if (-xs * FX <= zs * 62) outside &= ~4u;
+            if (!outside) goto inview;
         }
-        if (behind == 4 || right == 4 || left == 4) continue;
+        continue;
     inview:
         if (nv >= MAX_BUILDINGS) goto listed;
         int j = nv++;                                    /* near to far, ties by building index */
@@ -939,19 +952,14 @@ const NmSeg *nm_segs_p;
 #define NB_YEL (8 + MAT_YELLOW * 8 + 1)
 #define NB_WHITE (8 + MAT_SILVER * 8 + 1)
 #ifndef HOST
-/* Resolve chunk offsets once. nmrun.s reads both pointers with one LDM. */
-typedef struct { const u8 *cells; const u16 *list; } NmGroundChunk;
-_Static_assert(sizeof(NmGroundChunk) == 8, "nmrun.s chunk stride");
-EWRAM_BSS NmGroundChunk nm_ground_chunks[NM_NC * NM_NC];
+/* The assembly forms 384-wide tile indices and uses one base address. */
+const u16 *nm_index_p;
+_Static_assert(NM_NC == 48 && NM_OFF_GROUND_DATA - NM_OFF_GROUND_INDEX == 0x48000, "nmrun.s ground layout");
 #endif
 __attribute__((section(".romcode"))) static void nm_zones_init(void)
 {
 #ifndef HOST
-    for (int key = 0; key < NM_NC * NM_NC; key++) {
-        const NmChunk *ch = &nm_crec[nm_ctab[key]];
-        nm_ground_chunks[key].cells = nm_cells + ch->cells;
-        nm_ground_chunks[key].list = nm_refs + ch->list;
-    }
+    nm_index_p = nm_index;
 #endif
     static const u8 w8s[5] = NM_CLS_W8;
     static const u8 bg8[7] = { 8 + MAT_CONCRETE * 8, 8 + MAT_WATER * 8, 8 + MAT_GRASS * 8, 8 + MAT_SAND * 8, 8 + MAT_GRASS * 8, 8 + MAT_SIDEWALK * 8,
@@ -1039,16 +1047,8 @@ static inline __attribute__((always_inline)) u32 nm_seg_px(const NmSegRun *R)
 /* the cell code at map point (u, v) and, for a segment cell, its segment */
 static inline __attribute__((always_inline)) int nm_cell_uv(u32 u, u32 v, const NmSeg **sp)
 {
-    if (u >= ((u32)NM_UNITS << 16) || v >= ((u32)NM_UNITS << 16)) return NM_WATER;
-#ifndef HOST
-    const NmGroundChunk *ch = &nm_ground_chunks[(v >> 26) * NM_NC + (u >> 26)];
-    int c = ch->cells[(((v >> 21) & 31) << 5) + ((u >> 21) & 31)];
-    if (c < NM_JUNCTION) *sp = &nm_segs[ch->list[c]];
-#else
-    const NmChunk *ch = &nm_crec[nm_ctab[(v >> 26) * NM_NC + (u >> 26)]];
-    int c = nm_cells[ch->cells + (((v >> 21) & 31) << 5) + ((u >> 21) & 31)];
-    if (c < NM_JUNCTION) *sp = &nm_segs[nm_refs[ch->list + c]];
-#endif
+    int c = nm_cell(u >> 16, v >> 16);
+    if (c < NM_JUNCTION) *sp = nm_seg_of(c);
     return c;
 }
 #if defined(HOST) || defined(NM_C)
@@ -1076,11 +1076,11 @@ static void nm_run(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, int lan
 #ifndef HOST
 /* nmrun.s keeps this state on its stack and calls nm_seg_ld when the segment changes */
 typedef struct {
-    u32 su, sv; s32 key; const u8 *cells; const u16 *list; const NmSeg *seg;
+    u32 su, sv; const u16 *index; const NmSeg *seg;
     s32 lat0, dlat; u16 *p0; s32 lon0, dlon; const u8 *zt; u8 sb[2], ok, pad0[2], lanes, pad1[2]; const NmSeg *segs;
 } NmRS;
-_Static_assert(offsetof(NmRS, key) == 8 && offsetof(NmRS, seg) == 20 && offsetof(NmRS, p0) == 32 && offsetof(NmRS, zt) == 44
-               && offsetof(NmRS, sb) == 48 && offsetof(NmRS, lanes) == 53 && offsetof(NmRS, segs) == 56 && sizeof(NmRS) == 60, "nmrun.s NmRS");
+_Static_assert(offsetof(NmRS, index) == 8 && offsetof(NmRS, seg) == 12 && offsetof(NmRS, p0) == 24 && offsetof(NmRS, zt) == 36
+               && offsetof(NmRS, sb) == 40 && offsetof(NmRS, lanes) == 45 && offsetof(NmRS, segs) == 48 && sizeof(NmRS) == 52, "nmrun.s NmRS");
 void nm_run_a(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, u32 lanes);
 void nm_seg_ld(NmRS *rs, const NmSeg *s, u32 u, u32 v)
 {
@@ -1985,11 +1985,26 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
         const TexTile *t = tex_tiles + i;
         WallTile *w = wall_tiles + i;
         w->w = t->w; w->h = t->h; w->rw = t->rw;
-        for (int m = 0; m < 4; m++) {
-            w->width[m] = t->w >> m;
-            w->stride[m] = (t->h >> m) + TEX_PAD;
+        w->shu = t->h * 8 / 5;
+        u16 (*columns)[128] = wall_columns[t->w / 20 - 1];
+        w->columns = columns;
+        if (!columns[0][1]) {
+            for (int m = 0; m < 4; m++) {
+                int width = t->w >> m, stride = (t->h >> m) + TEX_PAD;
+                for (int x = 0; x < 128; x++) {
+                    int u = x >> m;
+                    columns[m][x] = (u < width ? u : width - 1) * stride;
+                }
+            }
         }
         for (int v = 0; v < 32; v++) w->pixels[v] = tex_pixels + t->off[v];
+    }
+    for (unsigned i = 0; i < sizeof tex_styles / sizeof tex_styles[0]; i++) {
+        const TexStyle *s = tex_styles + i;
+        WallStyle *w = wall_styles + i;
+        for (int j = 0; j < 4; j++) w->st[j] = wall_tiles + s->st[j];
+        for (int j = 0; j < 8; j++) w->gr[j] = wall_tiles + s->gr[j];
+        w->co = wall_tiles + s->co;
     }
 #endif
 #ifndef NEWMAP

@@ -1443,6 +1443,44 @@ def collision_grid(chunks, table, side, buildings):
     # Four consecutive 2-bit flags per byte, westernmost cell in bits 0..1.
     return (grid[:,0::4] | (grid[:,1::4] << 2) | (grid[:,2::4] << 4) | (grid[:,3::4] << 6)).tobytes()
 
+def ground_tiles(chunks, table):
+    """Resolve road IDs and colour the ground once, then share equal 4x4 blocks."""
+    # Bits 0..14 hold a global segment ID for roads. For other cells store
+    # the original surface in the high byte (0xff for junctions) and the
+    # shaded palette base in the low byte. The renderer adds fog at runtime.
+    planes = np.empty((len(chunks), 32, 32), dtype=np.uint16)
+    for i, (ids, cells) in enumerate(chunks):
+        codes = cells.reshape(32, 32).astype(np.uint16)
+        road = codes < 127
+        planes[i] = (codes | 128) << 8
+        if len(ids):
+            assert max(ids) < 0x8000
+            planes[i][road] = np.asarray(ids)[codes[road]]
+        else:
+            assert not road.any()
+    size = NC * 32
+    grid = planes[table].reshape(NC, NC, 32, 32).transpose(0, 2, 1, 3).reshape(size, size)
+    axis = np.arange(size, dtype=np.uint32)
+    shade = ((axis * 0x9E3779B1) ^ (axis[:, None] * 0x85EBCA77)) >> 31
+    materials = ('CONCRETE', 'WATER', 'GRASS', 'SAND', 'GRASS', 'SIDEWALK', 'GRASS')
+    for k, material in enumerate(materials):
+        mask = grid == ((128 + k) << 8)
+        colour = 8 + MATN[material] * 8
+        if k == 4:  # nmrun.s uses the 2 m cell floor for golf stripes
+            grid[mask] += (colour + (((axis[:, None] + axis) >> 1) & 1)[mask]).astype(np.uint16)
+        elif k == 6:
+            grid[mask] += colour + 1
+        else:
+            grid[mask] += (colour + shade[mask]).astype(np.uint16)
+    grid[grid == 0xff00] += 9 + MATN['ASPHALT'] * 8
+    blocks = grid.reshape(size//4, 4, size//4, 4).transpose(0, 2, 1, 3).reshape(-1, 16)
+    unique = {}
+    indices = [unique.setdefault(block.tobytes(), len(unique)) for block in blocks.astype('<u2')]
+    if len(unique) > 65536:
+        raise ValueError('ground tile dictionary exceeds 16-bit indices')
+    return np.asarray(indices, dtype='<u2').tobytes(), b''.join(unique)
+
+
 def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs=(), navcounts=None, shops=(), dist=(b'', [])):
     import struct
     r = random.Random(5)
@@ -1456,10 +1494,10 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
         sb += struct.pack('<HHhhHBBBBH', int(round(mx * U)), int(round(my * U)), int(round(tx * 16384)), int(round(ty * 16384)),
                           int(round(L / 2 * U)), int(round(w * 8)), CLS_ID[cls], side[k][0], side[k][1], s0)
     # chunk records and data
-    cb = bytearray(); cells = bytearray(); refs = bytearray()
+    cb = bytearray(); refs = bytearray()
+    ground_index, ground_data = ground_tiles(chunks, table)
     for ids, c_ in chunks:
-        cb += struct.pack('<IHH', len(cells), len(refs) // 2, len(ids))
-        cells += c_.astype(np.uint8).tobytes()
+        cb += struct.pack('<HH', len(refs) // 2, len(ids))
         refs += struct.pack('<%dH' % len(ids), *ids)
     ct = struct.pack('<%dH' % len(table), *table)
     # buildings, bucketed by the chunk of their centre
@@ -1542,7 +1580,7 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
             rtab.append(rindex[pk])
     rt = struct.pack('<%dH' % len(rtab), *rtab)
     shb = b''.join(struct.pack('<HHbbBB', int(round(x * U)), int(round(y * U)), int(round(ex * U)), int(round(ey * U)), t, 0) for x, y, ex, ey, t in shops)
-    secs = [('chunk_tab', ct), ('chunk_rec', bytes(cb)), ('chunk_cells', bytes(cells)), ('seg_refs', bytes(refs)), ('segs', bytes(sb)),
+    secs = [('chunk_tab', ct), ('chunk_rec', bytes(cb)), ('ground_index', ground_index), ('ground_data', ground_data), ('seg_refs', bytes(refs)), ('segs', bytes(sb)),
             ('bld_start', bstart), ('blds', bytes(bb)), ('tree_start', tstart), ('trees', tb), ('tree_kind', tk),
             ('lamp_start', lstart), ('lamps', lb), ('hmap', HC.tobytes()), ('radar_tab', rt), ('radar_chunks', bytes(rchunks)), ('shops', shb), ('dist_chunk', dist[0]), ('tower_start', wstart), ('towers', bytes(wb))] + list(navsecs)
     secs.append(('collision', collision_grid(chunks, table, side, bb)))
@@ -1551,7 +1589,7 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
     pos = HDR
     for name, data in secs:
         pos = (pos + 3) & ~3; offs.append((pos, len(data))); pos += len(data)
-    out += struct.pack('<4sI', b'NMAP', 1)
+    out += struct.pack('<4sI', b'NMAP', 2)
     for o, n in offs: out += struct.pack('<II', o, n)
     for (name, data), (o, n) in zip(secs, offs):
         out += b'\0' * (o - len(out)); out += data

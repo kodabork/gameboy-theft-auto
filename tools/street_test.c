@@ -17,9 +17,27 @@ int main(int argc, char **argv)
         assert(NM_LEN_COLLISION == stride*(NM_UNITS >> 6));
         for (int y = 0; y < NM_UNITS; y += 32)
             for (int x = 0; x < NM_UNITS; x += 32) {
+                int tile = nm_index[(y >> 7) * (NM_UNITS >> 7) + (x >> 7)];
+                assert(tile < NM_LEN_GROUND_DATA / 32);
+                int word = nm_tiles[tile * 16 + ((y >> 5) & 3) * 4 + ((x >> 5) & 3)];
                 int c = nm_cell(x, y), wet = c == NM_WATER;
                 if (c < NM_JUNCTION) {
-                    const NmSeg *s = nm_seg_of(x, y, c);
+                    assert(~c == word && word < NM_N_SEGS);
+                } else if (c == NM_JUNCTION) {
+                    assert(word == 0xff00 + 9 + MAT_ASPHALT * 8);
+                } else {
+                    /* ARM samples the cell origin for mowing stripes and noise. */
+                    static const int mat[] = { MAT_CONCRETE, MAT_WATER, MAT_GRASS, MAT_SAND,
+                                               MAT_GRASS, MAT_SIDEWALK, MAT_GRASS };
+                    int k = c - NM_LOT;
+                    assert(k >= 0 && k < 7);
+                    int shade = ((x >> 5) * 0x9E3779B1u ^ (y >> 5) * 0x85EBCA77u) >> 31;
+                    if (k == 4) shade = ((x + y) >> 6) & 1;
+                    if (k == 6) shade = 1;
+                    assert(word == (c << 8) + 8 + mat[k] * 8 + shade);
+                }
+                if (c < NM_JUNCTION) {
+                    const NmSeg *s = nm_seg_of(c);
                     wet = s->side0 == NM_WATER || s->side1 == NM_WATER;
                 }
                 if (wet && !(grid[(y >> 6)*stride + (x >> 8)] & (1 << ((x >> 6 & 3)*2)))) return 1;

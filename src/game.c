@@ -2888,7 +2888,7 @@ static void mpos(int ox, int oy, int kind, int *outx, int *outy)
                 int px = sg->mx + ((tt * sg->tx - lat * sg->ty) >> 14), py = sg->my + ((tt * sg->ty + lat * sg->tx) >> 14);
                 int cell = nm_cell(px, py), ok = !world_point_blocked(px, py, M(0.8));
                 if (kind == MP_WALK) ok = ok && nm_surface(px, py) == NM_SIDEWALK;
-                else ok = ok && cell < NM_JUNCTION && nm_seg_of(px, py, cell) == sg;
+                else ok = ok && cell < NM_JUNCTION && nm_seg_of(cell) == sg;
                 if (ok) {
                     int a = iatan2(sg->ty, sg->tx);
                     *outx = px; *outy = py; mp_head = side > 0 ? (a + 2048) & 4095 : a; mp_seg = cand[q];   /* keep to the right */
@@ -3594,7 +3594,7 @@ static int park_spot(Car *c, int dmin, int dmax)
         int d = dist_approx(x - plx(), y - ply());
         if (d < dmin || d > dmax) continue;
         int cell = nm_cell(x, y);
-        if (cell >= NM_JUNCTION || nm_seg_of(x, y, cell) != sg || world_point_blocked(x, y, M(1.5))) continue;
+        if (cell >= NM_JUNCTION || nm_seg_of(cell) != sg || world_point_blocked(x, y, M(1.5))) continue;
         int busy = 0;
         for (int k = 0; k < MAX_CARS && !busy; k++)
             if (cars[k].active && &cars[k] != c && dist_approx((cars[k].x >> 8) - x, (cars[k].y >> 8) - y) < M(7)) busy = 1;
@@ -4118,7 +4118,7 @@ static int garage_space(int model, int *px, int *py, int *head)
         int y = s->my + ((u*s->ty + v*s->tx) >> 14);
         if (dist_approx(x-plx(), y-ply()) > M(16)) continue;
         int cell = nm_cell(x,y);
-        if (cell >= NM_JUNCTION || nm_seg_of(x,y,cell) != s) continue;
+        if (cell >= NM_JUNCTION || nm_seg_of(cell) != s) continue;
         int a = (angle + (side > 0 ? 2048 : 0)) & 4095;
 #else
     {
@@ -5526,7 +5526,7 @@ void game_debug(void)
                 if (!c->active || c->ai != AI_TRAFFIC || c->flee) continue;
                 int x = c->x >> 8, y = c->y >> 8, cell = nm_cell(x, y);
                 if (cell >= NM_JUNCTION) continue;
-                const NmSeg *sg = nm_seg_of(x, y, cell); if (!sg) continue;
+                const NmSeg *sg = nm_seg_of(cell); if (!sg) continue;
                 int hc = icos(c->head >> 8), hs = isin(c->head >> 8);
                 int lat = ((x - sg->mx) * hs - (y - sg->my) * hc) >> 14;
                 if (lat > M(0.5)) rs++; else if (lat < -M(0.5)) ls++;

@@ -78,7 +78,7 @@ static inline int nm_is_water(int x, int y)
 {
     int c = nm_cell(x, y);
     if (c >= NM_JUNCTION) return c == NM_WATER;
-    const NmSeg *s = nm_seg_of(x, y, c);
+    const NmSeg *s = nm_seg_of(c);
     if (s->side0 != NM_WATER && s->side1 != NM_WATER) return 0;
     return nm_surface(x, y) == NM_WATER;
 }

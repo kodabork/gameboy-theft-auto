@@ -5,7 +5,7 @@
 @
 @ Registers in the pixel loops:
 @   r0 p, r1 e, r2 du = u - cell floor, r3 dv, r4 su, r5 sv, r6 pp (low half = the pixel at cell entry),
-@   r7 colour pair (background) or lat (segment), r8 dlat, r9 zone table (middle), r10/r11 cell floors.
+@   r7 colour (background) or lat (segment), r8 dlat, r9 zone table (middle), r10/r11 cell floors.
 @ A pixel leaves its cell when du or dv (unsigned) reaches 2 m: both are tested with one cmp/cmpcc pair.
 @ In a segment's cells lat steps by dlat per pixel; it is recomputed at each cell entry from the value
 @ at the pixel where the segment was set up (lat0 + pixels * dlat: the same sum, so the same result).
@@ -18,22 +18,19 @@
 
     .equ RS_SU, 0
     .equ RS_SV, 4
-    .equ RS_KEY, 8
-    .equ RS_CELLS, 12
-    .equ RS_LIST, 16
-    .equ RS_SEG, 20
-    .equ RS_LAT0, 24
-    .equ RS_DLAT, 28
-    .equ RS_P0, 32
-    .equ RS_LON0, 36
-    .equ RS_DLON, 40
-    .equ RS_ZT, 44
-    .equ RS_SB, 48
-    .equ RS_OK, 50                      @ pad0[0]: r7-r9 hold the current segment's lat, dlat, zone table
-    .equ RS_LOCAL, 51                   @ cached chunk-local segment index, 255 invalid
-    .equ RS_LANES, 53
-    .equ RS_SEGS, 56
-    .equ FR, 60                         @ 9 pushed registers + 60 = 96 bytes: the stack stays 8-byte aligned
+    .equ RS_INDEX, 8
+    .equ RS_SEG, 12
+    .equ RS_LAT0, 16
+    .equ RS_DLAT, 20
+    .equ RS_P0, 24
+    .equ RS_LON0, 28
+    .equ RS_DLON, 32
+    .equ RS_ZT, 36
+    .equ RS_SB, 40
+    .equ RS_OK, 42                      @ r7-r9 hold the current segment's lat, dlat, zone table
+    .equ RS_LANES, 45
+    .equ RS_SEGS, 48
+    .equ FR, 52                         @ 9 pushed registers + 52 = 88 bytes: the stack stays 8-byte aligned
     .equ CELL, 0x200000
 
 nm_run_a:
@@ -45,8 +42,9 @@ nm_run_a:
     bhs     .Ldone
     stmia   sp, {r4, r5}
     strb    r12, [sp, #RS_LANES]
-    mvn     r12, #0
-    str     r12, [sp, #RS_KEY]
+    ldr     r12, =nm_index_p
+    ldr     r12, [r12]
+    str     r12, [sp, #RS_INDEX]
     mov     r12, #0
     str     r12, [sp, #RS_SEG]
     ldr     r12, =nm_segs_p
@@ -74,38 +72,29 @@ nm_run_a:
     sub     r3, r3, r11
     cmp     r10, #0xC0000000            @ NM_UNITS << 16: off the map is water
     cmpcc   r11, #0xC0000000
-    movcs   r12, #0x81
-    bcs     .Lbg
-    mov     lr, r11, lsr #26
+    bcs     .Lwater
+    @ Shared 4x4 tiles. Byte offset of the tile ID is ty*768 + tx*2.
+    mov     lr, r11, lsr #23
     add     lr, lr, lr, lsl #1
-    mov     r12, r10, lsr #26
-    add     r12, r12, lr, lsl #4        @ chunk key = cy * 48 + cx
-    ldr     lr, [sp, #RS_KEY]
-    cmp     r12, lr
-    bne     .Lnewchunk
-    ldr     r12, [sp, #RS_CELLS]
-.Lreadcell:
-    and     lr, r11, #0x03E00000
-    add     r12, r12, lr, lsr #16       @ + ((v >> 21) & 31) << 5
-    and     lr, r10, #0x03E00000
-    ldrb    r12, [r12, lr, lsr #21]     @ + ((u >> 21) & 31)
-    cmp     r12, #127
-    bhs     .Lbg
-    @ Crossing a cell boundary often stays on the same road. Its local
-    @ index is unique within the chunk, so skip the ROM indirection.
-    ldrb    lr, [sp, #RS_LOCAL]
-    cmp     r12, lr
-    beq     .Lsame
-    strb    r12, [sp, #RS_LOCAL]
-    ldr     lr, [sp, #RS_LIST]
-    add     r12, lr, r12, lsl #1
+    ldr     r12, [sp, #RS_INDEX]
+    add     lr, r12, lr, lsl #8
+    add     lr, lr, r10, lsr #23
+    add     lr, lr, r10, lsr #23
+    ldrh    lr, [lr]
+    add     r12, r12, #0x48000
+    add     r12, r12, lr, lsl #5
+    and     lr, r11, #0x00600000
+    add     r12, r12, lr, lsr #18
+    and     lr, r10, #0x00600000
+    add     r12, r12, lr, lsr #20
     ldrh    r12, [r12]
+    tst     r12, #0x8000
+    bne     .Lbg
     ldr     lr, [sp, #RS_SEGS]
     add     r12, lr, r12, lsl #4        @ the segment
     ldr     lr, [sp, #RS_SEG]
     cmp     r12, lr
     bne     .Lsegnew
-.Lsame:
     ldrb    lr, [sp, #RS_OK]            @ same segment as the last cell, and no background cell since:
     cmp     lr, #0                      @ r7 (stepped every pixel), r8 and r9 still hold its values
     bne     .Lwide
@@ -183,19 +172,9 @@ nm_run_a:
     bl      .Lsegld
     b       .Lsegload
 
-.Lbg:
-    mov     r8, #0                      @ r7-r9 are reused here: the next segment cell reloads them
-    strb    r8, [sp, #RS_OK]
+.Lwater:
     ldr     lr, =nm_pal8
-    cmp     r12, #127
-    ldrbeq  r7, [lr, #7]                @ junction asphalt: no shading
-    beq     .Lbgc
-    and     r12, r12, #7
-    ldrb    r7, [lr, r12]
-    cmp     r12, #4                     @ golf fairway: diagonal mowing stripes 4 m wide
-    beq     .Lstripe
-    cmp     r12, #6                     @ golf green and tee: even, no shading
-    beq     .Lbgc
+    ldrb    r7, [lr, #1]
     ldr     lr, =0x9E3779B1             @ per-cell shade: ((u >> 21) * K1 ^ (v >> 21) * K2) >> 31
     mov     r12, r10, lsr #21
     mul     r8, lr, r12
@@ -204,18 +183,15 @@ nm_run_a:
     mul     r9, lr, r12
     eor     r8, r8, r9
     add     r7, r7, r8, lsr #31
+    b       .Lbgc
+.Lbg:
+    and     r7, r12, #255
 .Lbgc:
-    orr     r7, r7, r7, lsl #8
-    b       .Lbg0
-.Lstripe:
-    add     r12, r10, r11
-    mov     r12, r12, lsr #22
-    and     r12, r12, #1
-    add     r7, r7, r12
-    orr     r7, r7, r7, lsl #8
+    mov     r8, #0
+    strb    r8, [sp, #RS_OK]
 .Lbg0:
     add     r12, r7, r6
-    strh    r12, [r0], #2
+    strb    r12, [r0], #2
     add     r2, r2, r4
     add     r3, r3, r5
     cmp     r2, #CELL
@@ -223,7 +199,7 @@ nm_run_a:
     cmpcc   r0, r1
     bcs     .Lodd
     add     r12, r7, r6, ror #16
-    strh    r12, [r0], #2
+    strb    r12, [r0], #2
     add     r2, r2, r4
     add     r3, r3, r5
     cmp     r2, #CELL
@@ -258,17 +234,6 @@ nm_run_a:
     ldrbeq  r12, [r12, #8 - 0xF2]
     pop     {r8, r9}
     bx      lr
-
-.Lnewchunk:
-    str     r12, [sp, #RS_KEY]
-    ldr     lr, =nm_ground_chunks
-    add     lr, lr, r12, lsl #3
-    ldmia   lr, {r12, lr}
-    str     r12, [sp, #RS_CELLS]
-    str     lr, [sp, #RS_LIST]
-    mov     lr, #255
-    strb    lr, [sp, #RS_LOCAL]
-    b       .Lreadcell
 
 @ ---- the segment changed: segment in r12
 .Lsegld:

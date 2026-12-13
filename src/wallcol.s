@@ -3,31 +3,28 @@
 @ storey edge, first texel, which loop) costs a few instructions and the texel loops run inline.
 @ void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt, u32 dvt0, int mv, int tu)
 @ WallK: TS 0, H 4, camh 8, seed 12, bay 16, shu 20, kmax 24, Tst 28, gb 32, Tgr 36 (pinned in render.c)
-@ WallTile: w 0, h 1, rw 2, mip widths 4, strides 8, pixel pointers 12. TexStyle: st[4] 2, gr[8] 6, co 14.
+@ WallTile: w 0, h 1, rw 2, columns 4, shu 8, pixel pointers 12. WallStyle: st[4] 0, gr[8] 16, co 48.
     .syntax unified
     .section .iwram, "ax", %progbits
     .arm
     .align 2
     .global tex_column
 
-    .equ RE1, 0                         @ locals: re + 1, storey ce, co
-    .equ SCE, 8
-    .equ SCO, 12
-    .equ IZC, 52                        @ stack arguments (9 pushed registers + 16 bytes of locals)
-    .equ DVT0, 60
-    .equ MV, 64
-    .equ TU, 68
-    .equ TT, 140                        @ sizeof(WallTile)
+    .equ RE1, 0                         @ locals: re + 1, saved r7
+    .equ IZC, 44                        @ stack arguments (9 pushed registers + 8 bytes of locals)
+    .equ DVT0, 52
+    .equ MV, 56
+    .equ TU, 60
 
 tex_column:
     push    {r4-r11, lr}
-    sub     sp, sp, #16
+    sub     sp, sp, #8
     mov     r7, r0                      @ r7 K
     mov     r11, r1                     @ r11 p
     mov     r10, r2                     @ r10 cr
     add     r3, r3, #1
     str     r3, [sp, #RE1]
-    ldr     r6, [sp, #56]               @ r6 dvt
+    ldr     r6, [sp, #48]               @ r6 dvt
     ldr     r8, [sp, #TU]               @ r8 tu
     ldr     r5, [sp, #IZC]
 @ ---- parapet: the top metre
@@ -43,10 +40,7 @@ tex_column:
     cmp     r4, r10
     ble     .Lstoreys
     mul     r9, r5, r1                  @ (H - camh) * izc
-    ldrb    r0, [r0, #14]               @ TS->co
-    ldr     r1, =wall_tiles
-    mov     r2, #TT
-    mla     r0, r2, r0, r1              @ T
+    ldr     r0, [r0, #48]               @ TS->co
     ldrh    r1, [r0, #2]                @ x = tu mod w (MODW)
     mul     r1, r8, r1
     mov     r1, r1, lsr #20
@@ -74,17 +68,10 @@ tex_column:
     ldr     r2, =2654435761
     mul     r3, r1, r2
     ldr     r0, [r7]
-    add     r0, r0, r3, lsr #30
-    ldrb    r0, [r0, #2]                @ TS->st[...]
-    ldr     r1, =wall_tiles
-    mov     r2, #TT
-    mla     r0, r2, r0, r1
-    str     r0, [r7, #28]               @ Tst
-    ldrb    r1, [r0, #1]
-    mov     r1, r1, lsl #3
-    ldr     r2, =52429
-    mul     r3, r1, r2
-    mov     r1, r3, lsr #18             @ shu = h * 8 / 5
+    mov     r3, r3, lsr #30
+    ldr     r0, [r0, r3, lsl #2]        @ TS->st
+    str     r0, [r7, #28]
+    ldr     r1, [r0, #8]                @ shu
     str     r1, [r7, #20]
     ldr     r2, [r7, #4]
     sub     r2, r2, #80
@@ -185,28 +172,58 @@ tex_column:
     ldr     r8, [sp, #TU]
     b       .Lground
 .Lgeneral:
-    str     r2, [sp, #SCE]
-    str     r3, [sp, #SCO]
+    @ Keep both fog columns across storeys. The loop ends on an odd
+    @ row if the exclusive end is even, just as in .Lrunm below.
+    str     r7, [sp, #4]
+    mov     r7, r2
+    mov     r8, r3
 .Lsloop:
     mov     r0, #80
     sub     r0, r0, r5, asr #16
     cmp     r0, r10
     ble     .Lsnext
-    ldr     r1, [sp, #RE1]
-    cmp     r0, r1
-    movgt   r0, r1
-    add     r12, r5, r9
-    rsb     r12, r12, #0x500000         @ y16 = HORIZON << 16 - (pb + step)
-    ldr     r2, [sp, #SCE]
-    ldr     r3, [sp, #SCO]
-    bl      .Lrun
+    ldr     lr, [sp, #RE1]
+    cmp     r0, lr
+    movgt   r0, lr
+    add     r2, r5, r9
+    sub     r2, r2, #0x500000
+    add     r2, r2, #32768
+    add     r2, r2, r10, lsl #16
+    smull   r1, r3, r2, r6
+    mov     r1, r1, lsr #16
+    orrs    r1, r1, r3, lsl #16
+    movmi   r1, #0
+    sub     r12, r0, r10
+    mov     r10, r0
+    tst     r0, #1
+    moveq   r2, r7
+    movne   r2, r8
+    moveq   r3, r8
+    movne   r3, r7
+    rsb     r0, r12, #0
+    and     r0, r0, #7
+    add     r0, r0, r0, lsl #1
+    add     pc, pc, r0, lsl #2
+    nop
+1:
+    .rept 4
+    ldrb    r0, [r2, r1, lsr #16]
+    add     r1, r1, r6
+    strb    r0, [r11], #240
+    ldrb    r0, [r3, r1, lsr #16]
+    add     r1, r1, r6
+    strb    r0, [r11], #240
+    .endr
+    subs    r12, r12, #8
+    bgt     1b
+    cmp     r10, lr
+    bge     .Ldone
 .Lsnext:
     sub     r5, r5, r9
     subs    r4, r4, #1
-    blt     .Lground
-    ldr     r1, [sp, #RE1]
-    cmp     r10, r1
-    blt     .Lsloop
+    bge     .Lsloop
+    ldr     r7, [sp, #4]
+    ldr     r8, [sp, #TU]
 @ ---- ground floor, one tile per 60 units
 .Lground:
     ldr     r1, [sp, #RE1]
@@ -226,11 +243,9 @@ tex_column:
     ldr     r2, =2654435761
     mla     r12, r1, r2, r3
     ldr     r0, [r7]
-    add     r0, r0, r12, lsr #29
-    ldrb    r0, [r0, #6]                @ TS->gr[...]
-    ldr     r2, =wall_tiles
-    mov     r3, #TT
-    mla     r0, r3, r0, r2
+    add     r0, r0, #16
+    mov     r12, r12, lsr #29
+    ldr     r0, [r0, r12, lsl #2]       @ TS->gr
     str     r0, [r7, #36]               @ Tgr
 2:  ldr     r2, [r7, #8]
     rsb     r3, r2, #0
@@ -254,24 +269,22 @@ tex_column:
     mov     r0, r4
     bl      .Lrun
 .Ldone:
-    add     sp, sp, #16
+    add     sp, sp, #8
     pop     {r4-r11, lr}
     bx      lr
 
 @ ---- texel column x of tile r0 at this mip, both fog variants: r1 x -> r2 ce, r3 co (clobbers r0, r1, r12)
 .Ltile:
     ldr     r12, [sp, #MV]
-    and     r12, r12, #15               @ mip
-    add     r3, r0, r12
-    ldrb    r2, [r3, #4]               @ mip width
-    mov     r1, r1, asr r12
-    cmp     r1, r2
-    subge   r1, r2, #1
+    and     r3, r12, #15               @ mip
+    ldr     r2, [r0, #4]
+    add     r2, r2, r3, lsl #8
     cmp     r1, #0
     movlt   r1, #0
-    ldrb    r2, [r3, #8]               @ mip height + padding
-    mul     r3, r1, r2
-    ldr     r12, [sp, #MV]
+    cmp     r1, #127
+    movgt   r1, #127
+    add     r2, r2, r1, lsl #1
+    ldrh    r3, [r2]
     mov     r1, r12, lsr #12
     and     r12, r12, #0xff0
     add     r0, r0, #12

@@ -6,7 +6,7 @@ typedef struct { unsigned char w, h; unsigned short rw; unsigned int off[32]; } 
 typedef struct { unsigned char ns, ng, st[4], gr[8], co; } TexStyle;
 extern const TexTile tex_tiles[31];
 extern const unsigned short tex_palette[];
-extern const TexStyle tex_styles[];
+extern const TexStyle tex_styles[6];
 extern const unsigned char tex_pixels[];
 #define TEX_PAD 6           /* padding copies of each column's last texel */
 #define TEX_PAL_BASE 224

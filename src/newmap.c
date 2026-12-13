@@ -15,7 +15,7 @@ void nm_init(void)
     for (int i = 0; !f && i < 2; i++) f = fopen(tries[i], "rb");
     if (!f) { fprintf(stderr, "newmap.bin not found (set NEWMAP_BIN)\n"); exit(1); }
     u8 *b = malloc(NM_BLOB_SIZE);
-    if (fread(b, 1, NM_BLOB_SIZE, f) != NM_BLOB_SIZE || b[0] != 'N' || b[1] != 'M') { fprintf(stderr, "newmap.bin: wrong size (re-run gen_map.py)\n"); exit(1); }
+    if (fread(b, 1, NM_BLOB_SIZE, f) != NM_BLOB_SIZE || b[0] != 'N' || b[1] != 'M' || b[2] != 'A' || b[3] != 'P' || b[4] != 2) { fprintf(stderr, "newmap.bin: wrong size or format (re-run gen_map.py)\n"); exit(1); }
     fclose(f);
     nm_blob_p = b;
 }
@@ -27,7 +27,7 @@ FAST_CODE(0) int nm_surface(int x, int y)
 {
     int c = nm_cell(x, y);
     if (c >= NM_JUNCTION) return c;
-    const NmSeg *s = nm_seg_of(x, y, c);
+    const NmSeg *s = nm_seg_of(c);
     int lat = ((x - s->mx) * -s->ty + (y - s->my) * s->tx) >> 14;
     int a = lat < 0 ? -lat : lat, w = s->w8 * 2;
     if (a <= w) return NM_JUNCTION;

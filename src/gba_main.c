@@ -159,11 +159,20 @@ static void div_test(void)
 {
     volatile unsigned char *sr = (volatile unsigned char *)0x0E000000;
     unsigned fails = 0, x = 12345;
-    for (unsigned i = 0; i < 60000; i++) {
+    /* Cover both reciprocal cutovers and the first truncated divisor
+       bucket with large numerators and exact multiples +/- one. */
+    static const unsigned edges[] = {32767, 32768, 32769, 32830, 32831, 32832,
+                                     65535, 65536, 2097151, 2097152};
+    for (unsigned i = 0; i < 60000 + 128 * (sizeof edges / sizeof edges[0]); i++) {
         x = x * 1664525u + 1013904223u; unsigned n = x;
         x = x * 1664525u + 1013904223u; unsigned d = x >> (x & 31);
         if (i % 7 == 0) d = (x >> 8) & 0xFF; else if (i % 7 == 1) n >>= (x & 31); else if (i % 7 == 2) d = n - (x & 3); else if (i % 7 == 3) d = 1u << (x & 31); else if (i % 7 == 4) d = 0xFFFFFFFFu >> ((x >> 5) & 31);
         if (i < 64) { n = 0xFFFFFFFFu - i; d = i + 1; }
+        if (i >= 60000) {
+            unsigned k = (i - 60000) & 127;
+            d = edges[(i - 60000) >> 7];
+            n = k < 64 ? 0xffffffffu - k : d * (1 + (k >> 2)) + (k & 3) - 1;
+        }
         if (d == 0) d = 1;
         UQR rf = ref_udiv(n, d);
         unsigned long long qr = udm(n, d);
