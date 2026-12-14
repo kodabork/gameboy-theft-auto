@@ -458,8 +458,26 @@ int main(void)
             foot_view[pg] = (u8)pitch;
         }
         /* Only gameplay can use the offset. Menus and dialogue use every row. */
-        hud_draw(back + (pitch ? FOOT_SHIFT * SCR_W : 0));
+        /* Plain driving uses only hardware objects for the clock,
+           money and heart. Gauges and the speedometer update below. */
+        static int plain_last, last_minute, last_money;
+        int plain = !hide && g_hud.in_car && g_hud.car_hp >= 0 &&
+            !g_hud.wanted && g_hud.radio_t <= 0 && g_hud.countdown <= 0 &&
+            !g_hud.race_total && g_hud.timer_s < 0 && g_hud.pressure < 0 &&
+            g_hud.msg_t <= 0 && g_hud.big_t <= 0;
+        int reuse_text = plain && plain_last && last_minute == g_hud.clock_min &&
+            last_money == g_hud.money;
+        if (!reuse_text) {
+            hud_draw(back + (pitch ? FOOT_SHIFT * SCR_W : 0));
+            plain_last = plain;
+            last_minute = g_hud.clock_min;
+            last_money = g_hud.money;
+        }
 
+        extern int sky_heading[2];
+        if (hide || g_hud.countdown > 0 || g_hud.pressure >= 0 || g_ntxt >= MAX_TXT)
+            sky_heading[back != PAGE0] = 0;
+        if (radar_new) copy_radar(radar_buf);
         flip_req = 1;                             /* the VBlank interrupt flips the page */
         /* HUD */
 #ifdef BENCH
@@ -479,8 +497,7 @@ int main(void)
             OAM[16*4] = 0x0200;
         }
         set_sprite(7, 116, 150, g_hud.near_car && !hide ? 10 : -1);
-        if (radar_new) copy_radar(radar_buf);
-        text_objs();
+        if (!reuse_text) text_objs();
         {   /* cutscene portrait: a 64x64 8bpp sprite at tiles 896.., colours in OBJ palette 96..255 */
             static int face_loaded = -1;
             volatile u16 *o = OAM + 127 * 4;
@@ -494,7 +511,13 @@ int main(void)
             } else o[0] = 0x0200;
         }
         { volatile u16 *o = OAM + 20 * 4; o[0] = hide ? 0x0200 : (u16)(94 & 255); o[1] = (u16)(2 | 0xC000); o[2] = (u16)((512 + 16) | (1 << 12)); }
-        for (int i = 0; i < 8; i++)            /* nitro bar, bottom centre */
-            set_sprite(8 + i, 88 + i * 8, 150, g_hud.in_car && !hide ? (g_hud.nitro > i * 125 + 62 ? 12 : 13) : -1);
+        /* OAM retains the nitro bar until the fill level changes. */
+        static int last_nitro = -2;
+        int level = g_hud.in_car && !hide ? (g_hud.nitro + 62) / 125 : -1;
+        if (last_nitro != level) {
+            for (int i = 0; i < 8; i++)
+                set_sprite(8+i, 88+i*8, 150, level < 0 ? -1 : i < level ? 12 : 13);
+            last_nitro = level;
+        }
     }
 }

@@ -597,6 +597,10 @@ static __attribute__((noinline)) int bld_list(void)
     const int dj = C->s >= 0 ? 1 : -1, di = C->c >= 0 ? 1 : -1;
     const int bjs = dj > 0 ? by0 : by1, bje = dj > 0 ? by1 + 1 : by0 - 1;
     const int bis = di > 0 ? bx0 : bx1, bie = di > 0 ? bx1 + 1 : bx0 - 1;
+    /* Inward normals for the two side planes, scaled down so the
+       full chunk range fits in signed 32-bit products. */
+    const int lx = (62*C->c + FX*C->s) >> 4, ly = (62*C->s - FX*C->c) >> 4;
+    const int rx = (62*C->c - FX*C->s) >> 4, ry = (62*C->s + FX*C->c) >> 4;
     for (int bj = bjs; bj != bje; bj += dj)
     for (int bi_ = bis; bi_ != bie; bi_ += di) {
     int i = nm_bstart[bj * NM_NC + bi_], ie = nm_bstart[bj * NM_NC + bi_ + 1];
@@ -615,33 +619,16 @@ static __attribute__((noinline)) int bld_list(void)
         __builtin_memcpy(&lo, __builtin_assume_aligned(&b->x0,4),4);
         __builtin_memcpy(&hi, __builtin_assume_aligned(&b->x1,4),4);
         int x0 = lo & 65535, y0 = lo >> 16, x1 = hi & 65535, y1 = hi >> 16;
-        int ax = cx < x0 ? x0-cx : (cx > x1 ? cx-x1 : 0);
-        int ay = cy < y0 ? y0-cy : (cy > y1 ? cy-y1 : 0);
+        x0 -= cx; x1 -= cx; y0 -= cy; y1 -= cy;
+        /* Maximum dot product of the whole AABB with each normal.
+           The margin covers the two truncated coefficients plus
+           the final camera-space rounding. */
+        if (lx*(lx < 0 ? x0 : x1) + ly*(ly < 0 ? y0 : y1) < -160000 ||
+            rx*(rx < 0 ? x0 : x1) + ry*(ry < 0 ? y0 : y1) < -160000) continue;
+        int ax = x0 > 0 ? x0 : x1 < 0 ? -x1 : 0;
+        int ay = y0 > 0 ? y0 : y1 < 0 ? -y1 : 0;
         int d = ax > ay ? ax + (ay >> 1) : ay + (ax >> 1);
         if (d > FARZ) continue;
-        {
-            int r = ((x1-x0)+(y1-y0)) >> 1, xm, zm;
-            to_cam((x0+x1) >> 1, (y0+y1) >> 1, &xm, &zm);
-            if (zm + r < NEARZ) continue;                                      /* every corner behind */
-            if ((xm - r) * FX > (zm + r) * 62 || (-xm - r) * FX > (zm + r) * 62) continue;   /* all right / all left */
-            /* The box centre lies in the convex hull of its extrema.
-               If inside, no plane can reject all corners. Leave three
-               units for midpoint and fixed-point camera rounding. */
-            if (zm >= NEARZ + 3 && ((xm < 0 ? -xm : xm) + 3)*FX <= (zm - 3)*62) goto inview;
-        }
-        /* Reject only if all corners share an outside plane. As soon
-           as none remain, the other corners cannot change the result. */
-        unsigned outside = 7;
-#pragma clang loop unroll(disable)
-        for (int k = 0; k < 4; k++) {
-            int xs, zs; to_cam(b->x[k], b->y[k], &xs, &zs);
-            if (zs >= NEARZ) outside &= ~1u;
-            if (xs * FX <= zs * 62) outside &= ~2u;
-            if (-xs * FX <= zs * 62) outside &= ~4u;
-            if (!outside) goto inview;
-        }
-        continue;
-    inview:
         if (nv >= MAX_BUILDINGS) goto listed;
         int j = ++nv;                                   /* visk[0] is the zero sentinel */
         const u32 key = ((u32)d << 20) | (u32)i;
@@ -663,6 +650,18 @@ static void draw_buildings(void)
         int qx[4], qz[4];                                /* the corners in camera space (the faces' end points) */
 #pragma clang loop unroll(disable)
         for (int q = 0; q < 4; q++) to_cam(b->x[q], b->y[q], &qx[q], &qz[q]);
+        /* Keep the exact near-plane decision before clipping an edge
+           that crosses the eye. Fully forward faces clip in screen space. */
+        if (qz[0] < NEARZ || qz[1] < NEARZ || qz[2] < NEARZ || qz[3] < NEARZ) {
+            unsigned outside = 7;
+#pragma clang loop unroll(disable)
+            for (int q = 0; q < 4; q++) {
+                if (qz[q] >= NEARZ) outside &= ~1u;
+                if (qx[q]*FX <= qz[q]*62) outside &= ~2u;
+                if (-qx[q]*FX <= qz[q]*62) outside &= ~4u;
+            }
+            if (outside) continue;
+        }
 #ifdef HILLS
         int BB = href;                                   /* hills: the lowest profile height under its corners */
         if (hills_frame) {
@@ -959,7 +958,7 @@ enum { NZ_SIDE = 0xF0, NZ_DASHY = 0xF2, NZ_DASHW = 0xF3 };
    verges use 0xF0 (lat >= 0) and 0xF1 (lat < 0). Road cells lie
    within about 15 m of their segment's centre line (gen_map.py build_vector), so no clamp is needed. */
 EWRAM_BSS u8 nm_zs[2][5][512];
-EWRAM_BSS static u8 road_detail[5][2048];
+EWRAM_BSS u8 road_detail[5][2048];
 /* nm_pal8: palette bases [background code & 7] (0..6), [7] asphalt, [8] yellow line, [9] white line */
 u8 nm_pal8[16];
 const NmSeg *nm_segs_p;
@@ -1110,7 +1109,7 @@ static void nm_run(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, int lan
 }
 #endif
 #ifndef HOST
-/* nmrun.s keeps this state on its stack and calls nm_seg_ld when the segment changes */
+/* nmrun.s keeps this state on its stack */
 typedef struct {
     u32 su, sv; const u16 *index; const NmSeg *seg;
     s32 lat0, dlat; u16 *p0; s32 lon0, dlon; const u8 *zt; u8 sb[2], ok, pad0[2], lanes, pad1[2]; const NmSeg *segs;
@@ -1118,12 +1117,6 @@ typedef struct {
 _Static_assert(offsetof(NmRS, index) == 8 && offsetof(NmRS, seg) == 12 && offsetof(NmRS, p0) == 24 && offsetof(NmRS, zt) == 36
                && offsetof(NmRS, sb) == 40 && offsetof(NmRS, lanes) == 45 && offsetof(NmRS, segs) == 48 && sizeof(NmRS) == 52, "nmrun.s NmRS");
 void nm_run_a(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, u32 lanes);
-void nm_seg_ld(NmRS *rs, const NmSeg *s, u32 u, u32 v)
-{
-    NmSegRun R; nm_seg_setup(&R, s, u, v, rs->su, rs->sv, rs->lanes);
-    rs->seg = s; rs->lat0 = R.lat; rs->dlat = R.dlat; rs->lon0 = R.lon; rs->dlon = R.dlon; rs->zt = R.zt;
-    rs->sb[0] = R.sb[0]; rs->sb[1] = R.sb[1];
-}
 #ifndef NM_C
 #define nm_run(p, e, u, v, su, sv, pp, lanes) nm_run_a(p, e, u, v, su, sv, pp, lanes)
 #endif
@@ -1585,12 +1578,30 @@ static void draw_ground(void)
 #else
 #define SKY_B HORIZON
 #endif
+#ifndef HOST
+/* Rows of untouched sky at the top of each column of each video page.
+   Framebuffer HUD and cached backdrops invalidate the whole page. */
+EWRAM_BSS static u8 clear_sky[2][SCR_W];
+static u8 *sky_rows;
+int sky_heading[2];
+static inline int sky_page(void) { return (unsigned)FB != 0x06000000; }
+static inline void sky_damage(int first, int end, int top)
+{
+    if (top <= HORIZON)
+        for (int c = first; c < end; c++)
+            if (sky_rows[c] > top) sky_rows[c] = top;
+}
+#endif
 static void draw_sky(void)
 {
     int heading = iatan2(C->s, C->c) >> 2;
 #ifndef HOST
-    extern void sky_columns(u16 *, const s16 *, const u16 *, int, int);
-    sky_columns(FB, col_ymax, col_ang, heading, SKY_B);
+    extern void sky_columns(u16 *, const s16 *, const u16 *, int, int, u8 *);
+    int pg = sky_page();
+    sky_rows = clear_sky[pg];
+    int same = sky_heading[pg] == heading+1;
+    sky_heading[pg] = heading+1;
+    sky_columns(FB, col_ymax, col_ang, heading | (same ? 0 : 1024), SKY_B, sky_rows);
 #else
     for (int x = 0; x < SCR_W; x++) {
         int end = col_ymax[x];
@@ -1607,7 +1618,7 @@ static void draw_sky(void)
 
 /* -------------------------------------------------------------- sprites */
 typedef struct { s16 idx; s16 pad; s32 z; s32 x; } SprEnt;
-static u32 skey[MAX_SPRITES+1]; EWRAM_BSS static s16 sprx[MAX_SPRITES];   /* depth sort keys (IWRAM: hot) */
+static u32 skey[65]; EWRAM_BSS static s16 sprx[MAX_SPRITES];   /* depth sort keys (IWRAM: hot) */
 
 /* Sprites are stored at full horizontal resolution (240 px). Each logical column
    covers two physical pixels, which are merged into one halfword write. */
@@ -1799,6 +1810,9 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned 
     if (ce > SCR_W) ce = SCR_W;
     int rs = r0 < 0 ? 0 : r0, re = r1 > SCR_H ? SCR_H : r1;
     if (cs >= ce || rs >= re) return;
+#ifndef HOST
+    sky_damage(cs, ce, rs);
+#endif
     int h = f->h, w = f->w;
     int v0 = (((rs << 8) + 128 - yt) * i4) >> 4;
     while (v0 < 0 && rs < re) { v0 += inv; rs++; }              /* rows above the image */
@@ -1927,6 +1941,9 @@ static __attribute__((noinline,THUMB_FN)) void lamp_dot(int sx8, int sb8, int z,
     if (end > spr_ylim) end = spr_ylim;
 #endif
     if (first >= end) return;
+#ifndef HOST
+    if (first <= HORIZON) sky_heading[sky_page()] = 0;
+#endif
     const u16 (*shape)[6] = light_pair[tail][d][x&1];
     for (int c = x >> 1; c < (x+d+1)>>1; c++,shape++) {
         if ((unsigned)c >= SCR_W) continue;
@@ -1963,6 +1980,7 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) static void blit_outlin
     if (h0 < 0) h0 = 0; if (h1 > SCR_W) h1 = SCR_W; if (y0 < 0) y0 = 0; if (y1 > SCR_H) y1 = SCR_H;
     if (h0 >= h1 || y0 >= y1) { blit(f, sx8, sb8, z, flip, 0); return; }
 #ifdef CACHE_CITY
+    sky_heading[sky_page()] = 0;
     backdrop_valid = 0;   /* outline scratch overwrites the backdrop */
 #endif
     int w = h1 - h0;
@@ -2012,7 +2030,11 @@ static __attribute__((noinline)) void prepare_sprites(const Sprite *spr, int n)
         /* sort compact 32-bit keys (depth, then sprite index) instead of whole records */
         u32 kk = ((u32)key << 8) | (u32)i;
         sprx[i] = (s16)x;
-        int j = ++nv;
+        /* Only the nearest 64 are drawn. Replace the last entry
+           when a closer sprite arrives, preserving the index tie break. */
+        if (nv == 64 && kk >= skey[64]) continue;
+        if (nv < 64) nv++;
+        int j = nv;
         while (skey[j - 1] > kk) { skey[j] = skey[j - 1]; j--; }
         skey[j] = kk;
     }
@@ -2054,6 +2076,7 @@ static FAST_CODE(1) __attribute__((THUMB_FN)) const u8 *chase_pose(int frame, in
     for (int c = p[0]; c < p[1]; c++) {
         if (col_wiz[c] > iz || col_liz[c] > iz) return 0;
     }
+    if (p[3] <= HORIZON) sky_damage(p[0],p[1],p[3]);
     return p+4;
 }
 #endif
@@ -2062,7 +2085,7 @@ static void draw_sprites(const Sprite *spr)
 {
     int nv = sprite_count;
     /* Draw the nearest 64 in reverse order, back to front. */
-    for (int k = nv > 64 ? 64 : nv; k > 0; k--) {
+    for (int k = nv; k > 0; k--) {
         int i = skey[k] & 255;
         const Sprite *s = &spr[i];
         int x = sprx[i];
@@ -2218,11 +2241,17 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
    of this work writes to either video page, so it can precede the flip. */
 static __attribute__((noinline)) void prepare_columns(void)
 {
+#if defined(NEWMAP) && !defined(HOST)
+    extern void reset_columns(s16 *, s32 *, s16 *, s32 *, u32 *, int);
+    _Static_assert(SCR_W == 120 && SCR_H == 160, "reset_columns dimensions");
+    reset_columns(col_ymax,col_wiz,col_gfl,col_liz,gtog[ytop],SCR_H+1-ytop);
+    cols_left = SCR_W;
+#else
     /* Clear both columns of a pair with one aligned word store. */
-    const u32 tops = SCR_H * 0x10001u, bottoms = (SCR_H-1)*0x10001u;
+    /* col_wtop is read only when col_wiz is nonzero. */
+    const u32 bottoms = (SCR_H-1)*0x10001u;
     for (int i = 0; i < SCR_W; i+=2) {
         __builtin_memcpy(&col_ymax[i],&bottoms,4);
-        __builtin_memcpy(&col_wtop[i],&tops,4);
         col_wiz[i] = col_wiz[i+1] = 0;
     }
     cols_left = SCR_W;
@@ -2235,6 +2264,7 @@ static __attribute__((noinline)) void prepare_columns(void)
     for (int y = ytop; y <= SCR_H; y++) gtog[y][0] = gtog[y][1] = gtog[y][2] = gtog[y][3] = 0;
 #else
     for (int i = 0; i < SCR_W; i++) col_gfl[i] = SCR_H;
+#endif
 #endif
 #ifdef NEWMAP
     visible_count = bld_list();
@@ -2266,6 +2296,8 @@ void render_frame(u16 *fb, const Camera *cam, const Sprite *spr, int nspr)
     FB = fb;
 #ifdef CACHE_CITY
     if (reuse_city) {
+        sky_rows = clear_sky[sky_page()];
+        sky_heading[sky_page()] = 0;
         copy_city(ol_buf, fb);
         draw_sprites(spr);
         return;

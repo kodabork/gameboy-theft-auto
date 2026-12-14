@@ -103,6 +103,7 @@ typedef struct { u32 magic; s32 play_s, car_m, foot_m, kills, cops, vigil, cars,
                  robs, robbed, pool_wins, bowl_wins, play_frac; u32 sum; } Stats;
 EWRAM_BSS static Stats st;
 EWRAM_BSS static Drop drops[MAX_DROPS];
+static int drop_limit;   /* one past the highest live slot */
 EWRAM_BSS static Flash flashes[MAX_FLASH];
 EWRAM_BSS static Pickup pickups[MAX_PICKUPS];
 
@@ -1061,12 +1062,13 @@ static void spray_blood(int x, int y, int vx, int vy)
         d->vy = vy / 3 + (int)(rnd() % (u32)Q8(M(6))) - Q8(M(3));
         d->vh = Q8(M(2)) + (int)(rnd() % (u32)Q8(M(4)));
         d->life = 1;
+        if (drop_limit <= i) drop_limit = i + 1;
     }
 }
 
 static void update_drops(int dt)
 {
-    for (int i = 0; i < MAX_DROPS; i++) {
+    for (int i = 0; i < drop_limit; i++) {
         Drop *d = &drops[i];
         if (d->life <= 0) continue;
         d->x += (d->vx / 64) * dt / (TICKS / 64);
@@ -1075,6 +1077,7 @@ static void update_drops(int dt)
         d->vh -= Q8(M(9.8)) / 64 * dt / (TICKS / 64);
         if (d->h <= 0) d->life = 0;
     }
+    while (drop_limit && !drops[drop_limit - 1].life) drop_limit--;
     for (int i = 0; i < MAX_FLASH; i++) if (flashes[i].t > 0) flashes[i].t -= dt >> 6;
 }
 
@@ -2159,9 +2162,10 @@ static void update_cats(int dt)
         if (pl.in_car < 0 && pd < M(4) && pl.running) { threat = 1; tx = plx(); ty = ply(); }
         for (int k = 0; k < n_near && !threat; k++) {
             const Car *v = &cars[near_cars[k]];
+            int dx = (v->x >> 8) - c->x;
+            if (iabs(dx) >= M(8) || dist_approx(dx, (v->y >> 8) - c->y) >= M(8)) continue;
             int vx, vy; car_vel(v, &vx, &vy);
-            if (dist_approx(vx >> 8, vy >> 8) < M(2)) continue;
-            if (dist_approx((v->x >> 8) - c->x, (v->y >> 8) - c->y) < M(8)) { threat = 1; tx = v->x >> 8; ty = v->y >> 8; }
+            if (dist_approx(vx >> 8, vy >> 8) >= M(2)) { threat = 1; tx = v->x >> 8; ty = v->y >> 8; }
         }
         if (threat && c->state != CAT_RUN) {
             /* bolt along the sidewalk, whichever way leads away */
@@ -2303,6 +2307,9 @@ static void pk_index(void)
     }
 }
 /* indices (ascending) of the listed pickups in the blocks within r units of (x, y), plus those outside the grid */
+/* Gameplay, radar and scene pickup queries run consecutively and
+   consume their results before the next one begins. */
+EWRAM_BSS static pkix_t nearby_pickups[MAX_PICKUPS];
 static int pk_near(int x, int y, int r, pkix_t *out)
 {
     int bx0 = (x - r) >> 10, bx1 = (x + r) >> 10, by0 = (y - r) >> 10, by1 = (y + r) >> 10;
@@ -2323,6 +2330,7 @@ static int pk_near(int x, int y, int r, pkix_t *out)
 }
 static void update_pickups(int dt)
 {
+    if (!pk_taken && (pl.in_car >= 0 || pl.dead_t > 0)) return;
     u32 fresh[(MAX_PICKUPS + 31) / 32] = { 0 };    /* back this frame: not collectable until the next */
     if (pk_taken)
         for (int i = 0; i < MAX_PICKUPS; i++) {
@@ -2331,7 +2339,7 @@ static void update_pickups(int dt)
             k->timer -= dt >> 6; if (k->timer <= 0) { k->avail = 1; pk_taken--; fresh[i >> 5] |= 1u << (i & 31); }
         }
     if (pl.in_car >= 0 || pl.dead_t > 0) return;
-    EWRAM_BSS static pkix_t nearl[MAX_PICKUPS]; int nn = pk_near(plx(), ply(), M(2), nearl);
+    pkix_t *nearl = nearby_pickups; int nn = pk_near(plx(), ply(), M(2), nearl);
     for (int q = 0; q < nn; q++) {
         Pickup *k = &pickups[nearl[q]];
         if (!k->avail || (fresh[nearl[q] >> 5] >> (nearl[q] & 31) & 1)) continue;
@@ -2451,6 +2459,7 @@ typedef struct { wpos16 x, y; u8 type, bx, by; int cd; s8 ex, ey; } Shop;   /* e
 #define MAX_SHOPS 40
 #endif
 EWRAM_BSS static Shop shops[MAX_SHOPS];
+static int shop_cooling;
 static int nshops, shop_cur = -1, shop_away = 1, shop_rob, shop_take, shop_goal, shop_loose;
 static const char *shop_note; static int shop_note_t;
 static const char *shop_big; static int shop_big_t;          /* a big "+$200" after a win */
@@ -2511,7 +2520,7 @@ static void setup_shops(void)
         {2,11,SHOP_STORE}, {5,15,SHOP_STORE}, {3,18,SHOP_PAWN}, {6,13,SHOP_GUN}, {1,16,SHOP_STORE},              /* the Heights */
         {17,17,SHOP_STORE}, {18,18,SHOP_GUN},                                                                    /* Gull Island */
         {5,2,SHOP_CLUB}, {12,4,SHOP_CLUB}, {15,12,SHOP_CLUB}, {6,11,SHOP_CLUB} };                                /* clubs: Docks, Downtown, Industrial, the Heights */
-    nshops = 0;
+    shop_cooling = nshops = 0;
 #ifdef NEWMAP
     (void)tab;                                 /* new map: doors placed by gen_map.py on front-row building faces */
     for (int i = 0; i < NM_N_SHOPS && nshops < MAX_SHOPS; i++) {
@@ -2558,6 +2567,7 @@ static void shop_leave(void)
     Shop *h = &shops[shop_cur];
     if (shop_rob) {
         pl.money += shop_take; st.robs++; st.robbed += shop_take;
+        shop_cooling = 1;
         h->cd = 240 * TICKS;                    /* four minutes before it has cash again */
         int w = shop_take < 700 ? 2 : 3;
         if (w > wanted) { wanted = w; wanted_cool = 0; }
@@ -2753,6 +2763,7 @@ static void shop_update(u16 keys, u16 pressed, int dt)
         return;
     }
     if (it->kind == K_TROUBLE) {                                 /* the bouncer throws you out */
+        shop_cooling = 1;
         h->cd = 120 * TICKS;                                     /* and won't let you back in for two minutes */
         shop_leave();
         pl.hp -= 15; if (pl.hp < 5) pl.hp = 5; g_hud.hurt_t = TICKS / 2; g_snd.hit = 1;
@@ -4557,7 +4568,13 @@ void game_update(u16 keys, int dt)
         lx = plx(); ly = ply();
         if (wanted > st.max_wanted) st.max_wanted = wanted;
     }
-    for (int i = 0; i < nshops; i++) if (shops[i].cd > 0) shops[i].cd -= dt;
+    if (shop_cooling) {
+        shop_cooling = 0;
+        for (int i = 0; i < nshops; i++) if (shops[i].cd > 0) {
+            shops[i].cd -= dt;
+            if (shops[i].cd > 0) shop_cooling = 1;
+        }
+    }
     if (pl.in_car < 0 && pl.dead_t <= 0) {                 /* walk into a shop door */
         int near = -1;
         for (int i = 0; i < nshops; i++)
@@ -4762,6 +4779,9 @@ void game_update(u16 keys, int dt)
     g_hud.pressure = (mission == 7 && mstate == 1 && chase_phase == 0) ? pressure * 100 / (4 * TICKS) : story_pressure();
     /* radar */
     g_hud.px = plx(); g_hud.py = ply(); g_hud.pang = cam_ang >> 8;
+    /* Only the last quarter of radar_build consumes the icon lists.
+       game_update increments frame_no before gba_main takes part 0..3. */
+    if (frame_no & 3) return;
     int nb = 0;
     for (int i = 0; i < nmb; i++) { g_hud.bx[nb] = mb_x[i]; g_hud.by[nb] = mb_y[i]; g_hud.bc[nb++] = mb_c[i]; }
     for (int i = 0; i < NPOLICE && nb < 12; i++) {
@@ -4771,7 +4791,7 @@ void game_update(u16 keys, int dt)
     g_hud.nblips = nb;
     /* pickups within radar range (about 70 m): drawn as icons, guns and health */
     int np = 0;
-    EWRAM_BSS static pkix_t pkl[MAX_PICKUPS]; int npl = pk_near(g_hud.px, g_hud.py, M(72), pkl);
+    pkix_t *pkl = nearby_pickups; int npl = pk_near(g_hud.px, g_hud.py, M(72), pkl);
     for (int q = 0; q < npl && np < MAX_PK_BLIPS; q++) {
         int i = pkl[q];
         if (!pickups[i].avail) continue;
@@ -4869,7 +4889,33 @@ static void lamp_glow(int x, int y, int head);
 /* All three chunk tables begin with a pair of world coordinates. Walk
    the selected range in ARM code and only load detail for visible props. */
 enum { TREES, LAMPS, TOWERS };
-static VIEW_CODE void scene_props(int first, int end, int kind, int lights)
+enum { PROP_LIMIT = 640 };
+EWRAM_BSS static u16 prop_ids[PROP_LIMIT];
+static int prop_end[3];
+
+static VIEW_CODE int gather_props(int kind, int first, int end, int n)
+{
+    const Camera *cam = cm;
+    int radius = kind == TREES ? M(120) : kind == LAMPS ? M(70) : M(170);
+    const u8 *base = kind == TREES ? (const u8 *)nm_trees :
+                     kind == LAMPS ? (const u8 *)nm_lamps : (const u8 *)nm_towers;
+    int stride = kind == TREES ? sizeof(NmTree) : sizeof(NmLamp);
+    for (int i = first; i < end && n < PROP_LIMIT; i++) {
+        u32 xy;
+        __builtin_memcpy(&xy, __builtin_assume_aligned(base+i*stride,4), 4);
+        int dx = (int)(xy & 65535) - cam->x, dy = (int)(xy >> 16) - cam->y;
+        int range = kind == TREES && nm_tkind[i] == 1 ? M(55) : radius;
+        int ax = __builtin_abs(dx), ay = __builtin_abs(dy);
+        if ((ax > ay ? ax+(ay>>1) : ay+(ax>>1)) > range+288) continue;
+        int z = (dx*cam->c + dy*cam->s) >> 14;
+        /* Camera translation changes depth by at most 272 units.
+           Rotation adds at most (2*range*1024)>>14 = 340 units. */
+        if (z >= -620) prop_ids[n++] = i;
+    }
+    return n;
+}
+
+static VIEW_CODE void scene_props(int first, int end, int kind, int lights, int indexed)
 {
     const Camera *cam = cm;
     int limit = kind == TREES ? M(120) : kind == LAMPS ? M(70) : M(170);
@@ -4877,8 +4923,9 @@ static VIEW_CODE void scene_props(int first, int end, int kind, int lights)
                      kind == LAMPS ? (const u8 *)nm_lamps : (const u8 *)nm_towers;
     int stride = kind == TREES ? sizeof(NmTree) : sizeof(NmLamp);
     _Static_assert(sizeof(NmLamp)==sizeof(NmTower), "prop stride");
-    const u8 *p = base + first*stride;
-    for (int i = first; i < end; i++, p+=stride) {
+    for (int k = first; k < end; k++) {
+        int i = indexed ? prop_ids[k] : k;
+        const u8 *p = base + i*stride;
         u32 xy;
         __builtin_memcpy(&xy, __builtin_assume_aligned(p,4), 4);
         int x = xy & 65535, y = xy >> 16;
@@ -5177,6 +5224,17 @@ static int boom_bank(int x0, int y0, int x1, int y1, int lim)
 #endif
 }
 
+static VIEW_CODE void scene_doors(void)
+{
+    const Camera *cam = cm;
+    for (int i = 0; i < nshops; i++) {
+        int x = shops[i].x, y = shops[i].y;
+        if ((unsigned)(x - cam->x + M(45)) > 2u*M(45) ||
+            (unsigned)(y - cam->y + M(45)) > 2u*M(45)) continue;
+        if (view_dist(x,y,0) >= 0) push(x,y,FX_MARKER+1);
+    }
+}
+
 void game_build_scene(Camera *cam, Sprite *out, int *nout)
 {
     int tx, ty, camh, want;
@@ -5211,8 +5269,9 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         int bx_[36], by_[36], n = 0;
         for (int t = M(1); t <= want && n < 36; t += M(0.5), n++) { bx_[n] = tx - ((c * t) >> 14); by_[n] = ty - ((s * t) >> 14); }
         int fb = world_first_blocked(bx_, by_, n, M(0.6));
-        for (int k = 0; k < n; k++)
-            if (k == fb || (bank && ground_h(bx_[k], by_[k]) > glim)) { d = M(1) + k * M(0.5) - M(0.5); break; }
+        if (bank) for (int k = 0; k < fb; k++)
+            if (ground_h(bx_[k], by_[k]) > glim) { fb = k; break; }
+        if (fb < n) d = M(1) + fb * M(0.5) - M(0.5);
     }
 #else
     for (int t = M(1); t <= want; t += M(0.5)) {
@@ -5318,9 +5377,15 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     view_lim = M(110);
     const int lights = tod_daylight(game_tod()) < 200;
     nglow = 0; glow_night = lights ? 200 - tod_daylight(game_tod()) : 0;
+    /* Smoke uses the same cone and a shorter range than the vehicle.
+       Keep slot order and emit the effects after the other sprites. */
+    EWRAM_BSS static u8 smoking[MAX_CARS];
+    int nsmoking = 0;
     VisibleActor actor;
     for (int i = 0; (i = next_actor(i,ncars,0,&actor)) < ncars; i++) {
         int x = actor.x, y = actor.y, dd = actor.distance;
+        if (dd <= M(50) && (cars[i].dmg >= CAR_SMOKE ||
+            (IS_WRECK(&cars[i]) && cars[i].burn > 0))) smoking[nsmoking++] = i;
         view = actor.view;
         if (chase && i == pl.in_car) {
             cam->focus = nsp;
@@ -5413,22 +5478,17 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         push_h(x, y, FX_ROCKET, r->h);
         push_h(x - (r->vx >> 13), y - (r->vy >> 13), FX_SMOKE, r->h - M(0.3));   /* smoke trail, ~1.3 m behind */
     }
-    for (int i = 0; i < MAX_DROPS; i++)
+    for (int i = 0; i < drop_limit; i++)
         if (drops[i].life > 0) push_h(drops[i].x >> 8, drops[i].y >> 8, BLOOD_DROP, drops[i].h >> 8);
     for (int i = 0; i < MAX_FLASH; i++)
         if (flashes[i].t > 0) push_h(flashes[i].x, flashes[i].y, FX_FLASH, flashes[i].h);
     /* mission markers and checkpoints */
     if (mk_col >= 0 && pl.dead_t <= 0 && !cut_on && view_dist(mk_x, mk_y, 0) >= 0) push(mk_x, mk_y, FX_MARKER + mk_col);
-    for (int i = 0; i < nshops && !cut_on; i++) {           /* shop doors */
-        if (iabs(shops[i].x - cm->x) > M(45) || iabs(shops[i].y - cm->y) > M(45)) continue;
-        if (view_dist(shops[i].x, shops[i].y, 0) >= 0) push(shops[i].x, shops[i].y, FX_MARKER + 1);
-    }
-    for (int i = 0; i < ncars; i++) {                           /* smoke and fire on damaged cars */
+    if (!cut_on) scene_doors();
+    for (int slot = 0; slot < nsmoking; slot++) {
+        int i = smoking[slot];
         Car *c = &cars[i];
-        if (!c->active || (c->dmg < CAR_SMOKE && !(IS_WRECK(c) && c->burn > 0))) continue;
         int cx = c->x >> 8, cy = c->y >> 8;
-        int dd = view_dist(cx, cy, 0);
-        if (dd < 0 || dd > M(60)) continue;
         int a = c->head >> 8, hl, hw; dims_of(c->model, &hl, &hw);
         int fx = cx + ((icos(a) * (hl * 2 / 3)) >> 14), fy = cy + ((isin(a) * (hl * 2 / 3)) >> 14);   /* engine bay */
         if (IS_WRECK(c)) fx = cx, fy = cy;
@@ -5451,7 +5511,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         push_h(booms[i].x, booms[i].y, FX_EXPL + booms[i].t * 6 / BOOM_LEN, M(0.5) + booms[i].t * M(2) / BOOM_LEN);
         if (glow_night) add_glow(booms[i].x, booms[i].y, M(14) - booms[i].t * M(6) / BOOM_LEN, 2 + glow_night * 9 / 200 * (BOOM_LEN - booms[i].t) / BOOM_LEN);
     }
-    EWRAM_BSS static pkix_t pkl[MAX_PICKUPS]; int npl = pk_near(cm->x, cm->y, M(51), pkl);
+    pkix_t *pkl = nearby_pickups; int npl = pk_near(cm->x, cm->y, M(51), pkl);
     for (int q = 0; q < npl; q++) {
         int i = pkl[q];
         if (!pickups[i].avail) continue;
@@ -5461,16 +5521,40 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         push_h(pickups[i].x, pickups[i].y, FX_PICKUP + pickups[i].type, M(0.5) + bob);
     }
 #ifdef NEWMAP
-    {   /* new map: trees (park, yard and street trees), lamps and roof water towers from the ROM tables, by 64 m chunk */
+    {   /* Retain nearby prop IDs while the camera stays in the same
+           chunk. The exact view test and projection still run each frame. */
+        static Camera last;
+        static int valid;
+        int n = 0, rebuild = !valid || (last.x >> 10) != (cm->x >> 10) ||
+            (last.y >> 10) != (cm->y >> 10) || iabs(last.x-cm->x) > 192 ||
+            iabs(last.y-cm->y) > 192 || iabs(last.c-cm->c) > 1024 ||
+            iabs(last.s-cm->s) > 1024;
+        if (rebuild) { last = *cm; valid = 1; }
         for (int kind = TREES; kind <= TOWERS; kind++) {
+            if (!rebuild) {
+                if (prop_end[kind] > n) scene_props(n,prop_end[kind],kind,lights,1);
+                n = prop_end[kind];
+                continue;
+            }
             int radius = kind == TREES ? 2 : kind == LAMPS ? 1 : 3;
             int cx = cm->x >> 10, cy = cm->y >> 10;
             int x0 = clampi(cx-radius,0,NM_NC-1), x1 = clampi(cx+radius,0,NM_NC-1);
             int y0 = clampi(cy-radius,0,NM_NC-1), y1 = clampi(cy+radius,0,NM_NC-1);
             const u16 *start = kind == TREES ? nm_tstart : kind == LAMPS ? nm_lstart : nm_wstart;
+            int begin = n;
             for (int j = y0; j <= y1; j++) {
                 int first = start[j*NM_NC+x0], end = start[j*NM_NC+x1+1];
-                if (first != end) scene_props(first,end,kind,lights);
+                if (first != end) n = gather_props(kind,first,end,n);
+            }
+            prop_end[kind] = n;
+            if (n < PROP_LIMIT) {
+                if (n > begin) scene_props(begin,n,kind,lights,1);
+            } else { /* Dense custom maps fall back to the full scan. */
+                valid = 0;
+                for (int j = y0; j <= y1; j++) {
+                    int first = start[j*NM_NC+x0], end = start[j*NM_NC+x1+1];
+                    if (first != end) scene_props(first,end,kind,lights,0);
+                }
             }
         }
     }

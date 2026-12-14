@@ -819,7 +819,24 @@ static inline void radar_strip(u32 *t, int x, int y, u32 mask, u32 bits)
     }
 }
 
-void radar_init(void) {}
+    /* disc spans per row: outer half-width and inner (non-rim) half-width; 8 pixels packed per word write */
+    /* Dark outer bezel and bright inner keyline, radii in screen pixels. */
+    static const u8 span_o[30] = { 29,29,29,29,29,29,28,28,28,28,27,27,26,26,25,25,24,24,23,22,21,20,19,18,17,15,13,11,9,5 };
+    static const s8 span_r[30] = { 28,28,28,28,28,28,27,27,27,26,26,26,25,25,24,24,23,22,22,21,20,19,18,16,15,13,11,8,5,-1 };
+    static const s8 span_i[30] = { 27,27,27,27,27,26,26,26,26,25,25,25,24,24,23,22,22,21,20,19,18,17,16,14,13,11,8,4,-1,-1 };
+
+/* Each row starts with the bezel in tile order. The map fills the
+   zero nibbles inside it. The outer words also clear stale icons. */
+EWRAM_BSS static u32 radar_rim[30][8];
+void radar_init(void)
+{
+    for (int y = 0; y < 30; y++)
+        for (int x = -span_o[y]; x <= span_o[y]; x++) {
+            int d = x < 0 ? -x : x;
+            if (d > span_i[y])
+                radar_rim[y][(32+x)>>3] |= (d > span_r[y] ? 1u : 4u) << (((32+x)&7)*4);
+        }
+}
 
 #ifdef HOST
 #define IWRAM_ARM
@@ -964,17 +981,8 @@ static __attribute__((noinline)) void radar_compass(u32 *t, int c, int s)
    spread evenly instead of landing on one frame; the finished picture is shown after part 3. */
 #ifdef NEWMAP
 _Static_assert(NM_RADAR_W == 1536 && NM_LEN_RADAR_PIXELS == 1536*768, "wallcol.s radar stride");
-#ifdef HOST
-static void radar_px_row(u8 *row, int n, u32 u, u32 v, int sxx, int sxy, const u8 *map)
-{
-    (void)map;
-    do {
-        *row++ = nm_radar(u >> 16, v >> 16);
-        u += (u32)sxx; v += (u32)sxy;
-    } while (--n > 0);
-}
-#else
-void radar_px_row(u8 *row, int n, u32 u, u32 v, int sxx, int sxy, const u8 *map);
+#ifndef HOST
+void radar_px_row(u32 *row, int radius, u32 u, u32 v, int sxx, int sxy, const u8 *map);
 #endif
 #endif
 IWRAM_ARM void radar_build(u32 *t, int part)
@@ -982,7 +990,12 @@ IWRAM_ARM void radar_build(u32 *t, int part)
     static int c, s, ox, oy, px0, py0;
     const int SCALE = M(2.5);                      /* 2.5 m per radar pixel (disc radius 28) */
     if (part == 0) {
-        for (int i = 0; i < 64 * 8; i++) t[i] = 0;
+        /* Every word on rows 3..61 is replaced, including transparent
+           margins. Clear just the five unused tile rows. */
+        for (int x = 0; x < 64; x+=8) {
+            t[x] = t[x+1] = t[x+2] = 0;
+            t[448+x+6] = t[448+x+7] = 0;
+        }
         c = icos(g_hud.pang); s = isin(g_hud.pang);
         px0 = g_hud.px; py0 = g_hud.py;
         /* minimap texel coordinates in 16.16, stepped incrementally */
@@ -990,61 +1003,31 @@ IWRAM_ARM void radar_build(u32 *t, int part)
     }
     const int sxx = (SCALE * s) >> 3, sxy = -(SCALE * c) >> 3;     /* per +x radar px (>>14, <<11) */
     const int syx = -(SCALE * c) >> 3, syy = -(SCALE * s) >> 3;    /* per +y radar px */
-    /* disc spans per row: outer half-width and inner (non-rim) half-width; 8 pixels packed per word write */
-    /* Dark outer bezel and bright inner keyline, radii in screen pixels. */
-    static const u8 span_o[30] = { 29,29,29,29,29,29,28,28,28,28,27,27,26,26,25,25,24,24,23,22,21,20,19,18,17,15,13,11,9,5 };
-    static const s8 span_r[30] = { 28,28,28,28,28,28,27,27,27,26,26,26,25,25,24,24,23,22,22,21,20,19,18,16,15,13,11,8,5,-1 };
-    static const s8 span_i[30] = { 27,27,27,27,27,26,26,26,26,25,25,25,24,24,23,22,22,21,20,19,18,17,16,14,13,11,8,4,-1,-1 };
     static const s8 ystart[5] = { -29, -14, 0, 14, 30 };
     for (int y = ystart[part]; y < ystart[part + 1]; y++) {
         int ay = y < 0 ? -y : y;
-        int xo = span_o[ay], xi = span_i[ay];
-        int u = ox + y * syx - xo * sxx, v = oy + y * syy - xo * sxy;
-        int py = 32 + y;
+        int xi = span_i[ay], py = 32 + y;
         u32 *trow = t + (py >> 3) * 64 + (py & 7);
-        /* left rim, interior (map lookups), right rim into a row of nibbles, then 8 pixels per word.
-           Pixels of the edge words outside the disc are 0 (the buffer was cleared at part 0). */
-        int lo = xi < 0 ? xo + 1 : -xi, hi = xi < 0 ? xo : xi;
-        u8 row[64] __attribute__((aligned(4)));
-        int w0 = (32 - xo) >> 3, w1 = (32 + xo) >> 3;
-        /* The disc fills every interior byte, only edge words need padding. */
-        __builtin_memset(row + w0*8, 0, 8);
-        __builtin_memset(row + w1*8, 0, 8);
-        int x = -xo;
-        for (; x < lo; x++) row[32 + x] = (x < -span_r[ay] || x > span_r[ay]) ? 1 : 4;
-        u += (x + xo) * sxx; v += (x + xo) * sxy;
-        if (x <= hi) {
-            int ue = u + (hi - x) * sxx, ve = v + (hi - x) * sxy;   /* linear: both ends inside means all inside */
-#ifdef NEWMAP
-#define RADAR_PX(mx, my) nm_radar(mx, my)
-#else
-#define RADAR_PX(mx, my) MM_PX(mx, my)
-#endif
-            if ((unsigned)u >> 16 < MM_W && (unsigned)v >> 16 < MM_W && (unsigned)ue >> 16 < MM_W && (unsigned)ve >> 16 < MM_W) {
-#ifdef NEWMAP
-                radar_px_row(row + 32 + x, hi - x + 1, (u32)u, (u32)v, sxx, sxy, nm_radar_pixels);
-                x = hi + 1;
-#else
-                for (; x <= hi; x++, u += sxx, v += sxy) row[32 + x] = RADAR_PX((unsigned)u >> 16, (unsigned)v >> 16);
-#endif
-            } else {
-                for (; x <= hi; x++, u += sxx, v += sxy) {
-                    unsigned mx = (unsigned)u >> 16, my = (unsigned)v >> 16;
-                    row[32 + x] = (mx < MM_W && my < MM_W) ? RADAR_PX(mx, my) : 3;
-                }
-            }
-#undef RADAR_PX
+        for (int w = 0; w < 8; w++) trow[w*8] = radar_rim[ay][w];
+        if (xi < 0) continue;
+        u32 u = ox + y * syx - xi * sxx, v = oy + y * syy - xi * sxy;
+#if defined(NEWMAP) && !defined(HOST)
+        /* Linear span, including both endpoints. */
+        if ((u >> 16) < MM_W && (v >> 16) < MM_W &&
+            ((u + 2*xi*sxx) >> 16) < MM_W && ((v + 2*xi*sxy) >> 16) < MM_W) {
+            radar_px_row(trow, xi, u, v, sxx, sxy, nm_radar_pixels);
+            continue;
         }
-        for (; x <= xo; x++) row[32 + x] = (x < -span_r[ay] || x > span_r[ay]) ? 1 : 4;
-        for (int w = w0; w <= w1; w++) {
-            /* Compact two words of four byte-sized indices into eight nibbles. */
-            u32 a, b;
-            __builtin_memcpy(&a, row + w*8, 4);
-            __builtin_memcpy(&b, row + w*8 + 4, 4);
-            a = (a | (a >> 4)) & 0x00ff00ff;
-            b = (b | (b >> 4)) & 0x00ff00ff;
-            trow[w * 8] = (u16)(a | (a >> 8)) | (b << 16) | ((b << 8) & 0xff000000);
-
+#endif
+        for (int x = 32-xi; x <= 32+xi; x++, u += sxx, v += sxy) {
+            unsigned mx = u >> 16, my = v >> 16;
+            u32 color = 3;
+#ifdef NEWMAP
+            if (mx < MM_W && my < MM_W) color = nm_radar(mx,my);
+#else
+            if (mx < MM_W && my < MM_W) color = MM_PX(mx,my);
+#endif
+            trow[(x>>3)*8] |= color << ((x&7)*4);
         }
     }
     if (part != 3) return;

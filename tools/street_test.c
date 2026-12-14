@@ -68,6 +68,15 @@ int main(int argc, char **argv)
                 }
                 int c = nm_cell(x, y), wet = c == NM_WATER;
                 if (c < NM_JUNCTION) {
+                    /* Mixed tiles may mark a uniform 2x2 road quadrant.
+                       Check all four raw words before decoding the ID. */
+                    if (word & 0x4000) {
+                        assert(!(tile & 0x8000));
+                        int base = tile * 16 + ((y >> 5) & 2) * 4 + ((x >> 5) & 2);
+                        for (int k = 0; k < 4; k++)
+                            assert(nm_tiles[base + (k / 2) * 4 + k % 2] == word);
+                        word ^= 0x4000;
+                    }
                     assert(~c == word && word < NM_N_SEGS);
                 } else if (c == NM_JUNCTION) {
                     assert(word == 0xff00 + 9 + MAT_ASPHALT * 8);

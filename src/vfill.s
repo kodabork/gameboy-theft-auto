@@ -660,7 +660,7 @@ sprcol2c:
     pop     {r4-r11, lr}
     bx      lr
 
-@ sky_columns(dst, col_ymax, col_ang, heading, last_sky_row)
+@ sky_columns(dst, col_ymax, col_ang, heading, last_sky_row, clear_sky)
 @ Two horizontal samples per row, two rows per word. Stop at the roof.
     .section .iwram, "ax", %progbits
     .arm
@@ -670,22 +670,35 @@ sky_columns:
     push    {r4-r11, lr}
     ldr     r4, =sky_panorama
     ldr     r5, [sp, #36]
-    add     r6, r0, #240
+    ldr     r6, [sp, #40]
 .Lskycol:
     ldrsh   lr, [r1], #2
     cmp     lr, r5
     movgt   lr, r5
-    cmp     lr, #0
-    addlt   r2, r2, #2
-    blt     .Lskynext
+    add     r12, lr, #1
+    cmp     r12, #0
+    movlt   r12, #0
+    ldrb    r8, [r6]
+    strb    r12, [r6], #1
+    tst     r3, #1024                   @ different bearing: cached heights are stale
+    movne   r8, #0
+    cmp     r12, r8
+    addls   r2, r2, #2
+    bls     .Lskynext
     ldrh    r7, [r2], #2
     add     r7, r7, r3
     mov     r7, r7, lsl #22
     mov     r7, r7, lsr #22
-    add     r8, r7, r7, lsl #2
-    add     r7, r7, r8, lsl #3         @ 41 words per bearing
+    add     r9, r7, r7, lsl #2
+    add     r7, r7, r9, lsl #3         @ 41 words per bearing
     add     r7, r4, r7, lsl #2
-    mov     r12, r0
+    @ Keep the undamaged prefix when a lower roof exposes extra sky.
+    @ Round down to a whole source word (two rows).
+    bic     r8, r8, #1
+    add     r7, r7, r8, lsl #1
+    sub     lr, lr, r8
+    rsb     r8, r8, r8, lsl #4
+    add     r12, r0, r8, lsl #4
     cmp     lr, #7
     blt     .Lskytail
 .Lsky8:
@@ -710,7 +723,8 @@ sky_columns:
     bge     .Lskytail
 .Lskynext:
     add     r0, r0, #2
-    cmp     r0, r6
+    and     r12, r0, #255               @ Mode 4 pages are 256-byte aligned
+    cmp     r12, #240
     blo     .Lskycol
     pop     {r4-r11, lr}
     bx      lr
@@ -752,3 +766,51 @@ chase_copy:
     b       4b
 5:  pop     {r4-r7, lr}
     bx      lr
+
+.ifdef NEWMAP
+    @ Clear the two 120-word depth arrays, then the 60-word packed
+    @ column limits. Only rows from ytop onward consume ground masks.
+    .section .iwram, "ax", %progbits
+    .arm
+    .align 2
+    .global reset_columns
+reset_columns:
+    push    {r4-r11, lr}
+    mov     r4, #0
+    mov     r5, #0
+    mov     r6, #0
+    mov     r7, #0
+    mov     r8, #0
+    mov     r9, #0
+    mov     r10, #0
+    mov     r11, #0
+    mov     r12, #15
+1:  stmia   r1!, {r4-r11}
+    stmia   r3!, {r4-r11}
+    subs    r12, r12, #1
+    bne     1b
+    ldr     r1, [sp, #36]
+    ldr     r3, [sp, #40]
+    movs    r3, r3, lsr #1
+    stmiacs r1!, {r4-r7}
+    beq     3f
+2:  stmia   r1!, {r4-r11}
+    subs    r3, r3, #1
+    bne     2b
+3:  ldr     r4, =0x009f009f
+    mov     r5, r4
+    mov     r6, r4
+    mov     r7, r4
+    ldr     r8, =0x7fff7fff
+    mov     r9, r8
+    mov     r10, r8
+    mov     r11, r8
+    mov     r12, #15
+4:  stmia   r0!, {r4-r7}
+    stmia   r2!, {r8-r11}
+    subs    r12, r12, #1
+    bne     4b
+    pop     {r4-r11, lr}
+    bx      lr
+    .ltorg
+.endif

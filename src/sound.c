@@ -276,7 +276,7 @@ static void psg_silence(void)
 }
 
 /* runs once per VBlank: tiny, so it lives in ROM to save IWRAM */
-__attribute__((section(".romcode"))) static void music_tick(void)
+__attribute__((noinline, section(".romcode"), THUMB_FN)) static void music_tick(void)
 {
     if (!g_snd.radio_on) {
         if (mus_step >= 0) { psg_silence(); mus_step = -1; }
@@ -394,10 +394,12 @@ typedef struct { u32 ph, f, f1; int env, lp; u8 wave, decay, glide; } SfxVoice;
 EWRAM_BSS static SfxVoice sv[NSV]; static int sv_next;
 typedef struct { const SfxNote *n; u8 wait; } SfxPend;
 EWRAM_BSS static SfxPend sfx_pend[8];
+static int sfx_pending;
 
 /* once per VBlank: start effects that were asked for, and notes whose delay has come */
-__attribute__((section(".romcode"))) static void sfx_tick(void)
+__attribute__((noinline, section(".romcode"), THUMB_FN)) static void sfx_tick(void)
 {
+    sfx_pending = 0;
     int m = g_snd.sfx;
     if (m) {
         g_snd.sfx = 0;
@@ -415,6 +417,7 @@ __attribute__((section(".romcode"))) static void sfx_tick(void)
             v->env = n->vol << 8; v->lp = 0; v->wave = n->wave; v->decay = n->decay; v->glide = n->glide;
         }
         if (!p->n->vol) p->n = 0;
+        else sfx_pending = 1;
     }
 }
 
@@ -445,17 +448,20 @@ static __attribute__((noinline)) void mix_engine_only(s8 *out, u32 estep)
             eng_tab[k] = (u8)v;
         }
     }
+    /* Keep the waveform index in the top byte so wrap is automatic. */
+    eng_phase = ph + SAMPLES * estep;
+    ph <<= 8;
+    estep <<= 8;
     const u8 *t = eng_tab;
     #pragma clang loop unroll(disable)
     for (int i = 0; i < SAMPLES; i += 4) {
         u32 w;
-        ph += estep; w = t[(ph >> 16) & 255];
-        ph += estep; w |= (u32)t[(ph >> 16) & 255] << 8;
-        ph += estep; w |= (u32)t[(ph >> 16) & 255] << 16;
-        ph += estep; w |= (u32)t[(ph >> 16) & 255] << 24;
+        ph += estep; w = t[ph >> 24];
+        ph += estep; w |= (u32)t[ph >> 24] << 8;
+        ph += estep; w |= (u32)t[ph >> 24] << 16;
+        ph += estep; w |= (u32)t[ph >> 24] << 24;
         *o4++ = w;
     }
-    eng_phase = ph;
 }
 /* separate effect loops: horn, nitro and door are rare and run from ROM (Thumb) to keep IWRAM free;
    crash and body hit (frequent while driving) stay in IWRAM */
@@ -618,7 +624,7 @@ void sound_vblank(void)
     REG32(0x040000BC) = (u32)mixbuf[cur];
     REG16(0x040000C6) = 0xB640;
     cur ^= 1;
-    sfx_tick();
+    if (g_snd.sfx || sfx_pending) sfx_tick();
     mix(mixbuf[cur]);
     music_tick();
 }

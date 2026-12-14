@@ -9,7 +9,7 @@
 @ A pixel leaves its cell when du or dv (unsigned) reaches 2 m: both are tested with one cmp/cmpcc pair.
 @ In a segment's cells lat steps by dlat per pixel; it is recomputed at each cell entry from the value
 @ at the pixel where the segment was set up (lat0 + pixels * dlat: the same sum, so the same result).
-@ State (NmRS in render.c) lives in this function's stack frame; nm_seg_ld (C) fills segment data.
+@ State (NmRS in render.c) lives in this function's stack frame; See nm_seg_setup for the reference math.
     .syntax unified
     .section .iwram, "ax", %progbits
     .arm
@@ -97,6 +97,8 @@ nm_run_a:
     ldrh    r12, [r12]
     tst     r12, #0x8000
     bne     .Lbg
+    tst     r12, #0x4000
+    bne     .Lquadrant
     orr     r10, r10, #1
 .Lroad:
     ldr     lr, [sp, #RS_SEGS]
@@ -181,15 +183,15 @@ nm_run_a:
 
 .Lpairwide:
     @ Check the next group's first pixel. Monotone coordinates mean
-    @ that all four samples fit and we can advance without a second test.
-    add     r12, r2, r4, lsl #2
-    add     lr, r3, r5, lsl #2
+    @ that all eight samples fit and we can advance without a second test.
+    add     r12, r2, r4, lsl #3
+    add     lr, r3, r5, lsl #3
     cmp     r12, r10, lsl #21
     cmpcc   lr, r10, lsl #21
-    add     r12, r0, #8
+    add     r12, r0, #16
     cmpcc   r12, r1
     bcs     .Lpair0
-    .rept 2
+    .rept 4
     ldrb    r12, [r9, r7, asr #15]
     cmp     r12, #0x80
     blhs    .Ldetail
@@ -203,8 +205,8 @@ nm_run_a:
     strb    r12, [r0], #2
     add     r7, r7, r8
     .endr
-    add     r2, r2, r4, lsl #2
-    add     r3, r3, r5, lsl #2
+    add     r2, r2, r4, lsl #3
+    add     r3, r3, r5, lsl #3
     b       .Lpairwide
 .Lpair0:
     ldrb    r12, [r9, r7, asr #15]
@@ -253,6 +255,16 @@ nm_run_a:
 
 @ r10 bits 0..2 hold the span width in cells. Shifting by 21
 @ drops the aligned origin and folds the width into each limit test.
+.Lquadrant:
+    bic     r12, r12, #0x4000
+    and     lr, r10, #0x200000
+    add     r2, r2, lr
+    sub     r10, r10, lr
+    and     lr, r11, #0x200000
+    add     r3, r3, lr
+    sub     r11, r11, lr
+    orr     r10, r10, #2
+    b       .Lroad
 .Lwhole:
     bic     r12, lr, #0x8000
     and     lr, r10, #0x600000
@@ -264,10 +276,81 @@ nm_run_a:
     orr     r10, r10, #4
     b       .Lroad
 
-@ ---- background or junction cell: code in r12
+@ ---- First sample of a new segment. Keep the Q14 dot products in 64 bits.
 .Lsegnew:
-    bl      .Lsegld
-    b       .Lsegload
+    str     r12, [sp, #RS_SEG]
+    str     r0, [sp, #RS_P0]
+    bic     lr, r10, #7
+    add     r7, r2, lr
+    add     r8, r3, r11
+    push    {r0-r3,r6,lr}
+    ldmia   r12, {r0-r2,r6}             @ midpoint, direction, class, sides and chainage
+    @ The two verges share a shade, except on the golf course.
+    mov     r12, r7, lsr #21
+    ldr     lr, =0x9E3779B1
+    mul     r3, lr, r12
+    mov     r12, r8, lsr #21
+    ldr     lr, =0x85EBCA77
+    mul     r12, lr, r12
+    eor     r3, r3, r12
+    mov     r3, r3, lsr #31
+    ldr     lr, =nm_pal8
+    and     r12, r6, #7
+    ldrb    r12, [lr, r12]
+    add     r12, r12, r3
+    strb    r12, [sp, #24+RS_SB+1]
+    mov     r12, r6, lsr #8
+    and     r12, r12, #7
+    cmp     r12, #4
+    addeq   r3, r7, r8
+    moveq   r3, r3, lsr #22
+    andeq   r3, r3, #1
+    ldrb    r12, [lr, r12]
+    add     r12, r12, r3
+    strb    r12, [sp, #24+RS_SB]
+    mov     r12, #1
+    strb    r12, [sp, #24+RS_OK]
+    sub     r7, r7, r0, lsl #16
+    mov     r0, r0, lsr #16
+    sub     r8, r8, r0, lsl #16
+    mov     r0, r1, lsl #16
+    mov     r0, r0, asr #16             @ tx
+    mov     r1, r1, asr #16
+    smull   r3, lr, r7, r0
+    smlal   r3, lr, r8, r1
+    mov     r3, r3, lsr #14
+    orr     r3, r3, lr, lsl #18
+    mov     r6, r6, lsr #16
+    add     r3, r3, r6, lsl #16
+    str     r3, [sp, #24+RS_LON0]
+    smull   r3, lr, r4, r0
+    smlal   r3, lr, r5, r1
+    mov     r3, r3, lsr #14
+    orr     r3, r3, lr, lsl #18
+    str     r3, [sp, #24+RS_DLON]
+    rsb     r1, r1, #0                  @ -ty
+    smull   r3, lr, r7, r1
+    smlal   r3, lr, r8, r0
+    mov     r7, r3, lsr #14
+    orr     r7, r7, lr, lsl #18
+    smull   r3, lr, r4, r1
+    smlal   r3, lr, r5, r0
+    mov     r8, r3, lsr #14
+    orr     r8, r8, lr, lsl #18
+    ldrb    r0, [sp, #24+RS_LANES]
+    mov     r2, r2, lsr #24
+    cmp     r0, #2
+    ldreq   r9, =road_detail+1024
+    addeq   r9, r9, r2, lsl #11
+    ldrne   r9, =nm_zs+256
+    addne   r2, r2, r0
+    addne   r2, r2, r0, lsl #2
+    addne   r9, r9, r2, lsl #9
+    pop     {r0-r3,r6,lr}
+    add     lr, sp, #RS_LAT0
+    stmia   lr, {r7,r8}
+    str     r9, [sp, #RS_ZT]
+    b       .Lwide
 
 .Lwater:
     ldr     lr, =nm_pal8
@@ -336,16 +419,4 @@ nm_run_a:
     pop     {r8, r9}
     bx      lr
 
-@ ---- the segment changed: segment in r12
-.Lsegld:
-    push    {r0-r3, r12, lr}
-    str     r0, [sp, #24 + RS_P0]
-    mov     r1, r12
-    bic     lr, r10, #7
-    add     r2, r2, lr
-    add     r3, r3, r11
-    add     r0, sp, #24
-    bl      nm_seg_ld
-    pop     {r0-r3, r12, lr}
-    bx      lr
     .ltorg

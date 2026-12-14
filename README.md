@@ -53,27 +53,30 @@ background.
 
 ### Driving performance
 
-The same 600 scripted daytime frames in Close averaged 24.02 FPS, up from
-23.83 FPS. Four frames took four display refreshes, down from five. All
-four occurred on Gull Island. The figures are route averages from the
-GBA profiler. Individual frames still drop below 23 FPS. Sustained 30 FPS
-and hardware validation remain open.
+The 600 scripted daytime frames in Close averaged **26.08 FPS**, up from
+24.02 FPS. No frame in this sample took four display refreshes, down from
+four on Gull Island. The profiler uses a fixed simulation step so each
+build drives the same route. Individual frames still fall below 23 FPS.
+Sustained 30 FPS and physical GBA validation remain open.
 
-| Route | Previous FPS | Current FPS |
-|---|---:|---:|
-| City | 23.50 | 23.69 |
-| Hills | 24.02 | 24.27 |
-| Cliffside | 26.39 | 26.55 |
-| Gull Island | 23.74 | 23.84 |
-| Hill bends | 23.00 | 23.27 |
+| Route | Frames | Previous FPS | Current FPS |
+|---|---:|---:|---:|
+| City | 96 | 23.69 | 25.71 |
+| Hills | 76 | 24.27 | 26.39 |
+| Cliffside | 76 | 26.55 | 28.73 |
+| Gull Island | 186 | 23.84 | 26.33 |
+| Hill bends | 166 | 23.27 | 24.85 |
 
-Separate 186-frame checks averaged 23.64 FPS at dusk and 22.40 FPS at night,
-up from 23.44 and 22.00 respectively.
+Separate 186-frame checks averaged 25.48 FPS at dusk and 24.10 FPS at night,
+up from 23.64 and 22.40 respectively.
 
-The renderer sorts sprites nearest first, draws them back to front and
-skips scaling sprites outside the screen. Night lights use precomputed
-pixel pairs. The radar draws icons a row at a time. Across all seven
-drives, all 5,093 comparable video page hashes matched the previous build.
+The renderer reuses untouched sky in each video page, skips buildings
+outside the view earlier and uses uniform 4 m road squares to avoid
+repeated map lookups. The radar packs pixels directly into tile rows.
+Nearby scenery lists, collision checks and audio mixing also do less
+work. Across seven drives all 5,143 comparable framebuffer hashes matched
+the previous build. A separate city run matched all 600 comparable
+completed radar updates.
 
 Street textures include fire escape ladders, recessed
 door panels and garage windows, with less texture noise at a distance.

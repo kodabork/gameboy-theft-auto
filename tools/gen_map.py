@@ -1454,7 +1454,7 @@ def ground_tiles(chunks, table):
         road = codes < 127
         planes[i] = (codes | 128) << 8
         if len(ids):
-            assert max(ids) < 0x8000
+            assert max(ids) < 0x4000
             planes[i][road] = np.asarray(ids)[codes[road]]
         else:
             assert not road.any()
@@ -1484,13 +1484,26 @@ def ground_tiles(chunks, table):
                          for block in blocks[~uniform].astype('<u2')]
     if len(unique) > 32768:
         raise ValueError('ground tile dictionary exceeds 15-bit indices')
-    return np.asarray(indices, dtype='<u2').tobytes(), b''.join(unique)
+    data = np.frombuffer(b''.join(unique), dtype='<u2').copy()
+    mark_quadrants(data)
+    return np.asarray(indices, dtype='<u2').tobytes(), data.tobytes()
+
+
+def mark_quadrants(data):
+    """Bit 14 marks a 4 m road square inside a mixed 8 m tile."""
+    quadrants = data.reshape(-1, 2, 2, 2, 2)
+    first = quadrants[:, :, :1, :, :1]
+    uniform = (first < 0x4000) & (quadrants == first).all(axis=(2, 4), keepdims=True)
+    quadrants |= uniform.astype(np.uint16) << 14
 
 
 def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs=(), navcounts=None, shops=(), dist=(b'', [])):
     import struct
     r = random.Random(5)
     parts = []                                            # (name, bytes)
+    # nmrun.s uses the ordinary per-cell shade on both sides and
+    # handles an additional fairway stripe on the second side.
+    assert all(128 <= a <= 131 and 128 <= b <= 132 for a,b in side)
     # segments
     sb = bytearray()
     for k, (ax, ay, bx, by, w, cls) in enumerate(segs):

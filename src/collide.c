@@ -121,7 +121,7 @@ int nm_bout = 1 << 10;
 /* Bits 0 and 1 mark possible water and buildings respectively. Test every
    4 m cell touched by the query, including the far edge. At the map border
    always use the exact path, which also supplies the push-out normal. */
-static ROM_THUMB __attribute__((noinline)) int collision_flags(int x0, int y0, int x1, int y1)
+static __attribute__((noinline)) int collision_flags(int x0, int y0, int x1, int y1)
 {
     if (x0 < M(6) || y0 < M(6) || x1 > NM_UNITS - M(6) || y1 > NM_UNITS - M(6)) return 3;
     int flags = 0;
@@ -166,18 +166,17 @@ ROM_THUMB int world_point_blocked(int x, int y, int margin)
    points are gathered once (camera boom: up to 36 points a frame along one line) */
 ROM_THUMB int world_first_blocked(const int *px, const int *py, int n, int margin)
 {
-    int x0 = px[0], x1 = px[0], y0 = py[0], y1 = py[0];
-    for (int k = 1; k < n; k++) {
-        if (px[k] < x0) x0 = px[k]; if (px[k] > x1) x1 = px[k];
-        if (py[k] < y0) y0 = py[k]; if (py[k] > y1) y1 = py[k];
-    }
+    /* Camera samples form a monotone line, including after rounding. */
+    int x0 = px[0], x1 = px[n-1], y0 = py[0], y1 = py[n-1];
+    if (x0 > x1) { int t = x0; x0 = x1; x1 = t; }
+    if (y0 > y1) { int t = y0; y0 = y1; y1 = t; }
     x0 -= margin; x1 += margin; y0 -= margin; y1 += margin;
     int flags = collision_flags(x0, y0, x1, y1);
     if (!flags) return n;
     const NmBld *cand[24]; int nc = 0;
     int cx0 = (x0 >> 10) - 1, cx1 = (x1 >> 10) + 1, cy0 = (y0 >> 10) - 1, cy1 = (y1 >> 10) + 1;
     if (cx0 < 0) cx0 = 0; if (cy0 < 0) cy0 = 0; if (cx1 >= NM_NC) cx1 = NM_NC - 1; if (cy1 >= NM_NC) cy1 = NM_NC - 1;
-    for (int j = cy0; j <= cy1; j++)
+    if (flags & 2) for (int j = cy0; j <= cy1; j++)
         for (int k = nm_bstart[j * NM_NC + cx0], e = nm_bstart[j * NM_NC + cx1 + 1]; k < e; k++) {
             const NmBld *b = &nm_blds[k];
             if (b->x1 <= x0 || b->x0 >= x1 || b->y1 <= y0 || b->y0 >= y1) continue;
@@ -187,6 +186,7 @@ ROM_THUMB int world_first_blocked(const int *px, const int *py, int n, int margi
             }
             cand[nc++] = b;
         }
+    if (!nc && !(flags & 1)) return n;
     for (int q = 0; q < n; q++) {
         int x = px[q], y = py[q];
         if ((flags & 1) && nm_is_water(x, y)) return q;
@@ -214,6 +214,7 @@ int car_vs_world(int cx, int cy, int c, int s, int hl, int hw,
         if (b->x1 < cx - reach || b->x0 > cx + reach || b->y1 < cy - reach || b->y0 > cy + reach) continue;
         if (nc < 8) cand[nc++] = b;
     });
+    if (!nc && !(flags & 1)) return 0;
     int best = 0;
     static const s8 pts[8][2] = { {1,1},{1,-1},{-1,1},{-1,-1},{0,1},{0,-1},{1,0},{-1,0} };
     for (int i = 0; i < 8; i++) {

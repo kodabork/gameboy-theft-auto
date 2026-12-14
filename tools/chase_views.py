@@ -46,7 +46,7 @@ def encode(image, x, y):
     pairs = rows.view('<u2')
     for j,i in zip(*np.nonzero(pairs)):
         runs += struct.pack('<HH',(y+j)*240+x+i*2,pairs[j,i])
-    return struct.pack('<BBBB', x//2,(x+rows.shape[1])//2,y+len(rows),0)+runs+bytes(4)
+    return struct.pack('<BBBB', x//2,(x+rows.shape[1])//2,y+len(rows),y)+runs+bytes(4)
 
 
 def verify(encoded, image, x, y):

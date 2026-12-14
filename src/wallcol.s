@@ -362,21 +362,58 @@ tex_column:
 @ bytes. Offset = 3*y*256 + x/2, with bit 16 of u selecting the nibble.
     .global radar_px_row
 radar_px_row:
-    push    {r4-r6, lr}
-    ldr     r4, [sp, #16]
-    ldr     r5, [sp, #20]
-    ldr     r6, [sp, #24]
-1:  mov     r12, r3, lsr #16
+    push    {r4-r9, lr}
+    add     lr, sp, #28
+    ldmia   lr, {r4-r6}
+    rsb     r8, r1, #32                 @ first pixel
+    bic     r7, r8, #7
+    add     r0, r0, r7, lsl #2          @ first tile word
+    add     r1, r1, #32                 @ last pixel
+    sub     r1, r1, r7
+    and     r8, r8, #7
+    ldr     r7, [r0]                    @ preserve the left rim
+    cmp     r1, #7
+    blo     3f
+    @ Ten instructions per sample, jump past the initial rim.
+    add     r8, r8, r8, lsl #2
+    add     pc, pc, r8, lsl #3
+    nop
+1:
+    .irp shift,0,4,8,12,16,20,24,28
+    mov     r12, r3, lsr #16
     add     r12, r12, r12, lsl #1
     add     r12, r6, r12, lsl #8
     ldrb    r12, [r12, r2, lsr #17]
     tst     r2, #0x10000
     movne   r12, r12, lsr #4
     andeq   r12, r12, #15
-    strb    r12, [r0], #1
+    orr     r7, r7, r12, lsl #\shift
     add     r2, r2, r4
     add     r3, r3, r5
-    subs    r1, r1, #1
-    bgt     1b
-    pop     {r4-r6, lr}
+    .endr
+    str     r7, [r0], #32
+    subs    r1, r1, #8
+    bmi     5f
+    mov     r7, #0
+    cmp     r1, #7
+    bhs     1b
+    ldr     r7, [r0]
+    mov     r8, #0
+3:  mov     r8, r8, lsl #2
+    mov     r1, r1, lsl #2
+4:  mov     r12, r3, lsr #16
+    add     r12, r12, r12, lsl #1
+    add     r12, r6, r12, lsl #8
+    ldrb    r12, [r12, r2, lsr #17]
+    tst     r2, #0x10000
+    movne   r12, r12, lsr #4
+    andeq   r12, r12, #15
+    orr     r7, r7, r12, lsl r8
+    add     r2, r2, r4
+    add     r3, r3, r5
+    add     r8, r8, #4
+    cmp     r8, r1
+    bls     4b
+    str     r7, [r0]
+5:  pop     {r4-r9, lr}
     bx      lr

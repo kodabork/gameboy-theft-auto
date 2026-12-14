@@ -80,7 +80,7 @@ static inline int nm_cell(int x, int y)
     int tile = nm_index[(y >> 7) * (NM_NC * 8) + (x >> 7)];
     if (tile & 0x8000) return ~(tile & 0x7fff);
     int word = nm_tiles[tile * 16 + ((y >> 5) & 3) * 4 + ((x >> 5) & 3)];
-    if (word < 0x8000) return ~word;
+    if (word < 0x8000) return ~(word & 0x3fff);  /* bit 14 is the quadrant flag */
     return word >= 0xff00 ? NM_JUNCTION : word >> 8;
 }
 static inline const NmSeg *nm_seg_of(int cell)
