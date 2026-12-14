@@ -254,7 +254,7 @@ static const u32 bass_waves[3][4] = {
 };
 static u32 mus_acc; static int mus_step = -1, chord_tog, cur_station = -1, mus_loop;
 
-static void load_wave(int w)
+static __attribute__((noinline, section(".romcode"), THUMB_FN)) void load_wave(int w)
 {
     REG16(0x04000070) = 0x0040;          /* write the bank that is not playing */
     for (int i = 0; i < 4; i++) REG32(0x04000090 + i * 4) = bass_waves[w][i];
@@ -269,7 +269,7 @@ static void psg_init(void)
     load_wave(0);
 }
 
-static void psg_silence(void)
+static __attribute__((noinline, section(".romcode"), THUMB_FN)) void psg_silence(void)
 {
     REG16(0x04000062) = 0; REG16(0x04000068) = 0; REG16(0x04000070) = 0; REG16(0x04000078) = 0;
     REG16(0x04000064) = 0x8000; REG16(0x0400006C) = 0x8000; REG16(0x0400007C) = 0x8000;

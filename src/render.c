@@ -475,13 +475,13 @@ __attribute__((noinline)) void wc_blk(WallX *W, int c, int iz, int uz)     /* te
     W->izb_last = izb;
     W->blk = c >> 2; W->cstart = c;
 }
-__attribute__((noinline)) void wc_fog(WallX *W, int c, int rs, int re)      /* distant: a two-colour dither */
+__attribute__((noinline, section(".romcode"), target("thumb"))) void wc_fog(WallX *W, int c, int rs, int re)      /* distant: a two-colour dither */
 {
     unsigned fog = W->fog;
     int fe = (fog >> 6) & 3, fo = fog >> 14, mat = W->mat, light = W->light;
     vspan(FB + c, rs, re, PIX2(WPAL(mat, fe, light)), PIX2(WPAL(mat, fo, light)));
 }
-__attribute__((noinline)) void wc_gap(int c, int rs, int re, int ym)        /* ground between this wall and a nearer one */
+__attribute__((noinline, section(".romcode"), target("thumb"))) void wc_gap(int c, int rs, int re, int ym)        /* ground between this wall and a nearer one */
 {
     int g0 = re + 1 > rs ? re + 1 : rs; if (g0 < ytop) g0 = ytop;
     if (g0 <= ym) { GTOG(g0, c); GTOG(ym + 1, c); if (ym+1 > last_toggle) last_toggle = ym+1; }
@@ -2037,7 +2037,7 @@ static __attribute__((noinline,section(".romcode"),THUMB_FN)) void init_lights(v
     }
 }
 
-static __attribute__((noinline,THUMB_FN)) void lamp_dot(int sx8, int sb8, int z, int tail)
+static __attribute__((noinline,THUMB_FN,section(".romcode"))) void lamp_dot(int sx8, int sb8, int z, int tail)   /* rare: ROM */
 {
     int izs = recip_z[z];
     static const u8 sz[4] = { M(0.28), M(0.20), M(0.40), M(0.30) }, dmax[4] = { 5, 3, 6, 4 }, dmin[4] = { 1, 1, 1, 2 };

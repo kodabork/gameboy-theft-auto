@@ -4579,6 +4579,48 @@ FAST_CODE(0) static void nearby_lists(int pbx, int pby)
             ped_near[n_ped_near++] = (NearbyPed){peds[i].x >> 8, peds[i].y >> 8, &peds[i]};
 }
 
+/* every car's AI for this frame (ARM in IWRAM: the loop runs over all MAX_CARS slots each frame) */
+#if defined(NEWMAP) && !defined(HOST)
+__attribute__((target("arm"), section(".iwram"), noinline))
+#endif
+static void cars_ai(int *mdt, u16 keys, int dt, int pbx, int pby)
+{
+    const int drag = Q8(M(8)) * dt / TICKS;                 /* parked and loose cars roll to a stop */
+    const int n = ncars, me = pl.in_car;
+    for (int i = 0; i < n; i++) {
+        mdt[i] = 0;
+        Car *c = &cars[i];
+        if (!c->active) continue;
+        if (i == me) drive(c, keys, dt);
+        else if (c->ai == AI_TRAFFIC) {
+            int ax = (c->x >> 8) - pbx, ay = (c->y >> 8) - pby;   /* dist_approx */
+            if (ax < 0) ax = -ax;
+            if (ay < 0) ay = -ay;
+            int distance = ax > ay ? ax + (ay >> 1) : ay + (ax >> 1);
+            int far = distance > M(80);
+            if (far && ((frame_no + i) & 1)) continue;          /* distant traffic: half rate */
+            int dts = far ? dt * 2 : dt;
+            if (i >= SLOT_TRAFFIC0 && i < SLOT_TRAFFIC0 + NTRAFFIC && distance > M(150)) {
+                spawn_traffic_near(c);
+                c->mods = 0; c->model = traffic_model();
+            }
+            update_traffic(i, dts);
+            mdt[i] = dts;
+            continue;
+        }
+        else if (c->ai == AI_POLICE || c->ai == AI_RIVAL) update_police(i, dt);   /* rival: a hunter car rams you */
+        else {
+            if (c->speed > drag) c->speed -= drag; else if (c->speed < -drag) c->speed += drag; else c->speed = 0;
+            if (i >= SLOT_POLICE0 && i < SLOT_POLICE0 + NPOLICE && (c->police || IS_WRECK(c)) && (wanted == 0 || IS_WRECK(c))) {
+                int ax = (c->x >> 8) - pbx, ay = (c->y >> 8) - pby;
+                if (ax < 0) ax = -ax;
+                if (ay < 0) ay = -ay;
+                if ((ax > ay ? ax + (ay >> 1) : ay + (ax >> 1)) > M(120)) c->active = 0;
+            }
+        }
+        mdt[i] = dt;
+    }
+}
 /* on foot: the nearest moving car (engine sound) and whether a car is near enough to get in, in one pass
    (ARM in IWRAM; the same tests and order as the two loops it replaces) */
 #if defined(NEWMAP) && !defined(HOST)
@@ -4680,33 +4722,7 @@ void game_update(u16 keys, int dt)
     }
 #endif
     EWRAM_BSS static int mdt[MAX_CARS];
-    for (int i = 0; i < ncars; i++) {
-        mdt[i] = 0;
-        Car *c = &cars[i];
-        if (!c->active) continue;
-        if (i == pl.in_car) drive(c, keys, dt);
-        else if (c->ai == AI_TRAFFIC) {
-            int distance = dist_approx((c->x >> 8) - pbx, (c->y >> 8) - pby);
-            int far = distance > M(80);
-            if (far && ((frame_no + i) & 1)) continue;          /* distant traffic: half rate */
-            int dts = far ? dt * 2 : dt;
-            if (i >= SLOT_TRAFFIC0 && i < SLOT_TRAFFIC0 + NTRAFFIC && distance > M(150)) {
-                spawn_traffic_near(c);
-                c->mods = 0; c->model = traffic_model();
-            }
-            update_traffic(i, dts);
-            mdt[i] = dts;
-            continue;
-        }
-        else if (c->ai == AI_POLICE || c->ai == AI_RIVAL) update_police(i, dt);   /* rival: a hunter car rams you */
-        else {
-            int drag = Q8(M(8)) * dt / TICKS;
-            if (c->speed > drag) c->speed -= drag; else if (c->speed < -drag) c->speed += drag; else c->speed = 0;
-            if (i >= SLOT_POLICE0 && i < SLOT_POLICE0 + NPOLICE && (c->police || IS_WRECK(c)) && (wanted == 0 || IS_WRECK(c)) &&
-                dist_approx((c->x >> 8) - pbx, (c->y >> 8) - pby) > M(120)) c->active = 0;
-        }
-        mdt[i] = dt;
-    }
+    cars_ai(mdt, keys, dt, pbx, pby);
     step_cars(mdt);
     pack_car_positions();
     update_peds(dt);
