@@ -17,6 +17,11 @@ PAD_R = 1                                            # render.c SPR_PAD_R
 txt = open(src).read()
 body = txt.split('spr_frames')[1].split('};')[0]
 fr = [tuple(map(int, m)) for m in re.findall(r'\{(-?\d+),(-?\d+),(-?\d+),(-?\d+),(-?\d+),(\d+)\}', body)]
+# draw_sprites rejects centers more than 64 world units beyond the
+# padded screen. Reserve four units for fixed-point scale rounding.
+for index, (w, h, ox, oy, upx, off) in enumerate(fr):
+    if max(abs(ox), abs(ox + w)) * upx > 60 * 256:
+        raise ValueError(f"Frame {index} exceeds draw_sprites reach. Increase the culling margin in render.c.")
 d = np.fromfile(binf, np.uint8)
 n = len(fr)
 slots = fleet.load('art/fleet')['slots']

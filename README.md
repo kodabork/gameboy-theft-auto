@@ -53,24 +53,29 @@ background.
 
 ### Driving performance
 
-The same 600 scripted daytime frames in Close averaged 23.83 FPS, up from
-22.78 FPS. Five frames took four display refreshes, down from seven.
-The figures are route averages from the GBA profiler. Individual frames
-still drop below 23 FPS. Sustained 30 FPS and hardware validation remain open.
+The same 600 scripted daytime frames in Close averaged 24.02 FPS, up from
+23.83 FPS. Four frames took four display refreshes, down from five. All
+four occurred on Gull Island. The figures are route averages from the
+GBA profiler. Individual frames still drop below 23 FPS. Sustained 30 FPS
+and hardware validation remain open.
 
 | Route | Previous FPS | Current FPS |
 |---|---:|---:|
-| City | 22.49 | 23.50 |
-| Hills | 22.70 | 24.02 |
-| Cliffside | 25.22 | 26.39 |
-| Gull Island | 23.00 | 23.74 |
-| Hill bends | 21.79 | 23.00 |
+| City | 23.50 | 23.69 |
+| Hills | 24.02 | 24.27 |
+| Cliffside | 26.39 | 26.55 |
+| Gull Island | 23.74 | 23.84 |
+| Hill bends | 23.00 | 23.27 |
 
-Separate 186-frame checks averaged 23.44 FPS at dusk and 22.00 FPS at night.
+Separate 186-frame checks averaged 23.64 FPS at dusk and 22.40 FPS at night,
+up from 23.44 and 22.00 respectively.
 
-The renderer now checks groups of street props and moving actors in ARM
-code. The radar draws compass letters a row at a time and uploads four
-tiles per iteration. Street textures include fire escape ladders, recessed
+The renderer sorts sprites nearest first, draws them back to front and
+skips scaling sprites outside the screen. Night lights use precomputed
+pixel pairs. The radar draws icons a row at a time. Across all seven
+drives, all 5,093 comparable video page hashes matched the previous build.
+
+Street textures include fire escape ladders, recessed
 door panels and garage windows, with less texture noise at a distance.
 
 ## Bay Two

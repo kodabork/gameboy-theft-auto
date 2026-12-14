@@ -807,8 +807,17 @@ void hud_draw(u16 *fb)
 
 /* ------------------------------------------------------------- radar */
 /* palette bank 1: 1 block, 2 road, 3 water, 4 rim, 5 player, 6 job, 7 goal, 8 target, 9 police, 10 sidewalk */
-#define rpx(t, x, y, c) do { int x_ = (x), y_ = (y); u32 *w_ = &(t)[(((y_) >> 3) * 8 + ((x_) >> 3)) * 8 + ((y_) & 7)]; \
-    int sh_ = ((x_) & 7) * 4; *w_ = (*w_ & ~(15u << sh_)) | ((u32)(c) << sh_); } while (0)
+/* Up to seven pixels in OBJ tile order, one nibble per pixel. */
+static inline void radar_strip(u32 *t, int x, int y, u32 mask, u32 bits)
+{
+    int shift = (x & 7)*4;
+    u32 *word = t + (y >> 3)*64 + (x >> 3)*8 + (y & 7);
+    *word = (*word & ~(mask << shift)) | (bits << shift);
+    if (shift >= 8) {
+        int right = 32-shift;
+        word[8] = (word[8] & ~(mask >> right)) | (bits >> right);
+    }
+}
 
 void radar_init(void) {}
 
@@ -825,8 +834,29 @@ static void radar_icons(u32 *t, int c, int s, int px0, int py0)
        health; only inside the disc, never clamped to the rim */
     {
         /* 7x5 icons: '#' body, 'o' outline/background */
-        static const char gun[5][8] = { "ooooooo", "o#####o", "o######", "ooo#o##", "  ooo##" };
-        static const char aid[5][8] = { " ooooo ", " oo#oo ", " o###o ", " oo#oo ", " ooooo " };
+        /* Multiply each plane by its palette index to colour a row. */
+        typedef struct { u32 bg, fg; } IconRow;
+        static const IconRow gun[] = {
+            {0x1111111, 0x0000000}, /* ooooooo */
+            {0x1000001, 0x0111110}, /* o#####o */
+            {0x0000001, 0x1111110}, /* o###### */
+            {0x0010111, 0x1101000}, /* ooo#o## */
+            {0x0011100, 0x1100000}, /*   ooo## */
+        };
+        static const IconRow aid[] = {
+            {0x0111110, 0x0000000}, /*  ooooo  */
+            {0x0110110, 0x0001000}, /*  oo#oo  */
+            {0x0100010, 0x0011100}, /*  o###o  */
+            {0x0110110, 0x0001000}, /*  oo#oo  */
+            {0x0111110, 0x0000000}, /*  ooooo  */
+        };
+        static const IconRow store[] = {
+            {0x1111111, 0x0000000}, /* ooooooo */
+            {0x1010101, 0x0101010}, /* o#o#o#o */
+            {0x1111111, 0x0000000}, /* ooooooo */
+            {0x1011101, 0x0100010}, /* o#ooo#o */
+            {0x1011101, 0x0100010}, /* o#ooo#o */
+        };
         for (int i = 0; i < g_hud.npk; i++) {
             int dx = g_hud.pk_x[i] - px0, dy = g_hud.pk_y[i] - py0;
             int f = (dx * c + dy * s) >> 14, rr = (dx * s - dy * c) >> 14;
@@ -834,15 +864,13 @@ static void radar_icons(u32 *t, int c, int s, int px0, int py0)
             if (x * x + y * y > (R - 5) * (R - 5)) continue;
             int health = g_hud.pk_t[i] == 2, shop = g_hud.pk_t[i] >= 10;
             /* shops: a storefront with an awning, coloured by type (gun red, store green, pawn yellow, cars white) */
-            static const char store[5][8] = { "ooooooo", "o#o#o#o", "ooooooo", "o#ooo#o", "o#ooo#o" };
             static const u8 shop_col[8] = { 14, 7, 6, 5, 8, 9, 15, 4 };   /* = the pause map colours */
-            const char (*ic)[8] = shop ? store : health ? aid : gun;
-            for (int j = 0; j < 5; j++) for (int k = 0; k < 7; k++) {
-                char ch = ic[j][k];
-                if (ch == ' ') continue;
-                int col = shop ? (ch == '#' ? 1 : shop_col[(g_hud.pk_t[i] - 10) & 7])
-                        : ch == '#' ? (health ? 14 : g_hud.pk_t[i] == 5 ? 8 : 13) : 4;   /* rockets: orange */
-                rpx(t, 32 + x - 3 + k, 32 + y - 2 + j, col);
+            const IconRow *ic = shop ? store : health ? aid : gun;
+            u32 bg = shop ? shop_col[(g_hud.pk_t[i] - 10) & 7] : 4;
+            u32 fg = shop ? 1 : health ? 14 : g_hud.pk_t[i] == 5 ? 8 : 13;
+            for (int j = 0; j < 5; j++) {
+                u32 mask = (ic[j].bg | ic[j].fg) * 15;
+                radar_strip(t, 29+x, 30+y+j, mask, ic[j].bg*bg | ic[j].fg*fg);
             }
         }
     }
@@ -854,16 +882,26 @@ static void radar_icons(u32 *t, int c, int s, int px0, int py0)
         int d2 = x * x + y * y, lim = R - 3;
         if (d2 > lim * lim) { int d = isqrt((u32)d2); x = x * lim / d; y = y * lim / d; }
         int col = 5 + g_hud.bc[i];
-        for (int j = -1; j <= 1; j++) for (int k = -1; k <= 1; k++) rpx(t, 32 + x + k, 32 + y + j, col);
+        for (int j = -1; j <= 1; j++) radar_strip(t, 31+x, 32+y+j, 0xfff, 0x111u*col);
     }
     /* Outlined player chevron stays legible over roads and blips. */
-    static const char arrow[][10] = {
-        "    #    ", "   #w#   ", "   #w#   ", "  #wcw#  ",
-        "  #wcw#  ", " #wcccw# ", " #wc#cw# ", "#w## ##w#", "##     ##"
+    /* Fixed x=28 crosses from tile 3 to tile 4. */
+    static const struct { u32 ml, left, mr, right; } arrow[] = {
+        {0x00000000, 0x00000000, 0x0000f, 0x00001}, /*     #     */
+        {0xf0000000, 0x10000000, 0x000ff, 0x00014}, /*    #w#    */
+        {0xf0000000, 0x10000000, 0x000ff, 0x00014}, /*    #w#    */
+        {0xff000000, 0x41000000, 0x00fff, 0x0014d}, /*   #wcw#   */
+        {0xff000000, 0x41000000, 0x00fff, 0x0014d}, /*   #wcw#   */
+        {0xfff00000, 0xd4100000, 0x0ffff, 0x014dd}, /*  #wcccw#  */
+        {0xfff00000, 0xd4100000, 0x0ffff, 0x014d1}, /*  #wc#cw#  */
+        {0xffff0000, 0x11410000, 0xffff0, 0x14110}, /* #w## ##w# */
+        {0x00ff0000, 0x00110000, 0xff000, 0x11000}, /* ##     ## */
     };
-    for (int j = 0; j < 9; j++) for (int i = 0; i < 9; i++) {
-        char ch = arrow[j][i];
-        if (ch != ' ') rpx(t, 28 + i, 28 + j, ch == '#' ? 1 : ch == 'w' ? 4 : 13);
+    for (int j = 0; j < 9; j++) {
+        int y = 28+j;
+        u32 *w = t + (y >> 3)*64 + 3*8 + (y & 7);
+        w[0] = (w[0] & ~arrow[j].ml) | arrow[j].left;
+        w[8] = (w[8] & ~arrow[j].mr) | arrow[j].right;
     }
 }
 
@@ -917,17 +955,8 @@ static __attribute__((noinline)) void radar_compass(u32 *t, int c, int s)
         int ux = k == 0 ? -c : k == 1 ? s : k == 2 ? c : -s;
         int uy = k == 0 ? -s : k == 1 ? -c : k == 2 ? s : c;
         int x0 = 32 + ((ux * RL) >> 14), y0 = 32 + ((uy * RL) >> 14);
-        int x = x0 - 3, shift = (x & 7)*4;
-        for (int q = 0; q < 7; q++) {
-            int y = y0 - 3 + q;
-            u32 *word = t + (y >> 3)*64 + (x >> 3)*8 + (y & 7);
-            u32 mask = compass[k][q].mask, bits = compass[k][q].pixels;
-            *word = (*word & ~(mask << shift)) | (bits << shift);
-            if (shift >= 8) {
-                int right = 32-shift;
-                word[8] = (word[8] & ~(mask >> right)) | (bits >> right);
-            }
-        }
+        for (int q = 0; q < 7; q++)
+            radar_strip(t, x0-3, y0-3+q, compass[k][q].mask, compass[k][q].pixels);
     }
 }
 

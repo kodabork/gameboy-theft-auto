@@ -24,8 +24,8 @@
 
 typedef long long s64;
 
-static s16 col_ymax[SCR_W];
-static s16 col_wtop[SCR_W];
+static s16 col_ymax[SCR_W] __attribute__((aligned(4)));
+static s16 col_wtop[SCR_W] __attribute__((aligned(4)));
 static s32 col_wiz[SCR_W];   /* inverse depth of nearest wall (0 = none) */
 static int cols_left;
 #ifdef NEWMAP
@@ -120,7 +120,7 @@ static inline int band(u16 *col, int cr, int re, int until, u16 c0, u16 c1)
 
 
 
-static s16 col_gfl[SCR_W];               /* first row of ground below the nearest wall */
+EWRAM_BSS static s16 col_gfl[SCR_W] __attribute__((aligned(4)));               /* first row of ground below the nearest wall */
 #ifdef HILLS
 /* Hills, the way racing games draw them: the height profile straight ahead of the camera (hp_tab) is
    taken to hold across the whole width of the view, so every screen row is still one depth (row_z) and
@@ -580,7 +580,7 @@ EWRAM_BSS static SortEnt vis[MAX_BUILDINGS];
 #ifdef NEWMAP
 static int bld_reach = 1 << 14;            /* the largest chunk_reach (kept for reference) */
 EWRAM_BSS static u16 chunk_reach[NM_NC * NM_NC];   /* per chunk: its buildings all lie within this of its centre */
-EWRAM_BSS static u32 visk[MAX_BUILDINGS];   /* the buildings in view: distance << 20 | index, ascending */
+EWRAM_BSS static u32 visk[MAX_BUILDINGS+1];   /* the buildings in view: distance << 20 | index, ascending */
 _Static_assert(FARZ < 4096, "visk keys");   /* how far any building reaches from its chunk's centre (+ margin), set in render_init */
 /* new map: convex quads from ROM, near to far; a face is drawn when the camera is on its outer side */
 /* the buildings in view, near to far, into vis */
@@ -588,6 +588,7 @@ static int visible_count;
 static __attribute__((noinline)) int bld_list(void)
 {
     int nv = 0;
+    visk[0] = 0;
     const int cx = C->x, cy = C->y;
     int bx0 = (cx - FARZ) >> 10, bx1 = (cx + FARZ) >> 10, by0 = (cy - FARZ) >> 10, by1 = (cy + FARZ) >> 10;
     if (bx0 < 0) bx0 = 0; if (by0 < 0) by0 = 0; if (bx1 > NM_NC - 1) bx1 = NM_NC - 1; if (by1 > NM_NC - 1) by1 = NM_NC - 1;
@@ -642,9 +643,9 @@ static __attribute__((noinline)) int bld_list(void)
         continue;
     inview:
         if (nv >= MAX_BUILDINGS) goto listed;
-        int j = nv++;                                    /* near to far, ties by building index */
+        int j = ++nv;                                   /* visk[0] is the zero sentinel */
         const u32 key = ((u32)d << 20) | (u32)i;
-        while (j > 0 && visk[j - 1] > key) { visk[j] = visk[j - 1]; j--; }
+        while (visk[j - 1] > key) { visk[j] = visk[j - 1]; j--; }
         visk[j] = key;
     }
     }
@@ -655,7 +656,7 @@ static void draw_buildings(void)
 {
     const int cx = C->x, cy = C->y;
     int nv = visible_count;
-    {   const u32 *vs = visk;
+    {   const u32 *vs = visk+1;
     for (int k = 0; k < nv && cols_left > 0; k++) {
         int bi = (int)(vs[k] & 0xFFFFF);
         const NmBld *b = &nm_blds[bi];
@@ -1606,7 +1607,7 @@ static void draw_sky(void)
 
 /* -------------------------------------------------------------- sprites */
 typedef struct { s16 idx; s16 pad; s32 z; s32 x; } SprEnt;
-static u32 skey[MAX_SPRITES]; EWRAM_BSS static s16 sprx[MAX_SPRITES];   /* depth sort keys (IWRAM: hot) */
+static u32 skey[MAX_SPRITES+1]; EWRAM_BSS static s16 sprx[MAX_SPRITES];   /* depth sort keys (IWRAM: hot) */
 
 /* Sprites are stored at full horizontal resolution (240 px). Each logical column
    covers two physical pixels, which are merged into one halfword write. */
@@ -1801,7 +1802,13 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned 
     int h = f->h, w = f->w;
     int v0 = (((rs << 8) + 128 - yt) * i4) >> 4;
     while (v0 < 0 && rs < re) { v0 += inv; rs++; }              /* rows above the image */
-    const u32 rinv = 0xFFFFFFFFu / (u32)inv;           /* (x * rinv) >> 32 <= x / inv */
+    /* ri/4 approximates 2^32 / (inv rounded down to 16). For inv >=
+       32768 shave off 1/2048 to cover the missing low four bits.
+       With d < 2^24 the estimate loses < 512/2048 + 2/256 rows,
+       so the two existing corrections still give the exact ceiling. */
+    u32 rinv = (u32)ri >> 2;
+    if (inv >= 32768) rinv -= (rinv >> 11) + 1;
+    else rinv = 0xffffffffu / (u32)inv;
     {   /* last row still inside the image, worked out once instead of testing every pixel */
         int left = (h << 16) - v0;
         if (left <= 0) return;
@@ -1882,35 +1889,59 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned 
     }
 }
 
-/* a lamp after dark: a small glowing dot, sized by distance, hidden behind nearer walls */
-__attribute__((noinline, section(".romcode"), THUMB_FN)) static void lamp_dot(int sx8, int sb8, int z, int tail)   /* ROM (Thumb): night only, a few dots */
+/* Byte stores duplicate pixels in Mode 4. Prepare both alignments of each
+   lamp once. A zero byte leaves the underlying scene unchanged. */
+EWRAM_BSS static u16 light_pair[4][7][2][4][6];
+
+static __attribute__((noinline,section(".romcode"),THUMB_FN)) void init_lights(void)
+{
+    for (int kind = 0; kind < 4; kind++)
+    for (int d = 1; d <= 6; d++)
+    for (int odd = 0; odd < 2; odd++)
+    for (int c = 0; c < 4; c++)
+    for (int y = 0; y < d; y++) {
+        int pair = 0;
+        for (int b = 0; b < 2; b++) {
+            int x = 2*c+b-odd;
+            if ((unsigned)x >= (unsigned)d) continue;
+            int ex = x == 0 || x == d-1, ey = y == 0 || y == d-1;
+            if (d >= 3 && ex && ey) continue;
+            int color = (kind & 1) ? 252 : ((d >= 4 || kind == 2) && (ex || ey)) ? 253 : 254;
+            pair |= color << (b*8);
+        }
+        light_pair[kind][d][odd][c][y] = pair;
+    }
+}
+
+static __attribute__((noinline,THUMB_FN)) void lamp_dot(int sx8, int sb8, int z, int tail)
 {
     int izs = recip_z[z];
-    /* tail: 0 headlight, 1 tail light, 2 street lamp head (bigger, a warm rim), 3 brake light (bigger red) */
     static const u8 sz[4] = { M(0.28), M(0.20), M(0.40), M(0.30) }, dmax[4] = { 5, 3, 6, 4 }, dmin[4] = { 1, 1, 1, 2 };
     int d = (sz[tail] * izs) >> 16;
-    if (d < dmin[tail]) d = dmin[tail]; if (d > dmax[tail]) d = dmax[tail];
-    int px0 = (sx8 >> 7) - (d >> 1), py0 = (sb8 >> 8) - (d >> 1);
-    for (int yy = 0; yy < d; yy++) {
-        int y = py0 + yy;
-        if ((unsigned)y >= SCR_H) continue;
-        int ey = yy == 0 || yy == d - 1;
-        for (int xx = 0; xx < d; xx++) {
-            int x = px0 + xx;
-            if ((unsigned)x >= SCR_W * 2) continue;
-            int ex = xx == 0 || xx == d - 1;
-            if (d >= 3 && ex && ey) continue;                /* round the corners */
-            int c = x >> 1;
-            if (izs < col_wiz[c] && y >= col_wtop[c]) continue;
-#ifdef NEWMAP
-            if (izs < col_liz[c] && y >= col_ltop[c]) continue;
-#endif
+    if (d < dmin[tail]) d = dmin[tail];
+    if (d > dmax[tail]) d = dmax[tail];
+    int x = (sx8 >> 7) - (d >> 1), y = (sb8 >> 8) - (d >> 1);
+    int first = y < 0 ? 0 : y, end = y+d;
+    if (end > SCR_H) end = SCR_H;
 #ifdef HILLS
-            if (y >= spr_ylim) continue;
+    if (end > spr_ylim) end = spr_ylim;
 #endif
-            int col = (tail & 1) ? 252 : ((d >= 4 || tail == 2) && (ex || ey)) ? 253 : 254;   /* HUD red / yellow / white: never night-tinted */
-            u16 *p = FB + y * SCR_W + c;
-            { volatile u16 *q = p; *q = (x & 1) ? (u16)((*q & 0x00FF) | (col << 8)) : (u16)((*q & 0xFF00) | col); }
+    if (first >= end) return;
+    const u16 (*shape)[6] = light_pair[tail][d][x&1];
+    for (int c = x >> 1; c < (x+d+1)>>1; c++,shape++) {
+        if ((unsigned)c >= SCR_W) continue;
+        int stop = end;
+        if (izs < col_wiz[c] && stop > col_wtop[c]) stop = col_wtop[c];
+#ifdef NEWMAP
+        if (izs < col_liz[c] && stop > col_ltop[c]) stop = col_ltop[c];
+#endif
+        u16 *dst = FB + first*SCR_W + c;
+        for (int row = first; row < stop; row++, dst+=SCR_W) {
+            unsigned pair = (*shape)[row-y];
+            if (!pair) continue;
+            if (!(pair & 255)) pair |= *dst & 255;
+            else if (pair < 256) pair |= *dst & 0xff00;
+            *dst = (u16)pair;
         }
     }
 }
@@ -1970,6 +2001,7 @@ static int sprite_count;
 static __attribute__((noinline)) void prepare_sprites(const Sprite *spr, int n)
 {
     int nv = 0;
+    skey[0] = 0;   /* sentinel before the ascending keys */
     for (int i = 0; i < n; i++) {
         int x, z;
         if (i == C->focus && C->focus_z) { x = 0; z = C->focus_z; }
@@ -1980,8 +2012,8 @@ static __attribute__((noinline)) void prepare_sprites(const Sprite *spr, int n)
         /* sort compact 32-bit keys (depth, then sprite index) instead of whole records */
         u32 kk = ((u32)key << 8) | (u32)i;
         sprx[i] = (s16)x;
-        int j = nv++;
-        while (j > 0 && skey[j - 1] < kk) { skey[j] = skey[j - 1]; j--; }
+        int j = ++nv;
+        while (skey[j - 1] > kk) { skey[j] = skey[j - 1]; j--; }
         skey[j] = kk;
     }
     sprite_count = nv;
@@ -2029,13 +2061,16 @@ static FAST_CODE(1) __attribute__((THUMB_FN)) const u8 *chase_pose(int frame, in
 static void draw_sprites(const Sprite *spr)
 {
     int nv = sprite_count;
-    int first = nv > 64 ? nv - 64 : 0;          /* draw at most the 64 nearest */
-    for (int k = first; k < nv; k++) {
+    /* Draw the nearest 64 in reverse order, back to front. */
+    for (int k = nv > 64 ? 64 : nv; k > 0; k--) {
         int i = skey[k] & 255;
         const Sprite *s = &spr[i];
         int x = sprx[i];
         int z = (int)(skey[k] >> 8) - (IS_DECAL(s->frame) ? M(3) : 0);
-        /* x*FX*256/z == x*recip_z[z]/512 and dh*FY*256/z == dh*recip_z[z]/256: multiplies, no divisions */
+        /* Widest frame reaches 59.58 units from its origin. Allow 64
+           plus two logical columns for rounding and outlines. Cull
+           after sorting so the nearest-64 limit is unchanged. */
+        if ((x < 0 ? -x : x) * FX > z * 62 + 64 * FX) continue;
         int sx8 = (60 << 8) + (int)(((s64)x * recip_z[z]) >> 9);
 #ifdef HILLS
         /* s->h is the height over the sprite's own ground (game.c push_h): stand it on the drawn ground */
@@ -2065,6 +2100,7 @@ static void draw_sprites(const Sprite *spr)
 
 __attribute__((section(".romcode"))) void render_init(void)   /* runs once: lives in ROM, not IWRAM */
 {
+    init_lights();
 
 #ifndef HOST
     for (unsigned i = 0; i < sizeof tex_tiles / sizeof tex_tiles[0]; i++) {
@@ -2182,13 +2218,20 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
    of this work writes to either video page, so it can precede the flip. */
 static __attribute__((noinline)) void prepare_columns(void)
 {
-    for (int i = 0; i < SCR_W; i++) {
-        col_ymax[i] = SCR_H - 1;
-        col_wiz[i] = 0; col_wtop[i] = SCR_H;
+    /* Clear both columns of a pair with one aligned word store. */
+    const u32 tops = SCR_H * 0x10001u, bottoms = (SCR_H-1)*0x10001u;
+    for (int i = 0; i < SCR_W; i+=2) {
+        __builtin_memcpy(&col_ymax[i],&bottoms,4);
+        __builtin_memcpy(&col_wtop[i],&tops,4);
+        col_wiz[i] = col_wiz[i+1] = 0;
     }
     cols_left = SCR_W;
 #ifdef NEWMAP
-    for (int i = 0; i < SCR_W; i++) { col_gfl[i] = 0x7fff; col_liz[i] = 0; }
+    const u32 far_pair = 0x7fff7fff;
+    for (int i = 0; i < SCR_W; i+=2) {
+        __builtin_memcpy(&col_gfl[i],&far_pair,4);
+        col_liz[i] = col_liz[i+1] = 0;
+    }
     for (int y = ytop; y <= SCR_H; y++) gtog[y][0] = gtog[y][1] = gtog[y][2] = gtog[y][3] = 0;
 #else
     for (int i = 0; i < SCR_W; i++) col_gfl[i] = SCR_H;
