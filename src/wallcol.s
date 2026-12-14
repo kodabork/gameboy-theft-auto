@@ -168,20 +168,30 @@ tex_column:
     add     r2, r7, r3, lsl #1
     sub     r3, r0, r10
     mov     r10, r0
+    adr     r0, .Lnear_end
+@ Both opaque wall paths use the same paired texels. Enter partway
+@ through a 16-row group, leaving the last texel advance until we
+@ know another group is needed. r0 is the continuation, r3 the count.
+.Lpaired:
     ldrh    r12, [r2]
     rsb     lr, r3, #0
-    and     lr, lr, #7
+    and     lr, lr, #15
     add     lr, lr, lr, lsl #1
     add     pc, pc, lr, lsl #2
     nop
 1:
-    .rept 8
+    .rept 15
     strh    r12, [r11], #240
     adds    r1, r1, r6, lsl #16
     ldrhcs  r12, [r2, #2]!
     .endr
-    subs    r3, r3, #8
-    bgt     1b
+    strh    r12, [r11], #240
+    subs    r3, r3, #16
+    bxle    r0
+    adds    r1, r1, r6, lsl #16
+    ldrhcs  r12, [r2, #2]!
+    b       1b
+.Lnear_end:
     cmp     r10, r8
     bge     .Ldone
 .Lnextnear:
@@ -305,24 +315,9 @@ tex_column:
     ldr     r12, =tex_pair_bias
     add     r2, r12, r2, lsl #1
     mov     r1, r1, lsl #16
-    mov     r3, r6, lsl #16
-    ldrh    r12, [r2]
-@ Enter an eight-row loop partway through for the short first group.
-@ All callers pass n > 0. Each row occupies exactly three instructions.
-    rsb     lr, r0, #0
-    and     lr, lr, #7
-    add     lr, lr, lr, lsl #1
-    add     pc, pc, lr, lsl #2
-    nop
-1:
-    .rept 8
-    strh    r12, [r11], #240
-    adds    r1, r1, r3
-    ldrhcs  r12, [r2, #2]!
-    .endr
-    subs    r0, r0, #8
-    bgt     1b
-    bx      r9
+    mov     r3, r0
+    mov     r0, r9
+    b       .Lpaired
 
 @ Mixed fog variants. The last row is always from r3 when the
 @ exclusive end is even. This also aligns odd-length first groups.

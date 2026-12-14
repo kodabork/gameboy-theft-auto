@@ -130,6 +130,24 @@ int main(int argc, char **argv)
             }
             assert(world_first_blocked(tx, ty, c, s, n, M(0.6)) == q);
         }
+        /* The packed pair filter reserves a signed byte per axis.
+           Check every model, including the longest pair in the fleet. */
+        for (int i = 0; i < CAR_NSETS; i++)
+            assert(2 * car_dims[i][0] + M(0.5) <= 127);
+        /* Cover every offset within a grid cell, including wraparound
+           at the 256 m boundary. All four inclusive corners must pass. */
+        near_cars[0] = 0;
+        n_near = 1;
+        for (int x = 3968; x < 4224; x++)
+        for (int y = 3968; y < 4224; y++) {
+            cars[0].x = Q8(x);
+            cars[0].y = Q8(y);
+            pack_car_positions();
+            for (int dx = -M(4.5); dx <= M(4.5); dx += M(9))
+            for (int dy = -M(4.5); dy <= M(4.5); dy += M(9))
+                assert(car_cells[((y + dy) >> 8) & 15] & (1u << (((x + dx) >> 8) & 15)));
+        }
+        puts("All vehicle bounds and pedestrian grid offsets passed");
         puts("Collision grid covers every water cell, building and rail");
         return 0;
     }

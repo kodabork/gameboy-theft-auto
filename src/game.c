@@ -954,13 +954,17 @@ FAST_CODE(2) static void update_damage(int dt)
 }
 
 /* separating-axis test between two oriented boxes; resolves overlap and exchanges impulse */
-__attribute__((noinline)) static void collide_pair(Car *A, Car *B)
+__attribute__((noinline)) static void collide_pair(Car *A, Car *B, u32 delta)
 {
     int ahl, ahw, bhl, bhw;
     dims_of(A->model, &ahl, &ahw); dims_of(B->model, &bhl, &bhw);
     int ax = A->x >> 8, ay = A->y >> 8, bx = B->x >> 8, by = B->y >> 8;
     int dx = bx - ax, dy = by - ay;
     int reach = ahl + bhl + M(0.5);
+    /* Test the original substep positions, then the live ones below.
+       Earlier contacts may already have moved either car. */
+    if ((unsigned)((int)(delta & 255) - 128 + reach) > 2u * reach ||
+        (unsigned)((int)(delta >> 16) - 128 + reach) > 2u * reach) return;
     if (dx > reach || dx < -reach || dy > reach || dy < -reach) return;
     int aa = A->head >> 8, ba = B->head >> 8;
     int axes[4][2] = { { icos(aa), isin(aa) }, { isin(aa), -icos(aa) }, { icos(ba), isin(ba) }, { isin(ba), -icos(ba) } };
@@ -1020,19 +1024,21 @@ __attribute__((noinline)) static void collide_pair(Car *A, Car *B)
 
 FAST_CODE(1) static void car_car_collisions(void)
 {
-    /* cheap bounding-square reject first: most pairs are far apart */
-    EWRAM_BSS static int px[MAX_CARS], py[MAX_CARS], pr[MAX_CARS];
+    /* Even two of the longest vehicles fit within 127 units of
+       combined reach. Bias both deltas so one mask tests both axes. */
+    EWRAM_BSS static u32 pos[MAX_CARS];
     for (int a = 0; a < n_near; a++) {
         const Car *c = &cars[near_cars[a]];
-        int hl, hw; dims_of(c->model, &hl, &hw);
-        px[a] = c->x >> 8; py[a] = c->y >> 8; pr[a] = hl + M(0.25);
+        pos[a] = (u32)(c->x >> 8) + ((u32)(c->y >> 8) << 16);
     }
-    for (int a = 0; a < n_near; a++)
+    for (int a = 0; a < n_near; a++) {
+        u32 origin = pos[a] - 0x00800080u;
         for (int b = a + 1; b < n_near; b++) {
-            int reach = pr[a] + pr[b], dx = px[b] - px[a], dy = py[b] - py[a];
-            if ((unsigned)(dx + reach) > 2u * reach || (unsigned)(dy + reach) > 2u * reach) continue;
-            collide_pair(&cars[near_cars[a]], &cars[near_cars[b]]);
+            u32 delta = pos[b] - origin;
+            if (delta & 0xff00ff00u) continue;
+            collide_pair(&cars[near_cars[a]], &cars[near_cars[b]], delta);
         }
+    }
 }
 
 /* is point (x,y) inside car c grown by 'pad'? returns push-out direction + car speed */
@@ -1459,14 +1465,24 @@ static void ped_shoot_at_player(Ped *p, int dt, int d)
 static void street_mug(Ped *p, int i, int dt);
 static void street_copchase(Ped *p, int dt);
 EWRAM_BSS static u32 car_xy[MAX_CARS];
-FAST_CODE(0) static void pack_car_positions(void)
+/* Each row marks occupied 16 m squares. Wrap every 256 m, so
+   distant aliases can add candidates but never hide a contact. */
+EWRAM_BSS static u16 car_cells[16];
+FAST_CODE(1) static void pack_car_positions(void)
 {
+    for (int row = 0; row < 16; row++) car_cells[row] = 0;
     /* Screen both axes in one subtraction. Packing by addition keeps
        differences exact across a 16-bit boundary. Both biased deltas
        fit in a byte whenever the 4.5 m test below can pass. */
     for (int k = 0; k < n_near; k++) {
         const Car *v = &cars[near_cars[k]];
-        car_xy[k] = (u32)(v->x >> 8) + ((u32)(v->y >> 8) << 16);
+        int x = v->x >> 8, y = v->y >> 8;
+        car_xy[k] = (u32)x + ((u32)y << 16);
+        /* The 9 m box crosses at most one boundary on either axis. */
+        u16 mask = (1u << (((x - M(4.5)) >> 8) & 15)) |
+                   (1u << (((x + M(4.5)) >> 8) & 15));
+        car_cells[((y - M(4.5)) >> 8) & 15] |= mask;
+        car_cells[((y + M(4.5)) >> 8) & 15] |= mask;
     }
 }
 
@@ -1571,6 +1587,7 @@ FAST_CODE(2) static void update_peds(int dt0)
         /* cars: slow ones shove pedestrians aside, fast ones knock them down */
         if (dpl > M(70)) continue;
         x = p->x >> 8; y = p->y >> 8;
+        if (!(car_cells[(y >> 8) & 15] & (1u << ((x >> 8) & 15)))) continue;
         u32 origin = (u32)x + ((u32)y << 16) - 0x00800080u;
         for (int k = 0; k < n_near; k++) {
             if ((car_xy[k] - origin) & 0xff00ff00u) continue;

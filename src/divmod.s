@@ -7,15 +7,16 @@
 @ Unsigned long division in groups of four bits. Keep the residual in r0.
 @ Compare d with n >> k before subtracting d << k so the high group
 @ is safe even for numerators and denominators with bit 31 set.
+@ Projected distances and texture coordinates are usually positive.
+@ In that case both the quotient and remainder are already unsigned.
+__aeabi_idiv:
+__aeabi_idivmod:
+    orrs    r2, r0, r1
+    bmi     .Lsigned
 __aeabi_uidiv:
 __aeabi_uidivmod:
-    cmp     r1, #0
-    moveq   r0, #0
-    bxeq    lr
-    cmp     r0, r1
-    movlo   r1, r0
-    movlo   r0, #0
-    bxlo    lr
+    cmp     r1, #1
+    bls     .Lunit
     cmp     r1, #32768
     bhs     .Llong
     @ floor((2^32-1)/d) underestimates the reciprocal by at most 2^-32.
@@ -24,14 +25,21 @@ __aeabi_uidivmod:
     ldr     r2, [r2, r1, lsl #2]
     umull   r12, r3, r2, r0
     mul     r2, r3, r1
-    sub     r2, r0, r2
-    cmp     r2, r1
-    addhs   r3, r3, #1
-    subhs   r2, r2, r1
-    mov     r0, r3
-    mov     r1, r2
+    sub     r0, r0, r2
+    cmp     r0, r1
+    subhs   r0, r0, r1
+    mov     r1, r0
+    adc     r0, r3, #0              @ carry adds the quotient correction
+    bx      lr
+.Lunit:
+    movlo   r0, #0                  @ preserve the game's zero-divisor result
+    mov     r1, #0
     bx      lr
 .Llong:
+    cmp     r0, r1
+    movlo   r1, r0
+    movlo   r0, #0
+    bxlo    lr
     @ Close walls often divide a large texture numerator by a 16-21 bit
     @ denominator. Use the same reciprocal table scaled down by 64, then
     @ divide the signed residual with it. For d >= 32768, truncating d
@@ -86,8 +94,7 @@ __aeabi_uidivmod:
     mov     r0, r3
     bx      lr
 
-__aeabi_idiv:
-__aeabi_idivmod:
+.Lsigned:
     stmfd   sp!, {r4, lr}
     eor     r4, r0, r1              @ sign of quotient in bit 31
     and     r4, r4, #0x80000000

@@ -1758,7 +1758,7 @@ static inline int spr_row(int t, int v0, int inv, u32 rinv)
     return k;
 }
 /* one pixel of the pair (halfword read-modify-write: VRAM takes no single-byte writes); sh 0 = left, 8 = right */
-static __attribute__((noinline)) void spr_one(u16 *p, int n, const u8 *s, int v, int inv, int sh)
+FAST_CODE(0) static __attribute__((noinline, THUMB_FN)) void spr_one(u16 *p, int n, const u8 *s, int v, int inv, int sh)
 {
     const u32 keep = 0xFF00u >> sh;
     for (; n > 0; n--, p += SCR_W, v += inv) { int a = s[v >> 16]; if (a) { volatile u16 *q = p; *q = (u16)((*q & keep) | (a << sh)); } }

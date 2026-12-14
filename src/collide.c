@@ -124,13 +124,21 @@ int nm_bout = 1 << 10;
 static __attribute__((noinline)) int collision_flags(int x0, int y0, int x1, int y1)
 {
     if (x0 < M(6) || y0 < M(6) || x1 > NM_UNITS - M(6) || y1 > NM_UNITS - M(6)) return 3;
-    int flags = 0;
+    /* Eight cells per halfword. The longest query (36 half-metre
+       camera samples with margins) spans at most two halfwords. */
+    _Static_assert(!(NM_OFF_COLLISION & 1), "collision grid alignment");
+    const int first = x0 >> 9, last = x1 >> 9;
+    unsigned bits = 0;
     for (int y = y0 >> 6; y <= (y1 >> 6); y++) {
-        const u8 *row = NM_T(u8, COLLISION) + y * (NM_UNITS >> 8);
-        for (int x = x0 >> 6; x <= (x1 >> 6); x++)
-            flags |= (row[x >> 2] >> ((x & 3)*2)) & 3;
+        const u16 *row = NM_T(u16, COLLISION) + y * (NM_UNITS >> 9);
+        bits |= row[first];
+        if (first != last) bits |= (unsigned)row[last] << 16;
     }
-    return flags;
+    bits >>= ((x0 >> 6) & 7) * 2;
+    bits &= (1u << (2 * ((x1 >> 6) - (x0 >> 6) + 1))) - 1;
+    bits |= bits >> 8;
+    bits |= bits >> 4;
+    return (bits | (bits >> 2)) & 3;
 }
 
 ROM_THUMB int world_collide(int *px, int *py, int rad)
@@ -213,7 +221,14 @@ int car_vs_world(int cx, int cy, int c, int s, int hl, int hw,
     /* the buildings the car can touch: one scan of the chunks round it (every test point and every corner
        inside the car lies within hl + hw of its centre) */
     const int reach = hl + hw;
-    int flags = collision_flags(cx-reach, cy-reach, cx+reach, cy+reach);
+    /* The eight sample points and interior building corners lie in
+       the rotated box. One extra unit covers the Q14 table rounding
+       and the floor on negative coordinates. Keep the original
+       candidate order and limit for the detailed contact tests. */
+    int ac = __builtin_abs(c), as = __builtin_abs(s);
+    int rx = ((hl * ac + hw * as) >> 14) + 1;
+    int ry = ((hl * as + hw * ac) >> 14) + 1;
+    int flags = collision_flags(cx-rx, cy-ry, cx+rx, cy+ry);
     if (!flags) return 0;
     const NmBld *cand[8]; int nc = 0;
     if (flags & 2) NM_NEAR_BLDS(cx, cy, reach < 0 ? 0 : reach, {
