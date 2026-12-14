@@ -2220,6 +2220,7 @@ static void update_cats(int dt)
 /* ------------------------------------------------------------ pickups */
 static void pk_index(void);
 static int pk_taken;                       /* listed pickups waiting to come back */
+EWRAM_BSS static u16 pk_tlist[MAX_PICKUPS];  /* their indices (in any order) */
 static void setup_pickups(void)
 {
     /* block x, block y, type (0 pistol 1 SMG 2 health 3 shotgun 4 rifle); 9,y = out of town */
@@ -2346,19 +2347,20 @@ static void update_pickups(int dt)
 {
     if (!pk_taken && (pl.in_car >= 0 || pl.dead_t > 0)) return;
     u32 fresh[(MAX_PICKUPS + 31) / 32] = { 0 };    /* back this frame: not collectable until the next */
-    if (pk_taken)
-        for (int i = 0; i < MAX_PICKUPS; i++) {
-            Pickup *k = &pickups[i];
-            if (k->avail || (k->x == -M(500) && k->y == -M(500))) continue;
-            k->timer -= dt >> 6; if (k->timer <= 0) { k->avail = 1; pk_taken--; fresh[i >> 5] |= 1u << (i & 31); }
-        }
+    for (int q = 0; q < pk_taken; ) {             /* only the taken ones (pk_tlist), not all MAX_PICKUPS */
+        int i = pk_tlist[q];
+        Pickup *k = &pickups[i];
+        k->timer -= dt >> 6;
+        if (k->timer <= 0) { k->avail = 1; fresh[i >> 5] |= 1u << (i & 31); pk_tlist[q] = pk_tlist[--pk_taken]; }
+        else q++;
+    }
     if (pl.in_car >= 0 || pl.dead_t > 0) return;
     pkix_t *nearl = nearby_pickups; int nn = pk_near(plx(), ply(), M(2), nearl);
     for (int q = 0; q < nn; q++) {
         Pickup *k = &pickups[nearl[q]];
         if (!k->avail || (fresh[nearl[q] >> 5] >> (nearl[q] & 31) & 1)) continue;
         if (dist_approx(k->x - plx(), k->y - ply()) > M(1.6)) continue;
-        pk_taken++;
+        pk_tlist[pk_taken++] = (u16)nearl[q];
         k->avail = 0; k->timer = 60 * 256;
         if (k->type == 0) { pl.owned |= 1; pl.ammo[1] += 36; pl.weapon = 1; msg("PISTOL", "", 2); }
         else if (k->type == 1) { pl.owned |= 2; pl.ammo[2] += 120; pl.weapon = 2; msg("SMG", "", 2); }
