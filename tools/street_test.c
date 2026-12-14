@@ -117,6 +117,19 @@ int main(int argc, char **argv)
                 for (int x = b->x0 >> 6; x <= (b->x1 >> 6); x++)
                     if (!(grid[y*stride + (x >> 2)] & (2 << ((x & 3)*2)))) return 1;
         }
+        /* Compare the camera's endpoint rejection and lazy sampling
+           with individual collision queries around the whole map. */
+        for (int a = 0; a < 4096; a++) {
+            int tx = M(20) + (a * 7919) % (NM_UNITS - M(40));
+            int ty = M(20) + (a * 12347) % (NM_UNITS - M(40));
+            int c = icos(a), s = isin(a), n = 6 + a % 31;
+            int q = 0;
+            for (; q < n; q++) {
+                int t = M(1) + q * M(0.5);
+                if (world_point_blocked(tx - ((c * t) >> 14), ty - ((s * t) >> 14), M(0.6))) break;
+            }
+            assert(world_first_blocked(tx, ty, c, s, n, M(0.6)) == q);
+        }
         puts("Collision grid covers every water cell, building and rail");
         return 0;
     }

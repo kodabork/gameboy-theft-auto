@@ -40,6 +40,7 @@ static __attribute__((noinline)) void copy_radar(const u32 *src)
 }
 
 volatile u8 flip_req;
+static volatile u8 flipped_this_blank;
 /* buttons are latched at every VBlank, so a quick tap is never lost between game frames */
 volatile u16 key_seen;
 void key_latch(void) { key_seen |= (u16)(~REG_KEYINPUT & 0x03FF); }
@@ -202,9 +203,11 @@ static u8 beam_on[2], foot_view[2];
    DMA0 needs a RAM source and fetches one final word after line 159. */
 enum { FOOT_SHIFT = 10 };
 EWRAM_BSS static u32 foot_rows[SCR_H + 1];
-/* called from the VBlank IRQ before any page flip; page = frame-select bit of the page shown from now */
+/* The IRQ calls this at the start of every VBlank. A late page
+   change also needs the new page's effects before scanout. */
 void beam_vblank(int page)
 {
+    flipped_this_blank = flip_req;
     REG16(0x040000BA) = 0;                                   /* stop DMA 0 */
     *(volatile u32 *)0x0400002C = 0;                         /* BG2Y */
     if (!beam_on[page]) {
@@ -478,7 +481,17 @@ int main(void)
         if (hide || g_hud.countdown > 0 || g_hud.pressure >= 0 || g_ntxt >= MAX_TXT)
             sky_heading[back != PAGE0] = 0;
         if (radar_new) copy_radar(radar_buf);
-        flip_req = 1;                             /* the VBlank interrupt flips the page */
+        /* A frame finished during blanking can still make this scanout.
+           Queue first so the line-160 IRQ cannot miss a pending page.
+           If it ran already, re-arm the per-page effects here. Leave
+           at least three full scanlines for the display to restart safely. */
+        flip_req = 1;
+        unsigned line = REG_VCOUNT;
+        if (line >= 161 && line <= 224 && flip_req && !flipped_this_blank) {
+            beam_vblank(back == PAGE1);
+            REG_DISPCNT ^= 0x0010;
+            flip_req = 0;
+        }
         /* HUD */
 #ifdef BENCH
         if (bench_res >= 0) { set_sprite(0, 4, 4, 11); draw_number(1, 12, 4, bench_res, 3); } else

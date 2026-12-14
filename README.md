@@ -53,35 +53,40 @@ background.
 
 ### Driving performance
 
-The same 600 scripted daytime frames in Close averaged **27.07 FPS**, up
-from 26.62 FPS. No daytime frame in either sample took four display
-refreshes. The GBA profiler uses a fixed simulation step to compare the
-same drive across builds. Individual frames still fall below 23 FPS.
+The same 600 scripted daytime frames in Close averaged **28.04 FPS**, up
+from 27.07 FPS. They used 1,278 display refreshes, down from 1,324.
+The number of three-refresh frames fell from 124 to 100. Neither sample
+had a four-refresh frame. Individual frames still fall below 23 FPS.
 Sustained 30 FPS and physical GBA validation remain open.
+
+The GBA profiler uses a fixed simulation step to compare the same drive
+across builds. The table counts whole display refreshes between flips
+because a page can now change partway through VBlank.
 
 | Route | Frames | Previous FPS | Current FPS |
 |---|---:|---:|---:|
-| City | 96 | 26.30 | 26.92 |
-| Hills | 76 | 27.02 | 27.68 |
-| Cliffside | 76 | 28.91 | 29.10 |
-| Gull Island | 186 | 26.83 | 27.16 |
-| Hill bends | 166 | 25.49 | 25.95 |
+| City | 96 | 26.92 | 27.57 |
+| Hills | 76 | 27.68 | 28.55 |
+| Cliffside | 76 | 29.10 | 31.31 |
+| Gull Island | 186 | 27.16 | 28.05 |
+| Hill bends | 166 | 25.95 | 26.80 |
 
-Separate 186-frame checks averaged 26.96 FPS at dusk and 25.31 FPS at
-night, up from 26.64 and 24.74 respectively. One dusk frame took four
-refreshes, down from two.
+Separate 186-frame checks averaged 27.84 FPS at dusk and 26.02 FPS at
+night, up from 26.96 and 25.31 respectively. Two dusk frames took four
+refreshes, up from one.
 
-The renderer now clips sprite pairs at their outer edges and mirrors
-the source coordinates once per sprite. It skips more building groups
-outside the camera view and uses one byte per column for the ground
-boundary. Traffic and pedestrians reuse distances from the proximity
-scan. Moving a character to a new location refreshes its distance
-before its turn.
+A frame completed early enough during VBlank can reach the next scanout
+even if the VBlank interrupt has already run. The game restores the new
+page's display effects and allows one flip per refresh. Set
+`CHECK_FLIPS=1` in gbaprof to catch changes outside VBlank or more than
+one flip within it. Wall rendering also reuses texture lookups and
+skips fully hidden columns. The camera checks the ends of its path
+before sampling individual points for obstacles.
 
-Across seven drives, all 5,551 comparable framebuffer hashes and recorded
+Across seven drives, all 5,640 comparable framebuffer hashes and recorded
 car states matched the preceding build. A separate city run matched
-all 650 comparable completed radar updates. A mixed driving, walking
-and pause-menu run matched all 613 comparable frames.
+all 663 comparable completed radar updates. A mixed driving, walking
+and pause-menu run matched all 622 comparable frames.
 
 Street textures include fire escape ladders, recessed
 door panels and garage windows, with less texture noise at a distance.

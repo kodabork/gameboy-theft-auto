@@ -164,10 +164,12 @@ ROM_THUMB int world_point_blocked(int x, int y, int margin)
 
 /* the first of n points that world_point_blocked would call blocked (n if none): the buildings near the
    points are gathered once (camera boom: up to 36 points a frame along one line) */
-ROM_THUMB int world_first_blocked(const int *px, const int *py, int n, int margin)
+ROM_THUMB int world_first_blocked(int tx, int ty, int c, int s, int n, int margin)
 {
     /* Camera samples form a monotone line, including after rounding. */
-    int x0 = px[0], x1 = px[n-1], y0 = py[0], y1 = py[n-1];
+    const int last = M(1) + (n - 1) * M(0.5);
+    int x0 = tx - ((c * M(1)) >> 14), x1 = tx - ((c * last) >> 14);
+    int y0 = ty - ((s * M(1)) >> 14), y1 = ty - ((s * last) >> 14);
     if (x0 > x1) { int t = x0; x0 = x1; x1 = t; }
     if (y0 > y1) { int t = y0; y0 = y1; y1 = t; }
     x0 -= margin; x1 += margin; y0 -= margin; y1 += margin;
@@ -181,14 +183,18 @@ ROM_THUMB int world_first_blocked(const int *px, const int *py, int n, int margi
             const NmBld *b = &nm_blds[k];
             if (b->x1 <= x0 || b->x0 >= x1 || b->y1 <= y0 || b->y0 >= y1) continue;
             if (nc == 24) {                            /* too many: test point by point */
-                for (int q = 0; q < n; q++) if (world_point_blocked(px[q], py[q], margin)) return q;
+                for (int q = 0; q < n; q++) {
+                    int t = M(1) + q * M(0.5);
+                    if (world_point_blocked(tx - ((c * t) >> 14), ty - ((s * t) >> 14), margin)) return q;
+                }
                 return n;
             }
             cand[nc++] = b;
         }
     if (!nc && !(flags & 1)) return n;
     for (int q = 0; q < n; q++) {
-        int x = px[q], y = py[q];
+        int t = M(1) + q * M(0.5);
+        int x = tx - ((c * t) >> 14), y = ty - ((s * t) >> 14);
         if ((flags & 1) && nm_is_water(x, y)) return q;
         for (int i = 0; i < nc; i++) {
             const NmBld *b = cand[i];

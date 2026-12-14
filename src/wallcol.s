@@ -16,6 +16,27 @@
     .equ MV, 56
     .equ TU, 60
 
+@ ---- texel column x of tile r0 at this mip, both fog variants: r1 x -> r2 ce, r3 co (clobbers r0, r1, r12)
+    .macro tile_columns
+    ldr     r12, [sp, #MV]
+    and     r3, r12, #15               @ mip
+    ldr     r2, [r0, #4]
+    add     r2, r2, r3, lsl #8
+    cmp     r1, #0
+    movlt   r1, #0
+    add     r2, r2, r1, lsl #1
+    ldrh    r3, [r2]
+    mov     r1, r12, lsr #12
+    and     r12, r12, #0xff0
+    add     r0, r0, #12
+    ldr     r2, [r0, r12, lsr #2]
+    add     r2, r2, r3
+    cmp     r12, r1, lsl #4
+    ldrne   r1, [r0, r1, lsl #2]
+    addne   r3, r3, r1
+    moveq   r3, r2
+    .endm
+
 tex_column:
     push    {r4-r11, lr}
     sub     sp, sp, #8
@@ -45,10 +66,7 @@ tex_column:
     mov     r1, r1, lsr #20
     add     r1, r1, r1, lsl #2
     sub     r1, r8, r1, lsl #2
-    bl      .Ltile
-    rsb     r12, r9, #0x500000          @ y16 = HORIZON << 16 - (H - camh) * izc
-    mov     r0, r4
-    bl      .Lrun
+    bl      .Ltile_run
 @ ---- storeys from 4 m up, one tile per bay
 .Lstoreys:
     ldr     r3, [sp, #RE1]
@@ -60,7 +78,10 @@ tex_column:
     mov     r1, r2, asr #20             @ bay = tu / 40
     ldr     r2, [r7, #16]
     cmp     r1, r2
-    beq     .Lbayok
+    addeq   r3, r7, #20
+    ldmeq   r3, {r1,r2,r4}
+    moveq   r0, r4
+    beq     .Lclip
     str     r1, [r7, #16]
     ldr     r2, [r7, #12]               @ seed
     add     r1, r1, r2
@@ -80,10 +101,7 @@ tex_column:
     mul     r12, r2, r3
     mov     r2, r12, asr #16
     str     r2, [r7, #24]               @ kmax
-.Lbayok:
-    add     r3, r7, #20
-    ldmia   r3, {r1,r2,r4}             @ shu, kmax, tile
-    mov     r0, r4
+.Lclip:
     cmp     r2, #1                      @ clipping can only reduce k to >= 1
     ble     1f
     rsb     r3, r10, #80                @ height at row cr: camh + ((80 - cr) * dvt0 * 26215) >> 30
@@ -121,13 +139,12 @@ tex_column:
     bicne   r1, r1, #1
     add     r1, r1, r1, lsl #2
     sub     r1, r8, r1, lsl #3
-    bl      .Ltile
+    tile_columns
     @ A single fog variant and a step below one texel are common on
     @ nearby buildings. Keep the column and clip limit across storeys.
+    bne     .Lgeneral                   @ tile_columns leaves Z set for one variant
     cmp     r6, #0x10000
     bhs     .Lgeneral
-    cmp     r2, r3
-    bne     .Lgeneral
     str     r7, [sp, #4]
     @ Same index in the paired bank. One halfword transfer per pair.
     ldr     r7, =tex_pair_bias
@@ -255,54 +272,30 @@ tex_column:
     ldr     r12, [sp, #IZC]
     ldr     r4, [sp, #RE1]
     rsb     r9, r2, #64
-    mul     lr, r9, r12
-    rsb     r9, lr, #0x500000           @ y16 = HORIZON << 16 - (64 - camh) * izc
+    mul     r9, r12, r9                 @ same height product as the parapet
     rsb     r2, r1, r1, lsl #4
-    sub     r1, r8, r2, lsl #2                  @ x = tu - gb * 60
-    bl      .Ltile
-    mov     r12, r9
-    mov     r0, r4
-    bl      .Lrun
+    sub     r1, r8, r2, lsl #2
+    bl      .Ltile_run
 .Ldone:
     add     sp, sp, #8
     pop     {r4-r11, lr}
     bx      lr
 
-@ ---- texel column x of tile r0 at this mip, both fog variants: r1 x -> r2 ce, r3 co (clobbers r0, r1, r12)
-.Ltile:
-    ldr     r12, [sp, #MV]
-    and     r3, r12, #15               @ mip
-    ldr     r2, [r0, #4]
-    add     r2, r2, r3, lsl #8
-    cmp     r1, #0
-    movlt   r1, #0
-    add     r2, r2, r1, lsl #1
-    ldrh    r3, [r2]
-    mov     r1, r12, lsr #12
-    and     r12, r12, #0xff0
-    add     r0, r0, #12
-    ldr     r2, [r0, r12, lsr #2]
-    add     r2, r2, r3
-    cmp     r12, r1, lsl #4
-    ldrne   r1, [r0, r1, lsl #2]
-    addne   r3, r3, r1
-    moveq   r3, r2
-    bx      lr
-
-@ ---- rows cr..r0-1 of a section whose top edge is at row y16 (16.16, r12): texel (y - y16) * dvt,
-@ from columns r2 (even rows) / r3 (odd rows). Advances r11 p and sets r10 cr = r0. Clobbers r0-r3, r12.
-.Lrun:
-    str     lr, [sp, #-4]!
-    mov     r1, r10, lsl #16
+@ Parapet and ground floor both use the tile exactly once. Resolve it
+@ here, keeping the return address in the spent height register.
+@ r4 = exclusive end, r9 = (section top - camera height) * izc.
+.Ltile_run:
+    tile_columns
+    add     r1, r9, r10, lsl #16
+    sub     r1, r1, #0x500000
     add     r1, r1, #32768
-    sub     r1, r1, r12
+    mov     r9, lr
     smull   r12, lr, r1, r6
     mov     r1, r12, lsr #16
-    orrs    r1, r1, lr, lsl #16         @ t
+    orrs    r1, r1, lr, lsl #16
     movmi   r1, #0
-    sub     r12, r0, r10                @ n
-    mov     r10, r0
-    mov     r0, r12
+    sub     r0, r4, r10
+    mov     r10, r4
     cmp     r2, r3
     bne     .Lrunm
     cmp     r6, #0x10000
@@ -329,7 +322,7 @@ tex_column:
     .endr
     subs    r0, r0, #8
     bgt     1b
-    ldr     pc, [sp], #4
+    bx      r9
 
 @ Mixed fog variants. The last row is always from r3 when the
 @ exclusive end is even. This also aligns odd-length first groups.
@@ -354,7 +347,7 @@ tex_column:
     .endr
     subs    r0, r0, #8
     bgt     1b
-    ldr     pc, [sp], #4
+    bx      r9
     .ltorg
 
 @ Inside-map row, 16.16 texels. Each 1536-pixel scanline is 768

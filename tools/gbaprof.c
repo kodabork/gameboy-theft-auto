@@ -9,6 +9,7 @@
    completed frames taking N or more refreshes in the HIST=first-last range.
    FRAME_HASH=1 prints a checksum of each displayed Mode 4 page before
    hardware sprites are composited. Use with FIXDT to compare motion.
+   CHECK_FLIPS=1 rejects active-display page changes and duplicate flips in one VBlank.
    CHECK_GAPS=1 checks that the Mode 4 code regions from gba.ld remain
    unchanged after the first flip.
    prints flips, fps, and per-second fps. */
@@ -40,7 +41,7 @@ static int vblank_done;
    The standard drives keep the player in car slot zero. */
 static u32 trace_car;
 static int car_state[100000][4];
-static int frame_hash, check_gaps;
+static int frame_hash, check_gaps, check_flips;
 static long flips; static u64 flip_cyc[100000], wait_cyc[100000]; static u64 wait_acc; static u32 wait_lo, wait_hi;
 static u32 min_sp = 0xFFFFFFFF, min_isp = 0xFFFFFFFF, min_sp_pc, min_sp_lr; static u8 min_stack[0x800];
 static u32 callee_addr; static u32 call_hist[1000000]; static long ncall_hist;
@@ -154,6 +155,13 @@ static void io_wr16(u32 a, u16 v)
         u16 old = *(u16 *)&io[0];
         *(u16 *)&io[0] = v;
         if ((old ^ v) & 0x10) {
+            if (check_flips) {
+                static u64 previous;
+                u32 line = (cycles % FRAME_CYC) / LINE_CYC;
+                if (line < 160 || line >= 227) fatal("page flip outside VBlank, line", line);
+                if (flips && previous == cycles / FRAME_CYC) fatal("two flips in VBlank, line", line);
+                previous = cycles / FRAME_CYC;
+            }
             if (flips < 100000) { flip_cyc[flips] = cycles; wait_cyc[flips] = wait_acc; }
             if (check_gaps) {
                 static const u32 begin[] = {0x9600, 0x13600, 0x16080};
@@ -740,6 +748,7 @@ int main(int argc, char **argv)
         trace_car = (u32)strtoul(getenv("TRACE_CAR"), 0, 16);
         if (trace_car < 0x02000000 || trace_car > 0x0203fff0) return 2;
     }
+    check_flips = getenv("CHECK_FLIPS") != NULL;
     check_gaps = getenv("CHECK_GAPS") != NULL;
     frame_hash = getenv("FRAME_HASH") != NULL;
     if (getenv("FIXDT")) fixdt = atoi(getenv("FIXDT"));

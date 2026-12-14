@@ -5350,15 +5350,19 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     int a = cam_ang >> 8;
     int c = icos(a), s = isin(a);
     int d = want;
-    int glim = ground_h(tx, ty) + camh - M(0.7);       /* a bank behind pulls the camera in too */
+    const int gt = ground_h(tx, ty);
+    int glim = gt + camh - M(0.7);       /* a bank behind pulls the camera in too */
     const int bank = boom_bank(tx, ty, tx - ((c * want) >> 14), ty - ((s * want) >> 14), glim);
 #ifdef NEWMAP
-    {   /* the same test, with the buildings near the boom gathered once */
-        int bx_[36], by_[36], n = 0;
-        for (int t = M(1); t <= want && n < 36; t += M(0.5), n++) { bx_[n] = tx - ((c * t) >> 14); by_[n] = ty - ((s * t) >> 14); }
-        int fb = world_first_blocked(bx_, by_, n, M(0.6));
-        if (bank) for (int k = 0; k < fb; k++)
-            if (ground_h(bx_[k], by_[k]) > glim) { fb = k; break; }
+    {
+        /* Half-metre samples starting one metre behind the target. */
+        int n = (want - M(1)) / M(0.5) + 1;
+        if (n > 36) n = 36;
+        int fb = world_first_blocked(tx, ty, c, s, n, M(0.6));
+        if (bank) for (int k = 0; k < fb; k++) {
+            int t = M(1) + k * M(0.5);
+            if (ground_h(tx - ((c * t) >> 14), ty - ((s * t) >> 14)) > glim) { fb = k; break; }
+        }
         if (fb < n) d = M(1) + fb * M(0.5) - M(0.5);
     }
 #else
@@ -5373,7 +5377,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     cam->x = tx - ((c * cam_dist) >> 14);
     cam->y = ty - ((s * cam_dist) >> 14);
     {   /* ride over the terrain: stay above the ground at both the target and the camera */
-        int gt = ground_h(tx, ty), gc = ground_h(cam->x, cam->y);
+        int gc = ground_h(cam->x, cam->y);
         int g = gt;
         if (gc + M(1.2) > g + camh) g = gc + M(1.2) - camh;        /* never dip under a bank */
         if (!cam_gh_init || iabs(g - cam_gh) > M(8)) { cam_gh = g; cam_gh_init = 1; }

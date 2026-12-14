@@ -488,6 +488,7 @@ static __attribute__((noinline)) void draw_wall(int x0, int z0, int u0, int x1, 
     /* fully hidden behind nearer walls? */
     int yt0 = HORIZON - ((hc * iz0) >> 16), yt1 = HORIZON - ((hc * iz1) >> 16);
     int ytmin = yt0 < yt1 ? yt0 : yt1;
+    if (ytmin < 0) ytmin = 0;  /* negative limits already hide the entire column */
     int vis = 0;
     for (int c = c0; c < c1; c++) if (col_ymax[c] >= ytmin) { vis = 1; break; }
     if (!vis) return;
@@ -718,6 +719,7 @@ static __attribute__((noinline)) void draw_buildings(void)
             int c0 = (sl + 127) >> 8, c1 = (sr + 127) >> 8;
             if (c0 < 0) c0 = 0;
             if (c1 > SCR_W) c1 = SCR_W;
+            if (ytmin < 0) ytmin = 0;
             int c = c0;
             while (c < c1 && col_ymax[c] < ytmin) c++;
             if (c >= c1) continue;
@@ -2055,7 +2057,7 @@ static __attribute__((noinline)) void prepare_sprites(const Sprite *spr, int n)
         if (i == C->focus && C->focus_z) { x = 0; z = C->focus_z; }
         else to_cam(spr[i].x, spr[i].y, &x, &z);
         if (z < M(2.0) || z > 4000) continue;
-        if (x * FX > z * 90 || -x * FX > z * 90) continue;
+        if (__builtin_abs(x) * FX > z * 90) continue;
         int key = z + (IS_DECAL(spr[i].frame) ? M(3) : 0);   /* decals sort behind things standing on them */
         /* sort compact 32-bit keys (depth, then sprite index) instead of whole records */
         u32 kk = ((u32)key << 8) | (u32)i;
@@ -2124,7 +2126,9 @@ static void draw_sprites(const Sprite *spr)
            plus two logical columns for rounding and outlines. Cull
            after sorting so the nearest-64 limit is unchanged. */
         if ((x < 0 ? -x : x) * FX > z * 62 + 64 * FX) continue;
-        int sx8 = (60 << 8) + (int)(((s64)x * recip_z[z]) >> 9);
+        /* prepare_sprites bounds |x| by 90*z/FX. The product
+           is at most 90*2*65536, well within a signed word. */
+        int sx8 = (60 << 8) + ((x * recip_z[z]) >> 9);
 #ifdef HILLS
         /* s->h is the height over the sprite's own ground (game.c push_h): stand it on the drawn ground */
         int gz = href, sh = s->h;
