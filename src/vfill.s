@@ -573,6 +573,8 @@ sprcol2:
     push    {r4-r7, lr}
     add     r7, sp, #20
     ldmia   r7, {r6, r7}               @ v, inv
+    cmp     r7, #0x10000
+    blo     .Lsc2m
     @ Enter the four-row loop with a partial group. The transparent
     @ helper preserves the saved source positions and advances dst.
     rsb     r12, r1, #0
@@ -603,6 +605,60 @@ sprcol2:
     andne   r5, r5, #0xff00
     orr     r12, r12, r5
     strh    r12, [r0], #240
+    bx      lr
+
+    @ magnified (inv < 1): the source row only changes when the fraction carries, so both pixels are
+    @ read once per source row and the halfword (or the kept-byte mask) is reused for every screen row
+.Lsc2m:
+    add     r2, r2, r6, lsr #16
+    add     r3, r3, r6, lsr #16
+    mov     r6, r6, lsl #16
+    mov     r7, r7, lsl #16
+.Lm0:
+    ldrb    r4, [r2], #1
+    ldrb    r5, [r3], #1
+    cmp     r4, #0
+    cmpne   r5, #0
+    beq     .Lmp
+    orr     r4, r4, r5, lsl #8          @ both opaque
+.Lmo:
+    strh    r4, [r0], #240
+    subs    r1, r1, #1
+    ble     .Lmx
+    adds    r6, r6, r7
+    bcs     .Lm0
+    strh    r4, [r0], #240
+    subs    r1, r1, #1
+    ble     .Lmx
+    adds    r6, r6, r7
+    bcc     .Lmo
+    b       .Lm0
+.Lmp:
+    orrs    r12, r4, r5
+    beq     .Lmt
+    cmp     r4, #0                      @ one opaque: r4 = its byte in place, r5 = mask of the kept byte
+    movne   r5, #0xff00
+    moveq   r4, r5, lsl #8
+    moveq   r5, #255
+.Lmh:
+    ldrh    r12, [r0]
+    and     r12, r12, r5
+    orr     r12, r12, r4
+    strh    r12, [r0], #240
+    subs    r1, r1, #1
+    ble     .Lmx
+    adds    r6, r6, r7
+    bcc     .Lmh
+    b       .Lm0
+.Lmt:                                   @ both transparent
+    add     r0, r0, #240
+    subs    r1, r1, #1
+    ble     .Lmx
+    adds    r6, r6, r7
+    bcc     .Lmt
+    b       .Lm0
+.Lmx:
+    pop     {r4-r7, lr}
     bx      lr
 
 @ sprcol2c(u16 *dst, int rows, const u8 *sa, const u8 *sb, u32 v, u32 inv, u32 rng): like sprcol2 for two
