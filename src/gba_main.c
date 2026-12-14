@@ -315,6 +315,9 @@ static void load_fast_code(void)
     extern u32 __fast2_start[], __fast2_end[], __fast2_lma[];
     for (unsigned i = 0; __fast2_start + i < __fast2_end; i++)
         ((volatile u32 *)__fast2_start)[i] = __fast2_lma[i];
+    extern u32 __fast3_start[], __fast3_end[], __fast3_lma[];
+    for (unsigned i = 0; __fast3_start + i < __fast3_end; i++)
+        ((volatile u32 *)__fast3_start)[i] = __fast3_lma[i];
 }
 
 int main(void)

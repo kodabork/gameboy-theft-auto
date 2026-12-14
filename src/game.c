@@ -487,7 +487,7 @@ static void traffic_rejoin(Car *c)
     }
     lane_point(c->dir, c->road, c->cross, &c->tx, &c->ty);
 }
-static void update_traffic(int i, int dt)
+FAST_CODE(3) static void update_traffic(int i, int dt)
 {
     Car *c = &cars[i];
     int x = c->x >> 8, y = c->y >> 8;
@@ -1034,7 +1034,7 @@ FAST_CODE(1) static void car_car_collisions(void)
 }
 
 /* is point (x,y) inside car c grown by 'pad'? returns push-out direction + car speed */
-static int point_vs_car(const Car *c, int x, int y, int pad, int *ox, int *oy)
+FAST_CODE(3) static int point_vs_car(const Car *c, int x, int y, int pad, int *ox, int *oy)
 {
     int hl, hw; dims_of(c->model, &hl, &hw);
     hl += pad; hw += pad;
@@ -1846,7 +1846,7 @@ static const u8 w_auto[NWEAP]   = { 0, 0, 1, 0, 0, 0 };
 #define MAX_ROCKETS 3
 typedef struct { int x, y, vx, vy; s16 life, h; u8 active; } Rocket;      /* x,y q8 units; v q8 units/s */
 EWRAM_BSS static Rocket rockets[MAX_ROCKETS];
-static int point_vs_car(const Car *c, int x, int y, int pad, int *ox, int *oy);
+FAST_CODE(3) static int point_vs_car(const Car *c, int x, int y, int pad, int *ox, int *oy);
 static void rocket_fire(int head)
 {
     for (int i = 0; i < MAX_ROCKETS; i++) {
@@ -2155,7 +2155,7 @@ static void cat_spawn(StreetCat *c)
     c->coat = (u8)(rnd() % 3); c->phase = 0; c->meow_cd = 0; c->active = 1;
 }
 
-static void update_cats(int dt)
+FAST_CODE(3) static void update_cats(int dt)
 {
 #ifdef NEWMAP
     const int in_town = 1;
@@ -2325,7 +2325,7 @@ static void pk_index(void)
 /* Gameplay, radar and scene pickup queries run consecutively and
    consume their results before the next one begins. */
 EWRAM_BSS static pkix_t nearby_pickups[MAX_PICKUPS];
-static int pk_near(int x, int y, int r, pkix_t *out)
+FAST_CODE(3) static int pk_near(int x, int y, int r, pkix_t *out)
 {
     int bx0 = (x - r) >> 10, bx1 = (x + r) >> 10, by0 = (y - r) >> 10, by1 = (y + r) >> 10;
     if (bx0 < 0) bx0 = 0; if (by0 < 0) by0 = 0; if (bx1 > PKG - 1) bx1 = PKG - 1; if (by1 > PKG - 1) by1 = PKG - 1;
