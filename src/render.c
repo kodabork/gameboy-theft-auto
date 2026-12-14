@@ -24,15 +24,15 @@
 
 typedef long long s64;
 
-static s16 col_ymax[SCR_W] __attribute__((aligned(4)));
+s16 col_ymax[SCR_W] __attribute__((aligned(4)));   /* also read by wallcol.s */
 /* Inverse depth (bits 9..31), guard rail present (8), first
    visible wall row (0..7). An ordinary sprite column needs just one
    load. The nearest projected depth is below 2^21 at NEARZ = 8. */
-static u32 col_wiz[SCR_W];
+u32 col_wiz[SCR_W];
 #define WALL_Z(c) ((int)(col_wiz[c] >> 9))
 #define WALL_TOP(c) ((int)(col_wiz[c] & 255))
 #define HAS_RAIL(c) (col_wiz[c] & 256)
-static int cols_left;
+int cols_left;
 #ifdef NEWMAP
 #ifndef HILLS
 #error "NEWMAP needs HILLS (row depths come from row_z)"
@@ -81,7 +81,7 @@ static inline int fog_pick(int f16, int dither)
 /* Closer buckets are all clear. Keep only the range beyond 30 m. */
 #define ZK (FY * 65536)
 #define WALL_FOG_COUNT (((ZK / 480) >> 8) + 1)
-EWRAM_BSS static u16 wall_fog[WALL_FOG_COUNT][2];
+EWRAM_BSS u16 wall_fog[WALL_FOG_COUNT][2];
 EWRAM_BSS static u16 col_ang[SCR_W];          /* view angle of each column, 1024 per turn */
 
 
@@ -126,7 +126,7 @@ static inline int band(u16 *col, int cr, int re, int until, u16 c0, u16 c1)
 
 
 
-static s16 col_gfl[SCR_W] __attribute__((aligned(4)));               /* first row of ground below the nearest wall */
+s16 col_gfl[SCR_W] __attribute__((aligned(4)));               /* first row of ground below the nearest wall */
 #ifdef HILLS
 /* Hills, the way racing games draw them: the height profile straight ahead of the camera (hp_tab) is
    taken to hold across the whole width of the view, so every screen row is still one depth (row_z) and
@@ -382,11 +382,22 @@ _Static_assert(offsetof(WallTile, columns) == 4 && offsetof(WallTile, shu) == 8 
                offsetof(WallTile, pixels) == 12, "wallcol.s tile layout");
 _Static_assert(offsetof(WallStyle, gr) == 16 && offsetof(WallStyle, co) == 48, "wallcol.s style layout");
 #endif
-typedef struct { const WallStyle *TS; int H, camh, seed; int bay, shu, kmax; const WallTile *Tst; int gb; const WallTile *Tgr; int rmin; } WallK;   /* bay..Tst: storey tile of the last bay */
+typedef struct { const WallStyle *TS; int H, camh, seed; int bay, shu, kmax; const WallTile *Tst; int gb; const WallTile *Tgr; int rmin;
+                 int izc; u32 dvt, dvt0; int mv, tu; } WallK;   /* izc..tu: this column (wallcol.s tex_column reads them) */   /* bay..Tst: storey tile of the last bay */
 #ifndef HOST
 _Static_assert(offsetof(WallK, H) == 4 && offsetof(WallK, bay) == 16 && offsetof(WallK, Tst) == 28 && offsetof(WallK, Tgr) == 36
-               && offsetof(WallK, rmin) == 40 && HORIZON == 80, "wallcol.s");
-void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt, u32 dvt0, int mv, int tu);   /* wallcol.s */
+               && offsetof(WallK, rmin) == 40 && offsetof(WallK, izc) == 44 && offsetof(WallK, tu) == 60 && HORIZON == 80, "wallcol.s");
+#ifdef NEWMAP
+/* draw_wall's column loop in wallcol.s (wall_cols): the wall's constants and running values */
+typedef struct { WallK K; int c, iz, uz, oc, c1, izstep, uzstep, doc, hc, L, lbits, fogn; u16 *fb; int low;
+                 int blk, cstart, ua, ub; u32 dva, dvb; int izb_last, mat, light; unsigned fog; } WallX;
+_Static_assert(offsetof(WallX, c) == 64 && offsetof(WallX, c1) == 80 && offsetof(WallX, izstep) == 84 && offsetof(WallX, hc) == 96 &&
+               offsetof(WallX, fogn) == 108 && offsetof(WallX, fb) == 112 && offsetof(WallX, low) == 116 &&
+               offsetof(WallX, blk) == 120 && offsetof(WallX, cstart) == 124 && offsetof(WallX, dva) == 136 &&
+               offsetof(WallX, fog) == 156 && SCR_H == 160 && SCR_W == 120, "wallcol.s wall_cols");
+void wall_cols(WallX *W);                                                  /* wallcol.s */
+#endif
+void tex_column(WallK *K, u16 *p, int rs, int re);                       /* wallcol.s: izc..tu from K */
 #else
 static __attribute__((noinline)) void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt, u32 dvt0, int mv, int tu)
 {
@@ -448,6 +459,38 @@ static __attribute__((noinline)) void tex_column(WallK *K, u16 *p, int rs, int r
         #undef MODW
 }
 #endif
+#if defined(NEWMAP) && !defined(HOST)
+/* wall_cols (wallcol.s) calls these for its rare paths; each does exactly what draw_wall's C loop does */
+__attribute__((noinline)) void wc_blk(WallX *W, int c, int iz, int uz)     /* texture u and step: exact every 4 columns */
+{
+    int izc = iz < 64 ? 64 : iz;
+    int izb = iz + W->izstep * 4; if (izb < 64) izb = 64;
+    if ((c >> 2) == W->blk + 1 && c == W->cstart + 4) W->ua = W->ub;
+    else W->ua = uz / (izc >> 4 > 0 ? izc >> 4 : 1);
+    W->ub = (uz + W->uzstep * 4) / (izb >> 4 > 0 ? izb >> 4 : 1);
+    if (izb < (izc >> 1)) izb = izc >> 1;
+    u32 dva = izc == W->izb_last ? W->dvb : 2684354560u / (u32)izc;
+    W->dvb = izb == izc ? dva : 2684354560u / (u32)izb;
+    W->dva = dva;
+    W->izb_last = izb;
+    W->blk = c >> 2; W->cstart = c;
+}
+__attribute__((noinline)) void wc_fog(WallX *W, int c, int rs, int re)      /* distant: a two-colour dither */
+{
+    unsigned fog = W->fog;
+    int fe = (fog >> 6) & 3, fo = fog >> 14, mat = W->mat, light = W->light;
+    vspan(FB + c, rs, re, PIX2(WPAL(mat, fe, light)), PIX2(WPAL(mat, fo, light)));
+}
+__attribute__((noinline)) void wc_gap(int c, int rs, int re, int ym)        /* ground between this wall and a nearer one */
+{
+    int g0 = re + 1 > rs ? re + 1 : rs; if (g0 < ytop) g0 = ytop;
+    if (g0 <= ym) { GTOG(g0, c); GTOG(ym + 1, c); if (ym+1 > last_toggle) last_toggle = ym+1; }
+}
+__attribute__((noinline)) void wc_rail(int c, int izc, int yt)              /* a guard rail is the nearest wall here */
+{
+    if (!HAS_RAIL(c)) { col_wiz[c] = 256; col_liz[c] = izc; col_ltop[c] = yt; }
+}
+#endif
 static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
                       int L, int H, int B, int mat, int wmat, int light, int seed, int style)
 {
@@ -505,6 +548,14 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
     int ua = 0, ub = 0, blk = -1, cstart = 0;
     u32 dva = 0, dvb = 0; int izb_last = -1;             /* dvb = K / izb_last: reused when the next block starts there */
 
+#if defined(NEWMAP) && !defined(HOST)
+    /* the column loop below, in wallcol.s (wall_cols); rare paths call wc_* above */
+    WallX W = { { &wall_styles[style], H, camh, seed, -1, 0, 0, 0, -1, 0, rmin, 0, 0, 0, 0, 0 },
+                c0, iz, uz, oc16, c1, izstep, uzstep, doc, hc, L, (light << 8) | (light << 16), WALL_FOG_COUNT << 8, FB, wall_low,
+                -1, 0, 0, 0, 0, 0, -1, mat, light, 0 };
+    (void)ua; (void)ub; (void)blk; (void)cstart; (void)dva; (void)dvb; (void)izb_last;
+    wall_cols(&W);
+#else
     WallK K = { &wall_styles[style], H, camh, seed, -1, 0, 0, 0, -1, 0, rmin };
     for (int c = c0; c < c1; c++, iz += izstep, uz += uzstep OC_STEP) {
         int ym = col_ymax[c];
@@ -578,8 +629,14 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
         const unsigned variants = fog | (light << 8) | (light << 16) | (mip * 0x1011);
         /* tex_column starts at row rmin when rs is above it (rows above rmin are never shown); the block
            set-up above still runs for such columns: it anchors u for the next ones */
+#ifdef HOST
         tex_column(&K, col + rs * SCR_W, rs, re, izc, dvt, dvt0, variants, (u * 5) >> 3);
+#else
+        K.izc = izc; K.dvt = dvt; K.dvt0 = dvt0; K.mv = (int)variants; K.tu = (u * 5) >> 3;
+        tex_column(&K, col + rs * SCR_W, rs, re);
+#endif
     }
+#endif
 }
 
 #ifndef NEWMAP

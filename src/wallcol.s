@@ -1,8 +1,9 @@
 @ One textured wall column (render.c draw_wall): parapet, storeys and ground floor, the same picture
 @ as the C tex_column (kept in render.c for the PC build). Hand-written so the per-run work (row of the
 @ storey edge, first texel, which loop) costs a few instructions and the texel loops run inline.
-@ void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt, u32 dvt0, int mv, int tu)
-@ WallK: TS 0, H 4, camh 8, seed 12, bay 16, shu 20, kmax 24, Tst 28, gb 32, Tgr 36 (pinned in render.c)
+@ void tex_column(WallK *K, u16 *p, int rs, int re): this column's izc, dvt, dvt0, mv, tu are in K
+@ WallK: TS 0, H 4, camh 8, seed 12, bay 16, shu 20, kmax 24, Tst 28, gb 32, Tgr 36, rmin 40,
+@ izc 44, dvt 48, dvt0 52, mv 56, tu 60 (pinned in render.c)
 @ WallTile: w 0, h 1, rw 2, columns 4, shu 8, pixel pointers 12. WallStyle: st[4] 0, gr[8] 16, co 48.
     .syntax unified
     .section .iwram, "ax", %progbits
@@ -11,7 +12,7 @@
     .global tex_column
 
     .equ RE1, 0                         @ locals: re + 1, saved r7
-    .equ IZC, 44                        @ stack arguments (9 pushed registers + 8 bytes of locals)
+    .equ IZC, 44                        @ WallK fields (from r7 = K)
     .equ DVT0, 52
     .equ MV, 56
     .equ TU, 60
@@ -28,7 +29,7 @@ tex_column:
 .Lrminok:
     add     r3, r3, #1
     str     r3, [sp, #RE1]
-    add     r12, sp, #IZC
+    add     r12, r7, #IZC
     ldmia   r12, {r5,r6,r8,r9,r12}      @ izc, dvt, dvt0, variants, tu
     mov     r8, r12
 @ ---- parapet: the top metre
@@ -93,7 +94,7 @@ tex_column:
     rsb     r3, r10, #80                @ height at row cr: camh + ((80 - cr) * dvt0 * 26215) >> 30
     ldr     r12, =26215
     mul     r4, r3, r12
-    ldr     r12, [sp, #DVT0]
+    ldr     r12, [r7, #DVT0]
     smull   r3, lr, r4, r12
     mov     r3, r3, lsr #30
     orr     r3, r3, lr, lsl #2
@@ -176,7 +177,7 @@ tex_column:
     subs    r4, r4, #1
     bge     .Lnear
     ldr     r7, [sp, #4]
-    ldr     r8, [sp, #TU]
+    ldr     r8, [r7, #TU]
     b       .Lground
 .Lgeneral:
     @ Keep both fog columns across storeys. The loop ends on an odd
@@ -230,7 +231,7 @@ tex_column:
     subs    r4, r4, #1
     bge     .Lsloop
     ldr     r7, [sp, #4]
-    ldr     r8, [sp, #TU]
+    ldr     r8, [r7, #TU]
 @ ---- ground floor, one tile per 60 units
 .Lground:
     ldr     r1, [sp, #RE1]
@@ -256,7 +257,7 @@ tex_column:
     str     r0, [r7, #36]               @ Tgr
 2:  ldr     r2, [r7, #8]
     @ The caller clips re+1 to floor(base), already <= ceil(base).
-    ldr     r12, [sp, #IZC]
+    ldr     r12, [r7, #IZC]
     ldr     r4, [sp, #RE1]
     rsb     r9, r2, #64
     mul     lr, r9, r12
@@ -283,7 +284,7 @@ tex_column:
 
 @ ---- texel column x of tile r0 at this mip, both fog variants: r1 x -> r2 ce, r3 co (clobbers r0, r1, r12)
 .Ltile:
-    ldr     r12, [sp, #MV]
+    ldr     r12, [r7, #MV]
     and     r3, r12, #15               @ mip
     ldr     r2, [r0, #4]
     add     r2, r2, r3, lsl #8
@@ -368,6 +369,203 @@ tex_column:
     subs    r0, r0, #8
     bgt     1b
     ldr     pc, [sp], #4
+    .ltorg
+
+@ void wall_cols(WallX *W): draw_wall's column loop (the C version in render.c is used on the PC build):
+@ for c in [c, c1): clip the wall against the rows still open in this column (col_ymax), the nearer
+@ ground (oc16) and record what the ground and the sprites need (col_gfl, col_wiz), then draw the
+@ textured column with tex_column. Rare paths (texture u every 4 columns, distant solid walls, ground
+@ between walls, guard rails) call wc_blk / wc_fog / wc_gap / wc_rail in render.c.
+@ r4 c, r5 iz, r6 uz, r7 oc16, r8 W, r9 c1, r10 ym, r11 izc
+    .equ W_C, 64                        @ c, iz, uz, oc, c1 (in this order)
+    .equ W_IZSTEP, 84                   @ izstep, uzstep, doc
+    .equ W_HC, 96
+    .equ W_L, 100
+    .equ W_LBITS, 104
+    .equ W_FOGN, 108
+    .equ W_FB, 112
+    .equ W_LOW, 116
+    .equ W_BLK, 120
+    .equ W_CSTART, 124                  @ cstart, ua, ub
+    .equ W_DVA, 136                     @ dva, dvb
+    .equ W_FOG, 156
+    .equ K_CAMH, 8
+    .equ K_IZC, 44
+    .equ K_DVT, 48
+    .equ K_DVT0, 52
+    .equ K_MV, 56
+    .equ K_TU, 60
+    .global wall_cols
+wall_cols:
+    push    {r4-r11, lr}
+    mov     r8, r0
+    add     r0, r8, #W_C
+    ldmia   r0, {r4, r5, r6, r7, r9}    @ c, iz, uz, oc16, c1
+    b       .Lw_test
+.Lw_next:
+    add     r0, r8, #W_IZSTEP
+    ldmia   r0, {r0, r1, r2}            @ izstep, uzstep, doc
+    add     r4, r4, #1
+    add     r5, r5, r0
+    add     r6, r6, r1
+    add     r7, r7, r2
+.Lw_test:
+    cmp     r4, r9
+    bge     .Lw_end
+    ldr     r1, =col_ymax
+    add     r1, r1, r4, lsl #1
+    ldrsh   r10, [r1]                   @ ym
+    cmp     r10, #0
+    blt     .Lw_next
+    cmp     r5, #64
+    movlt   r11, #64
+    movge   r11, r5                     @ izc = max(iz, 64)
+    ldr     r0, [r8, #W_HC]
+    mul     r2, r0, r11
+    mov     r3, #80
+    sub     r3, r3, r2, asr #16         @ yt
+    cmp     r3, r10
+    bgt     .Lw_next                    @ hidden in this column
+    ldr     r0, [r8, #K_CAMH]
+    mul     r1, r0, r11
+    mov     r0, #80
+    add     r1, r0, r1, asr #16         @ yb
+    mov     r0, r7, asr #16
+    cmp     r1, r0
+    movgt   r1, r0                      @ nearer ground hides the rest
+    bic     r2, r3, r3, asr #31         @ rs = max(yt, 0)
+    sub     r12, r1, #1
+    cmp     r12, r10
+    movgt   r12, r10                    @ re = min(yb - 1, ym)
+    ldr     r0, =col_gfl
+    add     r0, r0, r4, lsl #1
+    ldrsh   lr, [r0]
+    cmp     lr, #160
+    bicgt   lr, r1, r1, asr #31
+    strhgt  lr, [r0]                    @ the nearest wall: ground below it
+    bgt     2f
+    cmp     r12, r10
+    blt     .Lw_gap                     @ ground between this wall and the nearer one
+2:  ldr     r0, =col_wiz
+    ldr     lr, [r0, r4, lsl #2]
+    movs    r1, lr, lsr #9
+    bne     3f
+    ldr     r1, [r8, #W_LOW]
+    cmp     r1, #0
+    bne     .Lw_rail
+    orr     lr, lr, r11, lsl #9
+    orr     lr, lr, r2
+    str     lr, [r0, r4, lsl #2]
+3:  ldr     r0, =col_ymax
+    add     r0, r0, r4, lsl #1
+    sub     r1, r3, #1
+    strh    r1, [r0]
+    cmp     r1, #0
+    blt     .Lw_left
+4:  cmp     r2, r12
+    bgt     .Lw_next
+    ldr     r0, [r8, #W_FOGN]
+    mov     r1, #0
+    cmp     r11, r0
+    bge     5f
+    ldr     r0, =wall_fog
+    mov     r1, r11, lsr #8
+    and     lr, r4, #1
+    add     r1, lr, r1, lsl #1
+    add     r0, r0, r1, lsl #1
+    ldrh    r1, [r0]                    @ fog
+    tst     r1, #1
+    bne     .Lw_fog
+5:  ldr     lr, [r8, #W_BLK]
+    cmp     lr, r4, lsr #2
+    bne     .Lw_blk
+6:  add     r0, r8, #W_CSTART
+    ldmia   r0, {r0, r3, r10}           @ cstart, ua, ub
+    sub     r0, r4, r0                  @ c - cstart
+    sub     r10, r10, r3
+    mul     lr, r10, r0
+    add     r3, r3, lr, asr #2          @ u
+    bic     r3, r3, r3, asr #31
+    ldr     r10, [r8, #W_L]
+    cmp     r3, r10
+    movgt   r3, r10                     @ past the wall's end: stay on the wall
+    add     r3, r3, r3, lsl #2
+    mov     r3, r3, asr #3
+    str     r3, [r8, #K_TU]             @ tu = u * 5 / 8
+    add     r3, r8, #W_DVA
+    ldmia   r3, {r3, r10}               @ dva, dvb
+    sub     r10, r10, r3
+    mul     lr, r10, r0
+    add     r3, r3, lr, asr #2          @ dvt
+    str     r3, [r8, #K_DVT0]
+    mov     r0, #0                      @ mip
+    cmp     r3, #0x10000
+    addhi   r0, r0, #1
+    ldr     lr, =0x20001
+    cmp     r3, lr
+    addhi   r0, r0, #1
+    ldr     lr, =0x40003
+    cmp     r3, lr
+    addhi   r0, r0, #1
+    mov     r3, r3, lsr r0
+    str     r3, [r8, #K_DVT]
+    ldr     lr, [r8, #W_LBITS]
+    orr     r1, r1, lr
+    ldr     lr, =0x1011
+    mul     r10, r0, lr
+    orr     r1, r1, r10
+    str     r1, [r8, #K_MV]             @ variants
+    str     r11, [r8, #K_IZC]
+    ldr     r1, [r8, #W_FB]
+    add     r1, r1, r4, lsl #1
+    rsb     r3, r2, r2, lsl #4
+    add     r1, r1, r3, lsl #4          @ p = FB + c + rs * 120
+    mov     r0, r8
+    mov     r3, r12
+    bl      tex_column
+    b       .Lw_next
+.Lw_end:
+    pop     {r4-r11, lr}
+    bx      lr
+.Lw_gap:                                @ wc_gap(c, rs, re, ym)
+    push    {r2, r3, r12, lr}
+    mov     r0, r4
+    mov     r1, r2
+    mov     r2, r12
+    mov     r3, r10
+    bl      wc_gap
+    pop     {r2, r3, r12, lr}
+    b       2b
+.Lw_rail:                               @ wc_rail(c, izc, yt)
+    push    {r2, r3, r12, lr}
+    mov     r0, r4
+    mov     r1, r11
+    mov     r2, r3
+    bl      wc_rail
+    pop     {r2, r3, r12, lr}
+    b       3b
+.Lw_left:
+    ldr     r0, =cols_left
+    ldr     r1, [r0]
+    sub     r1, r1, #1
+    str     r1, [r0]
+    b       4b
+.Lw_fog:                                @ wc_fog(W, c, rs, re), fog in W
+    str     r1, [r8, #W_FOG]
+    mov     r0, r8
+    mov     r1, r4
+    mov     r3, r12
+    bl      wc_fog
+    b       .Lw_next
+.Lw_blk:                                @ wc_blk(W, c, iz, uz)
+    push    {r1, r2, r12, lr}
+    mov     r0, r8
+    mov     r1, r4
+    mov     r2, r5
+    mov     r3, r6
+    bl      wc_blk
+    pop     {r1, r2, r12, lr}
+    b       6b
     .ltorg
 
 @ Inside-map row, 16.16 texels. Each 1536-pixel scanline is 768

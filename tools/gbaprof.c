@@ -891,6 +891,8 @@ int main(int argc, char **argv)
                 if (flip_cyc[i - 1] < from || i <= f0 || i > f1) continue;
                 u64 busy = (flip_cyc[i] - flip_cyc[i - 1]) - (wait_cyc[i] - wait_cyc[i - 1]);
                 long b = (long)(busy * 10 / FRAME_CYC); if (b > 79) b = 79; bh[b]++; bsum += busy; bn++;
+                if (getenv("BUSYLOG")) { static FILE *bf; if (!bf) bf = fopen(getenv("BUSYLOG"), "w");
+                    fprintf(bf, "%ld %llu %llu\n", i, (unsigned long long)busy, (unsigned long long)((flip_cyc[i] - flip_cyc[i - 1] + FRAME_CYC / 2) / FRAME_CYC)); }
             }
             if (bn) printf("mean busy cycles per frame: %llu (%.2f fps if never idle)\n", (unsigned long long)(bsum / bn), 16777216.0 * bn / (double)bsum);
             printf("busy per frame (VBlanks): "); for (int b = 0; b < 80; b++) if (bh[b]) printf(" %d.%d:%ld", b / 10, b % 10, bh[b]); printf("\n");
