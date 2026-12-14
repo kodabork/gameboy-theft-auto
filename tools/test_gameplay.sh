@@ -26,6 +26,7 @@ cd ../build
 ./street_test doors
 ./street_test sky
 ./street_test respawn
+./street_test distances
 ./street_test venues
 ./street_test bays
 ./street_test player

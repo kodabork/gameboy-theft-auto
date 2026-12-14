@@ -126,7 +126,13 @@ static inline int band(u16 *col, int cr, int re, int until, u16 c0, u16 c1)
 
 
 
-static s16 col_gfl[SCR_W] __attribute__((aligned(4)));               /* first row of ground below the nearest wall */
+/* First row of ground below the nearest wall. On the city map
+   255 means no visible ground boundary has been recorded yet. */
+#ifdef NEWMAP
+static u8 col_gfl[SCR_W] __attribute__((aligned(4)));
+#else
+static s16 col_gfl[SCR_W] __attribute__((aligned(4)));
+#endif
 #ifdef HILLS
 /* Hills, the way racing games draw them: the height profile straight ahead of the camera (hp_tab) is
    taken to hold across the whole width of the view, so every screen row is still one depth (row_z) and
@@ -446,7 +452,7 @@ static __attribute__((noinline)) void tex_column(WallK *K, u16 *p, int rs, int r
         #undef MODW
 }
 #endif
-static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
+static __attribute__((noinline)) void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
                       int L, int H, int B, int mat, int wmat, int light, int seed, int style)
 {
     if (z0 < NEARZ && z1 < NEARZ) return;
@@ -515,7 +521,9 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
         { int o = oc16 >> 16; if (yb > o) yb = o; }             /* nearer ground hides the rest */
         int rs = yt < 0 ? 0 : yt;
         int re = yb - 1 < ym ? yb - 1 : ym;
-        if (col_gfl[c] > SCR_H) col_gfl[c] = (s16)(yb < 0 ? 0 : yb);   /* the nearest wall: ground below it */
+        if (col_gfl[c] > SCR_H) {
+            if (yb <= SCR_H) col_gfl[c] = (u8)(yb < 0 ? 0 : yb);
+        }
         else if (re < ym) {                                     /* ground between this wall and the nearer one (rows g0..ym) */
             int g0 = re + 1 > rs ? re + 1 : rs; if (g0 < ytop) g0 = ytop;
             if (g0 <= ym) { GTOG(g0, c); GTOG(ym + 1, c); if (ym+1 > last_toggle) last_toggle = ym+1; }
@@ -615,7 +623,11 @@ static __attribute__((noinline)) int bld_list(void)
         int xm, zm; const int cr = chunk_reach[bj * NM_NC + bi_];
         to_cam((bi_ << 10) + 512, (bj << 10) + 512, &xm, &zm);
         if (zm + cr < NEARZ) continue;
-        if ((xm - cr) * FX > (zm + cr) * 62 || (-xm - cr) * FX > (zm + cr) * 62) continue;
+        /* Plane distance varies by at most radius * |(86,62)|.
+           Round the norm up to 107. The radius includes camera
+           rounding and every corner of every building in the chunk. */
+        _Static_assert(FX == 86, "chunk plane bound");
+        if (__builtin_abs(xm)*FX > zm*62 + cr*107) continue;
     }
     for (; i < ie; i++) {
         const NmBld *b = &nm_blds[i];
@@ -645,7 +657,7 @@ static __attribute__((noinline)) int bld_list(void)
 listed:
     return nv;
 }
-static void draw_buildings(void)
+static __attribute__((noinline)) void draw_buildings(void)
 {
     const int cx = C->x, cy = C->y;
     int nv = visible_count;
@@ -1733,7 +1745,7 @@ void sprcol2(u16 *p, int n, const u8 *sa, const u8 *sb, u32 v, u32 inv);
 _Static_assert(SPR_PAL_BASE == 103, "tools/make_pack.py PAL_BASE");
 #define SPR_PAD_R 1                                /* tools/make_pack.py PAD_R */
 /* first row k >= 0 (from the sprite's first row, source row v0) whose source row (v0 + k * inv) >> 16
-   reaches t: exact (rinv gives an estimate at most a little low, the loop finishes it) */
+   reaches t */
 static inline int spr_row(int t, int v0, int inv, u32 rinv)
 {
     s32 d = (t << 16) - v0;
@@ -1827,7 +1839,7 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned 
     if (cs < 0) cs = 0;
     if (ce > SCR_W) ce = SCR_W;
     int rs = r0 < 0 ? 0 : r0, re = r1 > SCR_H ? SCR_H : r1;
-    if (cs >= ce || rs >= re) return;
+    if (p0 >= p1 || cs >= ce || rs >= re) return;
 #ifndef HOST
     sky_damage(cs, ce, rs);
 #endif
@@ -1858,24 +1870,24 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned 
     if (mods & 255) pix = custom_pixels(f-spr_frames, mods, pix);
     cent++;
     /* source columns of the pair: ((((px << 8) + 128 - xl) * i4) >> 4) >> 16, stepped by an exact add */
-    const int xst = 512 * i4, xhalf = 256 * i4;
+    u32 xhalf = 256u * i4;
     int pad = (f - spr_frames < CAR_NSETS * CAR_SET_FRAMES) ? 2 : SPR_PAD_R;
-    int xa = (((cs << 9) + 128 - xl) * i4);
+    u32 xa = ((cs << 9) + 128 - xl) * (u32)i4;
+    if (flip) { xa = ((u32)w << 20) - 1 - xa; xhalf = -xhalf; }
+    const u32 xst = 2 * xhalf;
     int mt = -1, me = -1, mr0 = 0, mr1 = 0;            /* last row bounds worked out (pair path) */
     for (int c = cs; c < ce; c++, xa += xst) {
-        int pa = c << 1, pb = pa + 1;
-        int ua = xa >> 20;
-        int ub = (xa + xhalf) >> 20;
-        int va = (pa >= p0 && pa < p1 && (unsigned)ua < (unsigned)w);
-        int vb = (pb >= p0 && pb < p1 && (unsigned)ub < (unsigned)w);
-        if (!va && !vb) continue;
-        if (flip) { ua = w - 1 - ua; ub = w - 1 - ub; }
         int rend = re;
         if (izs < WALL_Z(c) && WALL_TOP(c) < rend) rend = WALL_TOP(c);
 #ifdef NEWMAP
         if (HAS_RAIL(c) && izs < col_liz[c] && col_ltop[c] < rend) rend = col_ltop[c];
 #endif
         if (rs >= rend) continue;
+        /* Every pair intersects [p0,p1). Only its outer pixel can miss.
+           Covered centres lie in [xl,xr), and (xr-xl)*i4 <= w<<20
+           since ri rounds down. Mirroring the accumulator preserves this. */
+        int va = (c << 1) >= p0, vb = (c << 1) + 1 < p1;
+        int ua = xa >> 20, ub = (xa + xhalf) >> 20;
         /* stored rows top..end-1 of each source column (they cover the opaque rows of the column and its
            neighbours, tools/make_pack.py), drawn over rows worked out exactly from them */
         u32 ea = va ? cent[ua] : 0xFF0000u, eb = vb ? cent[ub] : 0xFF0000u;
@@ -2260,7 +2272,7 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
 static __attribute__((noinline)) void prepare_columns(void)
 {
 #if defined(NEWMAP) && !defined(HOST)
-    extern void reset_columns(s16 *, u32 *, s16 *, u32 *, int);
+    extern void reset_columns(s16 *, u32 *, u8 *, u32 *, int);
     _Static_assert(SCR_W == 120 && SCR_H == 160, "reset_columns dimensions");
     reset_columns(col_ymax,col_wiz,col_gfl,gtog[ytop],SCR_H+1-ytop);
     cols_left = SCR_W;
@@ -2273,9 +2285,8 @@ static __attribute__((noinline)) void prepare_columns(void)
     }
     cols_left = SCR_W;
 #ifdef NEWMAP
-    const u32 far_pair = 0x7fff7fff;
+    __builtin_memset(col_gfl, 255, sizeof col_gfl);
     for (int i = 0; i < SCR_W; i+=2) {
-        __builtin_memcpy(&col_gfl[i],&far_pair,4);
         col_liz[i] = col_liz[i+1] = 0;
     }
     for (int y = ytop; y <= SCR_H; y++) gtog[y][0] = gtog[y][1] = gtog[y][2] = gtog[y][3] = 0;

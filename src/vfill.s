@@ -822,13 +822,11 @@ reset_columns:
     mov     r5, r4
     mov     r6, r4
     mov     r7, r4
-    ldr     r8, =0x7fff7fff
+    mvn     r8, #0
     mov     r9, r8
-    mov     r10, r8
-    mov     r11, r8
     mov     r12, #15
 4:  stmia   r0!, {r4-r7}
-    stmia   r2!, {r8-r11}
+    stmia   r2!, {r8-r9}              @ 8 byte-sized ground limits
     subs    r12, r12, #1
     bne     4b
     pop     {r4-r11, lr}

@@ -53,33 +53,35 @@ background.
 
 ### Driving performance
 
-The same 600 scripted daytime frames in Close averaged **26.62 FPS**, up
-from 26.08 FPS. No daytime frame in either sample took four display
+The same 600 scripted daytime frames in Close averaged **27.07 FPS**, up
+from 26.62 FPS. No daytime frame in either sample took four display
 refreshes. The GBA profiler uses a fixed simulation step to compare the
 same drive across builds. Individual frames still fall below 23 FPS.
 Sustained 30 FPS and physical GBA validation remain open.
 
 | Route | Frames | Previous FPS | Current FPS |
 |---|---:|---:|---:|
-| City | 96 | 25.71 | 26.30 |
-| Hills | 76 | 26.39 | 27.02 |
-| Cliffside | 76 | 28.73 | 28.91 |
-| Gull Island | 186 | 26.33 | 26.83 |
-| Hill bends | 166 | 24.85 | 25.49 |
+| City | 96 | 26.30 | 26.92 |
+| Hills | 76 | 27.02 | 27.68 |
+| Cliffside | 76 | 28.91 | 29.10 |
+| Gull Island | 186 | 26.83 | 27.16 |
+| Hill bends | 166 | 25.49 | 25.95 |
 
-Separate 186-frame checks averaged 26.64 FPS at dusk and 24.74 FPS at
-night, up from 25.48 and 24.10 respectively. Two dusk frames took four
-refreshes, down from three.
+Separate 186-frame checks averaged 26.96 FPS at dusk and 25.31 FPS at
+night, up from 26.64 and 24.74 respectively. One dusk frame took four
+refreshes, down from two.
 
-The renderer packs wall depth, roof position and guard rail presence
-into one word per column. Below the last wall edge it can draw clear
-road rows without rechecking coverage. During turns it reuses only
-undamaged sky rows that match at both bearings. Traffic and shop
-queries also skip distant candidates before their detailed checks.
+The renderer now clips sprite pairs at their outer edges and mirrors
+the source coordinates once per sprite. It skips more building groups
+outside the camera view and uses one byte per column for the ground
+boundary. Traffic and pedestrians reuse distances from the proximity
+scan. Moving a character to a new location refreshes its distance
+before its turn.
 
-Across seven drives, all 5,444 comparable framebuffer hashes and recorded
+Across seven drives, all 5,551 comparable framebuffer hashes and recorded
 car states matched the preceding build. A separate city run matched
-all 636 comparable completed radar updates.
+all 650 comparable completed radar updates. A mixed driving, walking
+and pause-menu run matched all 613 comparable frames.
 
 Street textures include fire escape ladders, recessed
 door panels and garage windows, with less texture noise at a distance.

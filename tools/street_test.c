@@ -122,6 +122,34 @@ int main(int argc, char **argv)
     }
 #endif
     game_init(); new_game_state(); gstate = GS_PLAY; mission = NMISSIONS;      /* free roam */
+    if (argc > 1 && !strcmp(argv[1], "distances")) {
+        /* These slots change after the proximity scan but before their
+           update. Poison the old distances so stale reads always fail. */
+        Car car = { .x = pl.x, .y = pl.y };
+        peds[0].active = 0;
+        for (int i = PED_CREW0; i < PED_MISSION0; i++) peds[i].active = 0;
+        nearby_lists(plx(), ply());
+        ped_distance[0] = -1;
+        for (int i = PED_CREW0; i < PED_MISSION0; i++) ped_distance[i] = -1;
+        eject_driver(&car);
+        crew_exit(&car);
+        assert(peds[0].active && peds[PED_CREW0].active);
+        for (int i = 0; i < MAX_PEDS; i++) {
+            Ped *p = &peds[i];
+            if (p->active)
+                assert(ped_distance[i] == dist_approx((p->x >> 8) - plx(), (p->y >> 8) - ply()));
+        }
+        Ped *cop = &peds[PED_CREW0];
+        cop->x = peds[0].x; cop->y = peds[0].y; cop->tgt = 0;
+        peds[0].crim = 1;
+        ped_distance[0] = -1;
+        street_copchase(cop, TICKS / 20);
+        assert(cop->tgt == -1);
+        assert(!peds[0].active || ped_distance[0] ==
+               dist_approx((peds[0].x >> 8) - plx(), (peds[0].y >> 8) - ply()));
+        puts("Pedestrian distances refreshed after ejection, crew exit and arrest");
+        return 0;
+    }
     if (argc > 1 && !strcmp(argv[1], "doors")) {
         /* Alternate camera and radar queries right at the cache limits.
            Compare the ordered matches with a full shop scan. */
@@ -382,6 +410,7 @@ int main(int argc, char **argv)
         }
         for (int f = 0; f < 20 * 45 && count < PED_CIV_END; f++) {
             frame_no++;
+            nearby_lists(plx(), ply());
             pack_car_positions();
             update_peds(TICKS / 20);
             for (int i = 0; i < PED_CIV_END; i++) {
