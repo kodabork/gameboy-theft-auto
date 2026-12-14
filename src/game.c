@@ -4568,15 +4568,23 @@ FAST_CODE(1) static void step_cars(const int *mdt)
     }
 }
 
-FAST_CODE(0) static void nearby_lists(int pbx, int pby)
+#if defined(NEWMAP) && !defined(HOST)
+__attribute__((target("arm"), section(".iwram"), noinline))      /* ARM in IWRAM: two loops over every slot each frame */
+#endif
+static void nearby_lists(int pbx, int pby)
 {
-    n_near = 0;
+    #define DIST_APPROX(dx_, dy_) ({ int ax_ = (dx_), ay_ = (dy_); if (ax_ < 0) ax_ = -ax_; if (ay_ < 0) ay_ = -ay_; \
+                                     ax_ > ay_ ? ax_ + (ay_ >> 1) : ay_ + (ax_ >> 1); })
+    int nn = 0;
     for (int i = 0; i < ncars; i++)
-        if (cars[i].active && dist_approx((cars[i].x >> 8) - pbx, (cars[i].y >> 8) - pby) < M(70)) near_cars[n_near++] = (u8)i;
-    n_ped_near = 0;
+        if (cars[i].active && DIST_APPROX((cars[i].x >> 8) - pbx, (cars[i].y >> 8) - pby) < M(70)) near_cars[nn++] = (u8)i;
+    n_near = nn;
+    int np = 0;
     for (int i = 0; i < MAX_PEDS; i++)
-        if (peds[i].active && !peds[i].down && dist_approx((peds[i].x >> 8) - pbx, (peds[i].y >> 8) - pby) < M(80))
-            ped_near[n_ped_near++] = (NearbyPed){peds[i].x >> 8, peds[i].y >> 8, &peds[i]};
+        if (peds[i].active && !peds[i].down && DIST_APPROX((peds[i].x >> 8) - pbx, (peds[i].y >> 8) - pby) < M(80))
+            ped_near[np++] = (NearbyPed){peds[i].x >> 8, peds[i].y >> 8, &peds[i]};
+    n_ped_near = np;
+    #undef DIST_APPROX
 }
 
 /* every car's AI for this frame (ARM in IWRAM: the loop runs over all MAX_CARS slots each frame) */
@@ -4974,7 +4982,7 @@ enum { PROP_LIMIT = 640 };
 EWRAM_BSS static u16 prop_ids[PROP_LIMIT];
 static int prop_end[3];
 
-static VIEW_CODE int gather_props(int kind, int first, int end, int n)
+static FAST_CODE(0) int gather_props(int kind, int first, int end, int n)   /* Thumb in VRAM */
 {
     const Camera *cam = cm;
     int radius = kind == TREES ? M(120) : kind == LAMPS ? M(70) : M(170);
