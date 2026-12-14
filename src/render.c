@@ -2349,7 +2349,7 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
 
 /* The depth buffers and visibility list are private to the renderer. None
    of this work writes to either video page, so it can precede the flip. */
-static __attribute__((noinline)) void prepare_columns(void)
+static FAST_CODE(0) __attribute__((THUMB_FN)) void prepare_columns(void)   /* once a frame: Thumb in VRAM */
 {
 #if defined(NEWMAP) && !defined(HOST)
     extern void reset_columns(s16 *, u32 *, s16 *, u32 *, int);

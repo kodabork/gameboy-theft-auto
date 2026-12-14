@@ -406,7 +406,10 @@ FAST_CODE(0) static int ped_ahead(const Car *c)
     return 0;
 }
 
-FAST_CODE(0) static int obstacle_ahead(int self, const Car *c)
+#if defined(NEWMAP) && !defined(HOST)
+__attribute__((target("arm"), section(".iwram"), noinline))      /* ARM in IWRAM: every traffic car, every frame */
+#endif
+static int obstacle_ahead(int self, const Car *c)
 {
     int hx = icos(c->head >> 8), hy = isin(c->head >> 8);
     int cx = c->x >> 8, cy = c->y >> 8;
@@ -414,10 +417,10 @@ FAST_CODE(0) static int obstacle_ahead(int self, const Car *c)
         int i = k < 0 ? -1 : near_cars[k];
         if (i == self) continue;
         int ox, oy;
-        if (i < 0) { if (pl.in_car >= 0) continue; ox = plx(); oy = ply(); }
+        if (i < 0) { if (pl.in_car >= 0) continue; ox = pl.x >> 8; oy = pl.y >> 8; }
         else { ox = cars[i].x >> 8; oy = cars[i].y >> 8; }
         int dx = ox - cx, dy = oy - cy;
-        if (iabs(dx) > M(12) || iabs(dy) > M(12)) continue;
+        if (dx > M(12) || dx < -M(12) || dy > M(12) || dy < -M(12)) continue;
         int fwd = (dx * hx + dy * hy) >> 14;
         int lat = (dx * hy - dy * hx) >> 14;
         if (fwd > 0 && fwd < M(11) && lat > -M(1.5) && lat < M(1.5)) return 1;

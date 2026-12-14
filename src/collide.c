@@ -37,6 +37,9 @@ int iatan2(int y, int x)
     return a & 4095;
 }
 
+#ifndef HOST
+FAST_CODE(0) __attribute__((target("thumb")))   /* rare: Thumb in VRAM */
+#endif
 int isqrt(u32 v)
 {
     u32 r = 0, b = 1u << 30;
