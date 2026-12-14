@@ -1622,7 +1622,7 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
         f.write('#define NM_RADAR_W %d    /* radar: 2 m texels, two per byte */\n' % radar.shape[0])
         f.write('#define NM_CLS_W8 { %s }   /* half width of each road class, 1/8 m: lane street edge avenue highway */\n' %
                 ', '.join(str(int(W[c] / 2 * 8)) for c in ('lane', 'street', 'edge', 'avenue', 'highway')))
-        f.write('enum { %s, NM_NDIST };\n' % ', '.join('NM_D_' + n.upper() for n in DIST_IDS))
+        f.write('#ifndef __ASSEMBLER__\nenum { %s, NM_NDIST };\n#endif\n' % ', '.join('NM_D_' + n.upper() for n in DIST_IDS))
         f.write('#define NM_DBOX { %s }   /* district outline bounding boxes (units): x0, y0, x1, y1 */\n' %
                 ', '.join('{ %d, %d, %d, %d }' % tuple(int(round(v * U)) for v in b) for b in dist[1]))
         x0, y0 = START

@@ -377,8 +377,10 @@ static void spawn_traffic_near(Car *c)
 #ifndef NO_PEDSTOP
 #define NO_PEDSTOP 0
 #endif
-/* standing people near the player, gathered once a frame for the traffic */
-EWRAM_BSS static u8 ped_near[MAX_PEDS];
+/* Positions are fixed from nearby_lists through traffic steering.
+   Keep the frequent rejection test contiguous and defer the Ped read. */
+typedef struct { int x, y; const Ped *ped; } NearbyPed;
+EWRAM_BSS static NearbyPed ped_near[MAX_PEDS];
 static int n_ped_near;
 /* a pedestrian in the car's path within its stopping distance (plus a margin): traffic brakes for people */
 FAST_CODE(0) static int ped_ahead(const Car *c)
@@ -388,12 +390,12 @@ FAST_CODE(0) static int ped_ahead(const Car *c)
     int sp = c->speed >> 8; if (sp < 0) sp = 0;
     int look = M(5) + (sp * 10 >> 4);                       /* 5 m + 0.62 s of travel (looks come every 4th frame) */
     for (int k = 0; k < n_ped_near; k++) {
-        const Ped *p = &peds[ped_near[k]];
-        int dx = (p->x >> 8) - cx, dy = (p->y >> 8) - cy;
+        int dx = ped_near[k].x - cx, dy = ped_near[k].y - cy;
         if (iabs(dx) > look + M(2) || iabs(dy) > look + M(2)) continue;
         int fwd = (dx * hx + dy * hy) >> 14;
         if (fwd <= 0 || fwd >= look) continue;
         int lat = (dx * hy - dy * hx) >> 14, lat2 = lat;
+        const Ped *p = ped_near[k].ped;
         if (p->state != S_IDLE) {                           /* moving: where it will be in about a second (walk 1.4 m/s, run 4) */
             int a = p->head >> 8, d = p->run || p->state == S_FLEE ? M(4) : M(1.4);
             lat2 += (d * ((icos(a) * hy - isin(a) * hx) >> 14)) >> 14;
@@ -1443,6 +1445,18 @@ static void ped_shoot_at_player(Ped *p, int dt, int d)
 
 static void street_mug(Ped *p, int i, int dt);
 static void street_copchase(Ped *p, int dt);
+EWRAM_BSS static u32 car_xy[MAX_CARS];
+FAST_CODE(0) static void pack_car_positions(void)
+{
+    /* Screen both axes in one subtraction. Packing by addition keeps
+       differences exact across a 16-bit boundary. Both biased deltas
+       fit in a byte whenever the 4.5 m test below can pass. */
+    for (int k = 0; k < n_near; k++) {
+        const Car *v = &cars[near_cars[k]];
+        car_xy[k] = (u32)(v->x >> 8) + ((u32)(v->y >> 8) << 16);
+    }
+}
+
 FAST_CODE(2) static void update_peds(int dt0)
 {
     {   /* a street person who could not be placed (no sidewalk within reach: a bridge, the sea, a highway)
@@ -1453,8 +1467,6 @@ FAST_CODE(2) static void update_peds(int dt0)
             if (!peds[retry].active) { place_ped_near(&peds[retry], M(50)); break; }
         }
     }
-    EWRAM_BSS static int ncx[MAX_CARS], ncy[MAX_CARS];   /* near cars' positions: the people loop never moves a car */
-    for (int k = 0; k < n_near; k++) { ncx[k] = cars[near_cars[k]].x >> 8; ncy[k] = cars[near_cars[k]].y >> 8; }
     for (int i = 0; i < MAX_PEDS; i++) {
         Ped *p = &peds[i];
         if (!p->active) continue;
@@ -1543,12 +1555,14 @@ FAST_CODE(2) static void update_peds(int dt0)
         /* cars: slow ones shove pedestrians aside, fast ones knock them down */
         if (dpl > M(70)) continue;
         x = p->x >> 8; y = p->y >> 8;
+        u32 origin = (u32)x + ((u32)y << 16) - 0x00800080u;
         for (int k = 0; k < n_near; k++) {
-            if ((unsigned)(ncx[k] - x + M(4.5)) > (unsigned)(2 * M(4.5)) ||
-                (unsigned)(ncy[k] - y + M(4.5)) > (unsigned)(2 * M(4.5))) continue;   /* far apart: skip the full test */
+            if ((car_xy[k] - origin) & 0xff00ff00u) continue;
             int c = near_cars[k];
             int ox, oy;
             int qx = (cars[c].x >> 8) - x, qy = (cars[c].y >> 8) - y;
+            if ((unsigned)(qx + M(4.5)) > 2u*M(4.5) ||
+                (unsigned)(qy + M(4.5)) > 2u*M(4.5)) continue;
             if (!point_vs_car(&cars[c], x, y, M(0.3), &ox, &oy)) continue;
             int vx, vy; car_vel(&cars[c], &vx, &vy);
             int sp = dist_approx(vx, vy);
@@ -2459,6 +2473,14 @@ typedef struct { wpos16 x, y; u8 type, bx, by; int cd; s8 ex, ey; } Shop;   /* e
 #define MAX_SHOPS 40
 #endif
 EWRAM_BSS static Shop shops[MAX_SHOPS];
+/* Shared by the door, marker and radar queries. Rebuild after 32 m
+   along either axis. Preserve shop order and the exact per-query tests. */
+EWRAM_BSS static struct {
+    int x, y, count;
+    u8 ids[MAX_SHOPS];
+} local_shops;
+_Static_assert(MAX_SHOPS <= 256, "shop index");
+
 static int shop_cooling;
 static int nshops, shop_cur = -1, shop_away = 1, shop_rob, shop_take, shop_goal, shop_loose;
 static const char *shop_note; static int shop_note_t;
@@ -2520,6 +2542,7 @@ static void setup_shops(void)
         {2,11,SHOP_STORE}, {5,15,SHOP_STORE}, {3,18,SHOP_PAWN}, {6,13,SHOP_GUN}, {1,16,SHOP_STORE},              /* the Heights */
         {17,17,SHOP_STORE}, {18,18,SHOP_GUN},                                                                    /* Gull Island */
         {5,2,SHOP_CLUB}, {12,4,SHOP_CLUB}, {15,12,SHOP_CLUB}, {6,11,SHOP_CLUB} };                                /* clubs: Docks, Downtown, Industrial, the Heights */
+    local_shops.count = -1;
     shop_cooling = nshops = 0;
 #ifdef NEWMAP
     (void)tab;                                 /* new map: doors placed by gen_map.py on front-row building faces */
@@ -2538,6 +2561,21 @@ static void setup_shops(void)
         h->bx = (u8)bx; h->by = (u8)by; h->type = tab[i][2]; h->cd = 0;
         h->x = (s16)(bx * 1024 + M(62.5)); h->y = (s16)(by * 1024 + M(30)); h->ex = (s8)M(1.8); h->ey = 0;
     }
+}
+
+static __attribute__((noinline)) int nearby_shops(int x, int y)
+{
+    if (local_shops.count < 0 || iabs(x - local_shops.x) > M(32) ||
+        iabs(y - local_shops.y) > M(32)) {
+        local_shops.x = x;
+        local_shops.y = y;
+        int n = 0;
+        for (int i = 0; i < nshops; i++)
+            if (iabs(shops[i].x - x) <= M(104) && iabs(shops[i].y - y) <= M(104))
+                local_shops.ids[n++] = (u8)i;
+        local_shops.count = n;
+    }
+    return local_shops.count;
 }
 
 static int shop_can_rob(void)
@@ -4535,7 +4573,8 @@ FAST_CODE(0) static void nearby_lists(int pbx, int pby)
         if (cars[i].active && dist_approx((cars[i].x >> 8) - pbx, (cars[i].y >> 8) - pby) < M(70)) near_cars[n_near++] = (u8)i;
     n_ped_near = 0;
     for (int i = 0; i < MAX_PEDS; i++)
-        if (peds[i].active && !peds[i].down && dist_approx((peds[i].x >> 8) - pbx, (peds[i].y >> 8) - pby) < M(80)) ped_near[n_ped_near++] = (u8)i;
+        if (peds[i].active && !peds[i].down && dist_approx((peds[i].x >> 8) - pbx, (peds[i].y >> 8) - pby) < M(80))
+            ped_near[n_ped_near++] = (NearbyPed){peds[i].x >> 8, peds[i].y >> 8, &peds[i]};
 }
 
 void game_update(u16 keys, int dt)
@@ -4576,9 +4615,11 @@ void game_update(u16 keys, int dt)
         }
     }
     if (pl.in_car < 0 && pl.dead_t <= 0) {                 /* walk into a shop door */
-        int near = -1;
-        for (int i = 0; i < nshops; i++)
+        int near = -1, count = nearby_shops(plx(), ply());
+        for (int k = 0; k < count; k++) {
+            int i = local_shops.ids[k];
             if (iabs(shops[i].x - plx()) < M(2.5) && iabs(shops[i].y - ply()) < M(2.5)) { near = i; break; }
+        }
         if (near < 0) shop_away = 1;
         else if (shop_away && dist_approx(shops[near].x - plx(), shops[near].y - ply()) < M(1.3)) {
             shop_away = 0;
@@ -4638,6 +4679,7 @@ void game_update(u16 keys, int dt)
         mdt[i] = dt;
     }
     step_cars(mdt);
+    pack_car_positions();
     update_peds(dt);
     update_damage(dt);
     int foot_step = 0;
@@ -4799,7 +4841,9 @@ void game_update(u16 keys, int dt)
         if (iabs(dx) > M(72) || iabs(dy) > M(72)) continue;
         g_hud.pk_x[np] = (wpos16)pickups[i].x; g_hud.pk_y[np] = (wpos16)pickups[i].y; g_hud.pk_t[np++] = pickups[i].type;
     }
-    for (int i = 0; i < nshops && np < MAX_PK_BLIPS; i++) {   /* shops: storefront icons */
+    int nlocal = nearby_shops(g_hud.px, g_hud.py);
+    for (int k = 0; k < nlocal && np < MAX_PK_BLIPS; k++) {
+        int i = local_shops.ids[k];
         int dx = shops[i].x - g_hud.px, dy = shops[i].y - g_hud.py;
         if (iabs(dx) > M(72) || iabs(dy) > M(72)) continue;
         g_hud.pk_x[np] = shops[i].x; g_hud.pk_y[np] = shops[i].y; g_hud.pk_t[np++] = (u8)(10 + shops[i].type);
@@ -5224,10 +5268,12 @@ static int boom_bank(int x0, int y0, int x1, int y1, int lim)
 #endif
 }
 
-static VIEW_CODE void scene_doors(void)
+static void scene_doors(void)
 {
     const Camera *cam = cm;
-    for (int i = 0; i < nshops; i++) {
+    int count = nearby_shops(cam->x, cam->y);
+    for (int k = 0; k < count; k++) {
+        int i = local_shops.ids[k];
         int x = shops[i].x, y = shops[i].y;
         if ((unsigned)(x - cam->x + M(45)) > 2u*M(45) ||
             (unsigned)(y - cam->y + M(45)) > 2u*M(45)) continue;

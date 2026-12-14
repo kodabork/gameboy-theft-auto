@@ -176,7 +176,15 @@ def panorama():
     return [col[y] | (col[y+1] << 16) for col in pairs for y in range(0,82,2)]
 
 arr("unsigned char", "sky_slots", SKY + CLOUD)
-arr("unsigned int", "sky_panorama", panorama(), 10)
+sky_words = panorama()
+arr("unsigned int", "sky_panorama", sky_words, 10)
+# Two bearings can reuse the part of their sky that matches this
+# common gradient. Compare complete words, never just one pixel.
+from collections import Counter
+gradient = [Counter(sky_words[y::41]).most_common(1)[0][0] for y in range(40)]
+prefix = [next((2*y for y in range(40) if sky_words[x*41+y] != gradient[y]), 80)
+          for x in range(1024)]
+arr("unsigned char", "sky_common", prefix, 32)
 arr("unsigned char", "ground_tile", t, 32)
 arr("int", "recip_atan", [0] + [round((256 << 16) / n) for n in range(1, 512)], 8)
 # PSG frequency register values per MIDI note

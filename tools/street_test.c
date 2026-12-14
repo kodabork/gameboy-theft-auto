@@ -1,5 +1,6 @@
 /* stands the player on a street corner for ten minutes of game time and counts street crimes */
 #include <assert.h>
+#include <string.h>
 #include "game.c"
 const unsigned char spr_pixels[1 << 25];
 unsigned char tex_pixels[1 << 24];
@@ -22,6 +23,19 @@ int main(int argc, char **argv)
         }
         /* Every paired column must join its neighbour, including the
            wrap from bearing zero to 1023. Check both rows of each word. */
+        /* Each cached pair of rows must agree across all eligible
+           bearings, including the seam and columns with no common sky. */
+        for (int y = 0; y < 40; y++) {
+            int found = 0;
+            u32 word = 0;
+            for (int x = 0; x < 1024; x++) {
+                assert(sky_common[x] <= 80 && !(sky_common[x] & 1));
+                if (sky_common[x] <= y*2) continue;
+                if (found) assert(word == sky_panorama[x*41+y]);
+                word = sky_panorama[x*41+y];
+                found = 1;
+            }
+        }
         int distinct = 0;
         for (int x = 0; x < 1024; x++) {
             for (int y = 0; y <= HORIZON; y++) {
@@ -108,6 +122,31 @@ int main(int argc, char **argv)
     }
 #endif
     game_init(); new_game_state(); gstate = GS_PLAY; mission = NMISSIONS;      /* free roam */
+    if (argc > 1 && !strcmp(argv[1], "doors")) {
+        /* Alternate camera and radar queries right at the cache limits.
+           Compare the ordered matches with a full shop scan. */
+        assert(nshops > 0);
+        for (int i = 0; i < nshops; i++)
+        for (int sx = -1; sx <= 1; sx += 2)
+        for (int sy = -1; sy <= 1; sy += 2) {
+            local_shops.count = -1;
+            int x0 = shops[i].x + sx * M(104), y0 = shops[i].y + sy * M(104);
+            nearby_shops(x0, y0);
+            for (int step = -1; step <= 1; step++) {
+                int x = x0 - sx * (M(32) + step), y = y0 - sy * (M(32) + step);
+                int n = nearby_shops(x, y);
+                for (int k = 1; k < n; k++) assert(local_shops.ids[k-1] < local_shops.ids[k]);
+                for (int j = 0; j < nshops; j++) {
+                    if (iabs(shops[j].x-x) > M(72) || iabs(shops[j].y-y) > M(72)) continue;
+                    int k = 0;
+                    while (k < n && local_shops.ids[k] != j) k++;
+                    assert(k < n);
+                }
+            }
+        }
+        puts("Shop cache includes every radar and door candidate across its 32 m boundary");
+        return 0;
+    }
     if (argc > 1 && argv[1][0] == 'p') {
         /* Every mirrored direction must stay in its own motion block. */
         for (int d = 0; d < 16; d++) {
@@ -343,6 +382,7 @@ int main(int argc, char **argv)
         }
         for (int f = 0; f < 20 * 45 && count < PED_CIV_END; f++) {
             frame_no++;
+            pack_car_positions();
             update_peds(TICKS / 20);
             for (int i = 0; i < PED_CIV_END; i++) {
                 Ped *p = &peds[i];

@@ -10,4 +10,5 @@ extern const unsigned short psg_wave[128];
 extern const int recip_atan[512];
 extern const unsigned char sky_slots[16];
 extern const unsigned int sky_panorama[1024*41];
+extern const unsigned char sky_common[1024];
 #endif

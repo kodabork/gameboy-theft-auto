@@ -24,22 +24,20 @@ tex_column:
     mov     r10, r2                     @ r10 cr
     add     r3, r3, #1
     str     r3, [sp, #RE1]
-    ldr     r6, [sp, #48]               @ r6 dvt
-    ldr     r8, [sp, #TU]               @ r8 tu
-    ldr     r5, [sp, #IZC]
+    add     r12, sp, #IZC
+    ldmia   r12, {r5,r6,r8,r9,r12}      @ izc, dvt, dvt0, variants, tu
+    mov     r8, r12
 @ ---- parapet: the top metre
-    ldmia   r7, {r0, r1, r2}            @ TS, H, camh
-    sub     r1, r1, r2                  @ H - camh
-    sub     r3, r1, #16
-    mul     r3, r5, r3
+    ldmia   r7, {r0, r1, r2}
+    sub     r1, r1, r2
+    mul     r9, r5, r1                  @ reuse the roof product for both edges
+    sub     r1, r9, r5, lsl #4
     mov     r4, #80
-    sub     r4, r4, r3, asr #16         @ last row + 1
-    ldr     r3, [sp, #RE1]
+    sub     r4, r4, r1, asr #16
     cmp     r4, r3
     movgt   r4, r3
     cmp     r4, r10
-    ble     .Lstoreys
-    mul     r9, r5, r1                  @ (H - camh) * izc
+    ble     .Lbay
     ldr     r0, [r0, #48]               @ TS->co
     @ All parapets repeat at 20 texels.
     ldr     r1, =52429
@@ -56,6 +54,7 @@ tex_column:
     ldr     r3, [sp, #RE1]
     cmp     r10, r3
     bge     .Ldone
+.Lbay:
     ldr     r1, =26215
     mul     r2, r8, r1
     mov     r1, r2, asr #20             @ bay = tu / 40
@@ -66,7 +65,7 @@ tex_column:
     ldr     r2, [r7, #12]               @ seed
     add     r1, r1, r2
     ldr     r2, =2654435761
-    mul     r3, r1, r2
+    mul     r3, r2, r1
     ldr     r0, [r7]
     mov     r3, r3, lsr #30
     ldr     r0, [r0, r3, lsl #2]        @ TS->st
@@ -125,10 +124,10 @@ tex_column:
     bl      .Ltile
     @ A single fog variant and a step below one texel are common on
     @ nearby buildings. Keep the column and clip limit across storeys.
-    cmp     r2, r3
-    bne     .Lgeneral
     cmp     r6, #0x10000
     bhs     .Lgeneral
+    cmp     r2, r3
+    bne     .Lgeneral
     str     r7, [sp, #4]
     @ Same index in the paired bank. One halfword transfer per pair.
     ldr     r7, =tex_pair_bias
@@ -245,7 +244,7 @@ tex_column:
     ldr     lr, =40503
     mul     r3, r12, lr
     ldr     r2, =2654435761
-    mla     r12, r1, r2, r3
+    mla     r12, r2, r1, r3
     ldr     r0, [r7]
     add     r0, r0, #16
     mov     r12, r12, lsr #29

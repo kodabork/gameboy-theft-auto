@@ -23,6 +23,7 @@ cd ../build
 ./mini_test g
 ./golf_test
 ./street_test grid
+./street_test doors
 ./street_test sky
 ./street_test respawn
 ./street_test venues

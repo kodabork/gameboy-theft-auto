@@ -16,21 +16,17 @@
     .align 2
     .global nm_run_a
 
-    .equ RS_SU, 0
-    .equ RS_SV, 4
-    .equ RS_INDEX, 8
-    .equ RS_SEG, 12
-    .equ RS_LAT0, 16
-    .equ RS_DLAT, 20
-    .equ RS_P0, 24
-    .equ RS_LON0, 28
-    .equ RS_DLON, 32
-    .equ RS_ZT, 36
-    .equ RS_SB, 40
-    .equ RS_OK, 42                      @ r7-r9 hold the current segment's lat, dlat, zone table
-    .equ RS_LANES, 45
-    .equ RS_SEGS, 48
-    .equ FR, 52                         @ 9 pushed registers + 52 = 88 bytes: the stack stays 8-byte aligned
+    .equ RS_SEG, 0
+    .equ RS_LAT0, 4
+    .equ RS_DLAT, 8
+    .equ RS_P0, 12
+    .equ RS_LON0, 16
+    .equ RS_DLON, 20
+    .equ RS_ZT, 24
+    .equ RS_SB, 28
+    .equ RS_OK, 30
+    .equ RS_LANES, 31
+    .equ FR, 36                         @ 9 pushed registers + 36 = 72 bytes, 8-byte aligned
     .equ CELL, 0x200000
 
 nm_run_a:
@@ -40,68 +36,61 @@ nm_run_a:
     sub     sp, sp, #FR
     cmp     r0, r1
     bhs     .Ldone
-    stmia   sp, {r4, r5}
     strb    r12, [sp, #RS_LANES]
-    ldr     r12, =nm_index_p
-    ldr     r12, [r12]
-    str     r12, [sp, #RS_INDEX]
     @ For two-row spans preserve the flag across halfword rotations.
     tst     r6, #0x80000000
     movne   r6, #0x80000000
     orrne   r6, r6, #0x8000
     mov     r12, #0
     str     r12, [sp, #RS_SEG]
-    ldr     r12, =nm_segs_p
-    ldr     r12, [r12]
-    str     r12, [sp, #RS_SEGS]
-    mov     r10, #0                     @ floors 0: du, dv hold the whole u, v until the first cell entry
-    mov     r11, #0
-    b       .Lcell
+    b       .Llookup
 
-.Lodd:                                  @ the next pixel takes the high half of pp
+.Lodd:
     mov     r6, r6, ror #16
-.Lchk:                                  @ left the cell or reached the end of the row
+.Lchk:
     cmp     r0, r1
     bhs     .Ldone
-
-@ ---- a new cell at pixel r0 (r6 low half belongs to it)
-.Lcell:
     bic     r10, r10, #7
     add     r2, r2, r10
     add     r3, r3, r11
-    mov     r10, r2, lsr #21
-    mov     r10, r10, lsl #21
-    sub     r2, r2, r10
-    mov     r11, r3, lsr #21
-    mov     r11, r11, lsl #21
-    sub     r3, r3, r11
-    cmp     r10, #0xC0000000            @ NM_UNITS << 16: off the map is water
-    cmpcc   r11, #0xC0000000
+.Llookup:
+    @ Keep absolute coordinates until we know the cell size.
+    cmp     r2, #0xC0000000
+    cmpcc   r3, #0xC0000000
     bcs     .Lwater
     @ Shared 4x4 tiles. Byte offset of the tile ID is ty*768 + tx*2.
-    mov     lr, r11, lsr #23
+    mov     lr, r3, lsr #23
     add     lr, lr, lr, lsl #1
-    ldr     r12, [sp, #RS_INDEX]
+    ldr     r12, =nm_blob+NM_OFF_GROUND_INDEX
     add     lr, r12, lr, lsl #8
-    add     lr, lr, r10, lsr #23
-    add     lr, lr, r10, lsr #23
+    add     lr, lr, r2, lsr #23
+    add     lr, lr, r2, lsr #23
     ldrh    lr, [lr]
     add     r12, r12, #0x48000
     tst     lr, #0x8000
     bne     .Lwhole
     add     r12, r12, lr, lsl #5
-    and     lr, r11, #0x00600000
+    and     lr, r3, #0x00600000
     add     r12, r12, lr, lsr #18
-    and     lr, r10, #0x00600000
+    and     lr, r2, #0x00600000
     add     r12, r12, lr, lsr #20
     ldrh    r12, [r12]
     tst     r12, #0x8000
     bne     .Lbg
     tst     r12, #0x4000
     bne     .Lquadrant
-    orr     r10, r10, #1
+    .macro local_xy shift, width
+    mov     r10, r2, lsr #\shift
+    mov     r11, r3, lsr #\shift
+    sub     r2, r2, r10, lsl #\shift
+    sub     r3, r3, r11, lsl #\shift
+    mov     r10, r10, lsl #\shift
+    mov     r11, r11, lsl #\shift
+    orr     r10, r10, #\width
+    .endm
+    local_xy 21,1
 .Lroad:
-    ldr     lr, [sp, #RS_SEGS]
+    ldr     lr, =nm_blob+NM_OFF_SEGS
     add     r12, lr, r12, lsl #4        @ the segment
     ldr     lr, [sp, #RS_SEG]
     cmp     r12, lr
@@ -257,23 +246,11 @@ nm_run_a:
 @ drops the aligned origin and folds the width into each limit test.
 .Lquadrant:
     bic     r12, r12, #0x4000
-    and     lr, r10, #0x200000
-    add     r2, r2, lr
-    sub     r10, r10, lr
-    and     lr, r11, #0x200000
-    add     r3, r3, lr
-    sub     r11, r11, lr
-    orr     r10, r10, #2
+    local_xy 22,2
     b       .Lroad
 .Lwhole:
     bic     r12, lr, #0x8000
-    and     lr, r10, #0x600000
-    add     r2, r2, lr
-    sub     r10, r10, lr
-    and     lr, r11, #0x600000
-    add     r3, r3, lr
-    sub     r11, r11, lr
-    orr     r10, r10, #4
+    local_xy 23,4
     b       .Lroad
 
 @ ---- First sample of a new segment. Keep the Q14 dot products in 64 bits.
@@ -356,10 +333,10 @@ nm_run_a:
     ldr     lr, =nm_pal8
     ldrb    r7, [lr, #1]
     ldr     lr, =0x9E3779B1             @ per-cell shade: ((u >> 21) * K1 ^ (v >> 21) * K2) >> 31
-    mov     r12, r10, lsr #21
+    mov     r12, r2, lsr #21
     mul     r8, lr, r12
     ldr     lr, =0x85EBCA77
-    mov     r12, r11, lsr #21
+    mov     r12, r3, lsr #21
     mul     r9, lr, r12
     eor     r8, r8, r9
     add     r7, r7, r8, lsr #31
@@ -367,6 +344,7 @@ nm_run_a:
 .Lbg:
     and     r7, r12, #255
 .Lbgc:
+    local_xy 21,1
     mov     r8, #0
     strb    r8, [sp, #RS_OK]
 .Lbg0:

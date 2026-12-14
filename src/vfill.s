@@ -680,8 +680,12 @@ sky_columns:
     movlt   r12, #0
     ldrb    r8, [r6]
     strb    r12, [r6], #1
-    tst     r3, #1024                   @ different bearing: cached heights are stale
+    movs    r9, r3, lsr #16
+    cmpne   r8, #0
+    bne     .Lskyturn
+    tst     r3, #1024
     movne   r8, #0
+.Lskytest:
     cmp     r12, r8
     addls   r2, r2, #2
     bls     .Lskynext
@@ -729,6 +733,24 @@ sky_columns:
     pop     {r4-r11, lr}
     bx      lr
 
+@ On a turn, bound the intact rows by the common gradient length
+@ at both the new and the old bearing. Wrap at panorama north.
+.Lskyturn:
+    ldrh    r7, [r2]
+    add     r7, r7, r3
+    mov     r7, r7, lsl #22
+    mov     r7, r7, lsr #22
+    add     r9, r9, r7
+    bic     r9, r9, #1024
+    ldr     r10, =sky_common
+    ldrb    r7, [r10, r7]
+    ldrb    r9, [r10, r9]
+    cmp     r8, r7
+    movhi   r8, r7
+    cmp     r8, r9
+    movhi   r8, r9
+    b       .Lskytest
+
 @ Copy a preprojected chase view. Zero count ends the opaque runs.
 @ Masked pairs preserve the scene through windows, trim and shadow gaps.
     .global chase_copy
@@ -768,7 +790,7 @@ chase_copy:
     bx      lr
 
 .ifdef NEWMAP
-    @ Clear the two 120-word depth arrays, then the 60-word packed
+    @ Clear the 120-word packed depth array, then the 60-word packed
     @ column limits. Only rows from ytop onward consume ground masks.
     .section .iwram, "ax", %progbits
     .arm
@@ -786,11 +808,10 @@ reset_columns:
     mov     r11, #0
     mov     r12, #15
 1:  stmia   r1!, {r4-r11}
-    stmia   r3!, {r4-r11}
     subs    r12, r12, #1
     bne     1b
-    ldr     r1, [sp, #36]
-    ldr     r3, [sp, #40]
+    mov     r1, r3
+    ldr     r3, [sp, #36]
     movs    r3, r3, lsr #1
     stmiacs r1!, {r4-r7}
     beq     3f

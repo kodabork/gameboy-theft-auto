@@ -394,7 +394,7 @@ typedef struct { u32 ph, f, f1; int env, lp; u8 wave, decay, glide; } SfxVoice;
 EWRAM_BSS static SfxVoice sv[NSV]; static int sv_next;
 typedef struct { const SfxNote *n; u8 wait; } SfxPend;
 EWRAM_BSS static SfxPend sfx_pend[8];
-static int sfx_pending;
+static int sfx_pending, active_voices;
 
 /* once per VBlank: start effects that were asked for, and notes whose delay has come */
 __attribute__((noinline, section(".romcode"), THUMB_FN)) static void sfx_tick(void)
@@ -412,6 +412,7 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) static void sfx_tick(vo
         int t = p->wait++;
         while (p->n->vol && p->n->delay <= t) {
             const SfxNote *n = p->n++;
+            active_voices = 1;
             SfxVoice *v = &sv[sv_next]; sv_next = (sv_next + 1) & (NSV - 1);
             v->ph = 0; v->f = (u32)n->f0 * 408568u; v->f1 = (u32)n->f1 * 408568u;   /* Hz -> phase step */
             v->env = n->vol << 8; v->lp = 0; v->wave = n->wave; v->decay = n->decay; v->glide = n->glide;
@@ -529,7 +530,8 @@ static void mix(s8 *out)
     /* only the engine (or silence)? then mix and clip in one pass, four samples per word written */
     int others = horn | skid | (crash_env > 0) | (step_env > 0) | (siren_vol > 0) | nit | (hit_env > 0) | (door_env > 0);
     for (int k = 0; k < 2 && !others; k++) others = (gv[k].ec | gv[k].eb | gv[k].ebo | gv[k].et) >= 256;
-    for (int k = 0; k < NSV && !others; k++) others = sv[k].env >= 256;
+    /* The effects pass already sees the final envelope of every voice. */
+    others |= active_voices;
     if (!others) { mix_engine_only(out, estep); return; }
 
     /* engine (always present as the bed of the mix) */
@@ -581,6 +583,7 @@ static void mix(s8 *out)
     if (nit) mix_nitro();
     if (hit_env > 0) mix_hit();
     if (door_env > 0) mix_door();
+    active_voices = 0;
     for (int k = 0; k < NSV; k++) {                        /* effect voices */
         SfxVoice *v = &sv[k];
         if (v->env < 256) continue;
@@ -606,6 +609,7 @@ static void mix(s8 *out)
         }
 #undef MIX_VOICE
         if (i < SAMPLES) env = 0;
+        if (env >= 256) active_voices = 1;
         v->ph = ph; v->f = f; v->env = env; v->lp = lp;
     }
     for (i = 0; i < SAMPLES; i++) {                        /* soft-ish clip */
