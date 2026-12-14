@@ -37,8 +37,8 @@ int cols_left;
 #ifndef HILLS
 #error "NEWMAP needs HILLS (row depths come from row_z)"
 #endif
-EWRAM_BSS static s16 col_ltop[SCR_W];   /* EWRAM: only guard rails and sprite columns read them */
-EWRAM_BSS static s32 col_liz[SCR_W];   /* the nearest low wall (guard rail) in front of the nearest tall wall: things behind it show above it */
+EWRAM_BSS s16 col_ltop[SCR_W];   /* EWRAM: only guard rails and sprite columns read them */
+EWRAM_BSS s32 col_liz[SCR_W];   /* the nearest low wall (guard rail) in front of the nearest tall wall: things behind it show above it */
 static int wall_low;         /* draw_buildings: the wall being drawn is a guard rail */
 EWRAM_BSS static u32 gtog[SCR_H + 1][4];   /* ground rows: per row, the columns where ground starts or stops (even/odd column, pair word) */
 static int last_toggle;
@@ -1819,7 +1819,7 @@ static inline int spr_row(int t, int v0, int inv, u32 rinv)
     return k;
 }
 /* one pixel of the pair (halfword read-modify-write: VRAM takes no single-byte writes); sh 0 = left, 8 = right */
-static __attribute__((noinline)) void spr_one(u16 *p, int n, const u8 *s, int v, int inv, int sh)
+__attribute__((noinline)) void spr_one(u16 *p, int n, const u8 *s, int v, int inv, int sh)
 {
     const u32 keep = 0xFF00u >> sh;
     for (; n > 0; n--, p += SCR_W, v += inv) { int a = s[v >> 16]; if (a) { volatile u16 *q = p; *q = (u16)((*q & keep) | (a << sh)); } }
@@ -1882,6 +1882,17 @@ static inline int spr_ground(int z)               /* hills: ground height at dep
     return hp_at(z);
 }
 #endif
+#if defined(NEWMAP) && !defined(HOST)
+/* blit's column loop in wallcol.s (blit_cols): the constants it reads, offsets pinned */
+typedef struct { int c, ce, xa, xst, xhalf, p0, P, w, flipw, izs, re, rs; const u32 *cent; const u8 *pix;
+                 int pad, v0, inv; u32 rinv; int mt, me, mr0, mr1; u16 *fb; } BlitX;
+_Static_assert(__builtin_offsetof(BlitX, xst) == 12 && __builtin_offsetof(BlitX, xhalf) == 16 &&
+               __builtin_offsetof(BlitX, flipw) == 32 && __builtin_offsetof(BlitX, rs) == 44 &&
+               __builtin_offsetof(BlitX, cent) == 48 && __builtin_offsetof(BlitX, pad) == 56 &&
+               __builtin_offsetof(BlitX, v0) == 60 && __builtin_offsetof(BlitX, mt) == 72 &&
+               __builtin_offsetof(BlitX, mr0) == 80 && __builtin_offsetof(BlitX, fb) == 88, "wallcol.s BlitX");
+void blit_cols(BlitX *B);
+#endif
 static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned mods)
 {
     int izs = recip_z[z > 4095 ? 4095 : z];
@@ -1936,6 +1947,11 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned 
     const int xst = 512 * i4, xhalf = 256 * i4;
     int pad = (f - spr_frames < CAR_NSETS * CAR_SET_FRAMES) ? 2 : SPR_PAD_R;
     int xa = (((cs << 9) + 128 - xl) * i4);
+#if defined(NEWMAP) && !defined(HOST)
+    BlitX B = { cs, ce, xa, xst, xhalf, p0, p1 - p0, w, flip ? w - 1 : -1, izs, re, rs, cent, pix, pad,
+                v0, inv, rinv, -1, -1, 0, 0, FB };
+    blit_cols(&B);
+#else
     int mt = -1, me = -1, mr0 = 0, mr1 = 0;            /* last row bounds worked out (pair path) */
     for (int c = cs; c < ce; c++, xa += xst) {
         int pa = c << 1, pb = pa + 1;
@@ -1994,6 +2010,7 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned 
             spr_one(FB + r0 * SCR_W + c, r1 - r0, vb ? sb : sa, v0 + (r0 - rs) * inv, inv, vb << 3);
         }
     }
+#endif
 }
 
 /* Byte stores duplicate pixels in Mode 4. Prepare both alignments of each

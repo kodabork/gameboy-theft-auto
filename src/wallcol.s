@@ -627,3 +627,281 @@ radar_px_row:
     str     r7, [r0]
 5:  pop     {r4-r9, lr}
     bx      lr
+
+@ void blit_cols(BlitX *B): blit's column loop (render.c; the C loop stays for the PC build). For each
+@ screen column c in [c, ce) (source columns ua, ub of its two pixels, stepped by xst): validity, mirror,
+@ clip against the nearest wall and guard rail (col_wiz, col_liz, col_ltop), the packed column entries
+@ and the row range, then sprcol1 / sprcol2 / sprcol2c / spr_one, exactly as the C.
+@ r4 c, r5 xa, r6 B, r7 ce; per column r8 ua -> sa, r9 ub -> sb, r10 va | vb << 1 (then d or rng), r11 rend
+    .equ B_XST, 12                      @ BlitX (pinned in render.c)
+    .equ B_XHALF, 16                    @ xhalf, p0, P, w
+    .equ B_FLIPW, 32                    @ flipw, izs, re, rs
+    .equ B_RS, 44
+    .equ B_CENT, 48                     @ cent, pix
+    .equ B_PAD, 56
+    .equ B_V0, 60                       @ v0, inv, rinv
+    .equ B_MT, 72                       @ mt, me
+    .equ B_ME, 76
+    .equ B_MR0, 80                      @ mr0, mr1
+    .equ B_MR1, 84
+    .equ B_FB, 88
+
+@ \t = first row k >= 0 whose source row reaches \t (render.c spr_row, without rs); \s1 < \s2 < \s3 scratch
+.macro ROW t, s1, s2, s3
+    add     \s1, r6, #B_V0
+    ldmia   \s1, {\s1, \s2, \s3}        @ v0, inv, rinv
+    rsbs    \t, \s1, \t, lsl #16        @ d = (t << 16) - v0
+    movle   \t, #0
+    ble     .Lrow\@
+    umull   \s1, \s3, \t, \s3           @ k = d * rinv >> 32
+    mul     \s1, \s3, \s2
+    cmp     \s1, \t
+    addlt   \s3, \s3, #1
+    addlt   \s1, \s1, \s2
+    cmp     \s1, \t
+    addlt   \s3, \s3, #1
+    mov     \t, \s3
+.Lrow\@:
+.endm
+@ r0 row -> r0 p = FB + row * 120 + c (halfwords), r3 v = v0 + (row - rs) * inv, r12 inv (clobbers r2)
+.macro SETUP
+    ldr     r2, [r6, #B_FB]
+    rsb     r12, r0, r0, lsl #4
+    add     r2, r2, r12, lsl #4         @ 240 bytes per row
+    add     r2, r2, r4, lsl #1
+    ldr     r12, [r6, #B_RS]
+    sub     r0, r0, r12
+    add     r12, r6, #B_V0
+    ldmia   r12, {r3, r12}
+    mla     r3, r0, r12, r3
+    mov     r0, r2
+.endm
+@ r0 t, r1 e -> r0 first row, r1 row count (flags gt when there is something to draw)
+.macro ROWS
+    ROW     r0, r2, r3, r12
+    ROW     r1, r2, r3, r12
+    ldr     r2, [r6, #B_RS]
+    add     r0, r0, r2
+    add     r1, r1, r2
+    cmp     r1, r11
+    movgt   r1, r11
+    subs    r1, r1, r0
+.endm
+
+    .global blit_cols
+blit_cols:
+    push    {r4-r11, lr}
+    sub     sp, sp, #12                 @ outgoing stack arguments
+    mov     r6, r0
+    ldmia   r0, {r4, r7}                @ c, ce
+    ldr     r5, [r0, #8]                @ xa
+.Lb_loop:
+    cmp     r4, r7
+    bge     .Lb_done
+    add     r0, r6, #B_XHALF
+    ldmia   r0, {r0, r1, r2, r3}        @ xhalf, p0, P, w
+    mov     r8, r5, asr #20             @ ua
+    add     r0, r5, r0
+    mov     r9, r0, asr #20             @ ub
+    rsb     r1, r1, r4, lsl #1          @ pa - p0
+    mov     r10, #0
+    cmp     r1, r2
+    cmplo   r8, r3
+    movlo   r10, #1                     @ va
+    add     r1, r1, #1
+    cmp     r1, r2
+    cmplo   r9, r3
+    orrlo   r10, r10, #2                @ vb
+    cmp     r10, #0
+    beq     .Lb_next
+    add     r0, r6, #B_FLIPW
+    ldmia   r0, {r0, r1, r2, r3}        @ flipw, izs, re, rs
+    cmp     r0, #0
+    rsbge   r8, r8, r0                  @ mirrored: w - 1 - u
+    rsbge   r9, r9, r0
+    ldr     r12, =col_wiz
+    ldr     r12, [r12, r4, lsl #2]
+    mov     r11, r2                     @ rend = re
+    cmp     r1, r12, lsr #9             @ nearer than the column's wall: stop at its top
+    andlt   lr, r12, #255
+    cmplt   lr, r11
+    movlt   r11, lr
+    tst     r12, #256
+    bne     .Lb_rail
+.Lb_railok:
+    cmp     r3, r11
+    bge     .Lb_next
+    add     r0, r6, #B_CENT
+    ldmia   r0, {r0, r1}                @ cent, pix
+    tst     r10, #1
+    ldrne   r2, [r0, r8, lsl #2]        @ ea
+    moveq   r2, #0xFF0000
+    tst     r10, #2
+    ldrne   r3, [r0, r9, lsl #2]        @ eb
+    moveq   r3, #0xFF0000
+    sub     lr, r9, r8                  @ d
+    mov     r12, r2, lsl #16
+    add     r8, r1, r12, lsr #16
+    and     r12, r2, #0xFF0000
+    sub     r8, r8, r12, lsr #16        @ sa = pix + rel - top
+    mov     r12, r3, lsl #16
+    add     r9, r1, r12, lsr #16
+    and     r12, r3, #0xFF0000
+    sub     r9, r9, r12, lsr #16        @ sb
+    cmp     r10, #3
+    bne     .Lb_one
+    ldr     r0, [r6, #B_PAD]
+    cmp     lr, r0
+    bgt     .Lb_far
+    cmn     lr, r0
+    blt     .Lb_far
+@ one column, or neighbours: rows of both, row bounds cached in mt/me/mr0/mr1
+    mov     r10, lr                     @ d
+    and     r0, r2, #0xFF0000
+    and     r1, r3, #0xFF0000
+    cmp     r0, r1
+    movlo   r0, r1                      @ t = max(ta, tb) << 16
+    mov     r1, r2, lsr #24
+    cmp     r1, r3, lsr #24
+    movhi   r1, r3, lsr #24             @ e = min(enda, endb)
+    cmp     r1, r0, lsr #16
+    bls     .Lb_next
+    mov     r0, r0, lsr #16
+    add     r12, r6, #B_MT
+    ldmia   r12, {r2, r3}               @ mt, me
+    cmp     r0, r2
+    bne     .Lb_newt
+.Lb_tok:
+    cmp     r1, r3
+    bne     .Lb_newe
+.Lb_eok:
+    add     r12, r6, #B_MR0
+    ldmia   r12, {r0, r1}               @ mr0, mr1
+    cmp     r1, r11
+    movgt   r1, r11
+    subs    r1, r1, r0
+    ble     .Lb_next
+    SETUP
+    cmp     r10, #0
+    bne     1f
+    str     r12, [sp]
+    mov     r2, r8
+    bl      sprcol1
+    b       .Lb_next
+1:  str     r3, [sp]
+    str     r12, [sp, #4]
+    mov     r2, r8
+    mov     r3, r9
+    bl      sprcol2
+.Lb_next:
+    ldr     r0, [r6, #B_XST]
+    add     r4, r4, #1
+    add     r5, r5, r0
+    b       .Lb_loop
+.Lb_done:
+    add     sp, sp, #12
+    pop     {r4-r11, lr}
+    bx      lr
+
+.Lb_newt:                               @ r0 t, r1 e, r3 me kept
+    str     r0, [r6, #B_MT]
+    ROW     r0, r2, r12, lr
+    ldr     r2, [r6, #B_RS]
+    add     r0, r0, r2
+    str     r0, [r6, #B_MR0]
+    b       .Lb_tok
+.Lb_newe:                               @ r1 e
+    str     r1, [r6, #B_ME]
+    ROW     r1, r2, r3, r12
+    ldr     r2, [r6, #B_RS]
+    add     r1, r1, r2
+    str     r1, [r6, #B_MR1]
+    b       .Lb_eok
+
+.Lb_rail:                               @ a guard rail nearer than the sprite: stop at its top too
+    ldr     r0, =col_liz
+    ldr     r0, [r0, r4, lsl #2]
+    cmp     r1, r0
+    bge     .Lb_railok
+    ldr     r0, =col_ltop
+    add     r0, r0, r4, lsl #1
+    ldrsh   r0, [r0]
+    cmp     r0, r11
+    movlt   r11, r0
+    b       .Lb_railok
+
+@ both pixels, source columns far apart: each read checked against its own rows (sprcol2c), unless both
+@ columns store the whole stretch (sprcol2)
+.Lb_far:
+    mov     r0, r2, lsr #16
+    and     r0, r0, #255                @ ta
+    mov     r1, r2, lsr #24             @ enda
+    cmp     r0, r1
+    movhs   r0, #0
+    movhs   r1, #0
+    mov     r2, r3, lsr #16
+    and     r2, r2, #255                @ tb
+    mov     r3, r3, lsr #24             @ endb
+    cmp     r2, r3
+    movhs   r2, #0
+    movhs   r3, #0
+    orr     r10, r0, r1, lsl #8
+    orr     r10, r10, r2, lsl #16
+    orr     r10, r10, r3, lsl #24       @ rng
+    cmp     r0, r2                      @ t = ta < tb ? (ta < enda ? ta : tb) : (tb < endb ? tb : ta)
+    bge     1f
+    cmp     r0, r1
+    movlt   r12, r0
+    movge   r12, r2
+    b       2f
+1:  cmp     r2, r3
+    movlt   r12, r2
+    movge   r12, r0
+2:  cmp     r1, r3
+    movge   lr, r1
+    movlt   lr, r3                      @ e = max(enda, endb)
+    cmp     r12, lr
+    bge     .Lb_next
+    cmp     r0, r12                     @ ta <= t, e <= enda, tb <= t, e <= endb: plain sprcol2
+    cmple   lr, r1
+    cmple   r2, r12
+    cmple   lr, r3
+    movle   r10, #0
+    mov     r0, r12
+    mov     r1, lr
+    ROWS
+    ble     .Lb_next
+    SETUP
+    str     r3, [sp]
+    str     r12, [sp, #4]
+    mov     r2, r8
+    mov     r3, r9
+    cmp     r10, #0
+    bne     1f
+    bl      sprcol2
+    b       .Lb_next
+1:  str     r10, [sp, #8]
+    bl      sprcol2c
+    b       .Lb_next
+
+@ one pixel of the pair (the sprite's edge)
+.Lb_one:
+    cmp     r10, #2
+    moveq   r2, r3
+    moveq   r8, r9
+    moveq   r10, #8                     @ sh
+    movne   r10, #0
+    mov     r0, r2, lsr #16
+    and     r0, r0, #255                @ t
+    mov     r1, r2, lsr #24             @ e
+    cmp     r0, r1
+    bge     .Lb_next
+    ROWS
+    ble     .Lb_next
+    SETUP
+    str     r12, [sp]
+    str     r10, [sp, #4]
+    mov     r2, r8
+    bl      spr_one
+    b       .Lb_next
+    .ltorg
