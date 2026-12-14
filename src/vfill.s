@@ -681,16 +681,29 @@ sprcol2c:
     and     r11, r11, #255              @ tb
     mov     r12, lr, lsr #24
     sub     r12, r12, r11               @ lb = eb - tb
-1:  mov     r8, r6, lsr #16             @ source row
-    add     r6, r6, r7
-    sub     lr, r8, r9
+    @ Source rows lo..hi-1 are stored in both columns: that stretch runs without the range checks.
+    @ r8 = lo << 16 while above it (checked loop), then all ones once past it (rows only go down).
+    cmp     r9, r11
+    movge   r8, r9
+    movlt   r8, r11                     @ lo = max(ta, tb)
+    add     lr, r9, r10
+    add     r4, r11, r12
+    cmp     r4, lr
+    movlt   lr, r4                      @ hi = min(ea, eb)
+    cmp     r8, lr
+    mvnge   r8, #0
+    movlt   r8, r8, lsl #16
+1:  cmp     r6, r8
+    bhs     .Lc2both
+    rsb     lr, r9, r6, lsr #16         @ source row - ta
     cmp     lr, r10
-    ldrblo  r4, [r2, r8]
+    ldrblo  r4, [r2, r6, lsr #16]
     movhs   r4, #0
-    sub     lr, r8, r11
+    rsb     lr, r11, r6, lsr #16
     cmp     lr, r12
-    ldrblo  r5, [r3, r8]
+    ldrblo  r5, [r3, r6, lsr #16]
     movhs   r5, #0
+    add     r6, r6, r7
     cmp     r4, #0
     cmpne   r5, #0
     beq     3f
@@ -713,6 +726,42 @@ sprcol2c:
 4:  add     r0, r0, #240
     subs    r1, r1, #1
     bgt     1b
+    pop     {r4-r11, lr}
+    bx      lr
+.Lc2both:                               @ rows lo..hi-1: both reads are inside their columns
+    add     r8, r9, r10
+    add     lr, r11, r12
+    cmp     lr, r8
+    movlo   r8, lr
+    mov     r8, r8, lsl #16             @ hi << 16
+5:  cmp     r6, r8
+    mvnhs   r8, #0                      @ past the stretch: checked rows to the end
+    bhs     1b
+    ldrb    r4, [r2, r6, lsr #16]
+    ldrb    r5, [r3, r6, lsr #16]
+    add     r6, r6, r7
+    cmp     r4, #0
+    cmpne   r5, #0
+    beq     6f
+    orr     r4, r4, r5, lsl #8
+    strh    r4, [r0], #240
+    subs    r1, r1, #1
+    bgt     5b
+    pop     {r4-r11, lr}
+    bx      lr
+6:  orrs    lr, r4, r5
+    beq     7f
+    ldrh    lr, [r0]
+    cmp     r4, #0
+    bicne   lr, lr, #0xFF
+    addne   lr, lr, r4
+    cmp     r5, #0
+    bicne   lr, lr, #0xFF00
+    addne   lr, lr, r5, lsl #8
+    strh    lr, [r0]
+7:  add     r0, r0, #240
+    subs    r1, r1, #1
+    bgt     5b
     pop     {r4-r11, lr}
     bx      lr
 

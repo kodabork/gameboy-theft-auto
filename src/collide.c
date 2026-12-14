@@ -82,14 +82,14 @@ static inline int nm_is_water(int x, int y)
     if (s->side0 != NM_WATER && s->side1 != NM_WATER) return 0;
     return nm_surface(x, y) == NM_WATER;
 }
-static int nm_water_push(int x, int y, int *nx, int *ny)
+static ROM_THUMB __attribute__((noinline)) int nm_water_push(int x, int y, int *nx, int *ny)   /* rare (near the sea): ROM, frees IWRAM */
 {
     if (x < M(6) || y < M(6) || x > NM_UNITS - M(6) || y > NM_UNITS - M(6) || nm_is_water(x, y)) return water_out(x, y, nx, ny);
     return 0;
 }
 /* signed distance from (x, y) to quad b (units; negative inside) and the outward normal (Q14) of the
    nearest face; outside, the distance is to the nearest point of the nearest face's edge */
-static int quad_dist(const NmBld *b, int x, int y, int *nx, int *ny)
+static ROM_THUMB __attribute__((noinline)) int quad_dist(const NmBld *b, int x, int y, int *nx, int *ny)   /* rare (inside a building box): ROM */
 {
     int best = -0x7fffffff, k = 0;
     for (int e = 0; e < 4; e++) {
