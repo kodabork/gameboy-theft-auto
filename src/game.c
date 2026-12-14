@@ -4579,6 +4579,33 @@ FAST_CODE(0) static void nearby_lists(int pbx, int pby)
             ped_near[n_ped_near++] = (NearbyPed){peds[i].x >> 8, peds[i].y >> 8, &peds[i]};
 }
 
+/* on foot: the nearest moving car (engine sound) and whether a car is near enough to get in, in one pass
+   (ARM in IWRAM; the same tests and order as the two loops it replaces) */
+#if defined(NEWMAP) && !defined(HOST)
+__attribute__((target("arm"), section(".iwram"), noinline))
+#endif
+static int foot_car_scan(int pbx, int pby, int *bi_out, int *near_out)
+{
+    int best = 0x7fffffff, bi = -1, near = 0;
+    const int px = pl.x, py = pl.y, n = ncars;
+    for (int i = 0; i < n; i++) {
+        const Car *c = &cars[i];
+        if (!c->active) continue;
+        if (c->speed) {
+            int ax = (c->x >> 8) - pbx, ay = (c->y >> 8) - pby;      /* dist_approx */
+            if (ax < 0) ax = -ax;
+            if (ay < 0) ay = -ay;
+            int d = ax > ay ? ax + (ay >> 1) : ay + (ax >> 1);
+            if (d < best) { best = d; bi = i; }
+        }
+        if (!near && !IS_WRECK(c)) {
+            int dx = (c->x - px) >> 8, dy = (c->y - py) >> 8;
+            if (dx < M(3.5) && dx > -M(3.5) && dy < M(3.5) && dy > -M(3.5) && dx * dx + dy * dy < M(3.5) * M(3.5)) near = 1;
+        }
+    }
+    *bi_out = bi; *near_out = near;
+    return best;
+}
 void game_update(u16 keys, int dt)
 {
     if (dt > TICKS / 8) dt = TICKS / 8;
@@ -4759,6 +4786,7 @@ void game_update(u16 keys, int dt)
         if (v > siren) siren = v;
     }
     g_snd.siren = siren;
+    int near_foot = 0;
     if (pl.in_car >= 0) {
         Car *c = &cars[pl.in_car];
         int v = c->speed / 4096;
@@ -4790,12 +4818,8 @@ void game_update(u16 keys, int dt)
         if (dv > 16) g_snd.sfx |= SFX_GLASS;                    /* hard hit: breaking glass */
     } else {
         g_hud.speed_mph = 0; g_hud.in_car = 0; g_snd.horn = 0; g_snd.skid = 0; g_snd.nitro = 0;
-        int best = 0x7fffffff, bi = -1;
-        for (int i = 0; i < ncars; i++) {
-            if (!cars[i].active || !cars[i].speed) continue;
-            int d = dist_approx((cars[i].x >> 8) - pbx, (cars[i].y >> 8) - pby);
-            if (d < best) { best = d; bi = i; }
-        }
+        int bi;
+        int best = foot_car_scan(pbx, pby, &bi, &near_foot);
         if (bi >= 0 && best < M(40)) {
             g_snd.engine_rpm = 1400 + iabs(cars[bi].speed / 4096) * 120;
             g_snd.engine_vol = 30 - best * 30 / M(40);
@@ -4805,12 +4829,7 @@ void game_update(u16 keys, int dt)
         prev_step = st;
     }
     g_hud.near_car = 0;
-    if (pl.in_car < 0)
-        for (int i = 0; i < ncars; i++) {
-            if (!cars[i].active || IS_WRECK(&cars[i])) continue;
-            int dx = (cars[i].x - pl.x) >> 8, dy = (cars[i].y - pl.y) >> 8;
-            if (iabs(dx) < M(3.5) && iabs(dy) < M(3.5) && dx * dx + dy * dy < M(3.5) * M(3.5)) g_hud.near_car = 1;   /* box first: far cars would overflow the square */
-        }
+    if (pl.in_car < 0) g_hud.near_car = near_foot;               /* foot_car_scan: box first, far cars would overflow the square */
     g_hud.clock_min = game_tod();
     g_hud.hp = pl.hp; g_hud.money = pl.money; g_hud.wanted = wanted;
     g_hud.wanted_flash = wanted > 0 && wanted_cool > 4 * TICKS;
