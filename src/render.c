@@ -144,6 +144,8 @@ static s16 col_gfl[SCR_W] __attribute__((aligned(4)));               /* first ro
 #else
 #define TH_INL static inline __attribute__((always_inline))
 #endif
+int rmin_req;                                       /* gba_main: frame-buffer rows above this are not displayed (on foot) */
+static int rmin;                                    /* this frame: rmin_req, or 0 when ground reaches above it */
 static int hills_frame, href, ytop = HORIZON + 1, last_camh = -0x7fffffff;   /* ytop: first row with ground (rows above are sky) */
 EWRAM_BSS static s16 row_z[SCR_H];                   /* depth of the ground in each row >= ytop */
 /* The march out along the profile visits a fixed list of depths (hz_z: z += 16 + z / 8 from NEARZ). hz_y[k] is the
@@ -380,10 +382,10 @@ _Static_assert(offsetof(WallTile, columns) == 4 && offsetof(WallTile, shu) == 8 
                offsetof(WallTile, pixels) == 12, "wallcol.s tile layout");
 _Static_assert(offsetof(WallStyle, gr) == 16 && offsetof(WallStyle, co) == 48, "wallcol.s style layout");
 #endif
-typedef struct { const WallStyle *TS; int H, camh, seed; int bay, shu, kmax; const WallTile *Tst; int gb; const WallTile *Tgr; } WallK;   /* bay..Tst: storey tile of the last bay */
+typedef struct { const WallStyle *TS; int H, camh, seed; int bay, shu, kmax; const WallTile *Tst; int gb; const WallTile *Tgr; int rmin; } WallK;   /* bay..Tst: storey tile of the last bay */
 #ifndef HOST
 _Static_assert(offsetof(WallK, H) == 4 && offsetof(WallK, bay) == 16 && offsetof(WallK, Tst) == 28 && offsetof(WallK, Tgr) == 36
-               && HORIZON == 80, "wallcol.s");
+               && offsetof(WallK, rmin) == 40 && HORIZON == 80, "wallcol.s");
 void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt, u32 dvt0, int mv, int tu);   /* wallcol.s */
 #else
 static __attribute__((noinline)) void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt, u32 dvt0, int mv, int tu)
@@ -503,7 +505,7 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
     int ua = 0, ub = 0, blk = -1, cstart = 0;
     u32 dva = 0, dvb = 0; int izb_last = -1;             /* dvb = K / izb_last: reused when the next block starts there */
 
-    WallK K = { &wall_styles[style], H, camh, seed, -1, 0, 0, 0, -1, 0 };
+    WallK K = { &wall_styles[style], H, camh, seed, -1, 0, 0, 0, -1, 0, rmin };
     for (int c = c0; c < c1; c++, iz += izstep, uz += uzstep OC_STEP) {
         int ym = col_ymax[c];
         if (ym < 0) continue;
@@ -574,6 +576,8 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
         dvt >>= mip;
         /* Each variant has a two-bit mip, two-bit fog and one light bit. */
         const unsigned variants = fog | (light << 8) | (light << 16) | (mip * 0x1011);
+        /* tex_column starts at row rmin when rs is above it (rows above rmin are never shown); the block
+           set-up above still runs for such columns: it anchors u for the next ones */
         tex_column(&K, col + rs * SCR_W, rs, re, izc, dvt, dvt0, variants, (u * 5) >> 3);
     }
 }
@@ -607,16 +611,30 @@ static __attribute__((noinline)) int bld_list(void)
        full chunk range fits in signed 32-bit products. */
     const int lx = (62*C->c + FX*C->s) >> 4, ly = (62*C->s - FX*C->c) >> 4;
     const int rx = (62*C->c - FX*C->s) >> 4, ry = (62*C->s + FX*C->c) >> 4;
+    /* the chunks in view, sorted near to far by their centres, so that most buildings go in at (or near)
+       the end of the list: the sorted result does not depend on this order (keys are unique) */
+    u32 ck[(2 * (FARZ >> 10) + 3) * (2 * (FARZ >> 10) + 3)];
+    int nc = 0;
     for (int bj = bjs; bj != bje; bj += dj)
     for (int bi_ = bis; bi_ != bie; bi_ += di) {
-    int i = nm_bstart[bj * NM_NC + bi_], ie = nm_bstart[bj * NM_NC + bi_ + 1];
-    if (i == ie) continue;
+    const int ci = bj * NM_NC + bi_;
+    if (nm_bstart[ci] == nm_bstart[ci + 1]) continue;
     {   /* the whole chunk out of view? Its buildings all lie within cr of its centre (chunk_reach, render_init) */
-        int xm, zm; const int cr = chunk_reach[bj * NM_NC + bi_];
+        int xm, zm; const int cr = chunk_reach[ci];
         to_cam((bi_ << 10) + 512, (bj << 10) + 512, &xm, &zm);
         if (zm + cr < NEARZ) continue;
         if ((xm - cr) * FX > (zm + cr) * 62 || (-xm - cr) * FX > (zm + cr) * 62) continue;
+        int ax = (bi_ << 10) + 512 - cx, ay = (bj << 10) + 512 - cy;
+        ax = ax < 0 ? -ax : ax; ay = ay < 0 ? -ay : ay;
+        u32 key = ((u32)(ax > ay ? ax + (ay >> 1) : ay + (ax >> 1)) << 12) | (u32)ci;
+        int j = nc++;
+        while (j > 0 && ck[j - 1] > key) { ck[j] = ck[j - 1]; j--; }
+        ck[j] = key;
     }
+    }
+    for (int q = 0; q < nc; q++) {
+    const int ci = ck[q] & 4095;
+    int i = nm_bstart[ci], ie = nm_bstart[ci + 1];
     for (; i < ie; i++) {
         const NmBld *b = &nm_blds[i];
         /* Two aligned ROM reads cover the entire bounding box. Keep
@@ -1259,7 +1277,7 @@ __attribute__((section(".romcode"))) static void check_city(void)
     static int bottom, seen;
     int same = seen && C->x == last.x && C->y == last.y && C->c == last.c &&
                C->s == last.s && C->h == last.h && C->gh == last.gh &&
-               bottom == ground_bottom;
+               bottom == ground_bottom && rmin == rmin_req;
     reuse_city = same && backdrop_valid;
     save_city = same && !backdrop_valid;
     if (!same) {
@@ -2303,6 +2321,7 @@ __attribute__((section(".romcode"))) void render_prep(const Camera *cam, const S
 #endif
     hill_prep();
 #endif
+    rmin = ytop >= rmin_req ? rmin_req : 0;
     prepare_columns();
     prepare_sprites(spr, nspr);
 }

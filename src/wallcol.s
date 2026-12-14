@@ -22,6 +22,10 @@ tex_column:
     mov     r7, r0                      @ r7 K
     mov     r11, r1                     @ r11 p
     mov     r10, r2                     @ r10 cr
+    ldr     r12, [r0, #40]              @ K->rmin: rows above it are never shown (on foot): start there
+    cmp     r2, r12
+    blt     .Lrmin
+.Lrminok:
     add     r3, r3, #1
     str     r3, [sp, #RE1]
     add     r12, sp, #IZC
@@ -267,6 +271,15 @@ tex_column:
     add     sp, sp, #8
     pop     {r4-r11, lr}
     bx      lr
+@ start at row rmin (r12) instead of cr (r2): skip the rows between, or return when none is left
+.Lrmin:
+    cmp     r12, r3
+    bgt     .Ldone
+    sub     r2, r12, r2
+    rsb     r2, r2, r2, lsl #4
+    add     r11, r11, r2, lsl #4        @ p += (rmin - cr) * 240
+    mov     r10, r12
+    b       .Lrminok
 
 @ ---- texel column x of tile r0 at this mip, both fog variants: r1 x -> r2 ce, r3 co (clobbers r0, r1, r12)
 .Ltile:

@@ -437,11 +437,15 @@ int main(void)
         /* the radar picture goes to its own buffer, so it is built while the last frame may still be
            waiting for its flip (time that would otherwise be spent idle) */
         int part = frame_n++ & 3, radar_new = part == 3;
+        int hide = g_hud.title || g_hud.dlg_l1 || g_hud.menu_n || g_hud.shop || g_hud.mini || g_hud.stats_n || g_hud.map || g_hud.garage_open;
+        int pitch = !hide && !g_hud.in_car;
+        {   /* on foot the top FOOT_SHIFT frame-buffer rows are never displayed (foot_rows), so skip them */
+            extern int rmin_req;
+            rmin_req = pitch && !GROUND_LIGHTS ? FOOT_SHIFT : 0;
+        }
         if (city) { radar_build(radar_buf, part); render_prep(&cam, sprs, nobj); }   /* hidden on the 2D screens */
         while (flip_req) ;
         u16 *back = (REG_DISPCNT & 0x0010) ? PAGE0 : PAGE1;
-        int hide = g_hud.title || g_hud.dlg_l1 || g_hud.menu_n || g_hud.shop || g_hud.mini || g_hud.stats_n || g_hud.map || g_hud.garage_open;
-        int pitch = !hide && !g_hud.in_car;
         {   int pg = back == PAGE0 ? 0 : 1;              /* this page shows with frame-select = pg */
 #if GROUND_LIGHTS
             beam_on[pg] = (city) ? (u8)game_beam(beam_tab[pg], beam_lv[pg], &cam) : 0;
