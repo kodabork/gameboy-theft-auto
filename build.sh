@@ -64,8 +64,10 @@ clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/lanez.s -o build/lanez_bin.o
 clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/tring.s -o build/tring_bin.o
 clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/textures.s -o build/textures_bin.o
 clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/sprpack.s -o build/sprpack_bin.o
+# the old grid map's ground data (coast ring, lane tables, its radar) is not used by the new map
+OLDMAP_O="build/terrain_bin.o build/lanez_bin.o build/tring_bin.o"; [ -n "$NEWMAP" ] && OLDMAP_O=
 ld.lld -T src/gba.ld -o build/steelharbor.elf build/crt0.o build/vfill.o build/wallcol.o $HILLS_O build/gba_main.o build/game.o build/world.o \
-    build/render.o build/tables.o build/divmod.o build/libc.o build/assets.o build/sound.o build/hud.o build/collide.o build/terrain.o build/terrain_bin.o build/lanez_bin.o build/tring_bin.o build/logo.o build/portraits.o build/interiors.o build/minigames.o build/minigame_art.o build/club_art.o build/textures.o build/textures_bin.o build/hudart.o build/sprpack_bin.o $NM_O
+    build/render.o build/tables.o build/divmod.o build/libc.o build/assets.o build/sound.o build/hud.o build/collide.o build/terrain.o $OLDMAP_O build/logo.o build/portraits.o build/interiors.o build/minigames.o build/minigame_art.o build/club_art.o build/textures.o build/textures_bin.o build/hudart.o build/sprpack_bin.o $NM_O
 if command -v llvm-objdump >/dev/null 2>&1; then python3 tools/check_vram.py build/steelharbor.elf; fi
 llvm-objcopy -O binary build/steelharbor.elf build/steelharbor.gba
 python3 tools/fixrom.py build/steelharbor.gba "$LOGO_ROM"

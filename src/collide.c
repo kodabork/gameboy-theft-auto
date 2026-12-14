@@ -6,12 +6,8 @@
 #include "newmap.h"
 #endif
 
-#ifndef HOST
-#ifdef NEWMAP
-#define OLDMAP_FN __attribute__((section(".romcode")))   /* the old map's coast ring: never read on the new map */
-#else
+#if !defined(HOST) && !defined(NEWMAP)               /* the old map's coast ring (the new map never reads it: its data is not linked) */
 #define OLDMAP_FN
-#endif
 OLDMAP_FN int tm_cell(int u, int v)               /* packed terrain_m (ground.h) */
 {
     unsigned b = (unsigned)(u - TRING_A), r = (unsigned)(v - TRING_A);
