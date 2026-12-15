@@ -24,7 +24,6 @@
     .equ RS_DLON, 20
     .equ RS_ZT, 24
     .equ RS_SB, 28
-    .equ RS_OK, 30
     .equ RS_LANES, 31
     .equ FR, 36                         @ 9 pushed registers + 36 = 72 bytes, 8-byte aligned
     .equ CELL, 0x200000
@@ -94,13 +93,12 @@ nm_run_a:
     add     r12, lr, r12, lsl #4        @ the segment
     ldr     lr, [sp, #RS_SEG]
     cmp     r12, lr
+    beq     .Lwide                      @ same segment, registers still live
+    bic     lr, lr, #1                  @ background tag: reload saved state
+    cmp     r12, lr
     bne     .Lsegnew
-    ldrb    lr, [sp, #RS_OK]            @ same segment as the last cell, and no background cell since:
-    cmp     lr, #0                      @ r7 (stepped every pixel), r8 and r9 still hold its values
-    bne     .Lwide
 .Lsegload:
-    mov     lr, #1
-    strb    lr, [sp, #RS_OK]
+    str     r12, [sp, #RS_SEG]
     ldr     r8, [sp, #RS_DLAT]
     ldr     r9, [sp, #RS_ZT]
     ldr     r12, [sp, #RS_P0]
@@ -209,18 +207,6 @@ nm_run_a:
     cmp     r2, r10, lsl #21
     cmpcc   r3, r10, lsl #21
     cmpcc   r0, r1
-    bcs     .Lodd
-    ldrb    r12, [r9, r7, asr #15]
-    cmp     r12, #0x80
-    blhs    .Ldetail
-    strb    r12, [r0, #240]
-    strb    r12, [r0], #2
-    add     r7, r7, r8
-    add     r2, r2, r4
-    add     r3, r3, r5
-    cmp     r2, r10, lsl #21
-    cmpcc   r3, r10, lsl #21
-    cmpcc   r0, r1
     bcc     .Lpair0
     b       .Lchk
 
@@ -285,8 +271,6 @@ nm_run_a:
     ldrb    r12, [lr, r12]
     add     r12, r12, r3
     strb    r12, [sp, #24+RS_SB]
-    mov     r12, #1
-    strb    r12, [sp, #24+RS_OK]
     sub     r7, r7, r0, lsl #16
     mov     r0, r0, lsr #16
     sub     r8, r8, r0, lsl #16
@@ -345,11 +329,12 @@ nm_run_a:
     and     r7, r12, #255
 .Lbgc:
     local_xy 21,1
-    mov     r8, #0
-    strb    r8, [sp, #RS_OK]
-.Lbg0:
+    ldr     r8, [sp, #RS_SEG]
+    orr     r8, r8, #1
+    str     r8, [sp, #RS_SEG]
     cmp     r6, #0
-    strbmi  r7, [r0, #240]
+    bmi     .Lpairbg
+.Lbg0:
     add     r12, r7, r6
     strb    r12, [r0], #2
     add     r2, r2, r4
@@ -358,8 +343,6 @@ nm_run_a:
     cmpcc   r3, #CELL
     cmpcc   r0, r1
     bcs     .Lodd
-    cmp     r6, #0
-    strbmi  r7, [r0, #240]
     add     r12, r7, r6, ror #16
     strb    r12, [r0], #2
     add     r2, r2, r4
@@ -370,10 +353,19 @@ nm_run_a:
     bcc     .Lbg0
     b       .Lchk
 
+.Lpairbg:
+    strb    r7, [r0, #240]
+    strb    r7, [r0], #2
+    add     r2, r2, r4
+    add     r3, r3, r5
+    cmp     r2, #CELL
+    cmpcc   r3, #CELL
+    cmpcc   r0, r1
+    bcc     .Lpairbg
+    b       .Lchk
 .Ldone:
     add     sp, sp, #FR
-    pop     {r4-r11, lr}
-    bx      lr
+    pop     {r4-r11, pc}
 
 @ ---- zone codes 0xF0.. : side surfaces and dashes (r12 in: code in the low byte, out: palette index)
 .Lspecial:

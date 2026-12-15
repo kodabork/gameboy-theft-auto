@@ -298,6 +298,12 @@ for tile, t in enumerate(tiles):
     for l in (0, 1):
         for fg in range(4):
             for m, img in enumerate(ms):
+                # A fogged wall starts beyond the base mip. Fog 2 and
+                # above start beyond mip 1 as well. See tex_interpolate
+                # for the grazing-angle correction at block ends.
+                if (fg and m == 0) or (fg >= 2 and m == 1):
+                    offs.append(0)
+                    continue
                 q = quant(variant(img, l, fg), amp=0)
                 if lights[m] is not None:
                     q[lights[m]] = 73 + 2*fg

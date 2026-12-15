@@ -11,8 +11,6 @@ MEMORY {
     GAP0 (rx) : ORIGIN = 0x06009600, LENGTH = 0xA00
     GAP1 (rx) : ORIGIN = 0x06013600, LENGTH = 0xA00
     GAP2 (rx) : ORIGIN = 0x06016080, LENGTH = 0xF80
-    /* OBJ tiles 896..1023: the portrait tiles, unused while SHOW_PORTRAITS is 0 */
-    GAP3 (rx) : ORIGIN = 0x06017000, LENGTH = 0x1000
     EWRAM (rwx) : ORIGIN = 0x02000000, LENGTH = 256K
 }
 SECTIONS {
@@ -23,8 +21,6 @@ SECTIONS {
         *(EXCLUDE_FILE(*render.o *collide.o) .rodata .rodata.*)
         . = ALIGN(4);
     } > ROM
-    /* Map an absolute byte-texture pointer to its paired halfword. */
-    tex_pair_bias = ABSOLUTE(tex_pairs) - 2 * ABSOLUTE(tex_pixels);
     .iwram : {
         __iwram_start = .;
         *render.o(.text .text.* .rodata .rodata.*)
@@ -57,13 +53,6 @@ SECTIONS {
         __fast2_end = .;
     } > GAP2 AT > ROM
     __fast2_lma = LOADADDR(.fast2);
-    .fast3 : {
-        __fast3_start = .;
-        *(.fast3)
-        . = ALIGN(4);
-        __fast3_end = .;
-    } > GAP3 AT > ROM
-    __fast3_lma = LOADADDR(.fast3);
     .bss (NOLOAD) : {
         __bss_start = .;
         *(.bss .bss.* COMMON)

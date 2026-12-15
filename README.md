@@ -53,33 +53,53 @@ background.
 
 ### Driving performance
 
-The same 600 scripted daytime frames in Close averaged **26.62 FPS**, up
-from 26.08 FPS. No daytime frame in either sample took four display
-refreshes. The GBA profiler uses a fixed simulation step to compare the
-same drive across builds. Individual frames still fall below 23 FPS.
-Sustained 30 FPS and physical GBA validation remain open.
+The five daytime drives in Close averaged **30.14 FPS** over 600 frames,
+up from 30.01 FPS. They used 1,189 refreshes, down from 1,194. Of those
+frames, 45 took one refresh, 521 took two and 34 took three. The hill
+bends remain the slowest daytime drive. The goal of 35 FPS requires
+1,023 refreshes or fewer over the same 600 frames.
+
+The GBA profiler uses a fixed simulation step. The table counts whole
+display refreshes between flips because a page can change partway
+through VBlank. Elapsed cycles across the five samples also give
+30.14 FPS. Set `CHECK_FLIPS=1` to detect changes outside VBlank or
+multiple flips within one VBlank. Hardware performance is unverified.
 
 | Route | Frames | Previous FPS | Current FPS |
 |---|---:|---:|---:|
-| City | 96 | 25.71 | 26.30 |
-| Hills | 76 | 26.39 | 27.02 |
-| Cliffside | 76 | 28.73 | 28.91 |
-| Gull Island | 186 | 26.33 | 26.83 |
-| Hill bends | 166 | 24.85 | 25.49 |
+| City | 96 | 29.40 | 29.40 |
+| Hills | 76 | 30.47 | 30.67 |
+| Cliffside | 76 | 33.88 | 33.88 |
+| Gull Island | 186 | 30.03 | 30.19 |
+| Hill bends | 166 | 28.66 | 28.82 |
 
-Separate 186-frame checks averaged 26.64 FPS at dusk and 24.74 FPS at
-night, up from 25.48 and 24.10 respectively. Two dusk frames took four
-refreshes, down from three.
+Separate 186-frame checks used the same driving inputs. Each row is
+excluded from the five-route average. Use the route name with
+`ROUTE` in `tools/bench.sh` for both `--start-flags` and timing.
 
-The renderer packs wall depth, roof position and guard rail presence
-into one word per column. Below the last wall edge it can draw clear
-road rows without rechecking coverage. During turns it reuses only
-undamaged sky rows that match at both bearings. Traffic and shop
-queries also skip distant candidates before their detailed checks.
+| Area | Route | FPS |
+|---|---|---:|
+| Industrial | `industrial` | 37.03 |
+| Brookside | `brookside` | 30.77 |
+| Seaside | `seaside` | 36.91 |
+| Old Town | `oldtown` | 29.47 |
+| Gull Island at dusk | `dusk` | 29.94 |
+| City at night | `night` | 27.91 |
 
-Across seven drives, all 5,444 comparable framebuffer hashes and recorded
-car states matched the preceding build. A separate city run matched
-all 636 comparable completed radar updates.
+The retail ROM occupies **29,110,416 bytes**, down by 2,761,236 bytes.
+The default build omits the old grid map’s radar, lane tables and
+coastline data. The current map, sprites and textures are unchanged.
+The build rejects padded images of 30,000,000 bytes or more.
+
+The texture generator omits fine mip levels beyond their fog range. At
+grazing edges the renderer checks the actual depth if interpolation
+would select an omitted level. Paired wall samples use precomputed
+pointers, and short camera turns reuse matching sky rows.
+
+All 10,031 comparable framebuffer hashes and recorded car states
+matched the preceding build across the eleven drives. A separate
+city run matched 735 radar updates. A mixed driving, walking and
+pause-menu run matched all 669 frames.
 
 Street textures include fire escape ladders, recessed
 door panels and garage windows, with less texture noise at a distance.
@@ -322,6 +342,11 @@ Run `tools/test_gameplay.sh` for the host gameplay tests. Use `tools/bench.sh pa
 for the standard 460-frame drive. For a dedicated automatic drive on hardware, build with
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
+
+## What's new in v2.2
+- Stability: the Game Boy's work memory (EWRAM) now runs at Nintendo's normal speed. The faster,
+  out-of-spec setting passed its check at power-on but is the likely cause of crashes after 15-20
+  minutes of play on real hardware (garbage on screen, then lines, then a freeze). About 3% slower.
 
 ## What's new in v2.1
 - **Minigames from the title screen.** The main menu has a new **MINIGAMES** entry: pick bowling, pool

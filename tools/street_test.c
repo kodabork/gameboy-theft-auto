@@ -36,6 +36,23 @@ int main(int argc, char **argv)
                 found = 1;
             }
         }
+        /* Every short turn must preserve exactly the matching prefix,
+           including turns crossing north. The same prefix applies in reverse. */
+        FILE *turns = fopen("test_skyturn.bin", "rb");
+        assert(turns);
+        for (int d = 1; d <= 32; d++) {
+            for (int x = 0; x < 1024; x++) {
+                int y = (x+d) & 1023;
+                int rows = fgetc(turns);
+                assert(rows >= 0 && rows <= 80 && !(rows & 1));
+                for (int k = 0; k < rows/2; k++)
+                    assert(sky_panorama[x*41+k] == sky_panorama[y*41+k]);
+                if (rows < 80)
+                    assert(sky_panorama[x*41+rows/2] != sky_panorama[y*41+rows/2]);
+            }
+        }
+        assert(fgetc(turns) == EOF);
+        fclose(turns);
         int distinct = 0;
         for (int x = 0; x < 1024; x++) {
             for (int y = 0; y <= HORIZON; y++) {
@@ -117,11 +134,70 @@ int main(int argc, char **argv)
                 for (int x = b->x0 >> 6; x <= (b->x1 >> 6); x++)
                     if (!(grid[y*stride + (x >> 2)] & (2 << ((x & 3)*2)))) return 1;
         }
+        /* Compare the camera's endpoint rejection and lazy sampling
+           with individual collision queries around the whole map. */
+        for (int a = 0; a < 4096; a++) {
+            int tx = M(20) + (a * 7919) % (NM_UNITS - M(40));
+            int ty = M(20) + (a * 12347) % (NM_UNITS - M(40));
+            int c = icos(a), s = isin(a), n = 6 + a % 31;
+            int q = 0;
+            for (; q < n; q++) {
+                int t = M(1) + q * M(0.5);
+                if (world_point_blocked(tx - ((c * t) >> 14), ty - ((s * t) >> 14), M(0.6))) break;
+            }
+            assert(world_first_blocked(tx, ty, c, s, n, M(0.6)) == q);
+        }
+        /* The packed pair filter reserves a signed byte per axis.
+           Check every model, including the longest pair in the fleet. */
+        for (int i = 0; i < CAR_NSETS; i++)
+            assert(2 * car_dims[i][0] + M(0.5) <= 127);
+        /* Cover every offset within a grid cell, including wraparound
+           at the 256 m boundary. All four inclusive corners must pass. */
+        near_cars[0] = 0;
+        n_near = 1;
+        for (int x = 3968; x < 4224; x++)
+        for (int y = 3968; y < 4224; y++) {
+            cars[0].x = Q8(x);
+            cars[0].y = Q8(y);
+            pack_car_positions();
+            for (int dx = -M(4.5); dx <= M(4.5); dx += M(9))
+            for (int dy = -M(4.5); dy <= M(4.5); dy += M(9))
+                assert(car_cells[((y + dy) >> 8) & 15] & (1u << (((x + dx) >> 8) & 15)));
+        }
+        puts("All vehicle bounds and pedestrian grid offsets passed");
         puts("Collision grid covers every water cell, building and rail");
         return 0;
     }
 #endif
     game_init(); new_game_state(); gstate = GS_PLAY; mission = NMISSIONS;      /* free roam */
+    if (argc > 1 && !strcmp(argv[1], "distances")) {
+        /* These slots change after the proximity scan but before their
+           update. Poison the old distances so stale reads always fail. */
+        Car car = { .x = pl.x, .y = pl.y };
+        peds[0].active = 0;
+        for (int i = PED_CREW0; i < PED_MISSION0; i++) peds[i].active = 0;
+        nearby_lists(plx(), ply());
+        ped_distance[0] = -1;
+        for (int i = PED_CREW0; i < PED_MISSION0; i++) ped_distance[i] = -1;
+        eject_driver(&car);
+        crew_exit(&car);
+        assert(peds[0].active && peds[PED_CREW0].active);
+        for (int i = 0; i < MAX_PEDS; i++) {
+            Ped *p = &peds[i];
+            if (p->active)
+                assert(ped_distance[i] == dist_approx((p->x >> 8) - plx(), (p->y >> 8) - ply()));
+        }
+        Ped *cop = &peds[PED_CREW0];
+        cop->x = peds[0].x; cop->y = peds[0].y; cop->tgt = 0;
+        peds[0].crim = 1;
+        ped_distance[0] = -1;
+        street_copchase(cop, TICKS / 20);
+        assert(cop->tgt == -1);
+        assert(!peds[0].active || ped_distance[0] ==
+               dist_approx((peds[0].x >> 8) - plx(), (peds[0].y >> 8) - ply()));
+        puts("Pedestrian distances refreshed after ejection, crew exit and arrest");
+        return 0;
+    }
     if (argc > 1 && !strcmp(argv[1], "doors")) {
         /* Alternate camera and radar queries right at the cache limits.
            Compare the ordered matches with a full shop scan. */
@@ -382,6 +458,7 @@ int main(int argc, char **argv)
         }
         for (int f = 0; f < 20 * 45 && count < PED_CIV_END; f++) {
             frame_no++;
+            nearby_lists(plx(), ply());
             pack_car_positions();
             update_peds(TICKS / 20);
             for (int i = 0; i < PED_CIV_END; i++) {

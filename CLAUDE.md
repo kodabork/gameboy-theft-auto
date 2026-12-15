@@ -105,8 +105,8 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
   after frame b; `-DDEBUG_SWEEP` (with BENCH_N/K for the intro) visits every grid crossing in 4
   directions and every 6th coast waypoint, 8 frames each, and stores ticks/4 per sample in SRAM (u16;
   read with `SRAM_FILE`); `-DSWEEP_ONLY=s` parks at sample s (for `PROF`); `-DDIV_TEST` checks the
-  division helpers (result in SRAM); `-DWAITCNT_VAL=..`; `-DEWRAM_SLOW` keeps EWRAM at 2 wait states
-  (since v1.1 the default is 1 wait state: `ewram_fast` in gba_main.c, with a boot pattern test that falls back). `ROMOPT=-O1 ./build.sh` changes the Thumb files' optimisation.
+  division helpers (result in SRAM); `-DWAITCNT_VAL=..`; `-DEWRAM_FAST` turns on EWRAM 1 wait state
+  (`ewram_fast` in gba_main.c; it was the default from v1.1 until the owner's GBA crashed after 15-20 minutes of play: off by default since, see "Hardware stability"). `ROMOPT=-O1 ./build.sh` changes the Thumb files' optimisation.
 - gbaprof extras: `WAITPC=addr` (busy time per frame), `STACK=1` also prints where the stack was
   deepest and writes `stackdump.bin` (return addresses on the stack at that moment).
 - Assembly in `src/vfill.s` (IWRAM): `vfill`/`vfill2` (wall bands; remainder by computed jump),
@@ -179,6 +179,10 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
 - Speed (bench.sh, Old Town start, which has a hill): flat 22.56 fps, hills 22.01 by day; night 21.48 / 20.93. North edge road: 18.33 / 18.13. Every speed change kept the 3D view pixel-identical (`cmpdump.sh` in the scratchpad compares frame dumps of two ROMs).
 - Game side: `ground_h` / `ground_rise3` (ground.h); the camera boom skips its ground checks when no height sample near it is high enough (`boom_bank`, exact); `water_out` (world.c, Thumb) is the rare push out of the water.
 - IWRAM: `__bss_end` 0x7714 with hills (0x722C without); deepest stack seen 0x7A30 (bench drive, minigames, shops).
+
+## Hardware stability (crash after 15-20 minutes)
+- The owner's GBA crashed after 15-20 minutes of play (garbage on screen, then lines, then a freeze) with EWRAM at 1 wait state (0x0E000020). Eight 25-minute gbaprof runs with write traps (IWRAM code, VRAM code gaps, past `__ewbss_end`), the stack check and the flip check found no software fault, so the out-of-spec EWRAM timing (passes the boot test cold, can fail warm) is the most likely cause (to be confirmed on the owner's GBA). EWRAM now stays at Nintendo's 2 wait states (0x0D000020); `-DEWRAM_FAST` brings the old setting back for tests only. Cost about 3% (gbaprof: drive 32.3 -> 31.3, foot 30.6 -> 29.6).
+- If it still crashes: also use ROM wait states 3/1 (`EXTRA_CF="-DWAITCNT_VAL=0x4317"`, commercial default), about 3% more.
 
 ## Memory budget
 - **IWRAM:** the stack sits at 0x7E00. v0.48: `__bss_end` 0x739C, deepest stack about 0x77F0 (check both with `STACK=1` after any IWRAM change). Keep `__bss_end` (`llvm-nm build/steelharbor.elf | grep __bss_end`) at or below about 0x7400 (v0.20: 0x6A5C, after `g_world` moved to EWRAM; v0.31: 0x6CDC, after the radar icons moved to ROM). render.o, collide.o and sound.o code lives in IWRAM; code that runs once or rarely goes in ROM with `__attribute__((section(".romcode")))`.

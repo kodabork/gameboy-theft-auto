@@ -5,10 +5,17 @@
 set -e
 cd "$(dirname "$0")"
 mkdir -p build
-python3 tools/gen_tables.py src/tables.c
+python3 tools/gen_tables.py src/tables.c build/skyturn.bin
 [ -f build/terrain.bin ] && [ build/terrain.bin -nt tools/gen_terrain.py ] || python3 tools/gen_terrain.py build/terrain.bin src/terrain.c src/terrain.h
-[ -f build/tring.bin ] && [ build/tring.bin -nt build/terrain.bin ] && [ build/tring.bin -nt tools/pack_terrain.py ] || python3 tools/pack_terrain.py build/terrain.bin build/tring.bin
-[ -f build/laneside.bin ] && [ build/laneside.bin -nt build/terrain.bin ] && [ build/laneside.bin -nt tools/gen_lanez.py ] || python3 tools/gen_lanez.py build/terrain.bin build/lanering.bin build/laneside.bin
+# The new map is the default since v1.4; NEWMAP=0 ./build.sh builds the old grid map. gen_map.py writes the data and src/newmap_gen.h.
+NEWMAP=${NEWMAP:-1}; [ "$NEWMAP" = 0 ] && NEWMAP=
+# Only the grid map reads the coast ring, lane tables and old radar.
+GRID_O=
+if [ -z "$NEWMAP" ]; then
+    [ -f build/tring.bin ] && [ build/tring.bin -nt build/terrain.bin ] && [ build/tring.bin -nt tools/pack_terrain.py ] || python3 tools/pack_terrain.py build/terrain.bin build/tring.bin
+    [ -f build/laneside.bin ] && [ build/laneside.bin -nt build/terrain.bin ] && [ build/laneside.bin -nt tools/gen_lanez.py ] || python3 tools/gen_lanez.py build/terrain.bin build/lanering.bin build/laneside.bin
+    GRID_O="build/terrain_bin.o build/lanez_bin.o build/tring_bin.o"
+fi
 # next version: photoreal mesh cars and people, lit by a free CC0 street HDRI (art/hdri)
 export NEXT_ASSETS=1 CAR_PR=1 PEOPLE_PR=1 CAR_HDRI="${CAR_HDRI:-$PWD/art/hdri/wide_street_01_1k.hdr}"
 [ -x tools/raster ] && [ tools/raster -nt tools/raster.c ] || cc -O2 -o tools/raster tools/raster.c -lm
@@ -33,8 +40,6 @@ fi
 if [ ! -f build/chase.bin ] || [ build/finished.raw -nt build/chase.bin ] || [ tools/chase_views.py -nt build/chase.bin ]; then
     python3 tools/chase_views.py src/assets.c build/finished.raw build/chase.bin
 fi
-# The new map is the default since v1.4; NEWMAP=0 ./build.sh builds the old grid map. gen_map.py writes the data and src/newmap_gen.h.
-NEWMAP=${NEWMAP:-1}; [ "$NEWMAP" = 0 ] && NEWMAP=
 NM_O=
 if [ -n "$NEWMAP" ]; then
     EXTRA_CF="$EXTRA_CF -DNEWMAP"
@@ -56,18 +61,18 @@ for f in render collide sound; do clang $CF -marm -c src/$f.c -o build/$f.o; don
 for f in crt0 divmod assets_bin; do :; done
 clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/crt0.s -o build/crt0.o
 clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/divmod.s -o build/divmod.o
-clang --target=arm-none-eabi -mcpu=arm7tdmi $HILLS_AS -c src/vfill.s -o build/vfill.o && clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/wallcol.s -o build/wallcol.o
+clang --target=arm-none-eabi -mcpu=arm7tdmi $HILLS_AS -c src/vfill.s -o build/vfill.o && clang --target=arm-none-eabi -mcpu=arm7tdmi $HILLS_AS -c src/wallcol.s -o build/wallcol.o
 HILLS_O=build/hills.o                                   # hills are on unless EXTRA_CF has -DNO_HILLS
 case "$EXTRA_CF" in *NO_HILLS*) HILLS_O= ;; *) clang --target=arm-none-eabi -mcpu=arm7tdmi $HILLS_AS -c src/hills.s -o build/hills.o ;; esac
-clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/terrain.s -o build/terrain_bin.o
-clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/lanez.s -o build/lanez_bin.o
-clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/tring.s -o build/tring_bin.o
+if [ -n "$GRID_O" ]; then
+    for f in terrain lanez tring; do
+        clang --target=arm-none-eabi -mcpu=arm7tdmi -c "src/$f.s" -o "build/${f}_bin.o"
+    done
+fi
 clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/textures.s -o build/textures_bin.o
 clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/sprpack.s -o build/sprpack_bin.o
-# the old grid map's ground data (coast ring, lane tables, its radar) is not used by the new map
-OLDMAP_O="build/terrain_bin.o build/lanez_bin.o build/tring_bin.o"; [ -n "$NEWMAP" ] && OLDMAP_O=
 ld.lld -T src/gba.ld -o build/steelharbor.elf build/crt0.o build/vfill.o build/wallcol.o $HILLS_O build/gba_main.o build/game.o build/world.o \
-    build/render.o build/tables.o build/divmod.o build/libc.o build/assets.o build/sound.o build/hud.o build/collide.o build/terrain.o $OLDMAP_O build/logo.o build/portraits.o build/interiors.o build/minigames.o build/minigame_art.o build/club_art.o build/textures.o build/textures_bin.o build/hudart.o build/sprpack_bin.o $NM_O
+    build/render.o build/tables.o build/divmod.o build/libc.o build/assets.o build/sound.o build/hud.o build/collide.o build/terrain.o $GRID_O build/logo.o build/portraits.o build/interiors.o build/minigames.o build/minigame_art.o build/club_art.o build/textures.o build/textures_bin.o build/hudart.o build/sprpack_bin.o $NM_O
 if command -v llvm-objdump >/dev/null 2>&1; then python3 tools/check_vram.py build/steelharbor.elf; fi
 llvm-objcopy -O binary build/steelharbor.elf build/steelharbor.gba
 python3 tools/fixrom.py build/steelharbor.gba "$LOGO_ROM"

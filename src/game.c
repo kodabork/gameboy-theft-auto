@@ -10,6 +10,9 @@
 #include "assets.h"
 #include "sound.h"
 #include "minigames.h"
+#ifdef HOST
+#include <assert.h>
+#endif
 static u16 cop_model(void);
 
 #define TICKS 16384                 /* dt units per second */
@@ -129,7 +132,7 @@ static int impact;
 static u16 keys_prev;
 static int prev_step;
 static u32 frame_no, frame_time;          /* frame_time: game clock in TICKS, for idle breathing */
-static u8 near_cars[MAX_CARS]; static int n_near;   /* active cars within ~70 m of the player */
+static u8 near_cars[MAX_CARS+1]; static int n_near;   /* active cars within ~70 m of the player */
 EWRAM_BSS GameHud g_hud;
 
 #define AINL static inline __attribute__((always_inline))
@@ -406,10 +409,7 @@ FAST_CODE(0) static int ped_ahead(const Car *c)
     return 0;
 }
 
-#if defined(NEWMAP) && !defined(HOST)
-__attribute__((target("arm"), section(".iwram"), noinline))      /* ARM in IWRAM: every traffic car, every frame */
-#endif
-static int obstacle_ahead(int self, const Car *c)
+FAST_CODE(0) static int obstacle_ahead(int self, const Car *c)
 {
     int hx = icos(c->head >> 8), hy = isin(c->head >> 8);
     int cx = c->x >> 8, cy = c->y >> 8;
@@ -417,10 +417,10 @@ static int obstacle_ahead(int self, const Car *c)
         int i = k < 0 ? -1 : near_cars[k];
         if (i == self) continue;
         int ox, oy;
-        if (i < 0) { if (pl.in_car >= 0) continue; ox = pl.x >> 8; oy = pl.y >> 8; }
+        if (i < 0) { if (pl.in_car >= 0) continue; ox = plx(); oy = ply(); }
         else { ox = cars[i].x >> 8; oy = cars[i].y >> 8; }
         int dx = ox - cx, dy = oy - cy;
-        if (dx > M(12) || dx < -M(12) || dy > M(12) || dy < -M(12)) continue;
+        if (iabs(dx) > M(12) || iabs(dy) > M(12)) continue;
         int fwd = (dx * hx + dy * hy) >> 14;
         int lat = (dx * hy - dy * hx) >> 14;
         if (fwd > 0 && fwd < M(11) && lat > -M(1.5) && lat < M(1.5)) return 1;
@@ -490,7 +490,7 @@ static void traffic_rejoin(Car *c)
     }
     lane_point(c->dir, c->road, c->cross, &c->tx, &c->ty);
 }
-FAST_CODE(3) static void update_traffic(int i, int dt)
+static __attribute__((noinline)) void update_traffic(int i, int dt, int nearp)
 {
     Car *c = &cars[i];
     int x = c->x >> 8, y = c->y >> 8;
@@ -501,7 +501,7 @@ FAST_CODE(3) static void update_traffic(int i, int dt)
         int go = iabs(dh) < 1024 ? h + dh / 4 : away;  /* already heading away: keep going, bending off */
         int diff; steer_to(c, x + ((icos(go & 4095) * M(20)) >> 14), y + ((isin(go & 4095) * M(20)) >> 14), 1800, dt, &diff);
         int target = Q8(M(15));
-        if (dist_approx(x - plx(), y - ply()) < M(70) && obstacle_ahead(i, c)) target = Q8(M(3));
+        if (nearp && obstacle_ahead(i, c)) target = Q8(M(3));
         approach_speed(c, target, Q8(M(8)), Q8(M(14)), dt);
         if (c->flee <= 0) { c->flee = 0; traffic_rejoin(c); }
         return;
@@ -525,7 +525,6 @@ FAST_CODE(3) static void update_traffic(int i, int dt)
     if (i == SLOT_MISSION) target = tail_mode ? Q8(M(10)) : Q8(M(17));
     if (i == crim_car) target = Q8(M(16));                    /* a carjacker making off */   /* a fleeing (or unaware, tailed) mission car */
     if (diff > 6 || diff < -6) target = Q8(M(5));
-    int nearp = dist_approx(x - plx(), y - ply()) < M(70);
     if (nearp && c->wait > 0 && obstacle_ahead(i, c)) target = 0;
     /* people in the lane: stop (after a wait, creep at walking pace so a person standing in the road can't jam traffic) */
     if (!NO_PEDSTOP && i != SLOT_MISSION && i != crim_car) {
@@ -542,7 +541,7 @@ FAST_CODE(3) static void update_traffic(int i, int dt)
 static void crew_exit(Car *c);
 
 static void crim_target(int *tx, int *ty, int *spd);
-static void update_police(int i, int dt)
+static __attribute__((noinline)) void update_police(int i, int dt)
 {
     Car *c = &cars[i];
     int tx = plx(), ty = ply(), chasing_crim = wanted == 0 && i == crim_police;
@@ -688,7 +687,7 @@ static const Handling *handling_of(int model)
     return &handling[k < 0 ? 8 : k];
 }
 /* ------------------------------------------------------------ player car */
-static void drive(Car *c, u16 keys, int dt)
+static __attribute__((noinline)) void drive(Car *c, u16 keys, int dt)
 {
     int a = c->head >> 8;
     int ca = icos(a), sa = isin(a);
@@ -955,13 +954,17 @@ FAST_CODE(2) static void update_damage(int dt)
 }
 
 /* separating-axis test between two oriented boxes; resolves overlap and exchanges impulse */
-__attribute__((noinline)) static void collide_pair(Car *A, Car *B)
+__attribute__((noinline)) static void collide_pair(Car *A, Car *B, u32 delta)
 {
     int ahl, ahw, bhl, bhw;
     dims_of(A->model, &ahl, &ahw); dims_of(B->model, &bhl, &bhw);
     int ax = A->x >> 8, ay = A->y >> 8, bx = B->x >> 8, by = B->y >> 8;
     int dx = bx - ax, dy = by - ay;
     int reach = ahl + bhl + M(0.5);
+    /* Test the original substep positions, then the live ones below.
+       Earlier contacts may already have moved either car. */
+    if ((unsigned)((int)(delta & 255) - 128 + reach) > 2u * reach ||
+        (unsigned)((int)(delta >> 16) - 128 + reach) > 2u * reach) return;
     if (dx > reach || dx < -reach || dy > reach || dy < -reach) return;
     int aa = A->head >> 8, ba = B->head >> 8;
     int axes[4][2] = { { icos(aa), isin(aa) }, { isin(aa), -icos(aa) }, { icos(ba), isin(ba) }, { isin(ba), -icos(ba) } };
@@ -1021,23 +1024,25 @@ __attribute__((noinline)) static void collide_pair(Car *A, Car *B)
 
 FAST_CODE(1) static void car_car_collisions(void)
 {
-    /* cheap bounding-square reject first: most pairs are far apart */
-    EWRAM_BSS static int px[MAX_CARS], py[MAX_CARS], pr[MAX_CARS];
+    /* Even two of the longest vehicles fit within 127 units of
+       combined reach. Bias both deltas so one mask tests both axes. */
+    EWRAM_BSS static u32 pos[MAX_CARS];
     for (int a = 0; a < n_near; a++) {
         const Car *c = &cars[near_cars[a]];
-        int hl, hw; dims_of(c->model, &hl, &hw);
-        px[a] = c->x >> 8; py[a] = c->y >> 8; pr[a] = hl + M(0.25);
+        pos[a] = (u32)(c->x >> 8) + ((u32)(c->y >> 8) << 16);
     }
-    for (int a = 0; a < n_near; a++)
+    for (int a = 0; a < n_near; a++) {
+        u32 origin = pos[a] - 0x00800080u;
         for (int b = a + 1; b < n_near; b++) {
-            int reach = pr[a] + pr[b], dx = px[b] - px[a], dy = py[b] - py[a];
-            if ((unsigned)(dx + reach) > 2u * reach || (unsigned)(dy + reach) > 2u * reach) continue;
-            collide_pair(&cars[near_cars[a]], &cars[near_cars[b]]);
+            u32 delta = pos[b] - origin;
+            if (delta & 0xff00ff00u) continue;
+            collide_pair(&cars[near_cars[a]], &cars[near_cars[b]], delta);
         }
+    }
 }
 
 /* is point (x,y) inside car c grown by 'pad'? returns push-out direction + car speed */
-FAST_CODE(3) static int point_vs_car(const Car *c, int x, int y, int pad, int *ox, int *oy)
+static int point_vs_car(const Car *c, int x, int y, int pad, int *ox, int *oy)
 {
     int hl, hw; dims_of(c->model, &hl, &hw);
     hl += pad; hw += pad;
@@ -1239,6 +1244,15 @@ static int ped_nav_rejoin(Ped *p)
 }
 #endif
 /* drop a pedestrian onto a sidewalk near the player but out of sight-range */
+/* nearby_lists measures everyone before traffic steering. The player
+   stays put through update_peds, but a slot can be relocated before
+   its turn by a respawn, arrest, police exit or driver ejection. */
+EWRAM_BSS static int ped_distance[MAX_PEDS];
+static void refresh_ped_distance(const Ped *p)
+{
+    ped_distance[p - peds] = dist_approx((p->x >> 8) - plx(), (p->y >> 8) - ply());
+}
+
 static void place_ped_near(Ped *p, int min_d)
 {
 #ifdef NEWMAP
@@ -1277,6 +1291,7 @@ static void place_ped_near(Ped *p, int min_d)
         if (getenv("PEDDBG2")) printf("place %d,%d edge %d j %d t %d nd %d sr %d P %d,%d -> %d,%d off %d L %d\n", x / 16, y / 16, rf->e, j, t, nd, sr, P[j].x / 16, P[j].y / 16, P[j + 1].x / 16, P[j + 1].y / 16, off, L);
 #endif
         p->down = 0; p->pool = 0; p->state = S_WALK; p->hp = 100; p->run = 0; p->aim = 0; p->active = 1; p->rag = 0; p->crim = 0; p->tgt = -1;
+        refresh_ped_distance(p);
         return;
     }
     return;
@@ -1295,6 +1310,7 @@ static void place_ped_near(Ped *p, int min_d)
         if (dist_approx((p->x >> 8) - plx(), (p->y >> 8) - ply()) > min_d) break;
     }
     p->down = 0; p->pool = 0; p->state = S_WALK; p->hp = 100; p->run = 0; p->aim = 0; p->active = 1; p->rag = 0; p->crim = 0; p->tgt = -1;
+    refresh_ped_distance(p);
 }
 
 /* the body-hit thud, by distance from the player: full up close, fading out by 45 m, silent beyond */
@@ -1449,14 +1465,24 @@ static void ped_shoot_at_player(Ped *p, int dt, int d)
 static void street_mug(Ped *p, int i, int dt);
 static void street_copchase(Ped *p, int dt);
 EWRAM_BSS static u32 car_xy[MAX_CARS];
-FAST_CODE(0) static void pack_car_positions(void)
+/* Each row marks occupied 16 m squares. Wrap every 256 m, so
+   distant aliases can add candidates but never hide a contact. */
+EWRAM_BSS static u16 car_cells[16];
+FAST_CODE(1) static void pack_car_positions(void)
 {
+    for (int row = 0; row < 16; row++) car_cells[row] = 0;
     /* Screen both axes in one subtraction. Packing by addition keeps
        differences exact across a 16-bit boundary. Both biased deltas
        fit in a byte whenever the 4.5 m test below can pass. */
     for (int k = 0; k < n_near; k++) {
         const Car *v = &cars[near_cars[k]];
-        car_xy[k] = (u32)(v->x >> 8) + ((u32)(v->y >> 8) << 16);
+        int x = v->x >> 8, y = v->y >> 8;
+        car_xy[k] = (u32)x + ((u32)y << 16);
+        /* The 9 m box crosses at most one boundary on either axis. */
+        u16 mask = (1u << (((x - M(4.5)) >> 8) & 15)) |
+                   (1u << (((x + M(4.5)) >> 8) & 15));
+        car_cells[((y - M(4.5)) >> 8) & 15] |= mask;
+        car_cells[((y + M(4.5)) >> 8) & 15] |= mask;
     }
 }
 
@@ -1474,7 +1500,10 @@ FAST_CODE(2) static void update_peds(int dt0)
         Ped *p = &peds[i];
         if (!p->active) continue;
         int x = p->x >> 8, y = p->y >> 8;
-        int dpl = dist_approx(x - plx(), y - ply());
+        int dpl = ped_distance[i];
+#ifdef HOST
+        assert(dpl == dist_approx(x - plx(), y - ply()));
+#endif
         int dt = dt0;
         if (dpl > M(45) && p->state == S_WALK && !p->down) {      /* distant walkers: quarter rate */
             if (((frame_no + i) & 3) != 0) continue;
@@ -1558,6 +1587,7 @@ FAST_CODE(2) static void update_peds(int dt0)
         /* cars: slow ones shove pedestrians aside, fast ones knock them down */
         if (dpl > M(70)) continue;
         x = p->x >> 8; y = p->y >> 8;
+        if (!(car_cells[(y >> 8) & 15] & (1u << ((x >> 8) & 15)))) continue;
         u32 origin = (u32)x + ((u32)y << 16) - 0x00800080u;
         for (int k = 0; k < n_near; k++) {
             if ((car_xy[k] - origin) & 0xff00ff00u) continue;
@@ -1599,6 +1629,7 @@ static void crew_exit(Car *c)
         int side = k ? 1 : -1;
         p->x = c->x + Q8(side * ((-isin(a) * M(1.7)) >> 14));
         p->y = c->y + Q8(side * ((icos(a) * M(1.7)) >> 14));
+        refresh_ped_distance(p);
         p->model = PED_COP; p->type = P_COP; p->state = S_CHASE; p->active = 1; p->down = 0; p->rag = 0; p->crim = 0; p->tgt = -1;
         p->hp = 100; p->cd = 128; p->speed = Q8(M(5)); p->head = c->head;
     }
@@ -1849,7 +1880,7 @@ static const u8 w_auto[NWEAP]   = { 0, 0, 1, 0, 0, 0 };
 #define MAX_ROCKETS 3
 typedef struct { int x, y, vx, vy; s16 life, h; u8 active; } Rocket;      /* x,y q8 units; v q8 units/s */
 EWRAM_BSS static Rocket rockets[MAX_ROCKETS];
-FAST_CODE(3) static int point_vs_car(const Car *c, int x, int y, int pad, int *ox, int *oy);
+static int point_vs_car(const Car *c, int x, int y, int pad, int *ox, int *oy);
 static void rocket_fire(int head)
 {
     for (int i = 0; i < MAX_ROCKETS; i++) {
@@ -1866,7 +1897,7 @@ static void car_damage(Car *c, int d, int by_player);
 static void explode_at(int x, int y, Car *src);
 static void crime(int level);
 static int cop_nearby(int range);
-static void update_rockets(int dt)
+static __attribute__((noinline)) void update_rockets(int dt)
 {
     for (int i = 0; i < MAX_ROCKETS; i++) {
         Rocket *r = &rockets[i];
@@ -2027,6 +2058,7 @@ static void eject_driver(Car *c)
     int ex = (c->x >> 8) + ((isin(a) * M(1.9)) >> 14), ey = (c->y >> 8) - ((icos(a) * M(1.9)) >> 14);
     if (world_point_blocked(ex, ey, M(0.4))) { ex = (c->x >> 8) - ((isin(a) * M(1.9)) >> 14); ey = (c->y >> 8) + ((icos(a) * M(1.9)) >> 14); }
     p->x = Q8(ex); p->y = Q8(ey); p->head = Q8(a + 1024);
+    refresh_ped_distance(p);
     p->active = 1; p->down = 0; p->hp = 100; p->cd = 0; p->rag = 0; p->crim = 0; p->tgt = -1;
     p->type = P_CIV; p->model = civ_models[rnd() % NCIV_MODELS];
     p->speed = Q8(M(1.3)); p->phase = rnd() & 511;
@@ -2158,7 +2190,24 @@ static void cat_spawn(StreetCat *c)
     c->coat = (u8)(rnd() % 3); c->phase = 0; c->meow_cd = 0; c->active = 1;
 }
 
-FAST_CODE(3) static void update_cats(int dt)
+/* The proximity grid already covers 4.5 m on either side of each car.
+   Expand the cat's query by the remaining 3.5 m on each axis. */
+FAST_CODE(0) static int cat_car(int x, int y)
+{
+    unsigned mask = (1u << (((x-M(3.5))>>8)&15)) | (1u << (((x+M(3.5))>>8)&15));
+    if (!((car_cells[((y-M(3.5))>>8)&15] | car_cells[((y+M(3.5))>>8)&15]) & mask)) return -1;
+    u32 bias = (128u-(u32)x) + ((128u-(u32)y)<<16);
+    for (int k = 0; k < n_near; k++) {
+        if ((car_xy[k] + bias) & 0xff00ff00u) continue;
+        const Car *v = &cars[near_cars[k]];
+        if (dist_approx((v->x>>8)-x, (v->y>>8)-y) >= M(8)) continue;
+        int vx, vy; car_vel(v, &vx, &vy);
+        if (dist_approx(vx>>8, vy>>8) >= M(2)) return near_cars[k];
+    }
+    return -1;
+}
+
+static __attribute__((noinline)) void update_cats(int dt)
 {
 #ifdef NEWMAP
     const int in_town = 1;
@@ -2177,12 +2226,9 @@ FAST_CODE(3) static void update_cats(int dt)
         int pd = dist_approx(c->x - plx(), c->y - ply());
         int threat = 0, tx = 0, ty = 0;
         if (pl.in_car < 0 && pd < M(4) && pl.running) { threat = 1; tx = plx(); ty = ply(); }
-        for (int k = 0; k < n_near && !threat; k++) {
-            const Car *v = &cars[near_cars[k]];
-            int dx = (v->x >> 8) - c->x;
-            if (iabs(dx) >= M(8) || dist_approx(dx, (v->y >> 8) - c->y) >= M(8)) continue;
-            int vx, vy; car_vel(v, &vx, &vy);
-            if (dist_approx(vx >> 8, vy >> 8) >= M(2)) { threat = 1; tx = v->x >> 8; ty = v->y >> 8; }
+        if (!threat && c->state != CAT_RUN) {
+            int car = cat_car(c->x, c->y);
+            if (car >= 0) { threat = 1; tx = cars[car].x >> 8; ty = cars[car].y >> 8; }
         }
         if (threat && c->state != CAT_RUN) {
             /* bolt along the sidewalk, whichever way leads away */
@@ -2223,7 +2269,6 @@ FAST_CODE(3) static void update_cats(int dt)
 /* ------------------------------------------------------------ pickups */
 static void pk_index(void);
 static int pk_taken;                       /* listed pickups waiting to come back */
-EWRAM_BSS static u16 pk_tlist[MAX_PICKUPS];  /* their indices (in any order) */
 static void setup_pickups(void)
 {
     /* block x, block y, type (0 pistol 1 SMG 2 health 3 shotgun 4 rifle); 9,y = out of town */
@@ -2328,7 +2373,7 @@ static void pk_index(void)
 /* Gameplay, radar and scene pickup queries run consecutively and
    consume their results before the next one begins. */
 EWRAM_BSS static pkix_t nearby_pickups[MAX_PICKUPS];
-FAST_CODE(3) static int pk_near(int x, int y, int r, pkix_t *out)
+static int pk_near(int x, int y, int r, pkix_t *out)
 {
     int bx0 = (x - r) >> 10, bx1 = (x + r) >> 10, by0 = (y - r) >> 10, by1 = (y + r) >> 10;
     if (bx0 < 0) bx0 = 0; if (by0 < 0) by0 = 0; if (bx1 > PKG - 1) bx1 = PKG - 1; if (by1 > PKG - 1) by1 = PKG - 1;
@@ -2346,24 +2391,23 @@ FAST_CODE(3) static int pk_near(int x, int y, int r, pkix_t *out)
     }
     return n;
 }
-static void update_pickups(int dt)
+static __attribute__((noinline)) void update_pickups(int dt)
 {
     if (!pk_taken && (pl.in_car >= 0 || pl.dead_t > 0)) return;
     u32 fresh[(MAX_PICKUPS + 31) / 32] = { 0 };    /* back this frame: not collectable until the next */
-    for (int q = 0; q < pk_taken; ) {             /* only the taken ones (pk_tlist), not all MAX_PICKUPS */
-        int i = pk_tlist[q];
-        Pickup *k = &pickups[i];
-        k->timer -= dt >> 6;
-        if (k->timer <= 0) { k->avail = 1; fresh[i >> 5] |= 1u << (i & 31); pk_tlist[q] = pk_tlist[--pk_taken]; }
-        else q++;
-    }
+    if (pk_taken)
+        for (int i = 0; i < MAX_PICKUPS; i++) {
+            Pickup *k = &pickups[i];
+            if (k->avail || (k->x == -M(500) && k->y == -M(500))) continue;
+            k->timer -= dt >> 6; if (k->timer <= 0) { k->avail = 1; pk_taken--; fresh[i >> 5] |= 1u << (i & 31); }
+        }
     if (pl.in_car >= 0 || pl.dead_t > 0) return;
     pkix_t *nearl = nearby_pickups; int nn = pk_near(plx(), ply(), M(2), nearl);
     for (int q = 0; q < nn; q++) {
         Pickup *k = &pickups[nearl[q]];
         if (!k->avail || (fresh[nearl[q] >> 5] >> (nearl[q] & 31) & 1)) continue;
         if (dist_approx(k->x - plx(), k->y - ply()) > M(1.6)) continue;
-        pk_tlist[pk_taken++] = (u16)nearl[q];
+        pk_taken++;
         k->avail = 0; k->timer = 60 * 256;
         if (k->type == 0) { pl.owned |= 1; pl.ammo[1] += 36; pl.weapon = 1; msg("PISTOL", "", 2); }
         else if (k->type == 1) { pl.owned |= 2; pl.ammo[2] += 120; pl.weapon = 2; msg("SMG", "", 2); }
@@ -4318,7 +4362,7 @@ static void garage_menu(u16 keys, u16 pressed, int dt)
     }
 }
 
-static void meta_update(u16 keys, u16 pressed, int dt)
+static __attribute__((noinline)) void meta_update(u16 keys, u16 pressed, int dt)
 {
     g_snd.engine_vol = 0; g_snd.skid = 0; g_snd.horn = 0; g_snd.siren = 0; g_snd.nitro = 0;
     int up = pressed & KEY_UP, down = pressed & KEY_DOWN, ok = pressed & (KEY_A | KEY_START);
@@ -4519,16 +4563,17 @@ static void title_back(void)
 /* Plan the substeps and brake lights in one pass. near_cars is sorted
    by slot. Keep its stationary cars in the plan because a collision on
    an earlier substep can put one in motion before its final step. */
-FAST_CODE(1) static void step_cars(const int *mdt)
+FAST_CODE(1) static void step_cars(const u16 *mdt)
 {
     typedef struct { u8 slot, count, phase, pad; u16 part, last; } Step;
     EWRAM_BSS static Step plan[MAX_CARS];
     int n = 1, used = 0, k = 0;
+    near_cars[n_near] = MAX_CARS;  /* sentinel beyond the last possible slot */
     for (int i = 0; i < ncars; i++) {
         Car *c = &cars[i];
         int cur = c->speed, drop = brk_prev[i] - cur;
         brk_prev[i] = cur;
-        int near = k < n_near && near_cars[k] == i;
+        int near = near_cars[k] == i;
         k += near;
         int ticks = mdt[i];
         if (!ticks) continue;
@@ -4571,94 +4616,37 @@ FAST_CODE(1) static void step_cars(const int *mdt)
     }
 }
 
+EWRAM_BSS static int car_distance[MAX_CARS];
 #if defined(NEWMAP) && !defined(HOST)
-__attribute__((target("arm"), section(".iwram"), noinline))      /* ARM in IWRAM: two loops over every slot each frame */
+#define VIEW_ARM __attribute__((target("arm")))
+#define VIEW_CODE VIEW_ARM __attribute__((section(".iwram"), noinline))
+#else
+#define VIEW_ARM
+#define VIEW_CODE
 #endif
-static void nearby_lists(int pbx, int pby)
+static VIEW_CODE void nearby_lists(int pbx, int pby)
 {
-    #define DIST_APPROX(dx_, dy_) ({ int ax_ = (dx_), ay_ = (dy_); if (ax_ < 0) ax_ = -ax_; if (ay_ < 0) ay_ = -ay_; \
-                                     ax_ > ay_ ? ax_ + (ay_ >> 1) : ay_ + (ax_ >> 1); })
-    int nn = 0;
+    n_near = 0;
     for (int i = 0; i < ncars; i++)
-        if (cars[i].active && DIST_APPROX((cars[i].x >> 8) - pbx, (cars[i].y >> 8) - pby) < M(70)) near_cars[nn++] = (u8)i;
-    n_near = nn;
-    int np = 0;
-    for (int i = 0; i < MAX_PEDS; i++)
-        if (peds[i].active && !peds[i].down && DIST_APPROX((peds[i].x >> 8) - pbx, (peds[i].y >> 8) - pby) < M(80))
-            ped_near[np++] = (NearbyPed){peds[i].x >> 8, peds[i].y >> 8, &peds[i]};
-    n_ped_near = np;
-    #undef DIST_APPROX
+        if (cars[i].active) {
+            int dx = __builtin_abs((cars[i].x >> 8)-pbx), dy = __builtin_abs((cars[i].y >> 8)-pby);
+            int d = dx > dy ? dx + (dy>>1) : dy + (dx>>1);
+            car_distance[i] = d;
+            if (d < M(70)) near_cars[n_near++] = (u8)i;
+        }
+    n_ped_near = 0;
+    for (int i = 0; i < MAX_PEDS; i++) {
+        Ped *p = &peds[i];
+        if (!p->active) continue;
+        int x = p->x >> 8, y = p->y >> 8;
+        int dx = __builtin_abs(x-pbx), dy = __builtin_abs(y-pby);
+        int d = dx > dy ? dx + (dy>>1) : dy + (dx>>1);
+        ped_distance[i] = d;
+        if (d < M(80) && !p->down)
+            ped_near[n_ped_near++] = (NearbyPed){x, y, p};
+    }
 }
 
-/* every car's AI for this frame (ARM in IWRAM: the loop runs over all MAX_CARS slots each frame) */
-#if defined(NEWMAP) && !defined(HOST)
-__attribute__((target("arm"), section(".iwram"), noinline))
-#endif
-static void cars_ai(int *mdt, u16 keys, int dt, int pbx, int pby)
-{
-    const int drag = Q8(M(8)) * dt / TICKS;                 /* parked and loose cars roll to a stop */
-    const int n = ncars, me = pl.in_car;
-    for (int i = 0; i < n; i++) {
-        mdt[i] = 0;
-        Car *c = &cars[i];
-        if (!c->active) continue;
-        if (i == me) drive(c, keys, dt);
-        else if (c->ai == AI_TRAFFIC) {
-            int ax = (c->x >> 8) - pbx, ay = (c->y >> 8) - pby;   /* dist_approx */
-            if (ax < 0) ax = -ax;
-            if (ay < 0) ay = -ay;
-            int distance = ax > ay ? ax + (ay >> 1) : ay + (ax >> 1);
-            int far = distance > M(80);
-            if (far && ((frame_no + i) & 1)) continue;          /* distant traffic: half rate */
-            int dts = far ? dt * 2 : dt;
-            if (i >= SLOT_TRAFFIC0 && i < SLOT_TRAFFIC0 + NTRAFFIC && distance > M(150)) {
-                spawn_traffic_near(c);
-                c->mods = 0; c->model = traffic_model();
-            }
-            update_traffic(i, dts);
-            mdt[i] = dts;
-            continue;
-        }
-        else if (c->ai == AI_POLICE || c->ai == AI_RIVAL) update_police(i, dt);   /* rival: a hunter car rams you */
-        else {
-            if (c->speed > drag) c->speed -= drag; else if (c->speed < -drag) c->speed += drag; else c->speed = 0;
-            if (i >= SLOT_POLICE0 && i < SLOT_POLICE0 + NPOLICE && (c->police || IS_WRECK(c)) && (wanted == 0 || IS_WRECK(c))) {
-                int ax = (c->x >> 8) - pbx, ay = (c->y >> 8) - pby;
-                if (ax < 0) ax = -ax;
-                if (ay < 0) ay = -ay;
-                if ((ax > ay ? ax + (ay >> 1) : ay + (ax >> 1)) > M(120)) c->active = 0;
-            }
-        }
-        mdt[i] = dt;
-    }
-}
-/* on foot: the nearest moving car (engine sound) and whether a car is near enough to get in, in one pass
-   (ARM in IWRAM; the same tests and order as the two loops it replaces) */
-#if defined(NEWMAP) && !defined(HOST)
-__attribute__((target("arm"), section(".iwram"), noinline))
-#endif
-static int foot_car_scan(int pbx, int pby, int *bi_out, int *near_out)
-{
-    int best = 0x7fffffff, bi = -1, near = 0;
-    const int px = pl.x, py = pl.y, n = ncars;
-    for (int i = 0; i < n; i++) {
-        const Car *c = &cars[i];
-        if (!c->active) continue;
-        if (c->speed) {
-            int ax = (c->x >> 8) - pbx, ay = (c->y >> 8) - pby;      /* dist_approx */
-            if (ax < 0) ax = -ax;
-            if (ay < 0) ay = -ay;
-            int d = ax > ay ? ax + (ay >> 1) : ay + (ax >> 1);
-            if (d < best) { best = d; bi = i; }
-        }
-        if (!near && !IS_WRECK(c)) {
-            int dx = (c->x - px) >> 8, dy = (c->y - py) >> 8;
-            if (dx < M(3.5) && dx > -M(3.5) && dy < M(3.5) && dy > -M(3.5) && dx * dx + dy * dy < M(3.5) * M(3.5)) near = 1;
-        }
-    }
-    *bi_out = bi; *near_out = near;
-    return best;
-}
 void game_update(u16 keys, int dt)
 {
     if (dt > TICKS / 8) dt = TICKS / 8;
@@ -4728,12 +4716,46 @@ void game_update(u16 keys, int dt)
         Car *c = &cars[SLOT_TRAFFIC0 + rs];
         if (!c->active && SLOT_TRAFFIC0 + rs != pl.in_car) {
             spawn_traffic_near(c);
+            car_distance[SLOT_TRAFFIC0 + rs] = dist_approx((c->x >> 8) - pbx, (c->y >> 8) - pby);
             c->mods = 0; c->model = traffic_model();
         }
     }
 #endif
-    EWRAM_BSS static int mdt[MAX_CARS];
-    cars_ai(mdt, keys, dt, pbx, pby);
+    /* dt is capped at TICKS/8, distant traffic can take two ticks. */
+    _Static_assert(TICKS / 4 <= 65535, "car step storage");
+    EWRAM_BSS static u16 mdt[MAX_CARS];
+    for (int i = 0; i < ncars; i++) {
+        mdt[i] = 0;
+        Car *c = &cars[i];
+        if (!c->active) continue;
+        if (i == pl.in_car) drive(c, keys, dt);
+        else if (c->ai == AI_TRAFFIC) {
+            int distance = car_distance[i];
+            int far = distance > M(80);
+            if (far && ((frame_no + i) & 1)) continue;          /* distant traffic: half rate */
+            int dts = far ? dt * 2 : dt;
+            if (i >= SLOT_TRAFFIC0 && i < SLOT_TRAFFIC0 + NTRAFFIC && distance > M(150)) {
+                spawn_traffic_near(c);
+                c->mods = 0; c->model = traffic_model();
+                /* The recycled car has a different position. */
+                distance = dist_approx((c->x >> 8) - pbx, (c->y >> 8) - pby);
+            }
+#ifdef HOST
+            assert(distance == dist_approx((c->x >> 8) - plx(), (c->y >> 8) - ply()));
+#endif
+            update_traffic(i, dts, distance < M(70));
+            mdt[i] = dts;
+            continue;
+        }
+        else if (c->ai == AI_POLICE || c->ai == AI_RIVAL) update_police(i, dt);   /* rival: a hunter car rams you */
+        else {
+            int drag = Q8(M(8)) * dt / TICKS;
+            if (c->speed > drag) c->speed -= drag; else if (c->speed < -drag) c->speed += drag; else c->speed = 0;
+            if (i >= SLOT_POLICE0 && i < SLOT_POLICE0 + NPOLICE && (c->police || IS_WRECK(c)) && (wanted == 0 || IS_WRECK(c)) &&
+                dist_approx((c->x >> 8) - pbx, (c->y >> 8) - pby) > M(120)) c->active = 0;
+        }
+        mdt[i] = dt;
+    }
     step_cars(mdt);
     pack_car_positions();
     update_peds(dt);
@@ -4813,7 +4835,6 @@ void game_update(u16 keys, int dt)
         if (v > siren) siren = v;
     }
     g_snd.siren = siren;
-    int near_foot = 0;
     if (pl.in_car >= 0) {
         Car *c = &cars[pl.in_car];
         int v = c->speed / 4096;
@@ -4845,8 +4866,12 @@ void game_update(u16 keys, int dt)
         if (dv > 16) g_snd.sfx |= SFX_GLASS;                    /* hard hit: breaking glass */
     } else {
         g_hud.speed_mph = 0; g_hud.in_car = 0; g_snd.horn = 0; g_snd.skid = 0; g_snd.nitro = 0;
-        int bi;
-        int best = foot_car_scan(pbx, pby, &bi, &near_foot);
+        int best = 0x7fffffff, bi = -1;
+        for (int i = 0; i < ncars; i++) {
+            if (!cars[i].active || !cars[i].speed) continue;
+            int d = dist_approx((cars[i].x >> 8) - pbx, (cars[i].y >> 8) - pby);
+            if (d < best) { best = d; bi = i; }
+        }
         if (bi >= 0 && best < M(40)) {
             g_snd.engine_rpm = 1400 + iabs(cars[bi].speed / 4096) * 120;
             g_snd.engine_vol = 30 - best * 30 / M(40);
@@ -4856,7 +4881,12 @@ void game_update(u16 keys, int dt)
         prev_step = st;
     }
     g_hud.near_car = 0;
-    if (pl.in_car < 0) g_hud.near_car = near_foot;               /* foot_car_scan: box first, far cars would overflow the square */
+    if (pl.in_car < 0)
+        for (int i = 0; i < ncars; i++) {
+            if (!cars[i].active || IS_WRECK(&cars[i])) continue;
+            int dx = (cars[i].x - pl.x) >> 8, dy = (cars[i].y - pl.y) >> 8;
+            if (iabs(dx) < M(3.5) && iabs(dy) < M(3.5) && dx * dx + dy * dy < M(3.5) * M(3.5)) g_hud.near_car = 1;   /* box first: far cars would overflow the square */
+        }
     g_hud.clock_min = game_tod();
     g_hud.hp = pl.hp; g_hud.money = pl.money; g_hud.wanted = wanted;
     g_hud.wanted_flash = wanted > 0 && wanted_cool > 4 * TICKS;
@@ -4905,13 +4935,6 @@ static Camera *cm;
 static int cam_gh, cam_gh_init, cam_rel_h = M(2.6);
 
 static int view_lim = 0x7fffffff;
-#if defined(NEWMAP) && !defined(HOST)
-#define VIEW_ARM __attribute__((target("arm")))
-#define VIEW_CODE VIEW_ARM __attribute__((section(".iwram"), noinline))
-#else
-#define VIEW_ARM
-#define VIEW_CODE
-#endif
 static inline VIEW_ARM __attribute__((always_inline)) int visible_distance(const Camera *cam, int dx, int dy, int limit)
 {
     if ((unsigned)dx + (unsigned)limit > 2u * limit ||
@@ -4940,6 +4963,8 @@ static VIEW_CODE int view_dist(int x, int y, int *rel_view)
 typedef struct { int x, y, distance, view; } VisibleActor;
 static VIEW_CODE int next_actor(int first, int end, int walking, VisibleActor *out)
 {
+    const Camera *cam = cm;
+    const int limit = view_lim;
     for (int i = first; i < end; i++) {
         int x, y;
         if (walking) {
@@ -4949,8 +4974,10 @@ static VIEW_CODE int next_actor(int first, int end, int walking, VisibleActor *o
             if (!cars[i].active) continue;
             x = cars[i].x >> 8; y = cars[i].y >> 8;
         }
-        int d = view_dist(x, y, &out->view);
+        int dx = x - cam->x, dy = y - cam->y;
+        int d = visible_distance(cam, dx, dy, limit);
         if (d >= 0) {
+            out->view = iatan2(dy, dx);
             out->x = x; out->y = y; out->distance = d;
             return i;
         }
@@ -4985,7 +5012,7 @@ enum { PROP_LIMIT = 640 };
 EWRAM_BSS static u16 prop_ids[PROP_LIMIT];
 static int prop_end[3];
 
-static FAST_CODE(0) int gather_props(int kind, int first, int end, int n)   /* Thumb in VRAM */
+static VIEW_CODE int gather_props(int kind, int first, int end, int n)
 {
     const Camera *cam = cm;
     int radius = kind == TREES ? M(120) : kind == LAMPS ? M(70) : M(170);
@@ -5356,15 +5383,19 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     int a = cam_ang >> 8;
     int c = icos(a), s = isin(a);
     int d = want;
-    int glim = ground_h(tx, ty) + camh - M(0.7);       /* a bank behind pulls the camera in too */
+    const int gt = ground_h(tx, ty);
+    int glim = gt + camh - M(0.7);       /* a bank behind pulls the camera in too */
     const int bank = boom_bank(tx, ty, tx - ((c * want) >> 14), ty - ((s * want) >> 14), glim);
 #ifdef NEWMAP
-    {   /* the same test, with the buildings near the boom gathered once */
-        int bx_[36], by_[36], n = 0;
-        for (int t = M(1); t <= want && n < 36; t += M(0.5), n++) { bx_[n] = tx - ((c * t) >> 14); by_[n] = ty - ((s * t) >> 14); }
-        int fb = world_first_blocked(bx_, by_, n, M(0.6));
-        if (bank) for (int k = 0; k < fb; k++)
-            if (ground_h(bx_[k], by_[k]) > glim) { fb = k; break; }
+    {
+        /* Half-metre samples starting one metre behind the target. */
+        int n = (want - M(1)) / M(0.5) + 1;
+        if (n > 36) n = 36;
+        int fb = world_first_blocked(tx, ty, c, s, n, M(0.6));
+        if (bank) for (int k = 0; k < fb; k++) {
+            int t = M(1) + k * M(0.5);
+            if (ground_h(tx - ((c * t) >> 14), ty - ((s * t) >> 14)) > glim) { fb = k; break; }
+        }
         if (fb < n) d = M(1) + fb * M(0.5) - M(0.5);
     }
 #else
@@ -5379,7 +5410,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     cam->x = tx - ((c * cam_dist) >> 14);
     cam->y = ty - ((s * cam_dist) >> 14);
     {   /* ride over the terrain: stay above the ground at both the target and the camera */
-        int gt = ground_h(tx, ty), gc = ground_h(cam->x, cam->y);
+        int gc = ground_h(cam->x, cam->y);
         int g = gt;
         if (gc + M(1.2) > g + camh) g = gc + M(1.2) - camh;        /* never dip under a bank */
         if (!cam_gh_init || iabs(g - cam_gh) > M(8)) { cam_gh = g; cam_gh_init = 1; }

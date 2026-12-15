@@ -16,6 +16,13 @@ case "${ROUTE:-standard}" in
     heights) start=-DDEBUG_NMTP=0x14a11; to=390 ;;
     cliffside) start=-DDEBUG_NMTP=0x11b2e; to=390 ;;
     gull) start=-DDEBUG_NMTP=0x1208a; to=500 ;;
+    # Additional drives are scored separately from the original 600 frames.
+    industrial) start=-DDEBUG_NMTP=0x18521; to=500 ;;
+    brookside) start=-DDEBUG_NMTP=0x29965; to=500 ;;
+    seaside) start=-DDEBUG_NMTP=0x38ca0; to=500 ;;
+    oldtown) start=-DDEBUG_NMTP=0x44083; to=500 ;;
+    dusk) start="-DDEBUG_NMTP=0x1208a -DDEBUG_HOUR=19"; to=500 ;;
+    night) start=-DDEBUG_HOUR=23; to=500 ;;
     bend)
         start=-DDEBUG_NMTP=0x14a11
         to=480

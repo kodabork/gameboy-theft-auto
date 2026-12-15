@@ -560,8 +560,7 @@ sprcol1:
     add     r0, r0, #240
     subs    r1, r1, #1
     bgt     5b
-9:  pop     {r4-r6, lr}
-    bx      lr
+9:  pop     {r4-r6, pc}
 
 @ sprcol2(u16 *dst, int rows, const u8 *sa, const u8 *sb, u32 v, u32 inv): left pixel from column sa,
 @ right pixel from column sb (both inside the image). A row with one transparent pixel keeps the other
@@ -573,8 +572,6 @@ sprcol2:
     push    {r4-r7, lr}
     add     r7, sp, #20
     ldmia   r7, {r6, r7}               @ v, inv
-    cmp     r7, #0x10000
-    blo     .Lsc2m
     @ Enter the four-row loop with a partial group. The transparent
     @ helper preserves the saved source positions and advances dst.
     rsb     r12, r1, #0
@@ -594,8 +591,7 @@ sprcol2:
     .endr
     subs    r1, r1, #4
     bgt     1b
-    pop     {r4-r7, lr}
-    bx      lr
+    pop     {r4-r7, pc}
 2:  orrs    r12, r4, r5, lsl #8
     addeq   r0, r0, #240
     bxeq    lr
@@ -607,60 +603,6 @@ sprcol2:
     strh    r12, [r0], #240
     bx      lr
 
-    @ magnified (inv < 1): the source row only changes when the fraction carries, so both pixels are
-    @ read once per source row and the halfword (or the kept-byte mask) is reused for every screen row
-.Lsc2m:
-    add     r2, r2, r6, lsr #16
-    add     r3, r3, r6, lsr #16
-    mov     r6, r6, lsl #16
-    mov     r7, r7, lsl #16
-.Lm0:
-    ldrb    r4, [r2], #1
-    ldrb    r5, [r3], #1
-    cmp     r4, #0
-    cmpne   r5, #0
-    beq     .Lmp
-    orr     r4, r4, r5, lsl #8          @ both opaque
-.Lmo:
-    strh    r4, [r0], #240
-    subs    r1, r1, #1
-    ble     .Lmx
-    adds    r6, r6, r7
-    bcs     .Lm0
-    strh    r4, [r0], #240
-    subs    r1, r1, #1
-    ble     .Lmx
-    adds    r6, r6, r7
-    bcc     .Lmo
-    b       .Lm0
-.Lmp:
-    orrs    r12, r4, r5
-    beq     .Lmt
-    cmp     r4, #0                      @ one opaque: r4 = its byte in place, r5 = mask of the kept byte
-    movne   r5, #0xff00
-    moveq   r4, r5, lsl #8
-    moveq   r5, #255
-.Lmh:
-    ldrh    r12, [r0]
-    and     r12, r12, r5
-    orr     r12, r12, r4
-    strh    r12, [r0], #240
-    subs    r1, r1, #1
-    ble     .Lmx
-    adds    r6, r6, r7
-    bcc     .Lmh
-    b       .Lm0
-.Lmt:                                   @ both transparent
-    add     r0, r0, #240
-    subs    r1, r1, #1
-    ble     .Lmx
-    adds    r6, r6, r7
-    bcc     .Lmt
-    b       .Lm0
-.Lmx:
-    pop     {r4-r7, lr}
-    bx      lr
-
 @ sprcol2c(u16 *dst, int rows, const u8 *sa, const u8 *sb, u32 v, u32 inv, u32 rng): like sprcol2 for two
 @ source columns that are not neighbours (far, shrunken sprites): sa / sb point at row 0 of each column,
 @ which stores only rows ta..ea-1 / tb..eb-1 (rng = ta | ea << 8 | tb << 16 | eb << 24); a row outside a
@@ -670,9 +612,8 @@ sprcol2:
     .global sprcol2c
 sprcol2c:
     push    {r4-r11, lr}
-    ldr     r6, [sp, #36]               @ v
-    ldr     r7, [sp, #40]               @ inv
-    ldr     lr, [sp, #44]               @ rng
+    add     lr, sp, #36
+    ldmia   lr, {r6,r7,lr}
     and     r9, lr, #255                @ ta
     mov     r10, lr, lsr #8
     and     r10, r10, #255
@@ -681,29 +622,16 @@ sprcol2c:
     and     r11, r11, #255              @ tb
     mov     r12, lr, lsr #24
     sub     r12, r12, r11               @ lb = eb - tb
-    @ Source rows lo..hi-1 are stored in both columns: that stretch runs without the range checks.
-    @ r8 = lo << 16 while above it (checked loop), then all ones once past it (rows only go down).
-    cmp     r9, r11
-    movge   r8, r9
-    movlt   r8, r11                     @ lo = max(ta, tb)
-    add     lr, r9, r10
-    add     r4, r11, r12
-    cmp     r4, lr
-    movlt   lr, r4                      @ hi = min(ea, eb)
-    cmp     r8, lr
-    mvnge   r8, #0
-    movlt   r8, r8, lsl #16
-1:  cmp     r6, r8
-    bhs     .Lc2both
-    rsb     lr, r9, r6, lsr #16         @ source row - ta
-    cmp     lr, r10
-    ldrblo  r4, [r2, r6, lsr #16]
-    movhs   r4, #0
-    rsb     lr, r11, r6, lsr #16
-    cmp     lr, r12
-    ldrblo  r5, [r3, r6, lsr #16]
-    movhs   r5, #0
+1:  mov     r8, r6, lsr #16             @ source row
     add     r6, r6, r7
+    sub     lr, r8, r9
+    cmp     lr, r10
+    ldrblo  r4, [r2, r8]
+    movhs   r4, #0
+    sub     lr, r8, r11
+    cmp     lr, r12
+    ldrblo  r5, [r3, r8]
+    movhs   r5, #0
     cmp     r4, #0
     cmpne   r5, #0
     beq     3f
@@ -711,59 +639,19 @@ sprcol2c:
     strh    r4, [r0], #240
     subs    r1, r1, #1
     bgt     1b
-    pop     {r4-r11, lr}
-    bx      lr
-3:  orrs    lr, r4, r5
-    beq     4f                          @ both transparent
-    ldrh    lr, [r0]                    @ keep the other framebuffer byte
+    pop     {r4-r11, pc}
+3:  orrs    r5, r4, r5, lsl #8
+    beq     4f
+    ldrh    lr, [r0]
     cmp     r4, #0
-    bicne   lr, lr, #0xFF
-    addne   lr, lr, r4
-    cmp     r5, #0
-    bicne   lr, lr, #0xFF00
-    addne   lr, lr, r5, lsl #8
+    andeq   lr, lr, #255
+    andne   lr, lr, #0xff00
+    orr     lr, lr, r5
     strh    lr, [r0]
 4:  add     r0, r0, #240
     subs    r1, r1, #1
     bgt     1b
-    pop     {r4-r11, lr}
-    bx      lr
-.Lc2both:                               @ rows lo..hi-1: both reads are inside their columns
-    add     r8, r9, r10
-    add     lr, r11, r12
-    cmp     lr, r8
-    movlo   r8, lr
-    mov     r8, r8, lsl #16             @ hi << 16
-5:  cmp     r6, r8
-    mvnhs   r8, #0                      @ past the stretch: checked rows to the end
-    bhs     1b
-    ldrb    r4, [r2, r6, lsr #16]
-    ldrb    r5, [r3, r6, lsr #16]
-    add     r6, r6, r7
-    cmp     r4, #0
-    cmpne   r5, #0
-    beq     6f
-    orr     r4, r4, r5, lsl #8
-    strh    r4, [r0], #240
-    subs    r1, r1, #1
-    bgt     5b
-    pop     {r4-r11, lr}
-    bx      lr
-6:  orrs    lr, r4, r5
-    beq     7f
-    ldrh    lr, [r0]
-    cmp     r4, #0
-    bicne   lr, lr, #0xFF
-    addne   lr, lr, r4
-    cmp     r5, #0
-    bicne   lr, lr, #0xFF00
-    addne   lr, lr, r5, lsl #8
-    strh    lr, [r0]
-7:  add     r0, r0, #240
-    subs    r1, r1, #1
-    bgt     5b
-    pop     {r4-r11, lr}
-    bx      lr
+    pop     {r4-r11, pc}
 
 @ sky_columns(dst, col_ymax, col_ang, heading, last_sky_row, clear_sky)
 @ Two horizontal samples per row, two rows per word. Stop at the roof.
@@ -776,13 +664,16 @@ sky_columns:
     ldr     r4, =sky_panorama
     ldr     r5, [sp, #36]
     ldr     r6, [sp, #40]
+    add     r5, r5, #1
 .Lskycol:
-    ldrsh   lr, [r1], #2
-    cmp     lr, r5
-    movgt   lr, r5
-    add     r12, lr, #1
+    ldrb    r12, [r1], #1
     cmp     r12, #0
-    movlt   r12, #0
+    strbeq  r12, [r6], #1
+    addeq   r2, r2, #2
+    beq     .Lskynext
+    cmp     r12, r5
+    movgt   r12, r5
+    sub     lr, r12, #1
     ldrb    r8, [r6]
     strb    r12, [r6], #1
     movs    r9, r3, lsr #16
@@ -798,6 +689,7 @@ sky_columns:
     add     r7, r7, r3
     mov     r7, r7, lsl #22
     mov     r7, r7, lsr #22
+.Lskybase:
     add     r9, r7, r7, lsl #2
     add     r7, r7, r9, lsl #3         @ 41 words per bearing
     add     r7, r4, r7, lsl #2
@@ -835,26 +727,39 @@ sky_columns:
     and     r12, r0, #255               @ Mode 4 pages are 256-byte aligned
     cmp     r12, #240
     blo     .Lskycol
-    pop     {r4-r11, lr}
-    bx      lr
+    pop     {r4-r11, pc}
 
-@ On a turn, bound the intact rows by the common gradient length
-@ at both the new and the old bearing. Wrap at panorama north.
+@ On short turns compare the two exact bearings. The lookup is
+@ symmetric, so for negative turns index it by the old bearing.
 .Lskyturn:
-    ldrh    r7, [r2]
+    ldrh    r7, [r2], #2
     add     r7, r7, r3
     mov     r7, r7, lsl #22
     mov     r7, r7, lsr #22
-    add     r9, r9, r7
-    bic     r9, r9, #1024
-    ldr     r10, =sky_common
-    ldrb    r7, [r10, r7]
-    ldrb    r9, [r10, r9]
-    cmp     r8, r7
-    movhi   r8, r7
+    cmp     r9, #32
+    movls   r10, r7
+    bls     .Lskyshort
+    add     r10, r9, r7
+    bic     r10, r10, #1024
+    rsb     r9, r9, #1024
+    cmp     r9, #32
+    bls     .Lskyshort
+    ldr     r11, =sky_common
+    ldrb    r9, [r11,r7]
+    ldrb    r10, [r11,r10]
+    cmp     r9, r10
+    movhi   r9, r10
+    b       .Lskybound
+.Lskyshort:
+    ldr     r11, =sky_turn-1024
+    add     r10, r10, r9, lsl #10
+    ldrb    r9, [r11,r10]
+.Lskybound:
     cmp     r8, r9
     movhi   r8, r9
-    b       .Lskytest
+    cmp     r12, r8
+    bhi     .Lskybase
+    b       .Lskynext
 
 @ Copy a preprojected chase view. Zero count ends the opaque runs.
 @ Masked pairs preserve the scene through windows, trim and shadow gaps.
@@ -891,8 +796,7 @@ chase_copy:
     orreq   r3, r3, r5
     strh    r3, [r0, r2]
     b       4b
-5:  pop     {r4-r7, lr}
-    bx      lr
+5:  pop     {r4-r7, pc}
 
 .ifdef NEWMAP
     @ Clear the 120-word packed depth array, then the 60-word packed
@@ -923,20 +827,613 @@ reset_columns:
 2:  stmia   r1!, {r4-r11}
     subs    r3, r3, #1
     bne     2b
-3:  ldr     r4, =0x009f009f
+3:  ldr     r4, =0xa0a0a0a0
     mov     r5, r4
-    mov     r6, r4
-    mov     r7, r4
-    ldr     r8, =0x7fff7fff
+    mvn     r8, #0
     mov     r9, r8
-    mov     r10, r8
-    mov     r11, r8
     mov     r12, #15
-4:  stmia   r0!, {r4-r7}
-    stmia   r2!, {r8-r11}
+4:  stmia   r0!, {r4-r5}
+    stmia   r2!, {r8-r9}              @ 8 byte-sized ground limits
     subs    r12, r12, #1
     bne     4b
-    pop     {r4-r11, lr}
+    pop     {r4-r11, pc}
+    .ltorg
+.endif
+
+.ifdef NEWMAP
+    .section .iwram, "ax", %progbits
+    .arm
+    .align 2
+    .global project_quad
+@ Load all four pairs of coordinates in a single sequential cartridge read.
+project_quad:
+    push    {r4-r11, lr}
+    ldmia   r0, {r4-r7}
+    ldmia   r1, {r8-r12}              @ cx, cy, unused height, cos, sin
+    rsb     r10, r11, #0
+    mov     lr, #2
+1:
+    mov     r0, r4, lsl #16
+    mov     r1, r6, lsl #16
+    rsb     r0, r8, r0, lsr #16
+    rsb     r1, r9, r1, lsr #16
+    mul     r1, r10, r1
+    @ recover dy for the other projection
+    mla     r1, r12, r0, r1
+    mov     r1, r1, asr #14
+    str     r1, [r2], #4
+    mov     r1, r6, lsl #16
+    rsb     r1, r9, r1, lsr #16
+    mul     r1, r12, r1
+    mla     r1, r11, r0, r1
+    mov     r1, r1, asr #14
+    str     r1, [r3], #4
+    rsb     r0, r8, r4, lsr #16
+    rsb     r1, r9, r6, lsr #16
+    mul     r1, r10, r1
+    mla     r1, r12, r0, r1
+    mov     r1, r1, asr #14
+    str     r1, [r2], #4
+    rsb     r1, r9, r6, lsr #16
+    mul     r1, r12, r1
+    mla     r1, r11, r0, r1
+    mov     r1, r1, asr #14
+    str     r1, [r3], #4
+    mov     r4, r5
+    mov     r6, r7
+    subs    lr, lr, #1
+    bne     1b
+    pop     {r4-r11, pc}
+.endif
+
+.ifdef NEWMAP
+    .arm
+    .align 2
+    .global sprite_pairs
+@ r4 physical x, r5 source x, r6 signed step, r7 column directory,
+@ r8 exclusive clip, r9 vertical step, r10 source y, r11 reciprocal.
+@ 20 local bytes for outgoing args and source pointers + 36 saved.
+    .equ PA, 56
+sprite_pairs:
+    push    {r4-r11,lr}
+    sub     sp, sp, #20
+    mov     r4, r0
+    mov     r5, r1
+    mov     r6, r2
+    mov     r7, r3
+    add     r0, sp, #PA
+    ldmia   r0, {r9-r11}
+    str     r9, [sp,#4]
+    b       .Lspair
+.Lsadvance:
+    add     r4, r4, #2
+    add     r5, r5, r6, lsl #1
+    ldr     r0, [sp,#PA+12]
+    cmp     r4, r0
+    bge     .Lspdone
+.Lspair:
+    ldr     r0, [sp,#PA+44]
+    ldr     r1, [sp,#PA+24]
+    ldr     r2, [r0,r4,lsl #1]
+    ldr     r8, [sp,#PA+20]
+    cmp     r1, r2, lsr #9
+    andlo   r0, r2, #255
+    cmplo   r0, r8
+    movlo   r8, r0
+    tst     r2, #256
+    bne     .Lsrail
+.Lsclip:
+    ldr     r0, [sp,#PA+16]
+    cmp     r8, r0
+    ble     .Lsadvance
+    ldr     r0, [sp,#PA+28]
+    ldr     r1, [sp,#PA+32]
+    mov     r12, r5, lsr #20
+    add     lr, r5, r6
+    cmp     r4, r0
+    ldrge   r2, [r7,r12,lsl #2]
+    movlt   r2, #0
+    mov     lr, lr, lsr #20
+    sub     r0, r1, #1
+    cmp     r4, r0
+    ldrlt   r3, [r7,lr,lsl #2]
+    movge   r3, #0
+    sub     lr, lr, r12
+    ldr     r12, [sp,#PA+36]
+    mov     r0, r2, lsl #16
+    mov     r1, r3, lsl #16
+    add     r0, r12, r0, lsr #16
+    add     r1, r12, r1, lsr #16
+    mov     r2, r2, lsr #16
+    mov     r3, r3, lsr #16
+    and     r12, r2, #255
+    sub     r0, r0, r12
+    and     r12, r3, #255
+    sub     r1, r1, r12
+    str     r0, [sp,#12]
+    str     r1, [sp,#16]
+    @ Intersection for neighbours, union for the checked sampler.
+    @ Empty packed columns are normalized below.
+    and     r0, r2, #255
+    mov     r1, r2, lsr #8
+    cmp     r0, r1
+    bhs     .Lsaempty
+    cmp     r12, r3, lsr #8
+    bhs     .Lsbempty
+    @ Equal stored ranges never require checked reads, even at distance.
+    cmp     r2, r3
+    moveq   lr, #0
+    beq     .Lsrows
+    ldr     r12, [sp,#PA+56]
+    add     lr, lr, r12
+    cmp     lr, r12, lsl #1
+    and     r12, r3, #255
+    bhi     .Lsfar
+    cmp     r0, r12
+    movlt   r0, r12
+    cmp     r1, r3, lsr #8
+    movgt   r1, r3, lsr #8
+    cmp     r0, r1
+    bge     .Lsadvance
+    mov     lr, #0
+    b       .Lsrows
+.Lsaempty:
+    cmp     r12, r3, lsr #8
+    bhs     .Lsadvance
+    mov     r0, r12
+    mov     r1, r3, lsr #8
+    mov     lr, r3, lsl #16
+    b       .Lsrows
+.Lsbempty:
+    mov     lr, r2
+    b       .Lsrows
+.Lsfar:
+    orr     lr, r2, r3, lsl #16
+    cmp     r0, r12
+    movgt   r0, r12
+    cmp     r1, r3, lsr #8
+    movlt   r1, r3, lsr #8
+.Lsrows:
+    @ ceil(d / inv) = floor((d-1)/inv)+1. The reciprocal
+    @ underestimates by less than one row, so correct once.
+    .macro sp_row reg
+    rsbs    r2, r10, \reg, lsl #16
+    movle   \reg, #0
+    ble     8f
+    sub     r2, r2, #1
+    umull   r3, \reg, r11, r2
+    add     \reg, \reg, #1
+    mul     r3, r9, \reg
+    cmp     r2, r3
+    addhs   \reg, \reg, #1
+8:
+    .endm
+    sp_row r0
+    sp_row r1
+    ldr     r12, [sp,#PA+16]
+    sub     r8, r8, r12
+    cmp     r1, r8
+    movgt   r1, r8
+    subs    r1, r1, r0
+    ble     .Lsadvance
+    mla     r2, r9, r0, r10
+    str     r2, [sp]
+    add     r0, r0, r12
+    rsb     r0, r0, r0, lsl #4
+    ldr     r3, [sp,#PA+40]
+    add     r3, r3, r4
+    add     r0, r3, r0, lsl #4
+    add     r12, sp, #12
+    ldmia   r12, {r2,r3}
+    cmp     lr, #0
+    strne   lr, [sp,#8]
+    bne     .Lschecked
+    cmp     r2, r3
+    beq     .Lssame
+    bl      sprcol2
+    b       .Lsadvance
+.Lssame:
+    ldr     r3, [sp]
+    str     r9, [sp]
+    bl      sprcol1
+    b       .Lsadvance
+.Lschecked:
+    bl      sprcol2c
+    b       .Lsadvance
+.Lsrail:
+    ldr     r0, [sp,#PA+48]
+    ldr     r2, [r0,r4,lsl #1]
+    cmp     r1, r2
+    ldrlt   r0, [sp,#PA+52]
+    ldrshlt r0, [r0,r4]
+    cmplt   r0, r8
+    movlt   r8, r0
+    b       .Lsclip
+.Lspdone:
+    add     sp, sp, #20
+    pop     {r4-r11,pc}
+.endif
+
+.ifdef NEWMAP
+    .arm
+    .align 2
+    .global wall_span
+@ draw_wall inner loop. Keep all three interpolants and their increments
+@ in registers across the texture calls. Bottom edges are exclusive.
+    .equ WA, 96
+wall_span:
+    push    {r4-r11,lr}
+    sub     sp, sp, #60
+    mov     r4, r0
+    mov     r5, r1
+    mov     r6, r2
+    mov     r7, r3
+    add     r0, sp, #WA
+    ldmia   r0, {r8-r11}
+    mvn     r0, #7
+    str     r0, [sp,#32]              @ previous block start
+    str     r0, [sp,#36]              @ previous end depth
+    b       .Lwcol
+.Lwstep:
+    ldr     lr, [sp,#WA+16]
+    add     r4, r4, #1
+    add     r5, r5, r8
+    add     r6, r6, r9
+    add     r7, r7, r10
+    cmp     r4, lr
+    bge     .Lwend
+.Lwcol:
+    ldr     r0, [sp,#WA+36]
+    ldrb    r3, [r0,r4]
+    cmp     r3, #0
+    beq     .Lwstep
+    ldr     r1, [sp,#WA+56]
+    cmp     r5, #64
+    movge   r12, r5
+    movlt   r12, #64
+    mul     r1, r12, r1
+    mov     lr, #80
+    sub     r2, lr, r1, asr #16
+    cmp     r2, r3
+    bge     .Lwstep
+    bic     r2, r2, r2, asr #31
+    strb    r2, [r0,r4]
+    str     r12, [sp]
+    ldr     r0, [r11,#8]
+    mul     r1, r12, r0
+    add     r1, lr, r1, asr #16
+    cmp     r1, r7, asr #16
+    movgt   r1, r7, asr #16
+    ldr     r0, [sp,#WA+40]
+    ldrb    lr, [r0,r4]
+    cmp     lr, #160
+    bls     .Lwold
+    bic     lr, r1, r1, asr #31
+    cmp     lr, #160
+    strbls  lr, [r0,r4]
+.Lwdepth:
+    cmp     r3, r1
+    movgt   r3, r1
+    ldr     r0, [sp,#WA+44]
+    ldr     lr, [r0,r4,lsl #2]
+    cmp     lr, #512
+    bhs     .Lwdraw
+    ldr     r1, [sp,#WA+32]
+    cmp     r1, #0
+    bne     .Lwrail
+    orr     lr, lr, r12, lsl #9
+    orr     lr, lr, r2
+    str     lr, [r0,r4,lsl #2]
+.Lwdraw:
+    cmp     r2, r3
+    bge     .Lwstep
+    ldr     r0, [sp,#WA+52]
+    rsb     r1, r2, r2, lsl #4
+    add     r1, r0, r1, lsl #4
+    add     r1, r1, r4, lsl #1
+    mov     r0, #0
+    cmp     r12, #0x4400
+    blo     .Lwfog
+.Lwtex:
+    ldr     lr, [sp,#WA+24]
+    orr     r0, r0, lr
+    str     r0, [sp,#8]
+    ldr     r0, [sp,#32]
+    eor     lr, r0, r4
+    cmp     lr, #4
+    bhs     .Lwblock
+.Lwlerp:
+    sub     r0, r4, r0
+    bl      tex_interpolate
+    b       .Lwstep
+.Lwblock:
+    add     lr, sp, #40
+    stmia   lr, {r1-r3}
+    add     r0, r0, #4
+    cmp     r0, r4
+    ldreq   r0, [sp,#20]
+    beq     .Lwub
+    mov     r0, r6
+    mov     r1, r12, lsr #4
+    bl      __aeabi_idiv
+.Lwub:
+    str     r0, [sp,#16]
+    add     r1, r5, r8, lsl #2
+    cmp     r1, #64
+    movlt   r1, #64
+    str     r1, [sp,#52]
+    add     r0, r6, r9, lsl #2
+    mov     r1, r1, lsr #4
+    bl      __aeabi_idiv
+    str     r0, [sp,#20]
+    ldr     r1, [sp]
+    ldr     r2, [sp,#36]
+    cmp     r1, r2
+    ldreq   r0, [sp,#28]
+    movne   r0, #0xa0000000
+    blne    __aeabi_uidiv
+    str     r0, [sp,#24]
+    ldr     r1, [sp,#52]
+    ldr     r2, [sp]
+    cmp     r1, r2, lsr #1
+    movlt   r1, r2, lsr #1
+    str     r1, [sp,#36]
+    cmp     r1, r2
+    movne   r0, #0xa0000000
+    blne    __aeabi_uidiv
+    str     r0, [sp,#28]
+    str     r4, [sp,#32]
+    add     lr, sp, #40
+    ldmia   lr, {r1-r3}
+    mov     r0, r4
+    b       .Lwlerp
+.Lwold:
+    cmp     r1, r3
+    bge     .Lwdepth
+    str     r1, [sp,#40]
+    str     r2, [sp,#44]
+    str     r3, [sp,#48]
+    cmp     r1, r2
+    movlt   r1, r2
+    mov     r2, r3
+    mov     r0, r4
+    bl      wall_gap
+    ldr     r12, [sp]
+    add     r0, sp, #40
+    ldmia   r0, {r1-r3}
+    b       .Lwdepth
+.Lwrail:
+    tst     lr, #256
+    bne     .Lwdraw
+    mov     lr, #256
+    str     lr, [r0,r4,lsl #2]
+    ldr     r0, [sp,#WA+60]
+    str     r12, [r0,r4,lsl #2]
+    ldr     r0, [sp,#WA+64]
+    add     r0, r0, r4, lsl #1
+    strh    r2, [r0]
+    b       .Lwdraw
+.Lwfog:
+    ldr     r0, [sp,#WA+48]
+    and     lr, r4, #1
+    add     r0, r0, lr, lsl #1
+    mov     lr, r12, lsr #8
+    add     r0, r0, lr, lsl #2
+    ldrh    r0, [r0]
+    tst     r0, #1
+    beq     .Lwtex
+    sub     r3, r3, r2
+    tst     r2, #1
+    movne   r0, r0, ror #8
+    mov     r12, r1
+    mov     r1, r3
+    ldr     lr, [sp,#WA+28]
+    and     r2, r0, #0xc0
+    add     r2, lr, r2, lsr #5
+    orr     r2, r2, r2, lsl #8
+    moveq   r0, r0, lsr #8
+    movne   r0, r0, lsr #24
+    and     r3, r0, #0xc0
+    add     r3, lr, r3, lsr #5
+    orr     r3, r3, r3, lsl #8
+    mov     r0, r12
+    bl      vfill
+    b       .Lwstep
+.Lwend:
+    add     sp, sp, #60
+    pop     {r4-r11,pc}
+.endif
+
+.ifdef NEWMAP
+    .arm
+    .align 2
+    .global quad_base
+@ Four heights and the exact projected limits of a convex building.
+@ Return 32768 (outside the signed height range) when fully hidden.
+quad_base:
+    push    {r4-r11,lr}
+    ldmia   r1, {r4-r7}
+    cmp     r4, #8
+    cmpge   r5, #8
+    cmpge   r6, #8
+    cmpge   r7, #8
+    blt     .Lcross
+    mov     r12, #4096
+    sub     r12, r12, #1
+    .irp z,r4,r5,r6,r7
+    cmp     \z, r12
+    movgt   \z, r12
+    .endr
+    cmp     r2, #0
+    beq     .Lbounds
+    bl      .Lheights
+.Lbounds:
+    ldr     r1, =recip_z
+    .irp z,r4,r5,r6,r7
+    ldr     \z, [r1,\z,lsl #2]
+    .endr
+    ldr     r1, [sp,#36]
+    add     r1, r1, r3
+    ldmia   r0, {r8-r11}
+    .macro bound x,z,first
+    smull   r12, lr, \z, \x
+    mov     r12, r12, lsr #9
+    orr     r12, r12, lr, lsl #23
+    mul     lr, \z, r1
+    mov     lr, lr, asr #16
+    .if \first
+    mov     r0, r12
+    mov     r2, r12
+    mov     r8, lr
+    .else
+    cmp     r12, r0
+    movlt   r0, r12
+    cmp     r12, r2
+    movgt   r2, r12
+    cmp     lr, r8
+    movgt   r8, lr
+    .endif
+    .endm
+    bound r8,r4,1
+    bound r9,r5,0
+    bound r10,r6,0
+    bound r11,r7,0
+    mov     lr, #0x3c00
+    add     lr, lr, #127
+    add     r0, r0, lr
+    add     r2, r2, lr
+    mov     r0, r0, asr #8
+    mov     r2, r2, asr #8
+    bic     r0, r0, r0, asr #31
+    cmp     r2, #120
+    movgt   r2, #120
+    subs    r2, r2, r0
+    ble     .Lhidden
+    ldr     r1, [sp,#40]
+    add     r1, r1, r0
+    rsb     r8, r8, #80
+    bic     r8, r8, r8, asr #31
+    @ Skip words of four completely covered columns.
+    cmp     r2, #8
+    blt     .Lscan
+    and     r0, r1, #3
+    sub     r1, r1, r0
+    add     r2, r2, r0
+1:  ldr     lr, [r1], #4
+    cmp     lr, #0
+    bne     2f
+    subs    r2, r2, #4
+    mov     r0, #0
+    bgt     1b
+    b       .Lhidden
+2:  sub     r1, r1, #4
+    cmp     r0, #0
+    addne   r1, r1, r0
+    subne   r2, r2, r0
+.Lscan:
+    ldrb    lr, [r1], #1
+    cmp     lr, r8
+    bhi     .Lvisible
+    subs    r2, r2, #1
+    bne     .Lscan
+.Lhidden:
+    mov     r3, #32768
+.Lvisible:
+    mov     r0, r3
+    pop     {r4-r11,pc}
+.Lcross:
+    mov     r12, #7
+    mov     r8, #86
+    mov     r9, #62
+    .irp z,r4,r5,r6,r7
+    ldr     r11, [r0], #4
+    cmp     \z, #8
+    bicge   r12, r12, #1
+    mul     r10, r8, r11
+    mul     lr, r9, \z
+    cmp     r10, lr
+    bicle   r12, r12, #2
+    cmn     r10, lr
+    bicge   r12, r12, #4
+    .endr
+    cmp     r12, #0
+    bne     .Lhidden
+    cmp     r2, #0
+    beq     .Lvisible
+    mov     r12, #4096
+    sub     r12, r12, #1
+    .irp z,r4,r5,r6,r7
+    bic     \z, \z, \z, asr #31
+    cmp     \z, r12
+    movgt   \z, r12
+    .endr
+    bl      .Lheights
+    b       .Lvisible
+.Lheights:
+    mov     r3, #32768
+    .irp z,r4,r5,r6,r7
+    mov     r8, \z, lsr #8
+    add     r8, r2, r8, lsl #1
+    ldrsh   r9, [r8]
+    ldrsh   r10, [r8,#2]
+    sub     r10, r10, r9
+    and     r8, \z, #255
+    mul     r8, r10, r8
+    add     r9, r9, r8, asr #8
+    cmp     r9, r3
+    movlt   r3, r9
+    .endr
     bx      lr
     .ltorg
+.endif
+
+.ifdef NEWMAP
+    .arm
+    .align 2
+    .global ground_limits
+@ Convert column limits to toggles, using exclusive rows throughout.
+@ In each mask word the two bits of a pair are eight bytes apart.
+ground_limits:
+    push    {r4-r10,lr}
+    ldr     r4, [sp,#32]
+    mov     r5, #1
+    add     r6, r0, #120
+1:  ldrb    r7, [r0], #1
+    ldrb    r8, [r1], #1
+    cmp     r8, #160
+    movhi   r8, #160
+    cmp     r8, r3
+    movlt   r8, r3
+    cmp     r7, r3
+    bhi     2f
+    cmp     r8, r4
+    movgt   r4, r8
+    cmp     r8, #160
+    beq     3f
+4:  ldr     r9, [r2,r8,lsl #4]
+    eor     r9, r9, r5
+    str     r9, [r2,r8,lsl #4]
+3:  tst     r0, #1
+    addne   r2, r2, #8
+    subeq   r2, r2, #8
+    moveq   r5, r5, ror #31
+    cmpeq   r5, #1
+    addeq   r2, r2, #4
+    cmp     r0, r6
+    bne     1b
+    mov     r0, r4
+    pop     {r4-r10,pc}
+2:  ldr     r9, [r2,r3,lsl #4]
+    eor     r9, r9, r5
+    str     r9, [r2,r3,lsl #4]
+    cmp     r7, r8
+    bhs     3b
+    ldr     r9, [r2,r7,lsl #4]
+    eor     r9, r9, r5
+    str     r9, [r2,r7,lsl #4]
+    cmp     r8, r4
+    movgt   r4, r8
+    cmp     r8, #160
+    bne     4b
+    b       3b
 .endif
