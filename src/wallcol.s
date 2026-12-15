@@ -1,9 +1,9 @@
 @ One textured wall column (render.c draw_wall): parapet, storeys and ground floor, the same picture
 @ as the C tex_column (kept in render.c for the PC build). Hand-written so the per-run work (row of the
 @ storey edge, first texel, which loop) costs a few instructions and the texel loops run inline.
-@ void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt, u32 dvt0, int mv, int tu)
+@ void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt0, int mv, int tu)
 @ WallK: TS 0, H 4, camh 8, seed 12, bay 16, shu 20, kmax 24, Tst 28, gb 32, Tgr 36 (pinned in render.c)
-@ WallTile: w 0, h 1, rw 2, columns 4, shu 8, pixel pointers 12. WallStyle: st[4] 0, gr[8] 16, co 48.
+@ WallTile: pair stride 0, columns 4, shu 8, pixel pointers 12, paired 140. WallStyle: st[4] 0, gr[8] 16, co 48.
     .syntax unified
     .section .iwram, "ax", %progbits
     .arm
@@ -12,14 +12,13 @@
 
     .equ RE1, 0                         @ locals: re + 1, saved r7
     .equ IZC, 44                        @ stack arguments (9 pushed registers + 8 bytes of locals)
-    .equ DVT0, 52
-    .equ MV, 56
-    .equ TU, 60
+    .equ DVT0, 48
+    .equ MV, 52
+    .equ TU, 56
 
 @ ---- texel column x of tile r0 at this mip, both fog variants: r1 x -> r2 ce, r3 co (clobbers r0, r1, r12)
     .macro tile_columns
-    ldr     r12, [sp, #MV]
-    and     r3, r12, #15               @ mip
+    and     r3, r12, #3               @ mip
     ldr     r2, [r0, #4]
     add     r2, r2, r3, lsl #8
     cmp     r1, #0
@@ -46,8 +45,53 @@ tex_column:
     add     r3, r3, #1
     str     r3, [sp, #RE1]
     add     r12, sp, #IZC
-    ldmia   r12, {r5,r6,r8,r9,r12}      @ izc, dvt, dvt0, variants, tu
-    mov     r8, r12
+    ldmia   r12, {r5,r6,r8,r9}        @ izc, dvt0, variants, tu
+    b       .Lchoose
+
+@ Entry from wall_span with exclusive bottom r3 and K in r11.
+@ Reuse its four interpolation endpoints after saving the loop registers.
+    .global tex_interpolate
+tex_interpolate:
+    push    {r4-r11,lr}
+    sub     sp, sp, #8
+    mov     r7, r11
+    mov     r11, r1
+    mov     r10, r2
+    str     r3, [sp,#RE1]
+    add     r12, sp, #IZC+16
+    ldmia   r12, {r1,r2,r6,r9}         @ ua, ub, dva, dvb
+    sub     r2, r2, r1
+    mul     lr, r2, r0
+    add     r2, r1, lr, asr #2
+    ldr     lr, [sp,#IZC+96+20]        @ L
+    bic     r2, r2, r2, asr #31
+    cmp     r2, lr
+    movgt   r2, lr
+    sub     r9, r9, r6
+    mul     lr, r9, r0
+    add     r6, r6, lr, asr #2
+    add     r9, r2, r2, lsl #2
+    mov     r9, r9, lsr #3
+    str     r9, [sp,#TU]
+    str     r6, [sp,#DVT0]
+    ldr     r5, [sp,#IZC]
+    ldr     r8, [sp,#MV]
+.Lchoose:
+    @ Shift only while still above one texel, preserving mip boundaries.
+    cmp     r6, #0x10000
+    bhi     .Lmips
+    beq     .Lbase
+.Lcheckpair:
+    @ No fog and no mip: encode the paired pointer field directly.
+    bic     r12, r8, #0x10000
+    bics    r12, r12, #0x100
+    addeq   r8, r12, r8, lsr #14
+    addeq   r8, r8, #140
+    orreq   r8, r8, #0x80000000
+.Lsetmv:
+    str     r8, [sp, #MV]
+.Lbase:
+    mov     r8, r9
 @ ---- parapet: the top metre
     ldmia   r7, {r0, r1, r2}
     sub     r1, r1, r2
@@ -76,11 +120,12 @@ tex_column:
     ldr     r1, =26215
     mul     r2, r8, r1
     mov     r1, r2, asr #20             @ bay = tu / 40
-    ldr     r2, [r7, #16]
-    cmp     r1, r2
-    addeq   r3, r7, #20
-    ldmeq   r3, {r1,r2,r4}
+    add     r12, r7, #16
+    ldmia   r12, {r0,r2,r3,r4}          @ cached bay, height, highest storey, tile
+    cmp     r1, r0
     moveq   r0, r4
+    moveq   r1, r2
+    moveq   r2, r3
     beq     .Lclip
     str     r1, [r7, #16]
     ldr     r2, [r7, #12]               @ seed
@@ -139,16 +184,15 @@ tex_column:
     bicne   r1, r1, #1
     add     r1, r1, r1, lsl #2
     sub     r1, r8, r1, lsl #3
-    tile_columns
-    @ A single fog variant and a step below one texel are common on
-    @ nearby buildings. Keep the column and clip limit across storeys.
-    bne     .Lgeneral                   @ tile_columns leaves Z set for one variant
-    cmp     r6, #0x10000
-    bhs     .Lgeneral
-    str     r7, [sp, #4]
-    @ Same index in the paired bank. One halfword transfer per pair.
-    ldr     r7, =tex_pair_bias
-    add     r7, r7, r2, lsl #1
+    ldr     r12, [sp,#MV]
+    cmp     r12, #0
+    bpl     .Lstore_general
+    str     r7, [sp,#4]
+    bic     r12, r12, #0x80000000
+    ldr     r2, [r0,r12]
+    ldr     r3, [r0]
+    bic     r1, r1, r1, asr #31
+    mla     r7, r3, r1, r2
     ldr     r8, [sp, #RE1]
 .Lnear:
     mov     r0, #80
@@ -201,6 +245,28 @@ tex_column:
     ldr     r7, [sp, #4]
     ldr     r8, [sp, #TU]
     b       .Lground
+.Lmips:
+    mov     r12, #1
+    mov     r6, r6, lsr #1
+    .irp level,2,3
+    cmp     r6, #0x10000
+    movhi   r12, #\level
+    movhi   r6, r6, lsr #1
+    .endr
+    orr     r8, r8, r12
+    orr     r8, r8, r12, lsl #4
+    orr     r8, r8, r12, lsl #12
+    b       .Lsetmv
+.Lstore_general:
+    tile_columns
+    bne     .Lgeneral
+    cmp     r6, #0x10000
+    bhs     .Lgeneral
+    str     r7, [sp,#4]
+    ldr     r7, =tex_pair_bias
+    add     r7, r7, r2, lsl #1
+    ldr     r8, [sp,#RE1]
+    b       .Lnear
 .Lgeneral:
     @ Keep both fog columns across storeys. The loop ends on an odd
     @ row if the exclusive end is even, just as in .Lrunm below.
@@ -288,13 +354,32 @@ tex_column:
     bl      .Ltile_run
 .Ldone:
     add     sp, sp, #8
-    pop     {r4-r11, lr}
-    bx      lr
+    pop     {r4-r11, pc}
 
 @ Parapet and ground floor both use the tile exactly once. Resolve it
 @ here, keeping the return address in the spent height register.
 @ r4 = exclusive end, r9 = (section top - camera height) * izc.
 .Ltile_run:
+    ldr     r12, [sp,#MV]
+    cmp     r12, #0
+    bpl     .Ltile_slow
+    bic     r12, r12, #0x80000000
+    ldr     r2, [r0,r12]
+    ldr     r3, [r0]
+    bic     r1, r1, r1, asr #31
+    mla     r2, r3, r1, r2
+    add     r1, r9, r10, lsl #16
+    sub     r1, r1, #0x500000
+    adds    r1, r1, #32768
+    movmi   r1, #0
+    umull   r12, r0, r1, r6
+    add     r2, r2, r0, lsl #1
+    mov     r1, r12
+    mov     r0, lr
+    sub     r3, r4, r10
+    mov     r10, r4
+    b       .Lpaired
+.Ltile_slow:
     tile_columns
     add     r1, r9, r10, lsl #16
     sub     r1, r1, #0x500000
@@ -306,6 +391,7 @@ tex_column:
     movmi   r1, #0
     sub     r0, r4, r10
     mov     r10, r4
+    @ A fogged column can still have a sub-texel step.
     cmp     r2, r3
     bne     .Lrunm
     cmp     r6, #0x10000

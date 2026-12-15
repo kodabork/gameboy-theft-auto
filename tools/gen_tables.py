@@ -8,7 +8,34 @@ def arr(ctype, name, vals, per=16):
     for i in range(0, len(vals), per):
         out.append("  " + ",".join(str(v) for v in vals[i:i+per]) + ",")
     out.append("};")
-arr("short", "sin_tab", [round(math.sin(i*2*math.pi/4096)*16384) for i in range(4096)])
+sine = [round(math.sin(i*2*math.pi/4096)*16384) for i in range(4096)]
+arr("short", "sin_tab", sine)
+
+# Bake the integer engine synthesizer at each volume. Continue its
+# xorshift sequence at the same sample when the game starts.
+def clip(v):
+    if v > 96: v = 96 + ((v - 96) >> 2)
+    elif v < -96: v = -96 + ((v + 96) >> 2)
+    return max(-128, min(127, v))
+
+seed = 0x9E3779B9
+wave = []
+for i in range(256):
+    t = i & 127
+    v = (sine[(t*96)&4095] * (127-t)) >> 14
+    v += (sine[i*16] * 30) >> 14
+    v += (sine[(i*48)&4095] * 18) >> 14
+    if i >= 128: v = int(v*7/8)
+    seed ^= (seed << 13) & 0xffffffff
+    seed ^= seed >> 17
+    seed ^= (seed << 5) & 0xffffffff
+    v += (((seed & 255) - 128) * 12) >> 7
+    wave.append(max(-127, min(127, v)))
+out.append(f"const unsigned int engine_seed = {seed}u;")
+levels = [(v*vol)>>6 for vol in range(65) for v in wave]
+arr("signed char", "engine_raw", levels, 32)
+arr("signed char", "engine_limited", [clip(v) for v in levels], 32)
+arr("signed char", "mix_limited", [clip(v if v<32768 else v-65536) for v in range(65536)], 32)
 arr("int", "recip_z", [0x7fffffff if z == 0 else round(FY*65536/z) for z in range(4096)], 8)
 arr("int", "row_k", [round(FY*65536/(y+0.5-HORIZON)) if y > HORIZON else 0 for y in range(160)], 8)
 # atan for ratio 0..256 (Q8) -> angle in 4096-per-turn units (0..512)

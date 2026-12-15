@@ -53,39 +53,49 @@ background.
 
 ### Driving performance
 
-The same 600 scripted daytime frames in Close averaged **28.58 FPS**, up
-from 28.04 FPS. They used 1,254 display refreshes, down from 1,278.
-The number of three-refresh frames fell from 100 to 81. Neither sample
-had a four-refresh frame. Individual frames still fall below 23 FPS.
-Sustained 30 FPS and physical GBA validation remain open.
+The original five daytime drives in Close averaged **30.01 FPS** over
+600 frames, up from 28.58 FPS. They used 1,194 display refreshes, down
+from 1,254. Three-refresh frames fell from 81 to 35. No frame took four
+refreshes. The hill bends still dip below 30 FPS. These are estimates
+from the GBA profiler. Physical hardware performance remains unverified.
 
-The GBA profiler uses a fixed simulation step to compare the same drive
-across builds. The table counts whole display refreshes between flips
-because a page can change partway through VBlank. Set `CHECK_FLIPS=1`
-to detect changes outside VBlank or multiple flips within one VBlank.
+The profiler uses a fixed simulation step. The table counts whole
+display refreshes between flips because a page can change partway
+through VBlank. Using elapsed cycles across the five samples also
+gives 30.01 FPS. Set `CHECK_FLIPS=1` to detect changes outside VBlank
+or multiple flips within one VBlank.
 
 | Route | Frames | Previous FPS | Current FPS |
 |---|---:|---:|---:|
-| City | 96 | 27.57 | 28.25 |
-| Hills | 76 | 28.55 | 29.10 |
-| Cliffside | 76 | 31.31 | 32.19 |
-| Gull Island | 186 | 28.05 | 28.49 |
-| Hill bends | 166 | 26.80 | 27.24 |
+| City | 96 | 28.25 | 29.40 |
+| Hills | 76 | 29.10 | 30.47 |
+| Cliffside | 76 | 32.19 | 33.88 |
+| Gull Island | 186 | 28.49 | 30.03 |
+| Hill bends | 166 | 27.24 | 28.66 |
 
-Separate 186-frame checks averaged 28.20 FPS at dusk and 26.51 FPS at
-night, up from 27.84 and 26.02 respectively. Neither run had a
-four-refresh frame. The previous dusk run had two.
+Separate 186-frame checks used the same driving inputs. Each row is
+excluded from the five-route average. Use the route name with
+`ROUTE` in `tools/bench.sh` for both `--start-flags` and timing.
 
-The renderer draws opaque wall sections in groups of up to 16 rows.
-Positive divisions skip sign handling. Traffic checks both axes at once
-to rule out distant cars. A grid of 16 m squares lets pedestrians skip
-vehicle checks when no car is within reach. The street tests cover
-all 65,536 positions within a grid square and the size of every car.
+| Area | Route | FPS |
+|---|---|---:|
+| Industrial | `industrial` | 36.91 |
+| Brookside | `brookside` | 30.60 |
+| Seaside | `seaside` | 36.79 |
+| Old Town | `oldtown` | 29.39 |
+| Gull Island at dusk | `dusk` | 29.86 |
+| City at night | `night` | 27.77 |
 
-Across seven drives, all 5,926 comparable framebuffer hashes and recorded
-car states matched the preceding build. A separate city run matched
-all 697 comparable completed radar updates. A mixed driving, walking
-and pause-menu run matched all 644 comparable frames.
+ARM routines handle building projection, wall interpolation, sprite
+clipping and ground visibility. The engine waveform and audio limiter
+use generated lookup tables. The retail ROM occupies 33,473,088 bytes
+of the 32 MiB cartridge, leaving 81,344 bytes.
+
+Across the original five drives plus dusk and night, all 6,007
+comparable framebuffer hashes and recorded car states matched the
+preceding build. A separate city run matched all 707 comparable radar
+updates. A mixed driving, walking and pause-menu run matched all 650
+comparable frames.
 
 Street textures include fire escape ladders, recessed
 door panels and garage windows, with less texture noise at a distance.

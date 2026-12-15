@@ -24,7 +24,8 @@ volatile unsigned music_phase;
 #define SAMPLES 176
 EWRAM_BSS static s8 mixbuf[2][SAMPLES] __attribute__((aligned(4)));
 static int cur;
-EWRAM_BSS static s8 engine_wave[256];
+extern const s8 engine_raw[65*256], engine_limited[65*256], mix_limited[65536];
+extern const u32 engine_seed;
 static u32 eng_phase, horn_phase1, horn_phase2, skid_phase, rng = 0x9E3779B9;
 static int crash_env, crash_lp, step_env, step_lp, door_env, hit_env, nitro_lp, hit_ph, siren_vol, hit_lp, hit_vol;
 static u32 siren_ph, siren_lfo;
@@ -32,21 +33,7 @@ static int eng_vol_s;
 
 static inline int noise(void) { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return (int)(rng & 255) - 128; }
 
-static void build_engine_wave(void)
-{
-    /* two firing pulses per period with decaying ringing + a bit of roughness */
-    for (int i = 0; i < 256; i++) {
-        int t = i & 127;
-        int env = 127 - t;                                    /* decays across each firing */
-        int v = (sin_tab[(t * 96) & 4095] * env) >> 14;       /* ring */
-        v += (sin_tab[(i * 16) & 4095] * 30) >> 14;           /* fundamental */
-        v += (sin_tab[(i * 48) & 4095] * 18) >> 14;
-        if (i >= 128) v = v * 7 / 8;                           /* uneven cylinders */
-        v += (noise() * 12) >> 7;
-        if (v > 127) v = 127; if (v < -127) v = -127;
-        engine_wave[i] = (s8)v;
-    }
-}
+
 
 /* ------------------------------------------------------------ radio stations */
 /* Ten original songs on the PSG: lead (ch1), chord stabs (ch2), bass (ch3 wave), drums (ch4 noise).
@@ -322,7 +309,7 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) static void music_tick(
 __attribute__((section(".romcode"))) void sound_init(void)   /* runs once: ROM, not IWRAM */
 {
     psg_init();
-    build_engine_wave();
+    rng = engine_seed;
     REG16(0x04000082) = 0x0B06;          /* PSG 100%, DSA 100% to L+R, timer 0, reset FIFO */
     REG16(0x04000100) = (u16)(65536 - 1596);   /* timer 0: 10512 Hz */
     REG16(0x04000102) = 0x0080;
@@ -423,12 +410,8 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) static void sfx_tick(vo
 }
 
 
-/* the engine alone (or silence): mix and clip in one pass, four samples per word written; the same
-   samples as the general path below */
-/* the engine alone: every sample is one of 256 values for the current volume, so they are worked out
-   once into a table (again only when the smoothed volume changes) and looked up per sample */
-EWRAM_BSS static u8 eng_tab[256];
-static int eng_tab_ve = 0x7fffffff;               /* no table yet */
+/* The generated tables reproduce both branches of the original mixer.
+   An engine-only frame can look up the already limited waveform. */
 static __attribute__((noinline)) void mix_engine_only(s8 *out, u32 estep)
 {
     u32 ph = eng_phase; const int ve = eng_vol_s;
@@ -438,22 +421,11 @@ static __attribute__((noinline)) void mix_engine_only(s8 *out, u32 estep)
         for (int i = 0; i < SAMPLES; i += 4) *o4++ = 0;
         return;
     }
-    if (ve != eng_tab_ve) {
-        eng_tab_ve = ve;
-        #pragma clang loop unroll(disable)
-        for (int k = 0; k < 256; k++) {
-            int v = (s16)((engine_wave[k] * ve) >> 6);
-            if (v > 96) v = 96 + ((v - 96) >> 2);
-            else if (v < -96) v = -96 + ((v + 96) >> 2);
-            if (v > 127) v = 127; else if (v < -128) v = -128;
-            eng_tab[k] = (u8)v;
-        }
-    }
     /* Keep the waveform index in the top byte so wrap is automatic. */
     eng_phase = ph + SAMPLES * estep;
     ph <<= 8;
     estep <<= 8;
-    const u8 *t = eng_tab;
+    const u8 *t = (const u8 *)engine_limited + (ve<<8);
     #pragma clang loop unroll(disable)
     for (int i = 0; i < SAMPLES; i += 4) {
         u32 w;
@@ -474,7 +446,7 @@ static __attribute__((noinline, section(".romcode"), THUMB_FN)) void mix_horn(vo
         acc[i] += ((horn_phase1 >> 31) ? 22 : -22) + ((horn_phase2 >> 31) ? 18 : -18);
     }
 }
-static __attribute__((noinline, section(".romcode"), THUMB_FN)) void mix_crash(void)
+static __attribute__((noinline)) void mix_crash(void)
 {
     int i;
     for (i = 0; i < SAMPLES && crash_env > 0; i++) {
@@ -490,7 +462,7 @@ static __attribute__((noinline, section(".romcode"), THUMB_FN)) void mix_nitro(v
 }
 /* a body being hit: a dull low thump (sine falling from about 115 to 65 Hz) under a short muffled slap
    (low-passed noise for the first ~15 ms), decaying over about 150 ms; hit_vol scales it by distance */
-static __attribute__((noinline, section(".romcode"), THUMB_FN)) void mix_hit(void)
+static __attribute__((noinline)) void mix_hit(void)
 {
     int i;
     for (i = 0; i < SAMPLES && hit_env > 0; i++) {
@@ -515,6 +487,7 @@ static __attribute__((noinline, section(".romcode"), THUMB_FN)) void mix_door(vo
 static void mix(s8 *out)
 {
     int ev = g_snd.engine_vol;
+    if ((unsigned)ev > 64) ev = ev < 0 ? 0 : 64;
     eng_vol_s += (ev - eng_vol_s) / 4;
     u32 estep = (u32)g_snd.engine_rpm * 27;               /* rpm/60 Hz over 256-sample wave */
     int horn = g_snd.horn, skid = g_snd.skid;
@@ -536,9 +509,12 @@ static void mix(s8 *out)
 
     /* engine (always present as the bed of the mix) */
     if (eng_vol_s) {
-        u32 ph = eng_phase; int ve = eng_vol_s;
-        for (i = 0; i < SAMPLES; i++) { ph += estep; acc[i] = (s16)((engine_wave[(ph >> 16) & 255] * ve) >> 6); }
-        eng_phase = ph;
+        u32 ph = eng_phase << 8;
+        const s8 *wave = engine_raw + (eng_vol_s<<8);
+        eng_phase += SAMPLES * estep;
+        estep <<= 8;
+        #pragma clang loop unroll_count(4)
+        for (i = 0; i < SAMPLES; i++) { ph += estep; acc[i] = wave[ph >> 24]; }
     } else for (i = 0; i < SAMPLES; i++) acc[i] = 0;
 
     if (horn) mix_horn();
@@ -612,13 +588,9 @@ static void mix(s8 *out)
         if (env >= 256) active_voices = 1;
         v->ph = ph; v->f = f; v->env = env; v->lp = lp;
     }
-    for (i = 0; i < SAMPLES; i++) {                        /* soft-ish clip */
-        int v = acc[i];
-        if (v > 96) v = 96 + ((v - 96) >> 2);
-        else if (v < -96) v = -96 + ((v + 96) >> 2);
-        if (v > 127) v = 127; else if (v < -128) v = -128;
-        out[i] = (s8)v;
-    }
+    /* Index with the raw halfword so negative samples wrap exactly. */
+    #pragma clang loop unroll_count(4)
+    for (i = 0; i < SAMPLES; i++) out[i] = mix_limited[(u16)acc[i]];
 }
 
 void sound_vblank(void)

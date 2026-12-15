@@ -2190,6 +2190,23 @@ static void cat_spawn(StreetCat *c)
     c->coat = (u8)(rnd() % 3); c->phase = 0; c->meow_cd = 0; c->active = 1;
 }
 
+/* The proximity grid already covers 4.5 m on either side of each car.
+   Expand the cat's query by the remaining 3.5 m on each axis. */
+FAST_CODE(0) static int cat_car(int x, int y)
+{
+    unsigned mask = (1u << (((x-M(3.5))>>8)&15)) | (1u << (((x+M(3.5))>>8)&15));
+    if (!((car_cells[((y-M(3.5))>>8)&15] | car_cells[((y+M(3.5))>>8)&15]) & mask)) return -1;
+    u32 bias = (128u-(u32)x) + ((128u-(u32)y)<<16);
+    for (int k = 0; k < n_near; k++) {
+        if ((car_xy[k] + bias) & 0xff00ff00u) continue;
+        const Car *v = &cars[near_cars[k]];
+        if (dist_approx((v->x>>8)-x, (v->y>>8)-y) >= M(8)) continue;
+        int vx, vy; car_vel(v, &vx, &vy);
+        if (dist_approx(vx>>8, vy>>8) >= M(2)) return near_cars[k];
+    }
+    return -1;
+}
+
 static __attribute__((noinline)) void update_cats(int dt)
 {
 #ifdef NEWMAP
@@ -2209,12 +2226,9 @@ static __attribute__((noinline)) void update_cats(int dt)
         int pd = dist_approx(c->x - plx(), c->y - ply());
         int threat = 0, tx = 0, ty = 0;
         if (pl.in_car < 0 && pd < M(4) && pl.running) { threat = 1; tx = plx(); ty = ply(); }
-        for (int k = 0; k < n_near && !threat; k++) {
-            const Car *v = &cars[near_cars[k]];
-            int dx = (v->x >> 8) - c->x;
-            if (iabs(dx) >= M(8) || dist_approx(dx, (v->y >> 8) - c->y) >= M(8)) continue;
-            int vx, vy; car_vel(v, &vx, &vy);
-            if (dist_approx(vx >> 8, vy >> 8) >= M(2)) { threat = 1; tx = v->x >> 8; ty = v->y >> 8; }
+        if (!threat && c->state != CAT_RUN) {
+            int car = cat_car(c->x, c->y);
+            if (car >= 0) { threat = 1; tx = cars[car].x >> 8; ty = cars[car].y >> 8; }
         }
         if (threat && c->state != CAT_RUN) {
             /* bolt along the sidewalk, whichever way leads away */
@@ -4603,12 +4617,20 @@ FAST_CODE(1) static void step_cars(const u16 *mdt)
 }
 
 EWRAM_BSS static int car_distance[MAX_CARS];
-FAST_CODE(0) static void nearby_lists(int pbx, int pby)
+#if defined(NEWMAP) && !defined(HOST)
+#define VIEW_ARM __attribute__((target("arm")))
+#define VIEW_CODE VIEW_ARM __attribute__((section(".iwram"), noinline))
+#else
+#define VIEW_ARM
+#define VIEW_CODE
+#endif
+static VIEW_CODE void nearby_lists(int pbx, int pby)
 {
     n_near = 0;
     for (int i = 0; i < ncars; i++)
         if (cars[i].active) {
-            int d = dist_approx((cars[i].x >> 8) - pbx, (cars[i].y >> 8) - pby);
+            int dx = __builtin_abs((cars[i].x >> 8)-pbx), dy = __builtin_abs((cars[i].y >> 8)-pby);
+            int d = dx > dy ? dx + (dy>>1) : dy + (dx>>1);
             car_distance[i] = d;
             if (d < M(70)) near_cars[n_near++] = (u8)i;
         }
@@ -4617,7 +4639,8 @@ FAST_CODE(0) static void nearby_lists(int pbx, int pby)
         Ped *p = &peds[i];
         if (!p->active) continue;
         int x = p->x >> 8, y = p->y >> 8;
-        int d = dist_approx(x - pbx, y - pby);
+        int dx = __builtin_abs(x-pbx), dy = __builtin_abs(y-pby);
+        int d = dx > dy ? dx + (dy>>1) : dy + (dx>>1);
         ped_distance[i] = d;
         if (d < M(80) && !p->down)
             ped_near[n_ped_near++] = (NearbyPed){x, y, p};
@@ -4912,13 +4935,6 @@ static Camera *cm;
 static int cam_gh, cam_gh_init, cam_rel_h = M(2.6);
 
 static int view_lim = 0x7fffffff;
-#if defined(NEWMAP) && !defined(HOST)
-#define VIEW_ARM __attribute__((target("arm")))
-#define VIEW_CODE VIEW_ARM __attribute__((section(".iwram"), noinline))
-#else
-#define VIEW_ARM
-#define VIEW_CODE
-#endif
 static inline VIEW_ARM __attribute__((always_inline)) int visible_distance(const Camera *cam, int dx, int dy, int limit)
 {
     if ((unsigned)dx + (unsigned)limit > 2u * limit ||
