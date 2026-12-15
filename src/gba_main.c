@@ -329,7 +329,9 @@ int main(void)
 #define WAITCNT_VAL 0x431B                    /* ROM wait states 2/1 (first/sequential access), prefetch on; the owner's EZ-Flash Omega handles it */
 #endif
     REG_WAITCNT = WAITCNT_VAL;
-#ifndef EWRAM_SLOW
+#ifdef EWRAM_FAST
+    /* Off by default: 1 wait state is outside Nintendo's spec. It passes the boot test on a cold
+       console, then the owner's GBA crashed after 15-20 minutes of play (garbage, lines, freeze). */
     ewram_fast();                             /* EWRAM 1 wait state where the hardware takes it */
 #endif
     REG_DISPCNT = 0x0080;                     /* forced blank during setup */

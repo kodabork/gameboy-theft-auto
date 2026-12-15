@@ -343,6 +343,11 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.2
+- Stability: the Game Boy's work memory (EWRAM) now runs at Nintendo's normal speed. The faster,
+  out-of-spec setting passed its check at power-on but is the likely cause of crashes after 15-20
+  minutes of play on real hardware (garbage on screen, then lines, then a freeze). About 3% slower.
+
 ## What's new in v2.1
 - **Minigames from the title screen.** The main menu has a new **MINIGAMES** entry: pick bowling, pool
   or golf and play a friendly game straight away, without starting or loading a story game. When the
