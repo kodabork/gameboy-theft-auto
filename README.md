@@ -86,14 +86,17 @@ excluded from the five-route average. Use the route name with
 | Gull Island at dusk | `dusk` | 29.94 |
 | City at night | `night` | 27.91 |
 
-The retail ROM occupies **31,871,652 bytes**, down by 1,601,436 bytes.
-The build rejects padded images of 32,000,000 bytes or more. The
-texture generator omits fine mip levels beyond their fog range. At
+The retail ROM occupies **29,110,416 bytes**, down by 2,761,236 bytes.
+The default build omits the old grid map’s radar, lane tables and
+coastline data. The current map, sprites and textures are unchanged.
+The build rejects padded images of 30,000,000 bytes or more.
+
+The texture generator omits fine mip levels beyond their fog range. At
 grazing edges the renderer checks the actual depth if interpolation
 would select an omitted level. Paired wall samples use precomputed
 pointers, and short camera turns reuse matching sky rows.
 
-All 10,019 comparable framebuffer hashes and recorded car states
+All 10,031 comparable framebuffer hashes and recorded car states
 matched the preceding build across the eleven drives. A separate
 city run matched 735 radar updates. A mixed driving, walking and
 pause-menu run matched all 669 frames.

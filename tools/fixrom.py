@@ -23,7 +23,7 @@ d[0xB3:0xBD] = bytes(10)
 chk = (-(sum(d[0xA0:0xBD]) + 0x19)) & 0xFF
 d[0xBD] = chk
 while len(d) % 4: d.append(0)
-if len(d) >= 32_000_000:
-    raise SystemExit(f"ROM is {len(d):,} bytes. Keep the padded image below 32,000,000 bytes.")
+if len(d) >= 30_000_000:
+    raise SystemExit(f"ROM is {len(d):,} bytes. Keep the padded image below 30,000,000 bytes.")
 open(path, 'wb').write(d)
 print('header ok, checksum %02X, %d bytes' % (chk, len(d)))
