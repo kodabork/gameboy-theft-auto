@@ -81,9 +81,9 @@ static inline int fog_pick(int f16, int dither)
    from an add per column; texture u and depth z are divided out once every 4 columns. */
 /* Per inverse-depth bucket and column parity, pack both fog variants
    exactly where wallcol.s expects them. Bit 0 marks distant solid walls. */
-/* Closer buckets are all clear. Keep only the range beyond 30 m. */
+/* First visible fog at level 3 (480 + 3*170/3), above Bayer minimum 2. */
 #define ZK (FY * 65536)
-#define WALL_FOG_COUNT (((ZK / 480) >> 8) + 1)
+#define WALL_FOG_COUNT (((ZK / 650) >> 8) + 1)
 EWRAM_BSS static u16 wall_fog[WALL_FOG_COUNT][2];
 EWRAM_BSS static u16 col_ang[SCR_W];          /* view angle of each column, 1024 per turn */
 
@@ -379,7 +379,7 @@ typedef struct {
     const u16 (*columns)[128];
     u32 shu;
     const u8 *pixels[32];
-    const u8 *paired[2];
+    const u8 *paired[32];
 } WallTile;
 typedef struct { const WallTile *st[4], *gr[8], *co; } WallStyle;
 static EWRAM_BSS WallTile wall_tiles[sizeof tex_tiles / sizeof tex_tiles[0]];
@@ -524,7 +524,7 @@ static __attribute__((noinline)) void draw_wall(int x0, int z0, int u0, int x1, 
 #endif
 #if defined(NEWMAP) && !defined(HOST)
     WallK K = { &wall_styles[style], H, camh, seed, -1, 0, 0, 0, -1, 0 };
-    _Static_assert(WALL_FOG_COUNT == 92, "wall_span fog limit");
+    _Static_assert(WALL_FOG_COUNT == 68, "wall_span fog limit");
     extern void wall_span(int,int,int,int,int,int,int,WallK *,int,int,int,int,int,
                           u8 *,u8 *,u32 *,const u16 *,u16 *,int,s32 *,s16 *);
     wall_span(c0,iz,uz,oc16,izstep,uzstep,doc,&K,c1,L,light*0x10100,WPAL(mat,0,light),
@@ -605,6 +605,12 @@ static __attribute__((noinline)) void draw_wall(int x0, int z0, int u0, int x1, 
 #ifndef HOST
         tex_column(&K, col + rs * SCR_W, rs, re, izc, dvt, fog | (light * 0x10100), (u * 5) >> 3);
 #else
+        /* The far endpoint clamp can underestimate depth on the last
+           column of a grazing wall. Sample its actual depth if that
+           would select a mip finer than the fog bank supports. */
+        unsigned levels = (fog | (fog >> 8)) & 0xc0;
+        if (levels && dvt < ((levels & 128) ? 131074u : 65537u))
+            dvt = 2684354560u / (u32)izc;
         const u32 dvt0 = dvt;
         int mip = (dvt > 0x10000) + ((dvt >> 1) > 0x10000) + ((dvt >> 2) > 0x10000);
         dvt >>= mip;
@@ -2217,8 +2223,8 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
         const TexTile *t = tex_tiles + i;
         WallTile *w = wall_tiles + i;
         w->pair_stride = 2 * (t->h + TEX_PAD);
-        for (int l = 0; l < 2; l++)
-            w->paired[l] = tex_pixels + TEX_BYTES/3 + 2*t->off[l*16];
+        for (int v = 0; v < 32; v++)
+            w->paired[v] = tex_pixels + TEX_BYTES/3 + 2*t->off[v];
         w->shu = t->h * 8 / 5;
         u16 (*columns)[128] = wall_columns[t->w / 20 - 1];
         w->columns = columns;

@@ -5,7 +5,7 @@
 set -e
 cd "$(dirname "$0")"
 mkdir -p build
-python3 tools/gen_tables.py src/tables.c
+python3 tools/gen_tables.py src/tables.c build/skyturn.bin
 [ -f build/terrain.bin ] && [ build/terrain.bin -nt tools/gen_terrain.py ] || python3 tools/gen_terrain.py build/terrain.bin src/terrain.c src/terrain.h
 [ -f build/tring.bin ] && [ build/tring.bin -nt build/terrain.bin ] && [ build/tring.bin -nt tools/pack_terrain.py ] || python3 tools/pack_terrain.py build/terrain.bin build/tring.bin
 [ -f build/laneside.bin ] && [ build/laneside.bin -nt build/terrain.bin ] && [ build/laneside.bin -nt tools/gen_lanez.py ] || python3 tools/gen_lanez.py build/terrain.bin build/lanering.bin build/laneside.bin
@@ -56,7 +56,7 @@ for f in render collide sound; do clang $CF -marm -c src/$f.c -o build/$f.o; don
 for f in crt0 divmod assets_bin; do :; done
 clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/crt0.s -o build/crt0.o
 clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/divmod.s -o build/divmod.o
-clang --target=arm-none-eabi -mcpu=arm7tdmi $HILLS_AS -c src/vfill.s -o build/vfill.o && clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/wallcol.s -o build/wallcol.o
+clang --target=arm-none-eabi -mcpu=arm7tdmi $HILLS_AS -c src/vfill.s -o build/vfill.o && clang --target=arm-none-eabi -mcpu=arm7tdmi $HILLS_AS -c src/wallcol.s -o build/wallcol.o
 HILLS_O=build/hills.o                                   # hills are on unless EXTRA_CF has -DNO_HILLS
 case "$EXTRA_CF" in *NO_HILLS*) HILLS_O= ;; *) clang --target=arm-none-eabi -mcpu=arm7tdmi $HILLS_AS -c src/hills.s -o build/hills.o ;; esac
 clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/terrain.s -o build/terrain_bin.o

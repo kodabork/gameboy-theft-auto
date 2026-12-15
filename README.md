@@ -53,25 +53,25 @@ background.
 
 ### Driving performance
 
-The original five daytime drives in Close averaged **30.01 FPS** over
-600 frames, up from 28.58 FPS. They used 1,194 display refreshes, down
-from 1,254. Three-refresh frames fell from 81 to 35. No frame took four
-refreshes. The hill bends still dip below 30 FPS. These are estimates
-from the GBA profiler. Physical hardware performance remains unverified.
+The five daytime drives in Close averaged **30.14 FPS** over 600 frames,
+up from 30.01 FPS. They used 1,189 refreshes, down from 1,194. Of those
+frames, 45 took one refresh, 521 took two and 34 took three. The hill
+bends remain the slowest daytime drive. The goal of 35 FPS requires
+1,023 refreshes or fewer over the same 600 frames.
 
-The profiler uses a fixed simulation step. The table counts whole
+The GBA profiler uses a fixed simulation step. The table counts whole
 display refreshes between flips because a page can change partway
-through VBlank. Using elapsed cycles across the five samples also
-gives 30.01 FPS. Set `CHECK_FLIPS=1` to detect changes outside VBlank
-or multiple flips within one VBlank.
+through VBlank. Elapsed cycles across the five samples also give
+30.14 FPS. Set `CHECK_FLIPS=1` to detect changes outside VBlank or
+multiple flips within one VBlank. Hardware performance is unverified.
 
 | Route | Frames | Previous FPS | Current FPS |
 |---|---:|---:|---:|
-| City | 96 | 28.25 | 29.40 |
-| Hills | 76 | 29.10 | 30.47 |
-| Cliffside | 76 | 32.19 | 33.88 |
-| Gull Island | 186 | 28.49 | 30.03 |
-| Hill bends | 166 | 27.24 | 28.66 |
+| City | 96 | 29.40 | 29.40 |
+| Hills | 76 | 30.47 | 30.67 |
+| Cliffside | 76 | 33.88 | 33.88 |
+| Gull Island | 186 | 30.03 | 30.19 |
+| Hill bends | 166 | 28.66 | 28.82 |
 
 Separate 186-frame checks used the same driving inputs. Each row is
 excluded from the five-route average. Use the route name with
@@ -79,23 +79,24 @@ excluded from the five-route average. Use the route name with
 
 | Area | Route | FPS |
 |---|---|---:|
-| Industrial | `industrial` | 36.91 |
-| Brookside | `brookside` | 30.60 |
-| Seaside | `seaside` | 36.79 |
-| Old Town | `oldtown` | 29.39 |
-| Gull Island at dusk | `dusk` | 29.86 |
-| City at night | `night` | 27.77 |
+| Industrial | `industrial` | 37.03 |
+| Brookside | `brookside` | 30.77 |
+| Seaside | `seaside` | 36.91 |
+| Old Town | `oldtown` | 29.47 |
+| Gull Island at dusk | `dusk` | 29.94 |
+| City at night | `night` | 27.91 |
 
-ARM routines handle building projection, wall interpolation, sprite
-clipping and ground visibility. The engine waveform and audio limiter
-use generated lookup tables. The retail ROM occupies 33,473,088 bytes
-of the 32 MiB cartridge, leaving 81,344 bytes.
+The retail ROM occupies **31,871,652 bytes**, down by 1,601,436 bytes.
+The build rejects padded images of 32,000,000 bytes or more. The
+texture generator omits fine mip levels beyond their fog range. At
+grazing edges the renderer checks the actual depth if interpolation
+would select an omitted level. Paired wall samples use precomputed
+pointers, and short camera turns reuse matching sky rows.
 
-Across the original five drives plus dusk and night, all 6,007
-comparable framebuffer hashes and recorded car states matched the
-preceding build. A separate city run matched all 707 comparable radar
-updates. A mixed driving, walking and pause-menu run matched all 650
-comparable frames.
+All 10,019 comparable framebuffer hashes and recorded car states
+matched the preceding build across the eleven drives. A separate
+city run matched 735 radar updates. A mixed driving, walking and
+pause-menu run matched all 669 frames.
 
 Street textures include fire escape ladders, recessed
 door panels and garage windows, with less texture noise at a distance.

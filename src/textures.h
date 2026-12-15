@@ -14,5 +14,5 @@ extern const unsigned char tex_pixels[];
 #define TEX_NCOL 26
 #define TEX_SIGN_BASE 247
 #define TEX_TPM 10          /* texels per metre */
-#define TEX_BYTES 2554824
+#define TEX_BYTES 920064
 #endif

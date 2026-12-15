@@ -689,6 +689,7 @@ sky_columns:
     add     r7, r7, r3
     mov     r7, r7, lsl #22
     mov     r7, r7, lsr #22
+.Lskybase:
     add     r9, r7, r7, lsl #2
     add     r7, r7, r9, lsl #3         @ 41 words per bearing
     add     r7, r4, r7, lsl #2
@@ -728,23 +729,37 @@ sky_columns:
     blo     .Lskycol
     pop     {r4-r11, pc}
 
-@ On a turn, bound the intact rows by the common gradient length
-@ at both the new and the old bearing. Wrap at panorama north.
+@ On short turns compare the two exact bearings. The lookup is
+@ symmetric, so for negative turns index it by the old bearing.
 .Lskyturn:
-    ldrh    r7, [r2]
+    ldrh    r7, [r2], #2
     add     r7, r7, r3
     mov     r7, r7, lsl #22
     mov     r7, r7, lsr #22
-    add     r9, r9, r7
-    bic     r9, r9, #1024
-    ldr     r10, =sky_common
-    ldrb    r7, [r10, r7]
-    ldrb    r9, [r10, r9]
-    cmp     r8, r7
-    movhi   r8, r7
+    cmp     r9, #32
+    movls   r10, r7
+    bls     .Lskyshort
+    add     r10, r9, r7
+    bic     r10, r10, #1024
+    rsb     r9, r9, #1024
+    cmp     r9, #32
+    bls     .Lskyshort
+    ldr     r11, =sky_common
+    ldrb    r9, [r11,r7]
+    ldrb    r10, [r11,r10]
+    cmp     r9, r10
+    movhi   r9, r10
+    b       .Lskybound
+.Lskyshort:
+    ldr     r11, =sky_turn-1024
+    add     r10, r10, r9, lsl #10
+    ldrb    r9, [r11,r10]
+.Lskybound:
     cmp     r8, r9
     movhi   r8, r9
-    b       .Lskytest
+    cmp     r12, r8
+    bhi     .Lskybase
+    b       .Lskynext
 
 @ Copy a preprojected chase view. Zero count ends the opaque runs.
 @ Masked pairs preserve the scene through windows, trim and shadow gaps.
@@ -1117,7 +1132,7 @@ wall_span:
     add     r1, r0, r1, lsl #4
     add     r1, r1, r4, lsl #1
     mov     r0, #0
-    cmp     r12, #0x5c00
+    cmp     r12, #0x4400
     blo     .Lwfog
 .Lwtex:
     ldr     lr, [sp,#WA+24]

@@ -36,6 +36,23 @@ int main(int argc, char **argv)
                 found = 1;
             }
         }
+        /* Every short turn must preserve exactly the matching prefix,
+           including turns crossing north. The same prefix applies in reverse. */
+        FILE *turns = fopen("test_skyturn.bin", "rb");
+        assert(turns);
+        for (int d = 1; d <= 32; d++) {
+            for (int x = 0; x < 1024; x++) {
+                int y = (x+d) & 1023;
+                int rows = fgetc(turns);
+                assert(rows >= 0 && rows <= 80 && !(rows & 1));
+                for (int k = 0; k < rows/2; k++)
+                    assert(sky_panorama[x*41+k] == sky_panorama[y*41+k]);
+                if (rows < 80)
+                    assert(sky_panorama[x*41+rows/2] != sky_panorama[y*41+rows/2]);
+            }
+        }
+        assert(fgetc(turns) == EOF);
+        fclose(turns);
         int distinct = 0;
         for (int x = 0; x < 1024; x++) {
             for (int y = 0; y <= HORIZON; y++) {

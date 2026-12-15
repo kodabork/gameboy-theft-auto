@@ -212,6 +212,15 @@ gradient = [Counter(sky_words[y::41]).most_common(1)[0][0] for y in range(40)]
 prefix = [next((2*y for y in range(40) if sky_words[x*41+y] != gradient[y]), 80)
           for x in range(1024)]
 arr("unsigned char", "sky_common", prefix, 32)
+# Adjacent views also share stars, clouds and parts of the skyline.
+# Both turn directions use the same comparison (reverse the endpoints).
+if len(sys.argv) > 2:
+    with open(sys.argv[2], "wb") as turns:
+        for delta in range(1, 33):
+            for x in range(1024):
+                a, b = x*41, ((x+delta) % 1024)*41
+                n = next((2*y for y in range(40) if sky_words[a+y] != sky_words[b+y]), 80)
+                turns.write(bytes([n]))
 arr("unsigned char", "ground_tile", t, 32)
 arr("int", "recip_atan", [0] + [round((256 << 16) / n) for n in range(1, 512)], 8)
 # PSG frequency register values per MIDI note

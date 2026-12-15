@@ -8,7 +8,6 @@
     .section .iwram, "ax", %progbits
     .arm
     .align 2
-    .global tex_column
 
     .equ RE1, 0                         @ locals: re + 1, saved r7
     .equ IZC, 44                        @ stack arguments (9 pushed registers + 8 bytes of locals)
@@ -36,6 +35,8 @@
     moveq   r3, r2
     .endm
 
+    .ifndef NEWMAP
+    .global tex_column
 tex_column:
     push    {r4-r11, lr}
     sub     sp, sp, #8
@@ -47,6 +48,7 @@ tex_column:
     add     r12, sp, #IZC
     ldmia   r12, {r5,r6,r8,r9}        @ izc, dvt0, variants, tu
     b       .Lchoose
+    .endif
 
 @ Entry from wall_span with exclusive bottom r3 and K in r11.
 @ Reuse its four interpolation endpoints after saving the loop registers.
@@ -73,21 +75,22 @@ tex_interpolate:
     add     r9, r2, r2, lsl #2
     mov     r9, r9, lsr #3
     str     r9, [sp,#TU]
-    str     r6, [sp,#DVT0]
     ldr     r5, [sp,#IZC]
     ldr     r8, [sp,#MV]
+    str     r6, [sp,#DVT0]
 .Lchoose:
-    @ Shift only while still above one texel, preserving mip boundaries.
     cmp     r6, #0x10000
     bhi     .Lmips
+    @ No fogged variant stores mip zero.
+    orr     r12, r8, r8, lsr #8
+    tst     r12, #0xc0
+    bne     .Lcorrect
+    cmp     r6, #0x10000
     beq     .Lbase
-.Lcheckpair:
-    @ No fog and no mip: encode the paired pointer field directly.
-    bic     r12, r8, #0x10000
-    bics    r12, r12, #0x100
-    addeq   r8, r12, r8, lsr #14
-    addeq   r8, r8, #140
-    orreq   r8, r8, #0x80000000
+    @ Negative byte offset selects a full-resolution paired column.
+    mov     r8, r8, lsr #10
+    rsb     r8, r8, #0
+    sub     r8, r8, #140
 .Lsetmv:
     str     r8, [sp, #MV]
 .Lbase:
@@ -188,8 +191,7 @@ tex_interpolate:
     cmp     r12, #0
     bpl     .Lstore_general
     str     r7, [sp,#4]
-    bic     r12, r12, #0x80000000
-    ldr     r2, [r0,r12]
+    ldr     r2, [r0,-r12]
     ldr     r3, [r0]
     bic     r1, r1, r1, asr #31
     mla     r7, r3, r1, r2
@@ -245,28 +247,70 @@ tex_interpolate:
     ldr     r7, [sp, #4]
     ldr     r8, [sp, #TU]
     b       .Lground
+.Lcorrect:
+    @ A grazing edge can underestimate depth at a clamped block end.
+    @ Recover the actual step before indexing the sparse fog bank.
+    mov     r0, #0xa0000000
+    mov     r1, r5
+    bl      __aeabi_uidiv
+    mov     r6, r0
+    str     r6, [sp,#DVT0]
+    ldr     r3, [sp,#RE1]
 .Lmips:
     mov     r12, #1
     mov     r6, r6, lsr #1
-    .irp level,2,3
     cmp     r6, #0x10000
-    movhi   r12, #\level
+    bhi     .Lhigher
+    tst     r8, #0x80
+    tsteq   r8, #0x8000
+    bne     .Lcorrect
+    b       .Lvariant
+.Lhigher:
+    mov     r6, r6, lsr #1
+    cmp     r6, #0x10000
+    movls   r12, #2
+    movhi   r12, #3
     movhi   r6, r6, lsr #1
-    .endr
+.Lvariant:
+    mov     r0, r8, lsr #12
+    and     r1, r8, #0xff0
+    cmp     r1, r0, lsl #4
+    bne     .Lmixed
+    cmp     r6, #0x10000
+    blo     .Ltestpair
+.Lmixed:
     orr     r8, r8, r12
     orr     r8, r8, r12, lsl #4
     orr     r8, r8, r12, lsl #12
     b       .Lsetmv
+.Ltestpair:
+    @ Bit 10 tags a paired mip. Low ten bits select the column
+    @ table row. Upper bits hold the paired pointer byte offset.
+    add     r0, r0, r12
+    add     r0, r0, #35
+    mov     r8, r0, lsl #14
+    orr     r8, r8, r12, lsl #8
+    orr     r8, r8, #1024
+    b       .Lsetmv
+    .macro mip_pair
+    ldr     r2, [r0,r12,lsr #12]
+    ldr     r3, [r0,#4]
+    and     r12, r12, #0x300
+    add     r3, r3, r12
+    bic     r1, r1, r1, asr #31
+    add     r3, r3, r1, lsl #1
+    ldrh    r1, [r3]
+    .endm
 .Lstore_general:
-    tile_columns
-    bne     .Lgeneral
-    cmp     r6, #0x10000
-    bhs     .Lgeneral
+    tst     r12, #1024
+    beq     .Lstore_mixed
+    mip_pair
     str     r7, [sp,#4]
-    ldr     r7, =tex_pair_bias
-    add     r7, r7, r2, lsl #1
+    add     r7, r2, r1, lsl #1
     ldr     r8, [sp,#RE1]
     b       .Lnear
+.Lstore_mixed:
+    tile_columns
 .Lgeneral:
     @ Keep both fog columns across storeys. The loop ends on an odd
     @ row if the exclusive end is even, just as in .Lrunm below.
@@ -363,11 +407,11 @@ tex_interpolate:
     ldr     r12, [sp,#MV]
     cmp     r12, #0
     bpl     .Ltile_slow
-    bic     r12, r12, #0x80000000
-    ldr     r2, [r0,r12]
+    ldr     r2, [r0,-r12]
     ldr     r3, [r0]
     bic     r1, r1, r1, asr #31
     mla     r2, r3, r1, r2
+.Ltile_start:
     add     r1, r9, r10, lsl #16
     sub     r1, r1, #0x500000
     adds    r1, r1, #32768
@@ -380,6 +424,12 @@ tex_interpolate:
     mov     r10, r4
     b       .Lpaired
 .Ltile_slow:
+    tst     r12, #1024
+    beq     .Ltile_mixed
+    mip_pair
+    add     r2, r2, r1, lsl #1
+    b       .Ltile_start
+.Ltile_mixed:
     tile_columns
     add     r1, r9, r10, lsl #16
     sub     r1, r1, #0x500000
@@ -391,20 +441,6 @@ tex_interpolate:
     movmi   r1, #0
     sub     r0, r4, r10
     mov     r10, r4
-    @ A fogged column can still have a sub-texel step.
-    cmp     r2, r3
-    bne     .Lrunm
-    cmp     r6, #0x10000
-    bhs     .Lrunm
-@ one variant, dvt < 1 texel: reload only when the fraction carries (texcol1)
-    add     r2, r2, r1, lsr #16
-    ldr     r12, =tex_pair_bias
-    add     r2, r12, r2, lsl #1
-    mov     r1, r1, lsl #16
-    mov     r3, r0
-    mov     r0, r9
-    b       .Lpaired
-
 @ Mixed fog variants. The last row is always from r3 when the
 @ exclusive end is even. This also aligns odd-length first groups.
 .Lrunm:
