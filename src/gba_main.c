@@ -308,6 +308,7 @@ __attribute__((section(".romcode"), noinline)) static void ewram_fast(void)
    video memory. The linker bounds each section to its unused interval. */
 _Static_assert(SCR_W * SCR_H * sizeof(u16) == 0x9600, "Mode 4 page size");
 _Static_assert(160 + HUD_ART_NTILES <= 260, "HUD overlaps fast code");
+#define PORTRAIT_TILES 0
 static void load_fast_code(void)
 {
     extern u32 __fast0_start[], __fast0_end[], __fast0_lma[];
@@ -319,6 +320,9 @@ static void load_fast_code(void)
     extern u32 __fast2_start[], __fast2_end[], __fast2_lma[];
     for (unsigned i = 0; __fast2_start + i < __fast2_end; i++)
         ((volatile u32 *)__fast2_start)[i] = __fast2_lma[i];
+    extern u32 __fast3_start[], __fast3_end[], __fast3_lma[];
+    for (unsigned i = 0; __fast3_start + i < __fast3_end; i++)
+        ((volatile u32 *)__fast3_start)[i] = __fast3_lma[i];
 }
 
 int main(void)
@@ -511,7 +515,8 @@ int main(void)
         {   /* cutscene portrait: a 64x64 8bpp sprite at tiles 896.., colours in OBJ palette 96..255 */
             static int face_loaded = -1;
             volatile u16 *o = OAM + 127 * 4;
-            if (g_face >= 0) {
+            /* The portrait's tiles (384..511) hold code (gba.ld GAP3) while portraits are off. */
+            if (PORTRAIT_TILES && g_face >= 0) {
                 if (g_face != face_loaded) {
                     for (int i = 0; i < 64 * 16; i++) OBJ_TILES[384 * 8 + i] = face_tiles[g_face][i];
                     for (int i = 0; i < 160; i++) PAL_OBJ[96 + i] = face_pal[g_face][i];

@@ -386,7 +386,7 @@ typedef struct { int x, y; const Ped *ped; } NearbyPed;
 EWRAM_BSS static NearbyPed ped_near[MAX_PEDS];
 static int n_ped_near;
 /* a pedestrian in the car's path within its stopping distance (plus a margin): traffic brakes for people */
-FAST_CODE(0) static int ped_ahead(const Car *c)
+FAST_CODE(3) static int ped_ahead(const Car *c)
 {
     int hx = icos(c->head >> 8), hy = isin(c->head >> 8);
     int cx = c->x >> 8, cy = c->y >> 8;
@@ -409,7 +409,7 @@ FAST_CODE(0) static int ped_ahead(const Car *c)
     return 0;
 }
 
-FAST_CODE(0) static int obstacle_ahead(int self, const Car *c)
+FAST_CODE(3) static int obstacle_ahead(int self, const Car *c)
 {
     int hx = icos(c->head >> 8), hy = isin(c->head >> 8);
     int cx = c->x >> 8, cy = c->y >> 8;
@@ -490,7 +490,7 @@ static void traffic_rejoin(Car *c)
     }
     lane_point(c->dir, c->road, c->cross, &c->tx, &c->ty);
 }
-static __attribute__((noinline)) void update_traffic(int i, int dt, int nearp)
+FAST_CODE(3) static __attribute__((noinline)) void update_traffic(int i, int dt, int nearp)
 {
     Car *c = &cars[i];
     int x = c->x >> 8, y = c->y >> 8;
@@ -2373,7 +2373,7 @@ static void pk_index(void)
 /* Gameplay, radar and scene pickup queries run consecutively and
    consume their results before the next one begins. */
 EWRAM_BSS static pkix_t nearby_pickups[MAX_PICKUPS];
-static int pk_near(int x, int y, int r, pkix_t *out)
+FAST_CODE(3) static int pk_near(int x, int y, int r, pkix_t *out)
 {
     int bx0 = (x - r) >> 10, bx1 = (x + r) >> 10, by0 = (y - r) >> 10, by1 = (y + r) >> 10;
     if (bx0 < 0) bx0 = 0; if (by0 < 0) by0 = 0; if (bx1 > PKG - 1) bx1 = PKG - 1; if (by1 > PKG - 1) by1 = PKG - 1;
@@ -4647,6 +4647,43 @@ static VIEW_CODE void nearby_lists(int pbx, int pby)
     }
 }
 
+/* every car's driving for this frame (the car loop of game_update): Thumb in VRAM */
+FAST_CODE(3) static void update_cars(u16 keys, int dt, int pbx, int pby, u16 *mdt)
+{
+    for (int i = 0; i < ncars; i++) {
+        mdt[i] = 0;
+        Car *c = &cars[i];
+        if (!c->active) continue;
+        if (i == pl.in_car) drive(c, keys, dt);
+        else if (c->ai == AI_TRAFFIC) {
+            int distance = car_distance[i];
+            int far = distance > M(80);
+            if (far && ((frame_no + i) & 1)) continue;          /* distant traffic: half rate */
+            int dts = far ? dt * 2 : dt;
+            if (i >= SLOT_TRAFFIC0 && i < SLOT_TRAFFIC0 + NTRAFFIC && distance > M(150)) {
+                spawn_traffic_near(c);
+                c->mods = 0; c->model = traffic_model();
+                /* The recycled car has a different position. */
+                distance = dist_approx((c->x >> 8) - pbx, (c->y >> 8) - pby);
+            }
+#ifdef HOST
+            assert(distance == dist_approx((c->x >> 8) - plx(), (c->y >> 8) - ply()));
+#endif
+            update_traffic(i, dts, distance < M(70));
+            mdt[i] = dts;
+            continue;
+        }
+        else if (c->ai == AI_POLICE || c->ai == AI_RIVAL) update_police(i, dt);   /* rival: a hunter car rams you */
+        else {
+            int drag = Q8(M(8)) * dt / TICKS;
+            if (c->speed > drag) c->speed -= drag; else if (c->speed < -drag) c->speed += drag; else c->speed = 0;
+            if (i >= SLOT_POLICE0 && i < SLOT_POLICE0 + NPOLICE && (c->police || IS_WRECK(c)) && (wanted == 0 || IS_WRECK(c)) &&
+                dist_approx((c->x >> 8) - pbx, (c->y >> 8) - pby) > M(120)) c->active = 0;
+        }
+        mdt[i] = dt;
+    }
+}
+
 void game_update(u16 keys, int dt)
 {
     if (dt > TICKS / 8) dt = TICKS / 8;
@@ -4724,38 +4761,7 @@ void game_update(u16 keys, int dt)
     /* dt is capped at TICKS/8, distant traffic can take two ticks. */
     _Static_assert(TICKS / 4 <= 65535, "car step storage");
     EWRAM_BSS static u16 mdt[MAX_CARS];
-    for (int i = 0; i < ncars; i++) {
-        mdt[i] = 0;
-        Car *c = &cars[i];
-        if (!c->active) continue;
-        if (i == pl.in_car) drive(c, keys, dt);
-        else if (c->ai == AI_TRAFFIC) {
-            int distance = car_distance[i];
-            int far = distance > M(80);
-            if (far && ((frame_no + i) & 1)) continue;          /* distant traffic: half rate */
-            int dts = far ? dt * 2 : dt;
-            if (i >= SLOT_TRAFFIC0 && i < SLOT_TRAFFIC0 + NTRAFFIC && distance > M(150)) {
-                spawn_traffic_near(c);
-                c->mods = 0; c->model = traffic_model();
-                /* The recycled car has a different position. */
-                distance = dist_approx((c->x >> 8) - pbx, (c->y >> 8) - pby);
-            }
-#ifdef HOST
-            assert(distance == dist_approx((c->x >> 8) - plx(), (c->y >> 8) - ply()));
-#endif
-            update_traffic(i, dts, distance < M(70));
-            mdt[i] = dts;
-            continue;
-        }
-        else if (c->ai == AI_POLICE || c->ai == AI_RIVAL) update_police(i, dt);   /* rival: a hunter car rams you */
-        else {
-            int drag = Q8(M(8)) * dt / TICKS;
-            if (c->speed > drag) c->speed -= drag; else if (c->speed < -drag) c->speed += drag; else c->speed = 0;
-            if (i >= SLOT_POLICE0 && i < SLOT_POLICE0 + NPOLICE && (c->police || IS_WRECK(c)) && (wanted == 0 || IS_WRECK(c)) &&
-                dist_approx((c->x >> 8) - pbx, (c->y >> 8) - pby) > M(120)) c->active = 0;
-        }
-        mdt[i] = dt;
-    }
+    update_cars(keys, dt, pbx, pby, mdt);
     step_cars(mdt);
     pack_car_positions();
     update_peds(dt);

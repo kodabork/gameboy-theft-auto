@@ -53,8 +53,13 @@ int isqrt(u32 v)
 #define MAP_HI (TMAP_ORIGIN + TMAP_W * 16 - M(6))
 #ifdef HOST
 #define ROM_THUMB
-#else
+#define FAST3_THUMB
+#elif defined(NEWMAP)
 #define ROM_THUMB __attribute__((section(".romcode"), target("thumb")))   /* compact Thumb code in ROM: frees IWRAM */
+#define FAST3_THUMB __attribute__((section(".fast3"), target("thumb"), noinline))   /* Thumb in VRAM (gba.ld GAP3) */
+#else
+#define ROM_THUMB __attribute__((section(".romcode"), target("thumb")))
+#define FAST3_THUMB ROM_THUMB
 #endif
 int water_out(int x, int y, int *nx, int *ny);   /* world.c (Thumb, ROM): rare, in the water or off the map */
 static int water_push(int x, int y, int *nx, int *ny)
@@ -153,7 +158,7 @@ ROM_THUMB int world_collide(int *px, int *py, int rad)
     return hit;
 }
 
-ROM_THUMB int world_point_blocked(int x, int y, int margin)
+FAST3_THUMB int world_point_blocked(int x, int y, int margin)
 {
     if (nm_is_water(x, y)) return 1;
     NM_NEAR_BLDS(x, y, margin < 0 ? 0 : margin, {

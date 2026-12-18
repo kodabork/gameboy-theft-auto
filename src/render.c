@@ -1058,10 +1058,12 @@ static inline __attribute__((always_inline)) u32 nm_shade(u32 u, u32 v) { return
 /* the palette base of a background or junction cell code */
 #ifdef HOST
 #define NM_ROM_THUMB
+#define NM_FAST3
 #else
 #define NM_ROM_THUMB __attribute__((section(".romcode"), THUMB_FN))
+#define NM_FAST3 __attribute__((section(".fast3"), THUMB_FN))
 #endif
-static __attribute__((noinline)) NM_ROM_THUMB u32 nm_bg(int c, u32 u, u32 v)   /* exposed single pixels only: ROM */
+static __attribute__((noinline)) NM_FAST3 u32 nm_bg(int c, u32 u, u32 v)   /* exposed single pixels only: Thumb in VRAM (GAP3) */
 {
     if (c == NM_JUNCTION) return nm_cell_pal(u >> 16, v >> 16);    /* asphalt, or its shade colour in a building's shadow */
     c &= 7;

@@ -11,6 +11,9 @@ MEMORY {
     GAP0 (rx) : ORIGIN = 0x06009600, LENGTH = 0xA00
     GAP1 (rx) : ORIGIN = 0x06013600, LENGTH = 0xA00
     GAP2 (rx) : ORIGIN = 0x06016080, LENGTH = 0xF80
+    /* OBJ tiles 384..511 were the 64x64 portrait. Portraits are off
+       (hud.c SHOW_PORTRAITS 0), so this is code too: GAP3. */
+    GAP3 (rx) : ORIGIN = 0x06017000, LENGTH = 0x1000
     EWRAM (rwx) : ORIGIN = 0x02000000, LENGTH = 256K
 }
 SECTIONS {
@@ -53,6 +56,13 @@ SECTIONS {
         __fast2_end = .;
     } > GAP2 AT > ROM
     __fast2_lma = LOADADDR(.fast2);
+    .fast3 : {
+        __fast3_start = .;
+        *(.fast3)
+        . = ALIGN(4);
+        __fast3_end = .;
+    } > GAP3 AT > ROM
+    __fast3_lma = LOADADDR(.fast3);
     .bss (NOLOAD) : {
         __bss_start = .;
         *(.bss .bss.* COMMON)
