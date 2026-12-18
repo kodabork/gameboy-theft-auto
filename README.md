@@ -352,6 +352,9 @@ for fps. Rebuild without those flags for normal play.
   the map is built, so they cost almost nothing in the game.
 - **Crosswalks and stop lines.** Streets that meet another street at a junction get zebra crosswalks
   and a white stop line on the incoming side (not on highways).
+- **A little faster again.** The crosswalks are now skipped on every screen row that can't reach one,
+  and the paint is worked out with fewer steps. Some rarely used collision code moved out of the GBA's
+  small fast memory, which leaves more safety room for the stack.
 
 ## What's new in v2.1
 - **Minigames from the title screen.** The main menu has a new **MINIGAMES** entry: pick bowling, pool

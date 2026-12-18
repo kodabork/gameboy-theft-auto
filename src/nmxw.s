@@ -25,6 +25,11 @@
     .equ RS_E, 52
     .equ RS_R11, 56                     @ r11 while .Lband uses it for the band flags
     .equ RS_N, 60                       @ pixels to the next band edge
+    .equ RS_PLO, 64                     @ fast band loops: paint where lat - PLO < width (unsigned; width in r11)
+    .equ RS_SHW, 68                     @ shade width: SHHI - SHLO + 1, or 0
+    .equ RS_WC, 72                      @ paint colours: byte 0 white, byte 1 white in shadow
+    .equ RS_M7, 76                      @ stripe test: a pixel stays unpainted when lat & M7 or p & M0
+    .equ RS_M0, 80
     .equ STOP0, 0x39C000                @ stop line from 3.61 m ...
     .equ STOP1, 0x404000                @ ... to 4.02 m past the band start
 
@@ -46,13 +51,16 @@
     .align 2
     .global nm_xwgo
 nm_xwgo:
-    ldr     lr, [sp, #RS_SEG]
-    orr     lr, lr, #2                  @ tag: every cell of this piece comes back through .Lsegload
-    str     lr, [sp, #RS_SEG]
     ldrb    r12, [sp, #RS_XW]
     tst     r12, #0x80
     moveq   lr, pc
     ldreq   pc, =nm_xwinit              @ first cell of this piece in this row (VRAM)
+    ldrb    r12, [sp, #RS_XW]
+    tst     r12, #3
+    beq     nm_run_wide                 @ this row cannot reach either band: an ordinary piece
+    ldr     lr, [sp, #RS_SEG]
+    orr     lr, lr, #2                  @ tag: every cell of this piece comes back through .Lsegload
+    str     lr, [sp, #RS_SEG]
     str     r11, [sp, #RS_R11]
     push    {r4, r5}
     ldr     r4, [sp, #8+RS_P0]
@@ -94,14 +102,48 @@ nm_xwgo:
     addlo   r1, r0, r4, lsl #1          @ stop at the band edge
     movhs   r1, r5
     pop     {r4, r5}
-    tst     r11, #15
+    ands    r12, r11, #15
     ldreq   r11, [sp, #RS_R11]
     beq     nm_run_wide
+@ The paint as one lat window [PLO, PLO + width) (width in r11) with a stripe test. gen_map.py keeps the
+@ two ends' bands apart, so one band flag is set: stripes (1 or 4) over |lat| < AW, 0.5 m wide by lat
+@ (M7 = bit 19), or by column on far rows (M0 = address bit 1); end a's stop line (2) over
+@ 1/4 m < lat < AW; end b's (8) over -AW < lat < -1/4 m. render.c nm_xwalk is the reference.
+    ldr     lr, [sp, #RS_AW]
+    tst     r12, #5
+    beq     .Lstop
+    rsb     r12, lr, #1
+    str     r12, [sp, #RS_PLO]
+    subs    r12, lr, #0
+    movle   r12, #0
+    add     r12, r12, r12
+    subgt   r12, r12, #1                @ width 2 AW - 1
+    tst     r11, #16
+    moveq   lr, #0x80000
+    movne   lr, #0
+    str     lr, [sp, #RS_M7]
+    moveq   lr, #0
+    movne   lr, #2
+    str     lr, [sp, #RS_M0]
+    mov     r11, r12
+    b       .Lband
+.Lstop:
+    tst     r12, #2
+    ldrne   r12, =0x40001
+    rsbeq   r12, lr, #1
+    str     r12, [sp, #RS_PLO]
+    ldr     r12, =0x40001
+    subs    r11, lr, r12
+    movlt   r11, #0
+    mov     lr, #0
+    str     lr, [sp, #RS_M7]
+    str     lr, [sp, #RS_M0]
 
-@ pixels in a band, up to r1 or the end of the cell run
+@ pixels in the band, up to r1 or the end of the cell run
 .Lband:
     cmp     r6, #0
     bmi     .Lbp
+.Lb1:
     ldrb    r12, [r9, r7, asr #17]
     cmp     r12, #0xF0
     blhs    nm_run_special
@@ -109,14 +151,22 @@ nm_xwgo:
     add     r12, r12, r6
     strb    r12, [r0], #2
     mov     r6, r6, ror #16
-    b       .Lbstep
+    add     r7, r7, r8
+    add     r2, r2, r4
+    add     r3, r3, r5
+    cmp     r2, r10, lsl #21
+    cmpcc   r3, r10, lsl #21
+    cmpcc   r0, r1
+    bcc     .Lb1
+    ldr     r11, [sp, #RS_R11]
+    b       nm_run_chk
 .Lbp:
     ldrb    r12, [r9, r7, asr #15]
     cmp     r12, #0xF0
     blhs    nm_run_special
     cmp     r12, #0x80
     orrlo   r12, r12, r12, lsl #8
-    blo     1f
+    blo     2f
     sub     r12, r7, r8, asr #2         @ paint edge: the two physical sample centres (as .Ldetail)
     ldrb    r12, [r9, r12, asr #15]
     add     lr, r7, r8, asr #2
@@ -124,66 +174,47 @@ nm_xwgo:
     orr     r12, r12, lr, lsl #8
     bic     r12, r12, #0x8000
     bic     r12, r12, #0x80
-1:  bl      .Lpaint
+2:  bl      .Lpaint
     strh    r12, [r0, #240]
     strh    r12, [r0], #2
-.Lbstep:
     add     r7, r7, r8
     add     r2, r2, r4
     add     r3, r3, r5
     cmp     r2, r10, lsl #21
     cmpcc   r3, r10, lsl #21
     cmpcc   r0, r1
-    bcc     .Lband
+    bcc     .Lbp
     ldr     r11, [sp, #RS_R11]
     b       nm_run_chk
 
-@ r12 = the colour (pair) of this pixel; replaced by white paint (both bytes) on a stripe or stop line
+@ r12 = the colour (pair) of this pixel; replaced by white paint (both bytes) on a stripe or stop line.
+@ Called with sp at the frame (lr is the return address, so the frame is read before it is pushed).
 .Lpaint:
-    push    {r4, lr}
-    movs    r4, r7
-    rsbmi   r4, r4, #0
-    ldr     lr, [sp, #8+RS_AW]
-    cmp     r4, lr
-    bge     9f
-    tst     r11, #1
-    bne     3f
-    tst     r11, #2
-    beq     1f
-    cmp     r7, #0x40000                @ end a's stop line: traffic toward end a (lat > 0)
-    bgt     4f
-1:  tst     r11, #4
-    bne     3f
-    tst     r11, #8
-    beq     9f
-    cmn     r7, #0x40000
-    blt     4f
-    b       9f
-3:  tst     r11, #16
-    beq     2f
-    tst     r0, #2                      @ far rows: every other column
+    push    {lr}
+    ldr     lr, [sp, #4+RS_PLO]
+    sub     lr, r7, lr
+    cmp     lr, r11
+    bhs     9f
+    ldr     lr, [sp, #4+RS_M7]
+    tst     r7, lr
+    ldreq   lr, [sp, #4+RS_M0]
+    tsteq   r0, lr
     bne     9f
-    b       4f
-2:  tst     r7, #0x80000                @ 0.5 m stripes
-    bne     9f
-4:  ldr     r4, [sp, #8+RS_SHLO]
-    ldr     lr, [sp, #8+RS_SHHI]
-    mov     r12, #9
-    cmp     r7, r4
-    blt     5f
-    cmp     r7, lr
-    movle   r12, #11                    @ white in a building's shadow
-5:  ldr     r4, =nm_pal8
-    ldrb    r12, [r4, r12]
+    ldr     lr, [sp, #4+RS_SHLO]
+    sub     lr, r7, lr
+    ldr     r12, [sp, #4+RS_SHW]
+    cmp     lr, r12
+    ldrblo  r12, [sp, #4+RS_WC+1]
+    ldrbhs  r12, [sp, #4+RS_WC]
     orr     r12, r12, r12, lsl #8
-9:  pop     {r4, pc}
+9:  pop     {pc}
 
     .ltorg
 
-@ ---- VRAM (rare enough): set-up once per piece and row, and the band edges of cells near a band.
+@ ---- set-up once per piece and row, and the band edges of cells near a band.
 @ Set-up: Band starts in lon, asphalt half width, the
 @ shade range (white paint in a building's shadow takes the shade colour), far rows. Keeps r0-r11.
-    .section .fast2, "ax", %progbits
+    .section .iwram, "ax", %progbits
     .arm
     .align 2
     .global nm_xwinit
@@ -226,6 +257,69 @@ nm_xwinit:
     mov     r5, r5, lsl #18
 6:  str     r4, [sp, #12+RS_SHLO]
     str     r5, [sp, #12+RS_SHHI]
+    @ The lon of this call's pixels runs linearly from here (r0) to the last pixel before RS_E: an end
+    @ whose band (0 .. STOP1 in) lies outside that range is dropped for this call. Rows over 4 m per pixel
+    @ keep both (no overflow in the products).
+    push    {r0-r3}
+    ldr     r1, [sp, #28+RS_DLON]
+    cmp     r1, #0
+    rsblt   r2, r1, #0
+    movge   r2, r1
+    cmp     r2, #0x400000
+    bhs     8f
+    ldr     r2, [sp, #28+RS_P0]
+    sub     r3, r0, r2
+    mov     r3, r3, asr #1              @ index of this pixel
+    ldr     lr, [sp, #28+RS_E]
+    sub     lr, lr, r2
+    sub     lr, lr, #1
+    mov     lr, lr, asr #1              @ index of the last pixel
+    ldr     r2, [sp, #28+RS_LON0]
+    mla     r3, r1, r3, r2              @ lon here
+    mla     lr, r1, lr, r2              @ lon at the last pixel
+    ldrb    r5, [sp, #28+RS_XW]
+    ldr     r4, =STOP1
+    tst     r5, #1
+    beq     1f
+    ldr     r2, [sp, #28+RS_LA]
+    sub     r0, r3, r2
+    sub     r1, lr, r2
+    cmp     r0, r1
+    movgt   r2, r0
+    movgt   r0, r1
+    movgt   r1, r2                      @ r0 .. r1: distances into end a's band
+    cmp     r1, #0
+    blt     2f
+    cmp     r0, r4
+    blt     1f
+2:  bic     r5, r5, #1
+1:  tst     r5, #2
+    beq     3f
+    ldr     r2, [sp, #28+RS_LB]
+    sub     r0, r2, r3
+    sub     r1, r2, lr
+    cmp     r0, r1
+    movgt   r2, r0
+    movgt   r0, r1
+    movgt   r1, r2
+    cmp     r1, #0
+    blt     2f
+    cmp     r0, r4
+    blt     3f
+2:  bic     r5, r5, #2
+3:  strb    r5, [sp, #28+RS_XW]
+8:  ldr     r0, [sp, #28+RS_SHLO]
+    ldr     r1, [sp, #28+RS_SHHI]
+    subs    r1, r1, r0
+    addge   r1, r1, #1
+    movlt   r1, #0
+    str     r1, [sp, #28+RS_SHW]
+    ldr     r0, =nm_pal8
+    ldrb    r1, [r0, #9]
+    strb    r1, [sp, #28+RS_WC]
+    ldrb    r1, [r0, #11]
+    strb    r1, [sp, #28+RS_WC+1]
+    pop     {r0-r3}
     ldrb    r5, [sp, #12+RS_XW]
     orr     r5, r5, #0x80
     cmp     r8, #0

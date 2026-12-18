@@ -33,7 +33,7 @@
     .equ RS_SHLO, 44                    @ shaded lat lo..hi (white paint there takes the shade colour)
     .equ RS_SHHI, 48
     .equ RS_E, 52                       @ the row's real end (r1 can stop short at a crosswalk band edge)
-    .equ FR, 68                         @ 9 pushed registers + 68 = 104 bytes, 8-byte aligned (nmxw.s uses 56..63)
+    .equ FR, 84                         @ 9 pushed registers + 84 = 120 bytes, 8-byte aligned (nmxw.s uses 56..75)
     .equ CELL, 0x200000
 
 nm_run_a:

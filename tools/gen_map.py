@@ -1563,7 +1563,7 @@ def street_details(segs, sid, inside_n, blds):
         hh = np.zeros(len(P), np.float32); hh[ok] = H[y[ok], x[ok]]
         sh |= hh > t * SUN_TAN
         t += 0.5
-    pos = 0; nsh = nxw = 0
+    pos = 0; nsh = nxw = ndrop = 0
     N = MW // 2
     # junction cells (no segment): shaded by the sun test at the cell centre (2 m steps, like the junction's own edges)
     global JSHADE
@@ -1635,8 +1635,13 @@ def street_details(segs, sid, inside_n, blds):
                 d += 0.25
             if okd is not None:
                 xw[e] = max(1, int(round(okd * 4))); nxw += 1
+        # the two ends' bands (0 .. 4.02 m in from each set-back) never overlap: nmxw.s draws one end's band
+        # at a time; on a piece too short for both, end b goes without
+        if xw[0] and xw[1] and (xw[0] + xw[1]) / 4.0 + 2 * 4.02 + 0.25 > L:
+            xw[1] = 0; nxw -= 1; ndrop += 1
         out.append(struct.pack('<HBB', var, xw[0], xw[1]))
     zb = b''.join(struct.pack('<Bbbx', c, lo, hi) for c, lo, hi in ZVAR)
+    print('street details: crosswalks dropped where both ends would overlap', ndrop)
     print('street details: shaded segments', nsh, 'of', len(segs), 'shadow variants', len(ZVAR), 'crosswalks', nxw, 'of', sum(bin(f).count('1') for f in SEG_XW))
     return b''.join(out), zb
 

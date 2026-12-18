@@ -69,7 +69,7 @@ static int water_push(int x, int y, int *nx, int *ny)
    building reaches less than 64 m from its centre, so the 3 x 3 chunks round a point hold every
    building that can touch it. The sea comes from the ground cells. */
 /* is (x, y) water? (nm_surface == NM_WATER, without the segment maths unless a side of the road is water) */
-static inline int nm_is_water(int x, int y)
+ROM_THUMB __attribute__((noinline)) static int nm_is_water(int x, int y)   /* ROM: only near water */
 {
     int c = nm_cell(x, y);
     if (c >= NM_JUNCTION) return c == NM_WATER;
@@ -77,14 +77,14 @@ static inline int nm_is_water(int x, int y)
     if (s->side0 != NM_WATER && s->side1 != NM_WATER) return 0;
     return nm_surface(x, y) == NM_WATER;
 }
-static int nm_water_push(int x, int y, int *nx, int *ny)
+ROM_THUMB __attribute__((noinline)) static int nm_water_push(int x, int y, int *nx, int *ny)
 {
     if (x < M(6) || y < M(6) || x > NM_UNITS - M(6) || y > NM_UNITS - M(6) || nm_is_water(x, y)) return water_out(x, y, nx, ny);
     return 0;
 }
 /* signed distance from (x, y) to quad b (units; negative inside) and the outward normal (Q14) of the
    nearest face; outside, the distance is to the nearest point of the nearest face's edge */
-static int quad_dist(const NmBld *b, int x, int y, int *nx, int *ny)
+ROM_THUMB __attribute__((noinline)) static int quad_dist(const NmBld *b, int x, int y, int *nx, int *ny)   /* ROM: only on contact */
 {
     int best = -0x7fffffff, k = 0;
     for (int e = 0; e < 4; e++) {
