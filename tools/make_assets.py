@@ -228,6 +228,34 @@ while jobs:
 frames = [done[f] if isinstance(f, int) else f for f in frames]
 print('rendered', round(time.time() - t0, 1), flush=True)
 
+# ----------------------------------------------------------- outlines
+# A dark line along the inside of each silhouette (the sprite keeps its size, so drawing costs nothing
+# extra): cars and people read better against the busy facades and streets. Applied after the render
+# cache, so changing it never re-renders. SPR_OUTLINE=0 turns it off; OUTLINE_CAR / OUTLINE_PED are the
+# brightness kept on the edge pixels (0 = black, 1 = no outline); OUTLINE_SETS picks the sets by prefix
+# (trees and lamps use OUTLINE_CAR; the street props in append_props.py use OUTLINE_PROP).
+SPR_OUTLINE = os.environ.get('SPR_OUTLINE', '1') != '0'
+frames_pal = list(frames)          # the palette is built from the frames as rendered, so no colour changes
+def outline_frame(f, k):
+    rgb, mask, smask, ox, oy, upx = f
+    if mask.size < 4 or not mask.any(): return f
+    m = np.pad(mask, 1)
+    inner = m[1:-1, 1:-1] & m[:-2, 1:-1] & m[2:, 1:-1] & m[1:-1, :-2] & m[1:-1, 2:]
+    edge = mask & ~inner
+    rgb = rgb.copy(); rgb[edge] *= k
+    return (rgb, mask, smask, ox, oy, upx)
+if SPR_OUTLINE:
+    k_car = float(os.environ.get('OUTLINE_CAR', '0.15'))
+    k_ped = float(os.environ.get('OUTLINE_PED', '0.18'))
+    pick = tuple(os.environ.get('OUTLINE_SETS', 'CAR_,PED_,TREE,LAMP').split(','))
+    ends = [s for _, s in sets[1:]] + [len(frames)]
+    n_out = 0
+    for (name, a), b in zip(sets, ends):
+        if not name.startswith(pick) or name.startswith('CAR_WRECK'): continue
+        k = k_ped if name.startswith('PED_') else k_car
+        for i in range(a, b): frames[i] = outline_frame(frames[i], k); n_out += 1
+    print('outlined', n_out, 'frames', flush=True)
+
 # ----------------------------------------------------------- palette (k-means)
 rng = np.random.default_rng(1)
 bounds = [0] + group_of
@@ -239,7 +267,7 @@ PAL_LAB = os.environ.get('PAL_LAB', '1') != '0'
 NSETF = sum(n // 2 + 1 for n in CAR_ANGLES)
 samp = []
 for gi in range(len(group_of)):
-    fr_g = frames[bounds[gi]:bounds[gi + 1]]
+    fr_g = frames_pal[bounds[gi]:bounds[gi + 1]]
     if PAL_LAB and gi == 0 and len(fr_g) % NSETF == 0:
         nset = len(fr_g) // NSETF
         for k in range(nset):
