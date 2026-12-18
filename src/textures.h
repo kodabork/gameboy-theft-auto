@@ -1,7 +1,7 @@
 #ifndef TEXTURES_H
 #define TEXTURES_H
 /* per-pixel facade textures: column-major bytes (palette indices) in tex_pixels (build/textures.bin);
-   the final two thirds store paired left/right samples in the same order.
+   TEX_BYTES covers single and paired samples. Double-height paired columns follow.
    Each column of a mip (h >> mip texels) is followed by TEX_PAD copies of its last texel */
 typedef struct { unsigned char w, h; unsigned short rw; unsigned int off[32]; } TexTile;  /* texels; rw = ceil(2^20 / w); off[(light*4 + fog)*4 + mip] */
 typedef struct { unsigned char ns, ng, st[4], gr[8], co; } TexStyle;

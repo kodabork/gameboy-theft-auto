@@ -170,6 +170,76 @@ int main(int argc, char **argv)
     }
 #endif
     game_init(); new_game_state(); gstate = GS_PLAY; mission = NMISSIONS;      /* free roam */
+    if (argc > 1 && !strcmp(argv[1], "kits")) {
+        static u16 buf[SCR_W * SCR_H + 2], views[4][SCR_W * SCR_H];
+        static Sprite scene[MAX_SPRITES];
+        Camera camera;
+        int count;
+        for (int set = 0; set < CAR_NSETS; set++) {
+            Car *car = &cars[pl.in_car];
+            car->model = set * CAR_SET_FRAMES;
+            car->mods = 0;
+            for (int kit = 0; kit < 4; kit++) {
+                garage_menu(0, KEY_SELECT, 0);
+                assert(g_hud.tuning);
+                garage_menu(0, KEY_DOWN, 0);
+                garage_menu(0, KEY_DOWN, 0);
+                if (kit) garage_menu(0, KEY_RIGHT, 0);
+                garage_menu(0, KEY_A, 0);
+                assert(car->mods == kit * 64);
+                game_build_scene(&camera, scene, &count);
+                assert(camera.focus >= 0 && camera.focus < count);
+                Sprite *driver = &scene[camera.focus];
+                assert(driver->mods == car->mods && car_set_of(driver->frame & 0x7fff) == set);
+            }
+            for (int road = 0; road <= 1; road++) {
+                int frame = road ? scene[camera.focus].frame : garage_frame(set, 384);
+                for (int kit = 0; kit < 4; kit++) {
+                    memset(views[kit], 0, sizeof views[kit]);
+                    draw_body(views[kit], frame, kit << 6, 120, road ? 132 : 70, road ? 128 : 0);
+                    for (int prev = 0; prev < kit; prev++)
+                        assert(memcmp(views[kit], views[prev], sizeof views[kit]));
+                }
+            }
+            memset(buf, 0, sizeof buf);
+            for (int angle = 0; angle < 4096; angle += 64) {
+                int frame = garage_frame(set, angle);
+                draw_body(buf+1, frame, 192, angle & 64 ? 239 : 0, 70, 0);
+                assert(!buf[0] && !buf[SCR_W*SCR_H+1]);
+            }
+        }
+        puts("Body parts and garage clipping passed for all vehicle sets");
+        return 0;
+    }
+    if (argc > 1 && !strcmp(argv[1], "boost")) {
+        Car *c = &cars[pl.in_car];
+        c->model = garage_frame(5, 0) & 0x7fff;
+        c->mods = 3 << 8;
+        c->head = 0; c->vx = Q8(M(63)); c->vy = 0;
+        nitro = 1000;
+        game_update(KEY_A | KEY_L, TICKS / 30);
+        assert(g_snd.engine_rpm == (6500 * handling[5].note >> 4));
+        return 0;
+    }
+    if (argc > 1 && !strcmp(argv[1], "longrun")) {
+        static Sprite sprites[MAX_SPRITES];
+        static u32 radar[64 * 8], beam[SCR_H];
+        static u16 levels[SCR_H];
+        Camera cam;
+        int n;
+        for (int f = 0; f < 30 * 1800; ++f) {
+            int keys = (f / 90) % 3 ? KEY_A : KEY_B;
+            if (f % 180 < 42) keys |= (f / 180) % 2 ? KEY_LEFT : KEY_RIGHT;
+            game_update(keys, (f + 1) * TICKS / 30 - f * TICKS / 30);
+            game_build_scene(&cam, sprites, &n);
+            assert(n >= 0 && n <= MAX_SPRITES);
+            radar_build(radar, f & 3);
+            game_beam(beam, levels, &cam);
+            assert(game_tod() == (540 + (f + 1) / 30) % 1440);
+        }
+        puts("30 minutes of simulated free roam passed");
+        return 0;
+    }
     if (argc > 1 && !strcmp(argv[1], "distances")) {
         /* These slots change after the proximity scan but before their
            update. Poison the old distances so stale reads always fail. */
@@ -279,8 +349,12 @@ int main(int argc, char **argv)
         assert(cam_ang > Q8(4080));
         follow_on_foot(0, TICKS/20);
         assert(foot_travel == 0);
-        cam_ang = pl.head = 0;
+        cam_ang = pl.head = cars[0].head;  /* Face along the road, clear of the wall. */
         for (foot_view = VIEW_CLOSE; foot_view < VIEW_COUNT; foot_view++) {
+            /* Let the boom settle after changing zoom. */
+            for (int i = 0; i < 30; i++) game_build_scene(&camera, scene, &count);
+            assert(camera.focus_z == M(5) + foot_view * M(1.25));
+            assert((camera.h - ground_h(plx(), ply())) * 5 == camera.focus_z * 2);
             for (int down = 0; down < 2; down++) {
                 pl.dead_t = down*TICKS; pl.dead_kind = 0;
                 game_build_scene(&camera, scene, &count);

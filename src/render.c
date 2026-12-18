@@ -332,6 +332,23 @@ u16 *texcol1(u16 *p, int n, const u8 *c, u32 t, u32 dt);              /* vfill.s
 static inline u16 *texcol1_c(u16 *p, int n, const u8 *c, u32 t, u32 dt)
 {
     const u8 *pair = tex_pixels + TEX_BYTES/3 + 2*(c - tex_pixels);
+#ifdef HOST
+    if (dt < 0x8000) {
+        const u8 *close = tex_pixels + TEX_BYTES;
+        for (unsigned i = 0; i < sizeof tex_tiles / sizeof tex_tiles[0]; i++) {
+            const TexTile *tile = &tex_tiles[i];
+            int size = tile->w * (tile->h + TEX_PAD);
+            for (int light = 0; light < 2; light++, close += 4*size) {
+                const u8 *base = tex_pixels + tile->off[light*16];
+                if (c >= base && c < base + size) {
+                    pair = close + 4*(c-base);
+                    t *= 2;
+                    dt *= 2;
+                }
+            }
+        }
+    }
+#endif
     for (int i = 0; i < n; i++, p += SCR_W, t += dt) {
         const u8 *q = pair + 2*(t >> 16);
         *p = q[0] | (q[1] << 8);
@@ -380,13 +397,15 @@ typedef struct {
     u32 shu;
     const u8 *pixels[32];
     const u8 *paired[32];
+    const u8 *close_pair[2];
 } WallTile;
 typedef struct { const WallTile *st[4], *gr[8], *co; } WallStyle;
 static EWRAM_BSS WallTile wall_tiles[sizeof tex_tiles / sizeof tex_tiles[0]];
 static EWRAM_BSS WallStyle wall_styles[sizeof tex_styles / sizeof tex_styles[0]];
 static EWRAM_BSS u16 wall_columns[4][4][128];
 _Static_assert(offsetof(WallTile, columns) == 4 && offsetof(WallTile, shu) == 8 &&
-               offsetof(WallTile, pixels) == 12 && offsetof(WallTile, paired) == 140, "wallcol.s tile layout");
+               offsetof(WallTile, pixels) == 12 && offsetof(WallTile, paired) == 140 &&
+               offsetof(WallTile, close_pair) == 268, "wallcol.s tile layout");
 _Static_assert(offsetof(WallStyle, gr) == 16 && offsetof(WallStyle, co) == 48, "wallcol.s style layout");
 #endif
 typedef struct { const WallStyle *TS; int H, camh, seed; int bay, shu, kmax; const WallTile *Tst; int gb; const WallTile *Tgr; } WallK;   /* bay..Tst: storey tile of the last bay */
@@ -1723,7 +1742,7 @@ const u8 *custom_pixels(int id, unsigned mods, const u8 *src)
 {
     EWRAM_BSS static u8 pixels[15000];
     static unsigned cached;
-    mods &= 255;
+    mods &= 63;
     if (!mods || id >= CAR_NSETS * CAR_SET_FRAMES) return src;
 #ifdef HOST
     if (!mod_data[1]) return src;
@@ -1746,10 +1765,10 @@ const u8 *custom_pixels(int id, unsigned mods, const u8 *src)
             do { *write++ = *ref++; } while (--n);
         }
     }
-    int paint = mods & 15, wheels = (mods >> 4) & 3, body = mods >> 6;
+    int paint = mods & 15, wheels = (mods >> 4) & 3;
     const u8 *base = paint ? ramps + (paint-1)*256 : 0;
     const u8 *dark = ramps + 4*256;
-    const u8 *lut[6] = {0,base,body & 1 ? dark : base,body >= 2 ? dark : base,0,0};
+    const u8 *lut[6] = {0,base,base,base,0,0};
     if (wheels) {
         lut[4] = dark;
         lut[5] = ramps + (7+wheels)*256;
@@ -1760,12 +1779,6 @@ const u8 *custom_pixels(int id, unsigned mods, const u8 *src)
         const u8 *map = lut[run >> 5];
         if (map) { do { *dst++ = map[*src++]; } while (--n); }
         else { do { *dst++ = *src++; } while (--n); }
-    }
-    if (body >= 2) {
-        for (int i = 0; i < meta[1]; i++) {
-            unsigned p = meta[i+2];
-            pixels[p & 32767] = p & 32768 ? 56 : 255;
-        }
     }
     cached = key;
     return pixels;
@@ -1872,6 +1885,8 @@ static inline int spr_ground(int z)               /* hills: ground height at dep
     return hp_at(z);
 }
 #endif
+#include "body.h"
+
 static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned mods)
 {
     int izs = recip_z[z > 4095 ? 4095 : z];
@@ -1920,7 +1935,7 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned 
     /* packed pixels (tools/make_pack.py): column x holds rows top..end-1 at pix + rel */
     const u32 *cent = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[f - spr_frames]);
     const u8 *pix = spr_pack + cent[0];
-    if (mods & 255) pix = custom_pixels(f-spr_frames, mods, pix);
+    if (mods & 63) pix = custom_pixels(f-spr_frames, mods, pix);
     cent++;
     /* source columns of the pair: ((((px << 8) + 128 - xl) * i4) >> 4) >> 16, stepped by an exact add */
     u32 xhalf = 256u * i4;
@@ -2205,12 +2220,13 @@ static void draw_sprites(const Sprite *spr)
         if ((s->frame & 0x7FFF) >= SPR_LIGHT) { lamp_dot(sx8, sb8, z, (s->frame & 0x7FFF) - SPR_LIGHT); continue; }
         if (s->frame & SPR_OUTLINE) { blit_outline(&spr_frames[s->frame & 0x3FFF], sx8, sb8, z, s->frame >> 15); continue; }
 #if defined(NEWMAP) && !defined(HOST) && !defined(NO_CHASE_CACHE)
-        if (i == C->focus && !x && !(s->mods & 255)) {
-            const u8 *pose = chase_pose(s->frame, z, height);
-            if (pose) { chase_copy(FB, pose); continue; }
-        }
+        const u8 *pose = i == C->focus && !x && !(s->mods & 63)
+                         ? chase_pose(s->frame, z, height) : 0;
+        if (pose) chase_copy(FB, pose);
+        else
 #endif
-        blit(&spr_frames[s->frame & 0x7FFF], sx8, sb8, z, s->frame >> 15, s->mods);
+            blit(&spr_frames[s->frame & 0x7FFF], sx8, sb8, z, s->frame >> 15, s->mods);
+        if (s->mods & 192) draw_body(FB, s->frame, s->mods, (sx8+64)>>7, (sb8+128)>>8, z);
     }
 }
 
@@ -2219,10 +2235,15 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
     init_lights();
 
 #ifndef HOST
+    const u8 *close = tex_pixels + TEX_BYTES;
     for (unsigned i = 0; i < sizeof tex_tiles / sizeof tex_tiles[0]; i++) {
         const TexTile *t = tex_tiles + i;
         WallTile *w = wall_tiles + i;
         w->pair_stride = 2 * (t->h + TEX_PAD);
+        for (int light = 0; light < 2; light++) {
+            w->close_pair[light] = close;
+            close += 2 * w->pair_stride * t->w;
+        }
         for (int v = 0; v < 32; v++)
             w->paired[v] = tex_pixels + TEX_BYTES/3 + 2*t->off[v];
         w->shu = t->h * 8 / 5;

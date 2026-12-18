@@ -3980,8 +3980,8 @@ typedef struct {
 static const ModGroup parts[] = {
     {"PAINT", 0, 9, {"FACTORY","SCARLET","COBALT","GOLD","FOREST","GRAPHITE","PEARL","LAGOON","TANGERINE"}, {0}},
     {"WHEELS", 4, 4, {"FACTORY","GUNMETAL","SILVER","BRONZE"}, {0}},
-    {"BODY", 6, 4, {"FACTORY","BLACK ROOF","AERO KIT","AERO + ROOF"},
-        {"ORIGINAL PANELS","DARK UPPER PANELS","REAR WING AND LOWER TRIM","WING, TRIM AND DARK ROOF"}},
+    {"BODY", 6, 4, {"FACTORY","STREET","GT WING","RACE KIT"},
+        {"ORIGINAL PANELS","SPLITTER, SILLS, DIFFUSER","RAISED REAR WING","STREET KIT AND GT WING"}},
     {"ENGINE", 8, 4, {"FACTORY","STAGE 1","STAGE 2","STAGE 3"},
         {"STANDARD OUTPUT","+10% ACCEL   +3 M/S TOP SPEED","+20% ACCEL   +6 M/S TOP SPEED","+30% ACCEL   +9 M/S TOP SPEED"}},
     {"SUSPENSION", 10, 3, {"FACTORY","SPORT","DRIFT"},
@@ -4524,7 +4524,7 @@ static __attribute__((noinline)) void meta_update(u16 keys, u16 pressed, int dt)
             case 3: radio_step(1); g_hud.radio_t = 0; break;
             case 4: stats_page = 1; break;
             case 5:
-                g_hud.garage_open = 1; g_hud.angle = 1536;
+                g_hud.garage_open = 1; g_hud.angle = 384;
                 g_hud.menu_note = garage_block();
                 garage_menu(0, 0, 0);
                 break;
@@ -4817,11 +4817,18 @@ void game_update(u16 keys, int dt)
         Car *c = &cars[pl.in_car];
         if (c->speed > Q8(M(5))) {
             int vdir = Q8(iatan2(c->vy, c->vx));
-            target = (target + angdiff(vdir >> 8, target >> 8) * 128) & (Q8(4096) - 1);
+            /* Limit camera swing when the rear breaks loose or a collision reverses velocity. */
+            int slip = angdiff(vdir >> 8, target >> 8);
+            if (slip > 384) slip = 384;
+            if (slip < -384) slip = -384;
+            target = (target + slip * 96) & (Q8(4096) - 1);
         }
         int diff = angdiff(target >> 8, cam_ang >> 8);
-        int k = 5 * dt;
+        /* Follow ordinary turns promptly, but bound the orbit during spins. */
+        int k = 7 * dt;
         if (k > TICKS) k = TICKS;
+        if (diff > 256) diff = 256;
+        if (diff < -256) diff = -256;
         cam_ang = (cam_ang + (Q8(diff) * (k >> 4)) / (TICKS >> 4)) & (Q8(4096) - 1);
     } else follow_on_foot(foot_step, dt);
 
@@ -4840,11 +4847,12 @@ void game_update(u16 keys, int dt)
         int v = c->speed / 4096;
         int av = iabs(v);
         g_hud.speed_mph = av * 9 / 4; g_hud.in_car = 1;
-        static const int gear_lo[5] = { 0, 9, 17, 25, 99 };
+        static const int gear_lo[4] = { 0, 9, 17, 25 };
         const Handling *hd = handling_of(c->model);
         int gv = av * 62 / hd->top;                       /* gears spread over this car's top speed */
-        int g = 0; while (gv >= gear_lo[g + 1]) g++;
-        int span = gear_lo[g + 1] - gear_lo[g]; if (g == 3) span = 12;
+        /* Tuning and nitro can push gv past 99. Fourth gear has no upper limit. */
+        int g = 0; while (g < 3 && gv >= gear_lo[g + 1]) g++;
+        int span = g == 3 ? 12 : gear_lo[g + 1] - gear_lo[g];
         int rpm = 900 + (gv - gear_lo[g]) * 4800 / span;
         if (rpm > 6500) rpm = 6500;
         if ((keys & KEY_A) && av < 2) rpm = 2600;
@@ -5362,10 +5370,10 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     if (pl.in_car >= 0) {
         tx = cars[pl.in_car].x >> 8; ty = cars[pl.in_car].y >> 8;
         int v = cars[pl.in_car].speed / 4096; if (v < 0) v = 0; if (v > 70) v = 70;
-        /* Preserve the original Close framing, including its fixed-point rounding. */
-        static const int distance[VIEW_COUNT] = { M(8.6)-M(1.6), M(7.8125), M(9.125) };
-        static const int height[VIEW_COUNT] = { M(2.6)-M(0.5), M(2.375), M(2.75) };
-        want = distance[drive_view] + v * M(1.7) / 70;
+        /* Low chase, elevated pursuit and wide overview. Keep Close in the cached grid. */
+        static const int distance[VIEW_COUNT] = { M(7.5), M(9.25), M(12) };
+        static const int height[VIEW_COUNT] = { M(2.25), M(2.8125), M(3.5) };
+        want = distance[drive_view] + v * M(2.25) / 70;
         camh = height[drive_view];
         {   /* tall or long vehicles (vans, trucks, ambulances): a higher, further camera sees over the roof */
             int set = car_set_of(cars[pl.in_car].model), hl, hw;
@@ -5376,9 +5384,10 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         }
     } else {
         tx = plx(); ty = ply();
-        static const int distance[VIEW_COUNT] = { M(3.6875), M(4.0), M(4.625) };
-        static const int height[VIEW_COUNT] = { M(1.375), M(1.5), M(1.75) };
-        want = distance[foot_view]; camh = height[foot_view];
+        /* Zoom along the same sight line. Medium matches the former Far view. */
+        static const int distance[VIEW_COUNT] = { M(5), M(6.25), M(7.5) };
+        want = distance[foot_view];
+        camh = want * 2 / 5;
     }
     int a = cam_ang >> 8;
     int c = icos(a), s = isin(a);
@@ -5405,8 +5414,16 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     }
 #endif
     if (d < M(1.5)) d = M(1.5);
-    cam_dist += (d - cam_dist) / 3;
-    if (d - cam_dist < 3) cam_dist = d;
+    /* Retract immediately at walls, ease back out after passing the corner. */
+    if (d < cam_dist) cam_dist = d;
+    else cam_dist += (d - cam_dist + 5) / 6;
+    /* A wall can collapse the boom before the camera has room to rise.
+       Keep the feet inside the rendered page as the boom extends again. */
+    if (pl.in_car < 0 && cam_dist < want) {
+        int limit = cam_dist * 2 / 5;
+        if (limit < M(1.25)) limit = M(1.25);
+        if (camh > limit) camh = limit;
+    }
     cam->x = tx - ((c * cam_dist) >> 14);
     cam->y = ty - ((s * cam_dist) >> 14);
     {   /* ride over the terrain: stay above the ground at both the target and the camera */

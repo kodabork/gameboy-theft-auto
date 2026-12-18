@@ -1,5 +1,6 @@
 # Shop signs drawn straight at game-texel size (10 per metre) on a 60 x 40 ground-floor tile, so the
 # lettering stays crisp: lightboxes, neon, painted awning valances, blade signs, channel letters.
+import os
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont, ImageFilter
 
@@ -7,6 +8,10 @@ FD = '/usr/share/fonts/'
 FONTS = {'bold': FD + 'truetype/dejavu/DejaVuSans-Bold.ttf', 'serif': FD + 'truetype/dejavu/DejaVuSerif-Bold.ttf',
          'italic': FD + 'truetype/freefont/FreeSansBoldOblique.ttf', 'script': FD + 'truetype/liberation/LiberationSerif-BoldItalic.ttf',
          'black': FD + 'opentype/inter/Inter-ExtraBold.otf', 'cond': FD + 'truetype/liberation/LiberationSans-Bold.ttf'}
+for key, fallback in [('italic', 'DejaVuSans-BoldOblique.ttf'), ('black', 'DejaVuSans-Bold.ttf')]:
+    if not os.path.exists(FONTS[key]):
+        FONTS[key] = FD + 'truetype/dejavu/' + fallback
+
 def C(*c): return np.array(c, np.float32) / 255
 
 def mask(text, font, size, w=60, h=40, x=0, y=0, sw=0):

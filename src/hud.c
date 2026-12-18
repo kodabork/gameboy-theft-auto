@@ -507,6 +507,8 @@ static void garage_car(int frame)
             if (c && sy >= 20) put_px(sx, sy, c == SPR_PAL_BASE + SPR_NCOL ? COL_BLACK : c);
         }
     }
+    int origin = frame & 0x8000 ? f->w + f->ox : -f->ox;
+    draw_body(FBH, frame, g_hud.tune, (240-f->w)/2 + origin, 99-f->h-f->oy, 0);
 }
 static void garage_draw(void)
 {

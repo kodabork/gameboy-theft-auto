@@ -31,3 +31,6 @@ cd ../build
 ./street_test venues
 ./street_test bays
 ./street_test player
+./street_test kits
+./street_test boost
+./street_test longrun

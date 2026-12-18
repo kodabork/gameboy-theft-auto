@@ -88,9 +88,15 @@ tex_interpolate:
     cmp     r6, #0x10000
     beq     .Lbase
     @ Negative byte offset selects a full-resolution paired column.
-    mov     r8, r8, lsr #10
+    @ When magnified at least 2x, use the double-height pair bank.
+    @ Keep DVT0 unchanged for wall geometry and double only the scan step.
+    cmp     r6, #0x8000
+    movlo   r6, r6, lsl #1
+    movlo   r8, r8, lsr #14
+    movhs   r8, r8, lsr #10
     rsb     r8, r8, #0
-    sub     r8, r8, #140
+    sublo   r8, r8, #268
+    subhs   r8, r8, #140
 .Lsetmv:
     str     r8, [sp, #MV]
 .Lbase:
@@ -193,6 +199,8 @@ tex_interpolate:
     str     r7, [sp,#4]
     ldr     r2, [r0,-r12]
     ldr     r3, [r0]
+    cmn     r12, #256
+    movlt   r3, r3, lsl #1             @ close pair offsets -268 / -272
     bic     r1, r1, r1, asr #31
     mla     r7, r3, r1, r2
     ldr     r8, [sp, #RE1]
@@ -409,6 +417,8 @@ tex_interpolate:
     bpl     .Ltile_slow
     ldr     r2, [r0,-r12]
     ldr     r3, [r0]
+    cmn     r12, #256
+    movlt   r3, r3, lsl #1             @ close pair offsets -268 / -272
     bic     r1, r1, r1, asr #31
     mla     r2, r3, r1, r2
 .Ltile_start:

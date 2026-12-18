@@ -64,6 +64,7 @@ typedef struct {
 /* A sprite to draw: world ground position + frame index into spr_frames */
 typedef struct { int x, y; u16 frame; s16 h; u16 mods; } Sprite;   /* h: absolute height of the sprite's base (units) */
 const u8 *custom_pixels(int id, unsigned mods, const u8 *src);
+void draw_body(u16 *fb, int frame, unsigned mods, int x, int y, int z);
 #define SPR_OUTLINE 0x4000   /* frame flag: draw a red outline round the sprite (street criminals) */
 #define SPR_LIGHT 0x7FF0   /* frame codes for lamp dots: +0 headlight, +1 tail light (drawn, not blitted) */
 #define SPR_DECAL (-32768)   /* game side: push_h(..., SPR_DECAL) = flat on the ground */

@@ -105,8 +105,8 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
   after frame b; `-DDEBUG_SWEEP` (with BENCH_N/K for the intro) visits every grid crossing in 4
   directions and every 6th coast waypoint, 8 frames each, and stores ticks/4 per sample in SRAM (u16;
   read with `SRAM_FILE`); `-DSWEEP_ONLY=s` parks at sample s (for `PROF`); `-DDIV_TEST` checks the
-  division helpers (result in SRAM); `-DWAITCNT_VAL=..`; `-DEWRAM_SLOW` keeps EWRAM at 2 wait states
-  (since v1.1 the default is 1 wait state: `ewram_fast` in gba_main.c, with a boot pattern test that falls back). `ROMOPT=-O1 ./build.sh` changes the Thumb files' optimisation.
+  division helpers (result in SRAM). Default builds keep stock EWRAM timing and 3/1 ROM waits with prefetch.
+  For hardware comparisons, test `-DWAITCNT_VAL=0x431B` (2/1 ROM) and `-DEWRAM_FAST` (1 wait state after a boot probe) separately. `ROMOPT=-O1 ./build.sh` changes the Thumb files' optimisation.
 - gbaprof extras: `WAITPC=addr` (busy time per frame), `STACK=1` also prints where the stack was
   deepest and writes `stackdump.bin` (return addresses on the stack at that moment).
 - Assembly in `src/vfill.s` (IWRAM): `vfill`/`vfill2` (wall bands; remainder by computed jump),

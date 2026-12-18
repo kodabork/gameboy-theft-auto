@@ -20,6 +20,8 @@ written from scratch in C. It's inspired by the GTA IV look but has no Rockstar 
 ## Camera settings and rendering
 
 Driving starts in **Close**. On foot, a new game starts in **Medium**.
+On foot, Close, Medium and Far zoom along the same sight line. Medium uses
+the previous Far framing, 6.25 metres back and 2.5 metres high.
 Use **Start → Camera** to change the current view, then save to keep
 both settings. Older saves keep their previous distance for walking
 and start in Close for driving.
@@ -247,8 +249,8 @@ minigames use their own artwork. Save data and controls are unchanged.
 ### Test 10 • Camera options and garage customs
 
 Open **START → CAMERA** and press left, right or A to cycle through **Close**,
-**Medium** and **Far**. The same setting follows you in a vehicle and on foot.
-Medium keeps the previous follow distance. The camera can still move in near
+**Medium** and **Far**. Driving and walking remember separate choices. The chase camera pulls back
+with speed and limits rotation during a slide. The camera can still move in near
 walls and banks. Use **Save Game** to keep your choice.
 
 Stop and open **START → GARAGE**. Select an occupied bay to work on the stored
@@ -261,13 +263,12 @@ Choose **Save Game** after fitting. Upgrades are free in this preview.
 |---|---|
 | Paint | Scarlet, cobalt, gold, forest, graphite, pearl, lagoon, tangerine |
 | Wheels | Gunmetal, silver or bronze five-spoke rims |
-| Body | Black roof, aero kit (rear wing and lower trim), or both |
+| Body | Street (splitter, side skirts and diffuser), GT Wing, or Race Kit (both) |
 | Engine | Stages 1–3, each adding 10% base acceleration and 3 m/s top speed |
 | Suspension | Sport adds grip and tightens turns. Drift makes slides last longer. Ride height stays the same. |
 | Brakes | Sport and race increase braking by 4 and 8 m/s² respectively |
 
-Each bay and the active vehicle keep separate setups. Older saves use factory
-parts and Medium. The AE86 still starts white.
+Each bay and the active vehicle keep separate setups. The former roof, aero and combined options now select Street, GT Wing and Race Kit respectively. The AE86 still starts white.
 
 ### Test 09 • Personal garage
 

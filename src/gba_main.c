@@ -198,26 +198,25 @@ static void draw_number(int first, int x, int y, int v, int digits)
 EWRAM_BSS static u32 beam_tab[2][SCR_H];
 EWRAM_BSS static u16 beam_lv[2][SCR_H];
 static u8 beam_on[2], foot_view[2];
-/* Lower the sight line by about three degrees on foot. Keep the city and actor
-   at native scale, using the last strip of pavement to fill the bottom.
-   DMA0 needs a RAM source and fetches one final word after line 159. */
-enum { FOOT_SHIFT = 10 };
-EWRAM_BSS static u32 foot_rows[SCR_H + 1];
+/* A single 8.8 affine step on both axes keeps straight lines straight.
+   Centre horizontally and anchor the crop to the bottom edge. The
+   horizon stays at screen row 70, as in the original walking view. */
+enum {
+    FOOT_STEP = 228,
+    FOOT_X = SCR_W * (256 - FOOT_STEP),
+    FOOT_Y = SCR_H * (256 - FOOT_STEP)
+};
 /* The IRQ calls this at the start of every VBlank. A late page
    change also needs the new page's effects before scanout. */
 void beam_vblank(int page)
 {
     flipped_this_blank = flip_req;
     REG16(0x040000BA) = 0;                                   /* stop DMA 0 */
-    *(volatile u32 *)0x0400002C = 0;                         /* BG2Y */
+    int walking = foot_view[page];
+    REG_BG2PA = REG_BG2PD = walking ? FOOT_STEP : 256;
+    *(volatile u32 *)0x04000028 = walking ? FOOT_X : 0;
+    *(volatile u32 *)0x0400002C = walking ? FOOT_Y : 0;
     if (!beam_on[page]) {
-        if (foot_view[page]) {
-            *(volatile u32 *)0x0400002C = foot_rows[0];
-            *(volatile u32 *)0x040000B0 = (u32)(foot_rows + 1);
-            *(volatile u32 *)0x040000B4 = 0x0400002C;
-            REG16(0x040000B8) = 1;
-            REG16(0x040000BA) = 0xA660;                      /* one BG2Y per HBlank */
-        }
         if (REG_DISPCNT & 0x6000) { REG16(0x040000DE) = 0; REG_DISPCNT &= (u16)~0x6000; REG16(0x04000050) = 0; }
         return;
     }
@@ -287,6 +286,7 @@ static void div_test(void)
     for (;;) ;
 }
 #endif
+#if defined(EWRAM_FAST) && !defined(EWRAM_SLOW)
 /* EWRAM with 1 wait state instead of 2 (about 2% faster). The original GBA and the GBA SP run it; a
    GBA Micro does not. Switch it on, then write and read back patterns in a test buffer; on any mismatch
    go back to the standard setting (0x0D000020). */
@@ -303,6 +303,7 @@ __attribute__((section(".romcode"), noinline)) static void ewram_fast(void)
     }
     if (!ok) *mc = 0x0D000020;
 }
+#endif
 /* Copy executable Thumb code only during forced blank. No byte writes to
    video memory. The linker bounds each section to its unused interval. */
 _Static_assert(SCR_W * SCR_H * sizeof(u16) == 0x9600, "Mode 4 page size");
@@ -326,18 +327,14 @@ int main(void)
     div_test();
 #endif
 #ifndef WAITCNT_VAL
-#define WAITCNT_VAL 0x431B                    /* ROM wait states 2/1 (first/sequential access), prefetch on; the owner's EZ-Flash Omega handles it */
+#define WAITCNT_VAL 0x4317  /* Standard 3/1 Game Pak timing with prefetch. */
 #endif
     REG_WAITCNT = WAITCNT_VAL;
-#ifndef EWRAM_SLOW
+#if defined(EWRAM_FAST) && !defined(EWRAM_SLOW)
     ewram_fast();                             /* EWRAM 1 wait state where the hardware takes it */
 #endif
     REG_DISPCNT = 0x0080;                     /* forced blank during setup */
     load_fast_code();
-    for (int y = 0; y <= SCR_H; y++) {
-        int shift = (SCR_H - y) / 2;
-        foot_rows[y] = (y + (shift < FOOT_SHIFT ? shift : FOOT_SHIFT)) << 8;
-    }
     EWRAM_BSS static u16 pal[256];   /* the working palette (static: off the stack) */
     palette_build(pal);
     render_init();
@@ -471,7 +468,7 @@ int main(void)
         int reuse_text = plain && plain_last && last_minute == g_hud.clock_min &&
             last_money == g_hud.money;
         if (!reuse_text) {
-            hud_draw(back + (pitch ? FOOT_SHIFT * SCR_W : 0));
+            hud_draw(back + (pitch ? (FOOT_Y >> 8) * SCR_W : 0));
             plain_last = plain;
             last_minute = g_hud.clock_min;
             last_money = g_hud.money;
