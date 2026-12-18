@@ -18,7 +18,15 @@ void nm_init(void)
     if (fread(b, 1, NM_BLOB_SIZE, f) != NM_BLOB_SIZE || b[0] != 'N' || b[1] != 'M' || b[2] != 'A' || b[3] != 'P' || b[4] != 3) { fprintf(stderr, "newmap.bin: wrong size or format (re-run gen_map.py)\n"); exit(1); }
     fclose(f);
     nm_blob_p = b;
+    static const char *ztries[] = { "../build/newmap/zones.bin", "build/newmap/zones.bin" };
+    FILE *z = 0;
+    for (int i = 0; !z && i < 2; i++) z = fopen(ztries[i], "rb");
+    if (!z) { fprintf(stderr, "zones.bin not found (run tools/make_zones)\n"); exit(1); }
+    fseek(z, 0, SEEK_END); long n = ftell(z); fseek(z, 0, SEEK_SET);
+    u8 *zb = malloc(n); if (fread(zb, 1, n, z) != (size_t)n) exit(1); fclose(z);
+    nm_zones_p = zb;
 }
+const u8 *nm_zones_p;
 #else
 void nm_init(void) {}
 #endif

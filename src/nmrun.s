@@ -15,6 +15,7 @@
     .arm
     .align 2
     .global nm_run_a
+    .global nm_run_wide, nm_run_chk, nm_run_special
 
     .equ RS_SEG, 0
     .equ RS_LAT0, 4
@@ -24,8 +25,15 @@
     .equ RS_DLON, 20
     .equ RS_ZT, 24
     .equ RS_SB, 28
+    .equ RS_XW, 30                      @ crosswalk piece: bit 0 end a, bit 1 end b, bit 2 far rows (dither), bit 7 set up
     .equ RS_LANES, 31
-    .equ FR, 36                         @ 9 pushed registers + 36 = 72 bytes, 8-byte aligned
+    .equ RS_LA, 32                      @ lon where end a's crosswalk band starts
+    .equ RS_LB, 36                      @ ... end b's (counted backwards)
+    .equ RS_AW, 40                      @ |lat| below this is asphalt
+    .equ RS_SHLO, 44                    @ shaded lat lo..hi (white paint there takes the shade colour)
+    .equ RS_SHHI, 48
+    .equ RS_E, 52                       @ the row's real end (r1 can stop short at a crosswalk band edge)
+    .equ FR, 68                         @ 9 pushed registers + 68 = 104 bytes, 8-byte aligned (nmxw.s uses 56..63)
     .equ CELL, 0x200000
 
 nm_run_a:
@@ -33,6 +41,7 @@ nm_run_a:
     add     lr, sp, #36
     ldmia   lr, {r4-r6, r12}
     sub     sp, sp, #FR
+    str     r1, [sp, #RS_E]
     cmp     r0, r1
     bhs     .Ldone
     strb    r12, [sp, #RS_LANES]
@@ -46,9 +55,11 @@ nm_run_a:
 
 .Lodd:
     mov     r6, r6, ror #16
+nm_run_chk:
 .Lchk:
     cmp     r0, r1
     bhs     .Ldone
+.Lchk2:
     bic     r10, r10, #7
     add     r2, r2, r10
     add     r3, r3, r11
@@ -94,7 +105,7 @@ nm_run_a:
     ldr     lr, [sp, #RS_SEG]
     cmp     r12, lr
     beq     .Lwide                      @ same segment, registers still live
-    bic     lr, lr, #1                  @ background tag: reload saved state
+    bic     lr, lr, #3                  @ background (bit 0) or crosswalk (bit 1) tag: reload saved state
     cmp     r12, lr
     bne     .Lsegnew
 .Lsegload:
@@ -106,11 +117,15 @@ nm_run_a:
     mov     r12, r12, asr #1
     ldr     lr, [sp, #RS_LAT0]
     mla     r7, r12, r8, lr             @ lat at this pixel
+    ldrb    lr, [sp, #RS_XW]
+    cmp     lr, #0
+    ldrne   pc, =nm_xwgo                @ a crosswalk piece (nmxw.s, in VRAM)
 
 @ ---- segment pixels, unrolled by two for the fog phase. Zone codes < 0x80 are palette bases, codes
 @ 0xF0.. are resolved by .Lspecial. Bitmap VRAM replicates each byte store
 @ to both pixels of the aligned halfword, just like the wall renderer. The cell test and the end of the row
 @ share one flag test (carry: left the cell, or reached e).
+nm_run_wide:
 .Lwide:
     cmp     r6, #0
     bmi     .Lpairwide
@@ -307,10 +322,34 @@ nm_run_a:
     addne   r2, r2, r0
     addne   r2, r2, r0, lsl #2
     addne   r9, r9, r2, lsl #9
+    @ street details (gen_map.py street_details): a street in a building's shadow reads a shaded copy of
+    @ its zone table (zones.bin); a crosswalk piece goes on to nm_xwgo (nmxw.s), which sets up its bands
+    ldr     r12, [sp, #24+RS_SEG]
+    ldr     lr, =nm_blob+NM_OFF_SEGS
+    sub     r3, r12, lr
+    ldr     lr, =nm_blob+NM_OFF_SEG_X
+    ldr     r3, [lr, r3, lsr #2]        @ variant | xwa << 16 | xwb << 24
+    movs    lr, r3, lsl #16
+    beq     1f
+    mov     lr, lr, lsr #16             @ variant
+    add     lr, lr, lr, lsl #1
+    ldr     r12, =nm_zones
+    add     lr, r12, lr, lsl #2
+    ldr     r9, [lr, r0, lsl #2]        @ middle of the table for this row's detail level
+    add     r9, r9, r12
+1:  mov     r1, #0
+    tst     r3, #0x00FF0000
+    orrne   r1, r1, #1
+    tst     r3, #0xFF000000
+    orrne   r1, r1, #2
+    strb    r1, [sp, #24+RS_XW]
     pop     {r0-r3,r6,lr}
     add     lr, sp, #RS_LAT0
     stmia   lr, {r7,r8}
     str     r9, [sp, #RS_ZT]
+    ldrb    lr, [sp, #RS_XW]
+    cmp     lr, #0
+    ldrne   pc, =nm_xwgo
     b       .Lwide
 
 .Lwater:
@@ -364,10 +403,15 @@ nm_run_a:
     bcc     .Lpairbg
     b       .Lchk
 .Ldone:
+    ldr     r12, [sp, #RS_E]
+    cmp     r0, r12
+    movlo   r1, r12                     @ stopped at a crosswalk band edge (nmxw.s): go on
+    blo     .Lchk2
     add     sp, sp, #FR
     pop     {r4-r11, pc}
 
 @ ---- zone codes 0xF0.. : side surfaces and dashes (r12 in: code in the low byte, out: palette index)
+nm_run_special:
 .Lspecial:
     cmp     r12, #0xF2
     addlo   r12, r12, sp
@@ -382,10 +426,10 @@ nm_run_a:
     ldr     r9, [sp, #8 + RS_LON0]
     add     r8, r8, r9                  @ lon at this pixel
     ldr     r9, =nm_pal8
-    tst     r8, #0x400000               @ 4 m on, 4 m off
-    ldrbne  r12, [r9, #7]
-    addeq   r12, r12, r9
-    ldrbeq  r12, [r12, #8 - 0xF2]
+    tst     r8, #0x400000               @ 4 m on, 4 m off: on colours at nm_pal8[8..11], off at [12..15]
+    addne   r12, r12, #4
+    add     r12, r12, r9
+    ldrb    r12, [r12, #8 - 0xF2]
     pop     {r8, r9}
     bx      lr
 

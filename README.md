@@ -344,6 +344,15 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.2
+- **Dark outlines.** Cars, people, trees, lamps and street props get a thin dark rim around their edges,
+  so they stand out from the street and buildings. The models themselves are unchanged.
+- **Building shadows on the street.** Tall buildings now cast shadows across the road and sidewalk
+  (the sun is fixed in the south-east sky). Shadows are worked out from the real building heights when
+  the map is built, so they cost almost nothing in the game.
+- **Crosswalks and stop lines.** Streets that meet another street at a junction get zebra crosswalks
+  and a white stop line on the incoming side (not on highways).
+
 ## What's new in v2.1
 - **Minigames from the title screen.** The main menu has a new **MINIGAMES** entry: pick bowling, pool
   or golf and play a friendly game straight away, without starting or loading a story game. When the

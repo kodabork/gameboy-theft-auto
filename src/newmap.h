@@ -15,6 +15,9 @@ enum { NM_C_LANE, NM_C_STREET, NM_C_EDGE, NM_C_AVENUE, NM_C_HIGHWAY };
 typedef struct { u16 mx, my; s16 tx, ty; u16 hl; u8 w8, cls, side0, side1; u16 s0; } NmSeg;   /* midpoint, unit direction (Q14),
                                        half length (units), half width (1/8 m), class, surface beyond each sidewalk (side0: the left,
                                        lat < 0, where lat = (p - mid) . (-ty, tx)), arc length at the midpoint (units, mod 65536) */
+typedef struct { u16 var; u8 xwa, xwb; } NmSegX;   /* street details (gen_map.py street_details): shadow variant (0 none,
+                                       else nm_zvar[var - 1] and zones.bin entry var), crosswalk set-back from end a / end b (1/4 m, 0 = none) */
+typedef struct { u8 cls; s8 lo, hi; u8 pad; } NmZVar;    /* a shadow variant: class, shaded lat lo..hi (1/4 m) */
 typedef struct { u16 list, n; } NmChunk;    /* first entry in seg_refs, count */
 typedef struct {
     u16 x[4], y[4];                    /* corners, anticlockwise in maths terms (edge k -> k+1 has outward normal (dy, -dx)) */
@@ -50,6 +53,15 @@ extern const u8 nm_blob[];             /* newmap.s */
 #define nm_tiles  NM_T(u16, GROUND_DATA)
 #define nm_refs   NM_T(u16, SEG_REFS)
 #define nm_segs   NM_T(NmSeg, SEGS)
+#define nm_segx   NM_T(NmSegX, SEG_X)
+#define nm_zvar   NM_T(NmZVar, ZVAR)
+#ifdef HOST
+extern const u8 *nm_zones_p;           /* newmap.c loads build/newmap/zones.bin */
+#define NM_ZONES nm_zones_p
+#else
+extern const u8 nm_zones[];            /* nmzones.s */
+#define NM_ZONES nm_zones
+#endif
 #define nm_bstart NM_T(u16, BLD_START)
 #define nm_blds   NM_T(NmBld, BLDS)
 #define nm_tstart NM_T(u16, TREE_START)
@@ -82,6 +94,15 @@ static inline int nm_cell(int x, int y)
     int word = nm_tiles[tile * 16 + ((y >> 5) & 3) * 4 + ((x >> 5) & 3)];
     if (word < 0x8000) return ~(word & 0x3fff);  /* bit 14 is the quadrant flag */
     return word >= 0xff00 ? NM_JUNCTION : word >> 8;
+}
+/* the palette base stored with a background or junction cell (junctions in a building's shadow are darker) */
+static inline __attribute__((always_inline)) int nm_cell_pal(int x, int y)
+{
+    if ((unsigned)x >= NM_UNITS || (unsigned)y >= NM_UNITS) return -1;
+    int tile = nm_index[(y >> 7) * (NM_NC * 8) + (x >> 7)];
+    if (tile & 0x8000) return -1;
+    int word = nm_tiles[tile * 16 + ((y >> 5) & 3) * 4 + ((x >> 5) & 3)];
+    return word < 0x8000 ? -1 : word & 255;
 }
 static inline const NmSeg *nm_seg_of(int cell)
 {

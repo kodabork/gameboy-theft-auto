@@ -942,7 +942,7 @@ static void car_explode(Car *c)
     }
 }
 
-FAST_CODE(2) static void update_damage(int dt)
+static void update_damage(int dt)                 /* ROM: its VRAM room went to the crosswalk code (nmxw.s) */
 {
     for (int i = 0; i < ncars; i++) {
         Car *c = &cars[i];
@@ -1163,7 +1163,7 @@ static const u16 civ_models[NCIV_MODELS] = { PED_GREY, PED_WOMAN_A, PED_RED, PED
 /* new map: people walk the middle of the sidewalk of a road edge, on the right (or left) of the way they go,
    and pick another street at each junction (never a highway: no sidewalks there) */
 #define PED_SIDE(e) ((e)->w8 * 2 + M(1.5))                /* the sidewalk's middle, from the road centre */
-FAST_CODE(2) static void ped_nav_target(const Ped *p, int *tx, int *ty)
+static void ped_nav_target(const Ped *p, int *tx, int *ty)   /* once per walking target (ped_arm): ROM */
 {
     const NmEdge *e = &nm_nedges[p->ne];
     const NmPt *P = nm_npts + e->p0;

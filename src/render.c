@@ -1038,7 +1038,6 @@ void gen_run2(u16 *p, u16 *e, u32 u, u32 v, u32 su8, u32 sv8, u32 pp0, u32 pp1);
    |lat| in 1/8 m picks the colour from the class's zone table: asphalt, lane lines, kerb, sidewalk,
    or the surface beyond the sidewalk. */
 #include "newmap.h"
-enum { NZ_SIDE = 0xF0, NZ_DASHY = 0xF2, NZ_DASHW = 0xF3 };
 /* Index by signed lat >> 17 within +/-32 m, biased by 256. The two
    verges use 0xF0 (lat >= 0) and 0xF1 (lat < 0). Road cells lie
    within about 15 m of their segment's centre line (gen_map.py build_vector), so no clamp is needed. */
@@ -1046,82 +1045,39 @@ EWRAM_BSS u8 nm_zs[2][5][512];
 EWRAM_BSS u8 road_detail[5][2048];
 /* nm_pal8: palette bases [background code & 7] (0..6), [7] asphalt, [8] yellow line, [9] white line */
 u8 nm_pal8[16];
-#define NB_ASPH (8 + MAT_ASPHALT * 8 + 1)
-#define NB_YEL (8 + MAT_YELLOW * 8 + 1)
-#define NB_WHITE (8 + MAT_SILVER * 8 + 1)
+/* nm_shadow: the colour a ground palette index takes in a building's shadow (same fog step). The palette
+   has no spare entries, so each material borrows a darker existing one (about 3/4 of the brightness). */
+EWRAM_BSS u8 nm_shadow[256];
 #ifndef HOST
 /* The assembly forms 384-wide tile indices and uses one base address. */
 _Static_assert(NM_NC == 48 && NM_OFF_GROUND_DATA - NM_OFF_GROUND_INDEX == 0x48000, "nmrun.s ground layout");
 #endif
-__attribute__((section(".romcode"))) static void nm_zones_init(void)
-{
-    static const u8 w8s[5] = NM_CLS_W8;
-    static const u8 bg8[7] = { 8 + MAT_CONCRETE * 8, 8 + MAT_WATER * 8, 8 + MAT_GRASS * 8, 8 + MAT_SAND * 8, 8 + MAT_GRASS * 8, 8 + MAT_SIDEWALK * 8,
-                               8 + MAT_GRASS * 8 + 1 };   /* 4 fairway, 6 green (lit grass) */
-    for (int i = 0; i < 7; i++) nm_pal8[i] = bg8[i];
-    nm_pal8[7] = NB_ASPH; nm_pal8[8] = NB_YEL; nm_pal8[9] = NB_WHITE;
-    for (int ln = 0; ln < 2; ln++)
-    for (int c = 0; c < 5; c++) {
-        int w = w8s[c];
-        for (int a = 0; a < 128; a++) {
-            int z;
-            if (a < w) {
-                /* A band of worn pavement down each lane. The shaded glass
-                   colour is a cooler asphalt tone and never glows at night. */
-                int lane = (c == NM_C_AVENUE || c == NM_C_HIGHWAY) ? w / 2 : w;
-                int offset = a >= lane ? a - lane : a;
-                int track = offset - lane/2;
-                if (track < 0) track = -track;
-                z = track < 5 ? 8 + MAT_GLASS * 8 : NB_ASPH;
-                if (track == 6) z = NB_ASPH - 1;
-                if (ln) {
-                    if (c == NM_C_AVENUE || c == NM_C_HIGHWAY) {
-                        if (a == 1) z = NB_YEL;                       /* double yellow centre line */
-                        else if (a == w / 2 || a == w / 2 + 1) z = NZ_DASHW;            /* lane divider */
-                        else if (c == NM_C_HIGHWAY && a == w - 3) z = NB_WHITE;   /* edge line */
-                    } else if (a == 0) z = NZ_DASHY;                  /* two-lane street: dashed centre line */
-                }
-                /* A narrow drainage strip separates asphalt from the raised curb. */
-                if (c != NM_C_HIGHWAY && a >= w - 3) z = NB_ASPH - 1;
-            } else if (c == NM_C_HIGHWAY) z = NZ_SIDE;
-            else if (a == w) z = NB_WHITE;
-            else if (a <= w + 2) z = 8 + MAT_SIDEWALK * 8;                /* kerb */
-            else if (a < w + 24) z = 8 + MAT_SIDEWALK * 8 + (a != w+17);        /* 3 m sidewalk */
-            else z = NZ_SIDE;
-            /* A negative lat shifts down, so -1 mirrors 0. Write both
-               halves directly and extend the outermost band to the ends. */
-            nm_zs[ln][c][256 + a] = (u8)z;
-            nm_zs[ln][c][255 - a] = (u8)(z == NZ_SIDE ? z + 1 : z);
-        }
-        for (int a = 128; a < 256; a++) {
-            nm_zs[ln][c][256 + a] = nm_zs[ln][c][383];
-            nm_zs[ln][c][255 - a] = nm_zs[ln][c][128];
-        }
-        /* Four subcells per stripe texel. Only the outside quarters at
-           a paint boundary need two samples in the near-road loop. */
-        if (ln) {
-            const u8 *z = nm_zs[1][c];
-            for (int i = 0; i < 2048; i++) {
-                int k = i >> 2, here = z[k];
-                int j = (i & 3) == 0 ? k-1 : (i & 3) == 3 ? k+1 : k;
-                int adj = j >= 0 && j < 512 ? z[j] : here;
-                int paint = here == NB_WHITE || here == NB_YEL || adj == NB_WHITE || adj == NB_YEL;
-                road_detail[c][i] = paint && here != adj && here < 128 && adj < 128 ? here | 128 : here;
-            }
-        }
-    }
-}
-static inline u32 nm_shade(u32 u, u32 v) { return ((u >> 21) * 0x9E3779B1u ^ (v >> 21) * 0x85EBCA77u) >> 31; }
+#include "nmzones.h"
+__attribute__((section(".romcode"))) static void nm_zones_init(void) { nm_zone_build(nm_zs, road_detail, nm_pal8, nm_shadow); }
+static inline __attribute__((always_inline)) u32 nm_shade(u32 u, u32 v) { return ((u >> 21) * 0x9E3779B1u ^ (v >> 21) * 0x85EBCA77u) >> 31; }
 /* the palette base of a background or junction cell code */
-static __attribute__((noinline)) u32 nm_bg(int c, u32 u, u32 v)
+#ifdef HOST
+#define NM_ROM_THUMB
+#else
+#define NM_ROM_THUMB __attribute__((section(".romcode"), THUMB_FN))
+#endif
+static __attribute__((noinline)) NM_ROM_THUMB u32 nm_bg(int c, u32 u, u32 v)   /* exposed single pixels only: ROM */
 {
-    if (c == NM_JUNCTION) return NB_ASPH;
+    if (c == NM_JUNCTION) return nm_cell_pal(u >> 16, v >> 16);    /* asphalt, or its shade colour in a building's shadow */
     c &= 7;
     if (c == 4) return nm_pal8[4] + (((u + v) >> 22) & 1);    /* golf fairway: diagonal mowing stripes, 4 m */
     if (c == 6) return nm_pal8[6];                            /* golf green and tee: even */
     return nm_pal8[c] + nm_shade(u, v);
 }
-typedef struct { const NmSeg *s; s32 lat, lon, dlat, dlon; const u8 *zt; u8 sb[2]; } NmSegRun;
+/* the zone table of a segment for a row's detail level: the class's table, or (a street in a building's
+   shadow) its shaded copy from zones.bin (tools/make_zones.c) */
+static inline const u8 *nm_ztab(const NmSeg *s, int lanes)
+{
+    int var = nm_segx[s - nm_segs].var;
+    if (var) return NM_ZONES + ((const u32 *)NM_ZONES)[var * 3 + lanes];
+    return lanes == 2 ? road_detail[s->cls] + 1024 : nm_zs[lanes][s->cls] + 256;
+}
+typedef struct { const NmSeg *s; s32 lat, lon, dlat, dlon; const u8 *zt; u8 sb[2]; u8 xw, far; s32 shlo, shhi, la, lb, aw; } NmSegRun;
 /* set up a segment at map point (u, v) for steps (su, sv) */
 static inline __attribute__((always_inline)) void nm_seg_setup(NmSegRun *R, const NmSeg *s, u32 u, u32 v, u32 su, u32 sv, int lanes)
 {
@@ -1132,7 +1088,17 @@ static inline __attribute__((always_inline)) void nm_seg_setup(NmSegRun *R, cons
     R->lon = (s32)(((s64)dx * tx + (s64)dy * ty) >> 14) + ((s32)s->s0 << 16);
     R->dlat = (s32)(((s64)(s32)su * -ty + (s64)(s32)sv * tx) >> 14);
     R->dlon = (s32)(((s64)(s32)su * tx + (s64)(s32)sv * ty) >> 14);
-    R->zt = lanes == 2 ? road_detail[s->cls] + 1024 : nm_zs[lanes][s->cls] + 256;
+    R->zt = nm_ztab(s, lanes);
+    {   /* crosswalk pieces (gen_map.py street_details): the band starts LA (end a) and LB (end b) in lon */
+        const NmSegX *x = &nm_segx[s - nm_segs];
+        R->xw = (x->xwa != 0) | (x->xwb != 0) << 1;
+        R->far = (R->dlat < 0 ? -R->dlat : R->dlat) >= (1 << 18);
+        R->la = (s32)(((u32)(s->s0 - s->hl) << 16) + ((u32)x->xwa << 18));
+        R->lb = (s32)(((u32)(s->s0 + s->hl) << 16) - ((u32)x->xwb << 18));
+        R->aw = (s->w8 << 17) - (3 << 17);
+        R->shlo = 0x7fffffff; R->shhi = -0x7fffffff;
+        if (x->var) { const NmZVar *z = &nm_zvar[x->var - 1]; R->shlo = z->lo << 18; R->shhi = z->hi << 18; }
+    }
     /* Both sides share the same cell shade. Golf surfaces and junctions
        have their own shading rules, handled by the reference path. */
     int a = s->side1, b = s->side0;
@@ -1148,8 +1114,25 @@ static inline __attribute__((always_inline)) u32 nm_seg_px(const NmSegRun *R, in
 {
     if (z < 0xF0) return z & 127;
     if (z < 0xF2) return R->sb[z - 0xF0];
-    if ((R->lon >> 22) & 1) return NB_ASPH;
-    return nm_pal8[z - 0xF2 + 8];
+    return nm_pal8[z - 0xF2 + 8 + ((R->lon >> 20) & 4)];   /* 4 m on, 4 m off */
+}
+/* crosswalks and stop lines (crosswalk pieces only): the paint colour of the pixel at column parity odd, or -1 */
+#define XW_LEN (3 << 20)
+#define XW_GAP (39 << 14)
+#define XW_STOP (26 << 14)
+static inline __attribute__((always_inline)) int nm_xwalk(const NmSegRun *R, int odd)
+{
+    s32 lat = R->lat, alat = lat < 0 ? -lat : lat;          /* the same steps as .Lpaint in nmxw.s; -1: no paint */
+    if (alat >= R->aw) return -1;
+    int white = -1;
+    for (int e = 0; e < 2 && white < 0; e++) {
+        if (!((R->xw >> e) & 1)) continue;
+        s32 d = e ? (s32)((u32)R->lb - (u32)R->lon) : (s32)((u32)R->lon - (u32)R->la);
+        if ((u32)d < (u32)XW_LEN) white = R->far ? !odd : !(lat & (1 << 19));      /* zebra stripes 0.5 m; far: dithered */
+        else if ((u32)(d - XW_LEN - XW_GAP) < (u32)XW_STOP && (e ? lat < -(1 << 18) : lat > (1 << 18))) white = 1;
+    }
+    if (white <= 0) return -1;
+    return lat >= R->shlo && lat <= R->shhi ? nm_pal8[11] : nm_pal8[9];
 }
 /* the cell code at map point (u, v) and, for a segment cell, its segment */
 static inline __attribute__((always_inline)) int nm_cell_uv(u32 u, u32 v, const NmSeg **sp)
@@ -1162,6 +1145,9 @@ static inline __attribute__((always_inline)) int nm_cell_uv(u32 u, u32 v, const 
 /* pixels p..e-1 of one row (the PC build; nmrun.s on the GBA draws the same picture).
    A pixel takes the colour of the 2 m cell under it; in a road segment's cells the colour comes from
    the segment's zone table at the pixel's lateral position, kept by one add per pixel. */
+#ifdef NM_C
+__attribute__((section(".romcode")))      /* the reference build: no IWRAM room for it */
+#endif
 static void nm_run(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, int lanes)
 {
     u32 cu = ~u, cv = v, cb = 0;
@@ -1182,6 +1168,7 @@ static void nm_run(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, int lan
                 int q = R.dlat >> 2;
                 cb = (R.zt[(R.lat-q)>>15] & 127) | ((R.zt[(R.lat+q)>>15] & 127) << 8);
             }
+            if (R.xw) { int w = nm_xwalk(&R, ((unsigned long)p >> 1) & 1); if (w >= 0) cb = (u32)w * 0x0101; }
         }
         p[0] = (u16)(cb + pp);
     }
@@ -1212,12 +1199,14 @@ static inline __attribute__((always_inline)) int nm_px(u32 u, u32 v, int lanes)
        distance along the road, and only verges need a background shade. */
     s32 dx = (s32)(u - ((u32)s->mx << 16)), dy = (s32)(v - ((u32)s->my << 16));
     int tx = s->tx, ty = s->ty;
-    s32 lat = (s32)(((s64)dx * -ty + (s64)dy * tx) >> 14);
-    int z = nm_zs[lanes][s->cls][256 + (lat >> 17)];
-    if (z < 0xF0) return z;
+    /* 32-bit products (this runs as Thumb, which has no long multiply): dx, dy >> 11 keeps each under 2^29 */
+    s32 ex = dx >> 11, ey = dy >> 11;
+    s32 lat = (ex * -ty + ey * tx) >> 3;
+    int z = lanes < 2 ? nm_ztab(s, lanes)[lat >> 17] : nm_zs[lanes][s->cls][256 + (lat >> 17)];
+    if (z < 0xF0) return z & 127;
     if (z < 0xF2) return nm_bg(z == 0xF0 ? s->side1 : s->side0, u, v);
-    u32 lon = (u32)(((s64)dx * tx + (s64)dy * ty) >> 14) + ((u32)s->s0 << 16);
-    return (lon & (1u << 22)) ? NB_ASPH : nm_pal8[z - 0xF2 + 8];
+    u32 lon = (u32)((ex * tx + ey * ty) >> 3) + ((u32)s->s0 << 16);
+    return nm_pal8[z - 0xF2 + 8 + ((lon >> 20) & 4)];
 }
 static void gen_span(u16 *row, int x, int x1, int gu, int gv, int su, int sv, int fe, int fo, int lanes)
 {
@@ -1237,7 +1226,12 @@ static void gen_span2(u32 *dst, int n, int gu, int gv, int su, int sv)
     nm_run_a((u16 *)dst, (u16 *)dst + 2*n, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, 0x80000000u, 2);
 #endif
 }
+#ifdef HOST
 static __attribute__((noinline)) int ground_base(int gu, int gv, int lanes) { return nm_px((u32)gu << 3, (u32)gv << 3, lanes); }
+#else
+/* single exposed pixels (a few dozen a frame): Thumb in a VRAM gap, out of IWRAM */
+FAST_CODE(2) static __attribute__((THUMB_FN)) int ground_base(int gu, int gv, int lanes) { return nm_px((u32)gu << 3, (u32)gv << 3, lanes); }
+#endif
 #else
 /* off-grid ground, columns x..x1-1 of one row */
 static void gen_span(u16 *row, int x, int x1, int gu, int gv, int su, int sv, int fe, int fo, int lanes)
@@ -2033,7 +2027,7 @@ static __attribute__((noinline,section(".romcode"),THUMB_FN)) void init_lights(v
     }
 }
 
-static __attribute__((noinline,THUMB_FN)) void lamp_dot(int sx8, int sb8, int z, int tail)
+static __attribute__((noinline,THUMB_FN)) NM_ROM_THUMB void lamp_dot(int sx8, int sb8, int z, int tail)   /* a few dots a frame: ROM (IWRAM room for the street details) */
 {
     int izs = recip_z[z];
     static const u8 sz[4] = { M(0.28), M(0.20), M(0.40), M(0.30) }, dmax[4] = { 5, 3, 6, 4 }, dmin[4] = { 1, 1, 1, 2 };
