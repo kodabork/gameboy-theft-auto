@@ -145,14 +145,14 @@ nm_run_wide:
     bcs     .Lseg0
     .rept 2
     ldrb    r12, [r9, r7, asr #17]
-    cmp     r12, #0xF0
-    blhs    .Lspecial
+    cmp     r12, #0x80
+    blhs    .Ldet1e
     add     r12, r12, r6
     strb    r12, [r0], #2
     add     r7, r7, r8
     ldrb    r12, [r9, r7, asr #17]
-    cmp     r12, #0xF0
-    blhs    .Lspecial
+    cmp     r12, #0x80
+    blhs    .Ldet1o
     add     r12, r12, r6, ror #16
     strb    r12, [r0], #2
     add     r7, r7, r8
@@ -162,8 +162,8 @@ nm_run_wide:
     b       .Lsingle
 .Lseg0:
     ldrb    r12, [r9, r7, asr #17]
-    cmp     r12, #0xF0
-    blhs    .Lspecial
+    cmp     r12, #0x80
+    blhs    .Ldet1e
     add     r12, r12, r6
     strb    r12, [r0], #2
     add     r7, r7, r8
@@ -174,8 +174,8 @@ nm_run_wide:
     cmpcc   r0, r1
     bcs     .Lodd
     ldrb    r12, [r9, r7, asr #17]
-    cmp     r12, #0xF0
-    blhs    .Lspecial
+    cmp     r12, #0x80
+    blhs    .Ldet1o
     add     r12, r12, r6, ror #16
     strb    r12, [r0], #2
     add     r7, r7, r8
@@ -228,6 +228,38 @@ nm_run_wide:
     cmpcc   r0, r1
     bcc     .Lpair0
     b       .Lchk
+
+@ Mid rows: a column at an edge (bit 7, nm_zs level 1) takes two samples, one per physical pixel, at
+@ lat -+ dlat / 4; a sample on a special code takes the centre colour. The fog (r6's half for this
+@ column: e even, o odd) goes on both bytes and the halfword replaces the caller's add and byte store.
+.Ldet1o:
+    cmp     r12, #0xF0
+    bhs     .Lspecial
+    push    {r2, r3}
+    mov     r2, r6, lsr #16
+    b       1f
+.Ldet1e:
+    cmp     r12, #0xF0
+    bhs     .Lspecial
+    push    {r2, r3}
+    mov     r2, r6, lsl #16
+    mov     r2, r2, lsr #16
+1:  and     r12, r12, #0x7F
+    sub     r3, r7, r8, asr #2
+    ldrb    r3, [r9, r3, asr #17]
+    cmp     r3, #0xF0
+    movhs   r3, r12
+    add     r2, r2, r3                  @ left pixel (+ its fog in both bytes)
+    add     r3, r7, r8, asr #2
+    ldrb    r3, [r9, r3, asr #17]
+    cmp     r3, #0xF0
+    movhs   r3, r12
+    bic     r3, r3, #0x80
+    add     r2, r2, r3, lsl #8
+    bic     r2, r2, #0x80               @ the left sample's bit 7 (the fog never carries into it)
+    strh    r2, [r0], #2
+    pop     {r2, r3}
+    add     pc, lr, #8
 
 @ High contrast edges (paint and kerb, road_detail bit 7) take two samples, the two physical pixels,
 @ for this row and, with the lat of the row below (RS_A, RS_B), two more for it. A sample that lands on

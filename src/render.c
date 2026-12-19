@@ -1182,8 +1182,9 @@ static void nm_run(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, int lan
         if (mode) {
             int zone = R.zt[R.lat >> (lanes == 2 ? 15 : 17)];
             cb = nm_seg_px(&R, zone) * 0x0101;
-            if (zone >= 128 && zone < 240) {            /* an edge: both pixels, and the row below (.Ldetail) */
-                int q = R.dlat >> 2, c0 = R.zt[(R.lat-q)>>15], c1 = R.zt[(R.lat+q)>>15];
+            if (zone >= 128 && zone < 240) {            /* an edge: both pixels (.Ldet1e/o), and in pair rows the row below (.Ldetail) */
+                const int sh = lanes == 2 ? 15 : 17;
+                int q = R.dlat >> 2, c0 = R.zt[(R.lat-q)>>sh], c1 = R.zt[(R.lat+q)>>sh];
                 if (c0 >= 0xF0) c0 = zone;
                 if (c1 >= 0xF0) c1 = zone;
                 c0 &= 127; c1 &= 127;

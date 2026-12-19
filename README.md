@@ -344,6 +344,14 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.6
+
+- **Smoother streets further away.** The middle distance (about 28-40 m ahead) now draws painted
+  lines and kerb edges one pixel at a time sideways, so the yellow line no longer turns into chunky
+  steps where the close-up smoothing stops. Costs about 0.3%.
+- Smoothing the dashed lane lines close to the camera was tried and left out: it cost 1.3% and was
+  hard to see.
+
 ## What's new in v2.5
 
 - **Smoother streets.** Close to the camera the road is drawn in 2x2-pixel blocks for speed. Now the

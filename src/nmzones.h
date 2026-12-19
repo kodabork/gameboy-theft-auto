@@ -44,6 +44,9 @@ static void nm_zone_build(u8 nm_zs[2][5][512], u8 road_detail[5][2048], u8 nm_pa
        get them wider still, so a line never breaks up into dots. Far rows have no lines. Level 2 is the
        near-row table (road_detail), built from its own copy. */
     EWRAM_BSS static u8 nearz[512];
+    /* low-contrast neighbours (asphalt and its gutter strip, kerb and sidewalk) keep one sample per column */
+    #define NM_SOFT1(a, b) (((a) == NB_ASPH && (b) == NB_ASPH-1) || ((a) == NB_ASPH-1 && (b) == NB_ASPH) || \
+                            ((a) >= 8+MAT_SIDEWALK*8 && (a) <= 8+MAT_SIDEWALK*8+1 && (b) >= 8+MAT_SIDEWALK*8 && (b) <= 8+MAT_SIDEWALK*8+1))
     for (int ln = 0; ln < 3; ln++)
     for (int c = 0; c < 5; c++) {
         int w = w8s[c];
@@ -74,6 +77,17 @@ static void nm_zone_build(u8 nm_zs[2][5][512], u8 road_detail[5][2048], u8 nm_pa
         for (int a = 128; a < 256; a++) {
             zt[256 + a] = zt[383];
             zt[255 - a] = zt[128];
+        }
+        /* Mid rows (v2.6): a 1/8 m bin next to an edge between two plain colours gets bit 7, so the loop
+           samples both pixels of the column there (nmrun.s .Ldet1e/.Ldet1o), not one for the pair. */
+        if (ln == 1) {
+            u8 org[512];
+            for (int i = 0; i < 512; i++) org[i] = zt[i];
+            for (int i = 1; i < 511; i++) {
+                int here = org[i], l = org[i - 1], r = org[i + 1];
+                if (here >= 128 || l >= 128 || r >= 128) continue;
+                if ((l != here && !NM_SOFT1(here, l)) || (r != here && !NM_SOFT1(here, r))) zt[i] = (u8)(here | 128);
+            }
         }
         /* Four subcells per stripe texel. Subcells within NM_DW (3/32 m) of an edge between two plain
            colours (paint, or asphalt against the sidewalk) get bit 7: the near-road loop samples both pixels of
