@@ -286,6 +286,11 @@ static void div_test(void)
     for (;;) ;
 }
 #endif
+/* Crash guard (owner's request): the long-play crash on real hardware came from fast (1 wait state)
+   EWRAM. Release builds keep Nintendo's standard memory timing; only an explicit test build may opt in. */
+#if defined(EWRAM_FAST) && !defined(ALLOW_FAST_MEMORY)
+#error "EWRAM_FAST caused crashes on real GBAs; build with -DALLOW_FAST_MEMORY only for tests"
+#endif
 #if defined(EWRAM_FAST) && !defined(EWRAM_SLOW)
 /* EWRAM with 1 wait state instead of 2 (about 2% faster). The original GBA and the GBA SP run it; a
    GBA Micro does not. Switch it on, then write and read back patterns in a test buffer; on any mismatch
@@ -332,6 +337,9 @@ int main(void)
 #endif
 #ifndef WAITCNT_VAL
 #define WAITCNT_VAL 0x4317  /* Standard 3/1 Game Pak timing with prefetch. */
+#endif
+#if WAITCNT_VAL != 0x4317 && !defined(ALLOW_FAST_MEMORY)
+#error "Game Pak timing must stay at the stock 3/1 (0x4317): see the crash guard above"
 #endif
     REG_WAITCNT = WAITCNT_VAL;
 #if defined(EWRAM_FAST) && !defined(EWRAM_SLOW)

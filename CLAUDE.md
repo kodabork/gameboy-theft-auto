@@ -3,6 +3,7 @@
 Original open-city game for the Game Boy Advance in the style of GTA: a pseudo-3D city, cars, peds, police, missions, cutscenes. The owner (GitHub: kodabork) is **not a coder**. Do all git, build and testing work for them, explain results in plain language, and hand them a ROM they can play.
 
 ## Hard rules
+- **Crash guard: keep stock memory timing.** The crash after 15-20 minutes on real GBAs came from fast (1 wait state) EWRAM. Release builds keep EWRAM at Nintendo's 2 wait states (0x04000800 is never written) and the Game Pak at 3/1 (`WAITCNT` 0x4317). gba_main.c refuses to compile `EWRAM_FAST` or another `WAITCNT_VAL`, and build.sh fails if the ROM references 0x04000800, unless `EXTRA_CF` has `-DALLOW_FAST_MEMORY` (hardware tests only, never a ROM for the owner).
 - **Never commit ROMs** (`*.gba`) or any commercial ROM. `.gitignore` already excludes `build/`, `*.gba`, `*.elf`, `*.o`.
 - **Keep the repo private.** It uses GTA and Game Boy trademarks.
 - **Cars:** since v1.6 the game uses the owner's own fleet (`art/fleet`, see "Fleet cars"): 39 debranded vehicles whose body shapes follow real models. The owner chose this knowing the risk (it replaces the old rule "original look-alike archetypes only"). Don't add more real-car shapes on your own; keep `art/fleet/CREDITS.md` (CC BY 4.0 attribution) with the project.
@@ -106,7 +107,7 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
   directions and every 6th coast waypoint, 8 frames each, and stores ticks/4 per sample in SRAM (u16;
   read with `SRAM_FILE`); `-DSWEEP_ONLY=s` parks at sample s (for `PROF`); `-DDIV_TEST` checks the
   division helpers (result in SRAM). Default builds keep stock EWRAM timing and 3/1 ROM waits with prefetch.
-  For hardware comparisons, test `-DWAITCNT_VAL=0x431B` (2/1 ROM) and `-DEWRAM_FAST` (1 wait state after a boot probe) separately. `ROMOPT=-O1 ./build.sh` changes the Thumb files' optimisation.
+  For hardware comparisons, test `-DWAITCNT_VAL=0x431B` (2/1 ROM) and `-DEWRAM_FAST` (1 wait state after a boot probe) separately, each with `-DALLOW_FAST_MEMORY` (see the crash guard). `ROMOPT=-O1 ./build.sh` changes the Thumb files' optimisation.
 - gbaprof extras: `WAITPC=addr` (busy time per frame), `STACK=1` also prints where the stack was
   deepest and writes `stackdump.bin` (return addresses on the stack at that moment).
 - Assembly in `src/vfill.s` (IWRAM): `vfill`/`vfill2` (wall bands; remainder by computed jump),
@@ -161,7 +162,7 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
 - Texture padding: each texel column of each mip is followed by `TEX_PAD` (6) copies of its last texel, so rows that sample a little past a section (storey-edge rounding, up to 5 texels seen) get the edge colour without a per-section fix-up.
 - Radar: rows are built into a nibble buffer and packed 8 pixels per word, with the map bounds checked once per row (old and new compared on 20,000 random cases).
 - Tried and dropped (slower or IWRAM-hungry): hand-written assembly for the storey loop and for the whole `tex_column` (the compiler's code was faster), carry reload in `sprcol2`, texel-pointer caches across columns, whole-block culling of buildings (+0.05 fps for 544 bytes of IWRAM) and of roof props, an engine-sound clip skip (the compiler duplicated the loop), a shared reciprocal for the two per-wall step divisions.
-- EWRAM 1 wait state (`ewram_fast`, gba_main.c, ROM): the owner plays on GBAs. It writes 0x0E000020 to 0x4000800, checks 512 words of `ewram_probe` with 4 patterns and restores 0x0D000020 on a mismatch (a GBA Micro does not run 1 wait state). Bench 20.61 -> 21.41 fps (v1.0: 21.07).
+- EWRAM 1 wait state (`ewram_fast`, gba_main.c, ROM; **off since the crash fix**, see Hard rules): the owner plays on GBAs. It writes 0x0E000020 to 0x4000800, checks 512 words of `ewram_probe` with 4 patterns and restores 0x0D000020 on a mismatch (a GBA Micro does not run 1 wait state). Bench 20.61 -> 21.41 fps (v1.0: 21.07).
 - IWRAM room: rarely heard sound loops (horn, nitro, door) run from ROM as Thumb (`THUMB_FN`, `.romcode`); crash, body hit and the effect voices stay in IWRAM (moving those to ROM cost frame rate in the bench). `lamp_dot` (night dots) is ROM Thumb.
 - v1.2: the starter car (game_init and the new game in game.c) is `CAR_COUPE_BLUE`, the lime 2000s tuner (model names don't match colours). The muscle fastback was tried: its bigger sprite, always on screen, costs about 3% in the bench. The on-foot ammo count sits left of the money (hud.c); v1.1 drew it under the money digits.
 - Bench v1.2 (lime tuner start): day 21.55 fps, night 20.37 (v1.0 21.07 / 20.34).
