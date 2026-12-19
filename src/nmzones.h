@@ -75,16 +75,24 @@ static void nm_zone_build(u8 nm_zs[2][5][512], u8 road_detail[5][2048], u8 nm_pa
             zt[256 + a] = zt[383];
             zt[255 - a] = zt[128];
         }
-        /* Four subcells per stripe texel. Only the outside quarters at
-           a paint boundary need two samples in the near-road loop. */
+        /* Four subcells per stripe texel. Subcells within NM_DW (3/32 m) of an edge between two plain
+           colours (paint, or asphalt against the sidewalk) get bit 7: the near-road loop samples both pixels of
+           the pair, and the row below on its own (nmrun.s .Ldetail). */
+        /* low-contrast neighbours (asphalt and its gutter strip, kerb and sidewalk) are left blocky */
+        #define NM_DW 3
+        #define NM_SOFT_EDGE(a, b) (((a) == NB_ASPH && (b) == NB_ASPH-1) || ((a) == NB_ASPH-1 && (b) == NB_ASPH) || \
+                                    ((a) >= 8+MAT_SIDEWALK*8 && (a) <= 8+MAT_SIDEWALK*8+1 && (b) >= 8+MAT_SIDEWALK*8 && (b) <= 8+MAT_SIDEWALK*8+1))
         if (ln == 2) {
             const u8 *z = nearz;
             for (int i = 0; i < 2048; i++) {
-                int k = i >> 2, here = z[k];
-                int j = (i & 3) == 0 ? k-1 : (i & 3) == 3 ? k+1 : k;
-                int adj = j >= 0 && j < 512 ? z[j] : here;
-                int paint = here == NB_WHITE || here == NB_YEL || adj == NB_WHITE || adj == NB_YEL;
-                road_detail[c][i] = paint && here != adj && here < 128 && adj < 128 ? here | 128 : here;
+                int here = z[i >> 2], ok = here < 128, edge = 0;
+                for (int d = -NM_DW; d <= NM_DW; d++) {
+                    int j = (i + d) >> 2; if (i + d < 0) j = 0; if (j > 511) j = 511;
+                    int o = z[j];
+                    if (o >= 128) ok = 0;
+                    else if (o != here && !NM_SOFT_EDGE(here, o)) edge = 1;
+                }
+                road_detail[c][i] = ok && edge ? here | 128 : here;
             }
         }
     }

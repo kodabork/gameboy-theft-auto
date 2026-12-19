@@ -1079,7 +1079,20 @@ static inline const u8 *nm_ztab(const NmSeg *s, int lanes)
     if (var) return NM_ZONES + ((const u32 *)NM_ZONES)[var * 3 + lanes];
     return lanes == 2 ? road_detail[s->cls] + 1024 : nm_zs[lanes][s->cls] + 256;
 }
-typedef struct { const NmSeg *s; s32 lat, lon, dlat, dlon; const u8 *zt; u8 sb[2]; u8 xw, far; s32 shlo, shhi, la, lb, aw; } NmSegRun;
+typedef struct { const NmSeg *s; s32 lat, lon, dlat, dlon; const u8 *zt; u8 sb[2]; u8 xw, far; s32 shlo, shhi, la, lb, aw; s32 A, B; const u16 *p0; } NmSegRun;
+/* near pair rows: the row below's map point minus this row's, as u32 sums: Du at the pixel at u16 address
+   index i is nm_d1[0] + i * nm_d1[2] (likewise v with [1], [3]). Set by draw_ground (nm_row1). */
+u32 nm_d1[4];
+/* the row below's lat offset at pixel p (A) and per column (B): nmrun.s .Lsegnew does the same sums */
+static inline __attribute__((always_inline)) void nm_seg_pair(NmSegRun *R, const u16 *p)
+{
+    u32 i = (u32)((unsigned long)p >> 1);
+    s32 du = (s32)(nm_d1[0] + i * nm_d1[2]) >> 6, dv = (s32)(nm_d1[1] + i * nm_d1[3]) >> 6;
+    int tx = R->s->tx, ty = R->s->ty;
+    R->p0 = p;
+    R->A = (s32)((u32)du * (u32)-ty + (u32)dv * (u32)tx) >> 8;
+    R->B = (s32)((u32)((s32)nm_d1[2] >> 6) * (u32)-ty + (u32)((s32)nm_d1[3] >> 6) * (u32)tx) >> 8;
+}
 /* set up a segment at map point (u, v) for steps (su, sv) */
 static inline __attribute__((always_inline)) void nm_seg_setup(NmSegRun *R, const NmSeg *s, u32 u, u32 v, u32 su, u32 sv, int lanes)
 {
@@ -1152,8 +1165,10 @@ __attribute__((section(".romcode")))      /* the reference build: no IWRAM room 
 #endif
 static void nm_run(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, int lanes)
 {
-    u32 cu = ~u, cv = v, cb = 0;
+    u32 cu = ~u, cv = v, cb = 0, cb1 = 0;
     int mode = 0;                                       /* 0: background colour cb, 1: segment */
+    const int pair = pp >> 31;                          /* near pair rows: also write the row below */
+    if (pair) pp = 0;
     NmSegRun R; R.s = 0; R.lat = R.lon = R.dlat = R.dlon = 0;
     for (; p < e; p++, u += su, v += sv, R.lat += R.dlat, R.lon += R.dlon, pp = ROR16(pp)) {
         if (((u ^ cu) | (v ^ cv)) >= (1u << 21)) {
@@ -1161,18 +1176,30 @@ static void nm_run(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, int lan
             const NmSeg *s = 0;
             int c = nm_cell_uv(u, v, &s);
             if (c >= NM_JUNCTION) { mode = 0; cb = nm_bg(c, u, v) * 0x0101; }
-            else { mode = 1; if (s != R.s) nm_seg_setup(&R, s, u, v, su, sv, lanes); }
+            else { mode = 1; if (s != R.s) { nm_seg_setup(&R, s, u, v, su, sv, lanes); if (lanes == 2) nm_seg_pair(&R, p); } }
         }
+        cb1 = 0x10000;                                  /* none: the row below copies this one */
         if (mode) {
             int zone = R.zt[R.lat >> (lanes == 2 ? 15 : 17)];
             cb = nm_seg_px(&R, zone) * 0x0101;
-            if (zone >= 128 && zone < 240) {
-                int q = R.dlat >> 2;
-                cb = (R.zt[(R.lat-q)>>15] & 127) | ((R.zt[(R.lat+q)>>15] & 127) << 8);
+            if (zone >= 128 && zone < 240) {            /* an edge: both pixels, and the row below (.Ldetail) */
+                int q = R.dlat >> 2, c0 = R.zt[(R.lat-q)>>15], c1 = R.zt[(R.lat+q)>>15];
+                if (c0 >= 0xF0) c0 = zone;
+                if (c1 >= 0xF0) c1 = zone;
+                c0 &= 127; c1 &= 127;
+                cb = c0 | c1 << 8;
+                if (pair) {
+                    s32 l1 = R.lat + R.A + (s32)(p - R.p0) * R.B;
+                    int d0 = R.zt[(l1-q)>>15], d1 = R.zt[(l1+q)>>15];
+                    if (d0 >= 0xF0) d0 = c0;
+                    if (d1 >= 0xF0) d1 = c1;
+                    cb1 = (d0 & 127) | (d1 & 127) << 8;
+                }
             }
             if (R.xw) { int w = nm_xwalk(&R, ((unsigned long)p >> 1) & 1); if (w >= 0) cb = (u32)w * 0x0101; }
         }
         p[0] = (u16)(cb + pp);
+        if (pair) p[SCR_W] = (u16)(cb1 < 0x10000 ? cb1 : cb);
     }
 }
 #endif
@@ -1222,8 +1249,7 @@ static void gen_span2(u32 *dst, int n, int gu, int gv, int su, int sv)
        depth bin is inside the 480-unit fog start. The ARM loop writes
        both scanlines directly and uses bit 31 as a two-row flag. */
 #if defined(HOST) || defined(NM_C)
-    nm_run((u16 *)dst, (u16 *)dst + 2*n, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, 0, 2);
-    for (int i = 0; i < n; i++) dst[i + SCR_W/2] = dst[i];
+    nm_run((u16 *)dst, (u16 *)dst + 2*n, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, 0x80000000u, 2);
 #else
     nm_run_a((u16 *)dst, (u16 *)dst + 2*n, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, 0x80000000u, 2);
 #endif
@@ -1358,6 +1384,14 @@ static __attribute__((noinline, section(".romcode"))) void copy_city(const void 
    several row ranges (below its nearest wall, above a guard rail lower than the eye, between two walls),
    so the ground columns of each row are kept as bit masks of even and odd columns (L, R: pairs 0..31 in
    word 0, 32..59 in word 1), flipped where a range starts or stops (gtog, filled in draw_wall and here). */
+/* near pair rows: the row below's map point minus row y's (nm_d1), in nm_run's units (texel 16.16 << 3) */
+static inline __attribute__((always_inline)) void nm_row1(const u16 *row, int z, int z1, int du0, int dv0, int ddu, int ddv)
+{
+    u32 Du = (u32)(((z1 * du0) >> 3) - ((z * du0) >> 3)) << 3, Dv = (u32)(((z1 * dv0) >> 3) - ((z * dv0) >> 3)) << 3;
+    u32 Dsu = (u32)(((z1 * ddu) >> 3) - ((z * ddu) >> 3)) << 3, Dsv = (u32)(((z1 * ddv) >> 3) - ((z * ddv) >> 3)) << 3;
+    u32 i0 = (u32)((unsigned long)row >> 1);
+    nm_d1[0] = Du - i0 * Dsu; nm_d1[1] = Dv - i0 * Dsv; nm_d1[2] = Dsu; nm_d1[3] = Dsv;
+}
 static void draw_ground(void)
 {
     const int c = C->c, s = C->s, gy0 = ytop;                  /* gy0: first row with ground */
@@ -1392,6 +1426,7 @@ static void draw_ground(void)
         u16 *row = FB + y * SCR_W;
         if (z < 448 && y + 1 < SCR_H) {        /* near rows: one sample per column, shared by two rows */
             const int y1 = y + 1;
+            nm_row1(row, z, row_z[y1], du0, dv0, ddu, ddv);
             u32 *r0 = (u32 *)row;
             const u32 nL0 = L0 ^ gtog[y1][0], nL1 = L1 ^ gtog[y1][1], nR0 = R0 ^ gtog[y1][2], nR1 = R1 ^ gtog[y1][3];
             const u32 f0 = L0 & R0 & nL0 & nR0, f1 = L1 & R1 & nL1 & nR1;   /* all four pixels of the pair are ground */
@@ -1403,6 +1438,7 @@ static void draw_ground(void)
                     while (y+2 < ground_bottom && y+3 < SCR_H && row_z[y+2] < 448) {
                         y += 2;
                         int d = row_z[y];
+                        nm_row1(FB + y*SCR_W, d, row_z[y+1], du0, dv0, ddu, ddv);
                         gen_span2((u32 *)(FB + y*SCR_W), SCR_W/2,
                                   gu0 + ((d*du0)>>3), gv0 + ((d*dv0)>>3),
                                   (d*ddu)>>3, (d*ddv)>>3);

@@ -33,6 +33,8 @@
     .equ RS_SHLO, 44                    @ shaded lat lo..hi (white paint there takes the shade colour)
     .equ RS_SHHI, 48
     .equ RS_E, 52                       @ the row's real end (r1 can stop short at a crosswalk band edge)
+    .equ RS_A, 76                       @ near pair rows: lat of the row below minus this row's, at RS_P0, less (RS_P0 >> 1) * RS_B
+    .equ RS_B, 80                       @ ... and its change per column
     .equ FR, 84                         @ 9 pushed registers + 84 = 120 bytes, 8-byte aligned (nmxw.s uses 56..75)
     .equ CELL, 0x200000
 
@@ -227,22 +229,46 @@ nm_run_wide:
     bcc     .Lpair0
     b       .Lchk
 
-@ High contrast edges use the two physical sample centres. Both
-@ neighbours are regular road colours here (never a dash or verge).
+@ High contrast edges (paint and kerb, road_detail bit 7) take two samples, the two physical pixels,
+@ for this row and, with the lat of the row below (RS_A, RS_B), two more for it. A sample that lands on
+@ a code needing .Lspecial takes the centre colour (row below: this row's pixel above it).
 .Ldetail:
     cmp     r12, #0xF0
     bhs     .Lspecial
+    push    {r2, r3}
+    and     r2, r12, #0x7F
     sub     r12, r7, r8, asr #2
     ldrb    r12, [r9, r12, asr #15]
     add     r6, r7, r8, asr #2
     ldrb    r6, [r9, r6, asr #15]
+    cmp     r12, #0xF0
+    movhs   r12, r2
+    cmp     r6, #0xF0
+    movhs   r6, r2
     orr     r12, r12, r6, lsl #8
     bic     r12, r12, #0x8000
     bic     r12, r12, #0x80
+    mov     r2, r0, lsr #1
+    ldr     r3, [sp, #8+RS_B]
+    ldr     r6, [sp, #8+RS_A]
+    mla     r6, r3, r2, r6
+    add     r6, r6, r7                  @ lat of the row below
+    sub     r3, r6, r8, asr #2
+    ldrb    r3, [r9, r3, asr #15]
+    add     r6, r6, r8, asr #2
+    ldrb    r6, [r9, r6, asr #15]
+    cmp     r3, #0xF0
+    andhs   r3, r12, #0xFF
+    cmp     r6, #0xF0
+    movhs   r6, r12, lsr #8
+    orr     r3, r3, r6, lsl #8
+    bic     r3, r3, #0x8000
+    bic     r3, r3, #0x80
+    strh    r3, [r0, #240]
+    strh    r12, [r0], #2
+    pop     {r2, r3}
     mov     r6, #0x80000000
     orr     r6, r6, #0x8000
-    strh    r12, [r0, #240]
-    strh    r12, [r0], #2
     add     pc, lr, #8                  @ replace both replicated byte stores
 
 @ r10 bits 0..2 hold the span width in cells. Shifting by 21
@@ -315,6 +341,40 @@ nm_run_wide:
     smlal   r3, lr, r5, r0
     mov     r8, r3, lsr #14
     orr     r8, r8, lr, lsl #18
+    @ near pair rows: how the row below's lat differs (nm_d1, set by draw_ground; render.c nm_run is the
+    @ reference): A at this pixel, B per column. Only .Ldetail (edge pairs) uses it.
+    ldrb    r3, [sp, #24+RS_LANES]
+    cmp     r3, #2
+    bne     2f
+    str     r2, [sp, #24+RS_A]          @ park the class
+    add     lr, sp, #24+RS_LAT0
+    stmia   lr, {r7, r8}                @ park lat0, dlat
+    ldr     lr, =nm_d1
+    ldmia   lr, {r2, r3, r7, r8}        @ DuK, DvK, Dsu, Dsv
+    ldr     lr, [sp, #24+RS_P0]
+    mov     lr, lr, lsr #1
+    mla     r2, lr, r7, r2              @ Du here
+    mla     r3, lr, r8, r3              @ Dv here
+    mov     r2, r2, asr #6
+    mov     r3, r3, asr #6
+    mul     r6, r2, r1                  @ (Du >> 6) * -ty
+    mla     r6, r3, r0, r6
+    mov     r6, r6, asr #8              @ A
+    mov     r7, r7, asr #6
+    mov     r8, r8, asr #6
+    mul     lr, r7, r1
+    mla     lr, r8, r0, lr
+    mov     lr, lr, asr #8              @ B
+    ldr     r7, [sp, #24+RS_P0]
+    mov     r7, r7, lsr #1
+    mul     r7, lr, r7
+    sub     r6, r6, r7                  @ stored as A - (P0 >> 1) * B: .Ldetail adds (p >> 1) * B
+    ldr     r2, [sp, #24+RS_A]
+    str     r6, [sp, #24+RS_A]
+    str     lr, [sp, #24+RS_B]
+    add     lr, sp, #24+RS_LAT0
+    ldmia   lr, {r7, r8}
+2:
     ldrb    r0, [sp, #24+RS_LANES]
     mov     r2, r2, lsr #24
     cmp     r0, #2

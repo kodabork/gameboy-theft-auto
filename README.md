@@ -344,6 +344,13 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.5
+
+- **Smoother streets.** Close to the camera the road is drawn in 2x2-pixel blocks for speed. Now the
+  edges of painted lines and of the sidewalk get their own pixel in both directions, so the yellow
+  centre line and the kerbs run in fine steps instead of chunky stairs. Costs about 2.8% of frame time
+  in the busiest part of the test drive.
+
 ## What's new in v2.4
 
 - **Sharper buildings.** Walls at normal street distance now use the double-detail textures that used
