@@ -2376,7 +2376,7 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
         int level = fog16(z);
         for (int p = 0; p < 2; p++) {
             int even = fog_pick(level, bayer[p]), odd = fog_pick(level, bayer[p | 2]);
-            if (i < WALL_FOG_COUNT) wall_fog[i][p] = (u16)((even << 6) | (odd << 14) | (level >= 40));
+            if (i < WALL_FOG_COUNT) wall_fog[i][p] = (u16)((even << 6) | (odd << 14) | (level >= 24));   /* flat hazy walls from 115 m (v2.7; was 40: 171 m) */
         }
         for (int p = 0; p < 2; p++) {
             int f = fog16(i * 32 + 16);

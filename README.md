@@ -344,6 +344,14 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.7
+
+- **A bit faster (about 1.6% in the busiest part of the drive).** Far-away buildings deep in the haze
+  (beyond about 115 m, was 171 m) are drawn in their simple hazy colours instead of with full window
+  textures. The windows there were mostly washed out by the haze already.
+- **Crash guard.** The build now refuses to make a ROM that uses the fast memory timing behind the old
+  crash on real Game Boys.
+
 ## What's new in v2.6
 
 - **Smoother streets further away.** The middle distance (about 28-40 m ahead) now draws painted

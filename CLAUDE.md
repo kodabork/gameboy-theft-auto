@@ -434,6 +434,11 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Owner: the old street detail (worn-lane bands with 1/8 m edge lines, double yellow line, sidewalk joints, thin kerb line) looked low-res and cluttered: thin bands alias into dots at the half-width ground columns. `nm_zone_build` (nmzones.h) now makes plain asphalt, a solid yellow centre line, dashed lane dividers and a gutter, every band at least 2 bins (1/4 m); mid rows (level 1, 28-40 m) get double-width lines; near rows use their own table (`nearz` -> `road_detail`); far rows have no lines. Don't add bands narrower than about one ground column at the distance they show.
 - Cameras (game.c `game_build_scene`): driving Close/Medium/Far 7.5/8.375/9.5 m back, 2.25/2.5/2.81 m up; on foot 5/5.625/6.25 m (height 2/5 of the distance). The owner asked for Medium and Far closer.
 
+## Trades for speed (v2.7, owner allowed tiny trade-offs)
+- Flat hazy walls (`wall_fog` bit 0, render.c) from fog level 24 (about 115 m) instead of 40 (171 m): 603289 -> 593743 busy cycles (frames 313-520, -1.6%). Level 32 (143 m) gave -0.65%.
+- Measured and dropped: walkers behind the camera at half rate (-0.17%, and it changes the bench drive); the radar is already built in quarters over 4 frames; the mixer already runs at 10.5 kHz; drawing mid-distance walls in 4-pixel columns would save under 2% (per-column set-up only; copying a column costs about as much per row as texturing it).
+- On foot (DEBUG_SHOP=3, leave the shop, walk) the game averages 473k busy cycles (about 35 fps); driving downtown (frames 313-520) is the slow case.
+
 ## Smoother mid streets (v2.6)
 - Mid rows (lanes 1, z 448..640) are single rows of 2-pixel columns. nmzones.h flags (bit 7) a level-1 bin next to an edge between two plain colours (`NM_SOFT1` leaves asphalt/gutter and kerb/sidewalk out); the row loops test `cmp #0x80` instead of `#0xF0` (same cost) and go to `.Ldet1e` / `.Ldet1o` (even/odd column: which half of r6 is this column's fog), which sample lat -+ dlat/4 and store both pixels as one halfword. C reference: `nm_run` (shift 17 for lanes 1). Cost 601539 -> 603289 (+0.3%).
 - Tried and dropped: near-row dash edges (codes 0xF6..0xF9 through `.Lspecial`, dash phase per sample): +1.3% at a 1-subcell band, +4.1% at 3, barely visible.
