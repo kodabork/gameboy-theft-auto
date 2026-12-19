@@ -5377,8 +5377,8 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         tx = cars[pl.in_car].x >> 8; ty = cars[pl.in_car].y >> 8;
         int v = cars[pl.in_car].speed / 4096; if (v < 0) v = 0; if (v > 70) v = 70;
         /* Low chase, elevated pursuit and wide overview. Keep Close in the cached grid. */
-        static const int distance[VIEW_COUNT] = { M(7.5), M(9.25), M(12) };
-        static const int height[VIEW_COUNT] = { M(2.25), M(2.8125), M(3.5) };
+        static const int distance[VIEW_COUNT] = { M(7.5), M(8.375), M(9.5) };   /* v2.3: Medium and Far closer */
+        static const int height[VIEW_COUNT] = { M(2.25), M(2.5), M(2.8125) };
         want = distance[drive_view] + v * M(2.25) / 70;
         camh = height[drive_view];
         {   /* tall or long vehicles (vans, trucks, ambulances): a higher, further camera sees over the roof */
@@ -5390,8 +5390,8 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         }
     } else {
         tx = plx(); ty = ply();
-        /* Zoom along the same sight line. Medium matches the former Far view. */
-        static const int distance[VIEW_COUNT] = { M(5), M(6.25), M(7.5) };
+        /* Zoom along the same sight line (v2.3: Medium and Far closer). */
+        static const int distance[VIEW_COUNT] = { M(5), M(5.625), M(6.25) };
         want = distance[foot_view];
         camh = want * 2 / 5;
     }

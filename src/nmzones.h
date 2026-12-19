@@ -38,47 +38,47 @@ static void nm_zone_build(u8 nm_zs[2][5][512], u8 road_detail[5][2048], u8 nm_pa
        dashes in a building's shadow */
     nm_pal8[8] = NB_YEL; nm_pal8[9] = NB_WHITE; nm_pal8[10] = nm_shadow[NB_YEL]; nm_pal8[11] = nm_shadow[NB_WHITE];
     nm_pal8[12] = nm_pal8[13] = NB_ASPH; nm_pal8[14] = nm_pal8[15] = nm_shadow[NB_ASPH];
-    for (int ln = 0; ln < 2; ln++)
+    /* Road markings, kept bold and simple so the half-width ground columns draw them cleanly (v2.3): plain
+       asphalt, one solid yellow centre line on avenues and highways, dashed lines between lanes, no thin
+       lines. Every band is at least two 1/8 m bins wide; the mid rows (28-40 m, up to 0.45 m a column)
+       get them wider still, so a line never breaks up into dots. Far rows have no lines. Level 2 is the
+       near-row table (road_detail), built from its own copy. */
+    EWRAM_BSS static u8 nearz[512];
+    for (int ln = 0; ln < 3; ln++)
     for (int c = 0; c < 5; c++) {
         int w = w8s[c];
+        u8 *zt = ln < 2 ? nm_zs[ln][c] : nearz;
+        const int k = ln == 1 ? 2 : 1;            /* line half-width step: mid rows twice as wide */
         for (int a = 0; a < 128; a++) {
             int z;
             if (a < w) {
-                /* A band of worn pavement down each lane. The shaded glass
-                   colour is a cooler asphalt tone and never glows at night. */
-                int lane = (c == NM_C_AVENUE || c == NM_C_HIGHWAY) ? w / 2 : w;
-                int offset = a >= lane ? a - lane : a;
-                int track = offset - lane/2;
-                if (track < 0) track = -track;
-                z = track < 5 ? 8 + MAT_GLASS * 8 : NB_ASPH;
-                if (track == 6) z = NB_ASPH - 1;
+                z = NB_ASPH;
                 if (ln) {
                     if (c == NM_C_AVENUE || c == NM_C_HIGHWAY) {
-                        if (a == 1) z = NB_YEL;                       /* double yellow centre line */
-                        else if (a == w / 2 || a == w / 2 + 1) z = NZ_DASHW;            /* lane divider */
-                        else if (c == NM_C_HIGHWAY && a == w - 3) z = NB_WHITE;   /* edge line */
-                    } else if (a == 0) z = NZ_DASHY;                  /* two-lane street: dashed centre line */
+                        if (a < 2 * k) z = NB_YEL;                                       /* solid centre line */
+                        else if (a >= w / 2 - k + 1 && a <= w / 2 + k) z = NZ_DASHW;     /* lane divider */
+                        else if (c == NM_C_HIGHWAY && a >= w - 3 - 2 * k && a < w - 3) z = NB_WHITE;   /* edge line */
+                    } else if (a < 2 * k) z = NZ_DASHY;                                  /* two-lane street: dashed centre */
                 }
-                /* A narrow drainage strip separates asphalt from the raised curb. */
+                /* a darker gutter where the asphalt meets the raised curb */
                 if (c != NM_C_HIGHWAY && a >= w - 3) z = NB_ASPH - 1;
             } else if (c == NM_C_HIGHWAY) z = NZ_SIDE;
-            else if (a == w) z = NB_WHITE;
-            else if (a <= w + 2) z = 8 + MAT_SIDEWALK * 8;                /* kerb */
-            else if (a < w + 24) z = 8 + MAT_SIDEWALK * 8 + (a != w+17);        /* 3 m sidewalk */
+            else if (a <= w + 2) z = 8 + MAT_SIDEWALK * 8;                /* kerb face */
+            else if (a < w + 24) z = 8 + MAT_SIDEWALK * 8 + 1;            /* 3 m sidewalk */
             else z = NZ_SIDE;
             /* A negative lat shifts down, so -1 mirrors 0. Write both
                halves directly and extend the outermost band to the ends. */
-            nm_zs[ln][c][256 + a] = (u8)z;
-            nm_zs[ln][c][255 - a] = (u8)(z == NZ_SIDE ? z + 1 : z);
+            zt[256 + a] = (u8)z;
+            zt[255 - a] = (u8)(z == NZ_SIDE ? z + 1 : z);
         }
         for (int a = 128; a < 256; a++) {
-            nm_zs[ln][c][256 + a] = nm_zs[ln][c][383];
-            nm_zs[ln][c][255 - a] = nm_zs[ln][c][128];
+            zt[256 + a] = zt[383];
+            zt[255 - a] = zt[128];
         }
         /* Four subcells per stripe texel. Only the outside quarters at
            a paint boundary need two samples in the near-road loop. */
-        if (ln) {
-            const u8 *z = nm_zs[1][c];
+        if (ln == 2) {
+            const u8 *z = nearz;
             for (int i = 0; i < 2048; i++) {
                 int k = i >> 2, here = z[k];
                 int j = (i & 3) == 0 ? k-1 : (i & 3) == 3 ? k+1 : k;

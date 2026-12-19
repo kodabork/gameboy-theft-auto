@@ -20,8 +20,8 @@ written from scratch in C. It's inspired by the GTA IV look but has no Rockstar 
 ## Camera settings and rendering
 
 Driving starts in **Close**. On foot, a new game starts in **Medium**.
-On foot, Close, Medium and Far zoom along the same sight line. Medium uses
-the previous Far framing, 6.25 metres back and 2.5 metres high.
+On foot, Close, Medium and Far zoom along the same sight line: 5, 5.6 and
+6.25 metres back. Driving: 7.5, 8.4 and 9.5 metres back (since v2.3).
 Use **Start → Camera** to change the current view, then save to keep
 both settings. Older saves keep their previous distance for walking
 and start in Close for driving.
@@ -343,6 +343,16 @@ Run `tools/test_gameplay.sh` for the host gameplay tests. Use `tools/bench.sh pa
 for the standard 460-frame drive. For a dedicated automatic drive on hardware, build with
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
+
+## What's new in v2.3
+- **Cleaner streets.** The road surface is now plain asphalt with bold, simple markings: one solid
+  yellow centre line on avenues and highways and wider lane lines. The thin worn-lane edges, sidewalk
+  joint lines and kerb lines that broke up into scattered dots are gone, and lines in the middle
+  distance are drawn wider so they stay solid.
+- **New crosswalks.** Wider zebra bars (1 m), a thicker stop line, and no flickering dots in the
+  distance: far-away crosswalks are left out instead of being dithered.
+- **Closer cameras.** Medium and Far sit closer to you, both in a car and on foot.
+- **A little faster.** Hot traffic and car code now runs from fast video memory.
 
 ## What's new in v2.2
 - **Dark outlines.** Cars, people, trees, lamps and street props get a thin dark rim around their edges,

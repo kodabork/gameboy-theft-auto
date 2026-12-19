@@ -1094,7 +1094,7 @@ static inline __attribute__((always_inline)) void nm_seg_setup(NmSegRun *R, cons
     {   /* crosswalk pieces (gen_map.py street_details): the band starts LA (end a) and LB (end b) in lon */
         const NmSegX *x = &nm_segx[s - nm_segs];
         R->xw = (x->xwa != 0) | (x->xwb != 0) << 1;
-        R->far = (R->dlat < 0 ? -R->dlat : R->dlat) >= (1 << 18);
+        R->far = (R->dlat < 0 ? -R->dlat : R->dlat) >= (1 << 19);
         R->la = (s32)(((u32)(s->s0 - s->hl) << 16) + ((u32)x->xwa << 18));
         R->lb = (s32)(((u32)(s->s0 + s->hl) << 16) - ((u32)x->xwb << 18));
         R->aw = (s->w8 << 17) - (3 << 17);
@@ -1121,7 +1121,7 @@ static inline __attribute__((always_inline)) u32 nm_seg_px(const NmSegRun *R, in
 /* crosswalks and stop lines (crosswalk pieces only): the paint colour of the pixel at column parity odd, or -1 */
 #define XW_LEN (3 << 20)
 #define XW_GAP (39 << 14)
-#define XW_STOP (26 << 14)
+#define XW_STOP (40 << 14)
 static inline __attribute__((always_inline)) int nm_xwalk(const NmSegRun *R, int odd)
 {
     s32 lat = R->lat, alat = lat < 0 ? -lat : lat;          /* the same steps as .Lpaint in nmxw.s; -1: no paint */
@@ -1130,7 +1130,7 @@ static inline __attribute__((always_inline)) int nm_xwalk(const NmSegRun *R, int
     for (int e = 0; e < 2 && white < 0; e++) {
         if (!((R->xw >> e) & 1)) continue;
         s32 d = e ? (s32)((u32)R->lb - (u32)R->lon) : (s32)((u32)R->lon - (u32)R->la);
-        if ((u32)d < (u32)XW_LEN) white = R->far ? !odd : !(lat & (1 << 19));      /* zebra stripes 0.5 m; far: dithered */
+        if ((u32)d < (u32)XW_LEN) white = R->far ? 0 : !(lat & (1 << 20));       /* zebra stripes 1 m; none on far rows */
         else if ((u32)(d - XW_LEN - XW_GAP) < (u32)XW_STOP && (e ? lat < -(1 << 18) : lat > (1 << 18))) white = 1;
     }
     if (white <= 0) return -1;

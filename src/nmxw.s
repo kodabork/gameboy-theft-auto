@@ -31,7 +31,7 @@
     .equ RS_M7, 76                      @ stripe test: a pixel stays unpainted when lat & M7 or p & M0
     .equ RS_M0, 80
     .equ STOP0, 0x39C000                @ stop line from 3.61 m ...
-    .equ STOP1, 0x404000                @ ... to 4.02 m past the band start
+    .equ STOP1, 0x43C000                @ ... to 4.23 m past the band start
 
 @ carry set when r4 (distance into a band) is so far outside 0..STOP1 that no pixel of this cell run
 @ (all within 3 m of lon per 2 m of run width) can reach the band or an edge of it. Uses r5, lr.
@@ -106,8 +106,8 @@ nm_xwgo:
     ldreq   r11, [sp, #RS_R11]
     beq     nm_run_wide
 @ The paint as one lat window [PLO, PLO + width) (width in r11) with a stripe test. gen_map.py keeps the
-@ two ends' bands apart, so one band flag is set: stripes (1 or 4) over |lat| < AW, 0.5 m wide by lat
-@ (M7 = bit 19), or by column on far rows (M0 = address bit 1); end a's stop line (2) over
+@ two ends' bands apart, so one band flag is set: stripes (1 or 4) over |lat| < AW, 1 m wide by lat
+@ (M7 = bit 20), none on far rows (M0 stays 0); end a's stop line (2) over
 @ 1/4 m < lat < AW; end b's (8) over -AW < lat < -1/4 m. render.c nm_xwalk is the reference.
     ldr     lr, [sp, #RS_AW]
     tst     r12, #5
@@ -119,11 +119,10 @@ nm_xwgo:
     add     r12, r12, r12
     subgt   r12, r12, #1                @ width 2 AW - 1
     tst     r11, #16
-    moveq   lr, #0x80000
-    movne   lr, #0
+    movne   r12, #0                     @ far rows: no stripes (they would alias into dots)
+    mov     lr, #0x100000
     str     lr, [sp, #RS_M7]
-    moveq   lr, #0
-    movne   lr, #2
+    mov     lr, #0
     str     lr, [sp, #RS_M0]
     mov     r11, r12
     b       .Lband
@@ -325,7 +324,7 @@ nm_xwinit:
     cmp     r8, #0
     rsblt   lr, r8, #0
     movge   lr, r8
-    cmp     lr, #0x40000                @ a pixel over 1/4 m across: stripes would alias, dither them
+    cmp     lr, #0x80000                @ a pixel over 1/2 m across: stripes would alias, leave them out
     orrge   r5, r5, #4
     strb    r5, [sp, #12+RS_XW]
     pop     {r4, r5, pc}
@@ -343,7 +342,7 @@ nm_xwend:
     cmp     r4, #0x300000
     movlo   r2, #1
     sub     r0, r4, #STOP0
-    cmp     r0, #0x68000
+    cmp     r0, #(STOP1 - STOP0)
     movlo   r2, #2
     cmp     r5, #0
     movne   r2, r2, lsl #2

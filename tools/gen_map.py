@@ -1534,7 +1534,7 @@ SUN_TAN = 1.5                # tan(sun elevation): shadow length = height / SUN_
 ZR = [128] * 5               # 1/8 m each class's shaded zone tables cover either side of the centre line
 ZVAR = []                    # shadow variants: (class, lo, hi) in 1/4 m; segment variant v uses ZVAR[v - 1]
 JSHADE = None                # junction cells in shadow (street_details), coloured by ground_tiles
-XW_LEN, XW_GAP, XW_STOP = 3.0, 0.6, 0.4
+XW_LEN, XW_GAP, XW_STOP = 3.0, 0.6, 0.625
 def street_details(segs, sid, inside_n, blds):
     import struct
     hb = Image.new('F', (MW, MW), 0.0); dr = ImageDraw.Draw(hb)
@@ -1635,9 +1635,9 @@ def street_details(segs, sid, inside_n, blds):
                 d += 0.25
             if okd is not None:
                 xw[e] = max(1, int(round(okd * 4))); nxw += 1
-        # the two ends' bands (0 .. 4.02 m in from each set-back) never overlap: nmxw.s draws one end's band
+        # the two ends' bands (0 .. 4.24 m in from each set-back) never overlap: nmxw.s draws one end's band
         # at a time; on a piece too short for both, end b goes without
-        if xw[0] and xw[1] and (xw[0] + xw[1]) / 4.0 + 2 * 4.02 + 0.25 > L:
+        if xw[0] and xw[1] and (xw[0] + xw[1]) / 4.0 + 2 * 4.24 + 0.25 > L:
             xw[1] = 0; nxw -= 1; ndrop += 1
         out.append(struct.pack('<HBB', var, xw[0], xw[1]))
     zb = b''.join(struct.pack('<Bbbx', c, lo, hi) for c, lo, hi in ZVAR)
