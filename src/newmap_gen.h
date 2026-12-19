@@ -66,6 +66,7 @@
 #define NM_N_NAV_PTS 4300
 #define NM_N_ZVAR 142
 #define NM_ZR { 84, 96, 96, 110, 120 }   /* shaded zone tables: 1/8 m either side of the centre line, per class */
+#define NM_XWALK 0       /* crosswalks drawn (nmxw.s) */
 #define NM_BLOB_SIZE 3375576
 #define NM_NC 48          /* 64 m chunks per side */
 #define NM_HMAP_W 384     /* height map: 8 m cells, (height + 1 m) * 4 */

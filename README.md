@@ -349,8 +349,8 @@ for fps. Rebuild without those flags for normal play.
   yellow centre line on avenues and highways and wider lane lines. The thin worn-lane edges, sidewalk
   joint lines and kerb lines that broke up into scattered dots are gone, and lines in the middle
   distance are drawn wider so they stay solid.
-- **New crosswalks.** Wider zebra bars (1 m), a thicker stop line, and no flickering dots in the
-  distance: far-away crosswalks are left out instead of being dithered.
+- **No more crosswalks.** You picked the clean look: junctions are plain road now. That also makes the
+  busy downtown driving about 4% faster (about 29 fps in the test drive, up from 27.7).
 - **Closer cameras.** Medium and Far sit closer to you, both in a car and on foot.
 - **A little faster.** Hot traffic and car code now runs from fast video memory.
 

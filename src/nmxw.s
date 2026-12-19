@@ -1,3 +1,4 @@
+#if NM_XWALK   /* crosswalks are off since v2.3 (owner's choice); CROSSWALKS=1 in gen_map.py brings them back */
 @ New map ground, crosswalk pieces (the 16 m at a road's end at a junction, gen_map.py segments): zebra
 @ stripes and the stop line over the zone colour. nm_run_a (nmrun.s) jumps to nm_xwgo at each cell run
 @ of such a piece, with all of its pixel-loop registers live. Along a row, the distance into each end's
@@ -401,3 +402,5 @@ nm_xwend:
     strlo   r0, [sp, #32+RS_N]
 9:  pop     {r0-r3, r12, pc}
     .ltorg
+
+#endif

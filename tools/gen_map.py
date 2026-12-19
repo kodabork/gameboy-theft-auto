@@ -606,6 +606,7 @@ CELL = 2.0
 JUNCTION = 127
 SEG_MAX = 96.0       # longer pieces are split: the renderer measures from a segment's midpoint in s32
 _SEGS = None; SEG_ARC = []; SEG_ROAD = []; SEG_XW = []
+CROSSWALKS = os.environ.get('CROSSWALKS', '0') == '1'   # owner chose no crosswalks (v2.3); 1 brings them back
 XW_PIECE = 16.0      # a road piece ending at a junction gets its own short end segment for the crosswalk
 def segments():
     """ground segments: road pieces split at SEG_MAX. A piece that ends at a real junction (three or more
@@ -1622,7 +1623,7 @@ def street_details(segs, sid, inside_n, blds):
         L = math.hypot(bx - ax, by - ay); tx, ty = (bx - ax) / L, (by - ay) / L
         xw = [0, 0]
         for e, (ex, ey, sg) in enumerate(((ax, ay, 1), (bx, by, -1))):
-            if not (SEG_XW[k] >> e) & 1: continue
+            if not CROSSWALKS or not (SEG_XW[k] >> e) & 1: continue
             # set-back: past the junction cells, all across the asphalt, the whole band in this segment's cells
             d = 0.0; okd = None
             while d < L - XW_LEN - XW_GAP - XW_STOP - 0.5:
@@ -1766,6 +1767,7 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
         for k, v in counts.items(): f.write('#define NM_N_%s %d\n' % (k.upper(), v))
         f.write('#define NM_N_ZVAR %d\n' % (len(zvar) // 4))
         f.write('#define NM_ZR { %s }   /* shaded zone tables: 1/8 m either side of the centre line, per class */\n' % ', '.join(str(r) for r in ZR))
+        f.write('#define NM_XWALK %d       /* crosswalks drawn (nmxw.s) */\n' % int(CROSSWALKS))
         f.write('#define NM_BLOB_SIZE %d\n' % len(out))
         f.write('#define NM_NC %d          /* 64 m chunks per side */\n' % NC)
         f.write('#define NM_HMAP_W %d     /* height map: %d m cells, (height + 1 m) * 4 */\n' % (HC.shape[0], HCELL))

@@ -117,9 +117,11 @@ nm_run_chk:
     mov     r12, r12, asr #1
     ldr     lr, [sp, #RS_LAT0]
     mla     r7, r12, r8, lr             @ lat at this pixel
+#if NM_XWALK
     ldrb    lr, [sp, #RS_XW]
     cmp     lr, #0
     ldrne   pc, =nm_xwgo                @ a crosswalk piece (nmxw.s, in VRAM)
+#endif
 
 @ ---- segment pixels, unrolled by two for the fog phase. Zone codes < 0x80 are palette bases, codes
 @ 0xF0.. are resolved by .Lspecial. Bitmap VRAM replicates each byte store
@@ -347,9 +349,11 @@ nm_run_wide:
     add     lr, sp, #RS_LAT0
     stmia   lr, {r7,r8}
     str     r9, [sp, #RS_ZT]
+#if NM_XWALK
     ldrb    lr, [sp, #RS_XW]
     cmp     lr, #0
     ldrne   pc, =nm_xwgo
+#endif
     b       .Lwide
 
 .Lwater:
