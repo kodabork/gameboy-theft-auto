@@ -116,10 +116,17 @@ static void text(int x, int y, const char *s, int col, int scale)
 void hud_glyph_tile(int g, u32 *tile)       /* 4bpp: 1 = colour, 2 = shadow */
 {
     u8 px[8][8] = {{0}};
+    /* v2.8: a dark outline round each letter (sides, bottom, corners; the tile has no row above the
+       glyph), plus the old drop shadow below and right, so text reads over bright streets */
     for (int r = 0; r < 7; r++) for (int b = 0; b < 5; b++)
-        if (font[g][r] & (16 >> b)) px[r + 1][b + 1] = 2;
+        if (font[g][r] & (16 >> b))
+            for (int dy = -1; dy <= 2; dy++) for (int dx = -1; dx <= 1; dx++) {
+                if (dy == 2 && dx < 0) continue;     /* outline 1 px, shadow 1 more below (columns stay within the 6 px pitch + 1) */
+                int y = r + dy, x = b + 1 + dx;
+                if (y >= 0 && y < 8 && x >= 0 && x < 8) px[y][x] = 2;
+            }
     for (int r = 0; r < 7; r++) for (int b = 0; b < 5; b++)
-        if (font[g][r] & (16 >> b)) px[r][b] = 1;
+        if (font[g][r] & (16 >> b)) px[r][b + 1] = 1;
     for (int y = 0; y < 8; y++) { u32 row = 0; for (int x = 0; x < 8; x++) row |= (u32)px[y][x] << (x * 4); tile[y] = row; }
 }
 _Static_assert(80 + sizeof font / sizeof font[0] <= 136, "font overlaps gauge tiles");

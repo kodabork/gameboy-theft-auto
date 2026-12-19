@@ -434,6 +434,10 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Owner: the old street detail (worn-lane bands with 1/8 m edge lines, double yellow line, sidewalk joints, thin kerb line) looked low-res and cluttered: thin bands alias into dots at the half-width ground columns. `nm_zone_build` (nmzones.h) now makes plain asphalt, a solid yellow centre line, dashed lane dividers and a gutter, every band at least 2 bins (1/4 m); mid rows (level 1, 28-40 m) get double-width lines; near rows use their own table (`nearz` -> `road_detail`); far rows have no lines. Don't add bands narrower than about one ground column at the distance they show.
 - Cameras (game.c `game_build_scene`): driving Close/Medium/Far 7.5/8.375/9.5 m back, 2.25/2.5/2.81 m up; on foot 5/5.625/6.25 m (height 2/5 of the distance). The owner asked for Medium and Far closer.
 
+## Polish (v2.8)
+- HUD OBJ glyphs (`hud_glyph_tile`): letter at columns 1-5, a 1 px dark outline (colour 2) on the sides, below and at the corners, plus one more row of shadow below; the tile has no row above the glyph. Columns stay within 0..6 so neighbours 6 px apart never shadow each other's letters.
+- Signs at 10 texels/m: `signs.put` draws words of size <= 7 (not script) in the 3x5 pixel font `SMALL_TYPE` (`put_px`, now with K M W Y digits etc.) when they fit `maxw + 4`; the 2x close bank (`S2`) still uses TrueType. Rosa's DINER lost its red glow (it smeared).
+
 ## Trades for speed (v2.7, owner allowed tiny trade-offs)
 - Flat hazy walls (`wall_fog` bit 0, render.c) from fog level 24 (about 115 m) instead of 40 (171 m): 603289 -> 593743 busy cycles (frames 313-520, -1.6%). Level 32 (143 m) gave -0.65%.
 - Measured and dropped: walkers behind the camera at half rate (-0.17%, and it changes the bench drive); the radar is already built in quarters over 4 frames; the mixer already runs at 10.5 kHz; drawing mid-distance walls in 4-pixel columns would save under 2% (per-column set-up only; copying a column costs about as much per row as texturing it).

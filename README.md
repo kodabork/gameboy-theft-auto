@@ -344,6 +344,14 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.8
+
+- **Easier-to-read text.** Mission messages and other HUD text have a full dark outline instead of a
+  thin shadow, so they stay readable over bright streets and sky.
+- **Cleaner shop signs from a distance.** Small words on signs (Lucky Deli, Cafe Luna, Hardware, Market,
+  No Parking, 24H, the OPEN and BAR neon) use a crisp pixel font at mid distance instead of a blurry
+  shrunken typeface, and Rosa's DINER no longer smears into a red blob.
+
 ## What's new in v2.7
 
 - **A bit faster (about 1.6% in the busiest part of the drive).** Far-away buildings deep in the haze

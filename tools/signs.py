@@ -42,9 +42,36 @@ def mask(text, font, size, w=60, h=40, x=0, y=0, sw=0):
     return np.asarray(im) > 127
 def text_box(text, font, size):
     f = ImageFont.truetype(FONTS[font], size); b = f.getbbox(text); return b[2] - b[0], b[3] - b[1], b
+# At half resolution a 9 px typeface turns into a blur. Hand-set the short
+# names on a three by five grid instead. Each octal digit describes one row.
+SMALL_TYPE = dict(A='25755', B='65656', C='34443', D='65556', E='74647',
+                  F='74644', G='34553', H='55755', I='72227', L='44447',
+                  N='57775', O='25552', P='65644', R='65655', S='34216',
+                  T='72222', U='55552', Z='71247',
+                  J='11152', K='55655', M='57755', Q='25573', V='55522', W='55775', X='55255', Y='55222')
+SMALL_TYPE.update({' ': '00000', "'": '22000', '0': '75557', '1': '26227', '2': '61247', '3': '61216', '4': '55711',
+                   '5': '74616', '6': '34757', '7': '71122', '8': '75757', '9': '75716', '&': '25257'})
+def put_px(t, text, cx, cy, col, outline=None):
+    """small words at 10 texels/m: the 3x5 pixel font (a TrueType face that small turns to mush)"""
+    text = text.upper()
+    w = len(text) * 4 - 1
+    x0, y0 = int(round(cx - w / 2)), int(round(cy - 2.5))
+    pts = [(y0 + y, x0 + i * 4 + x) for i, ch in enumerate(text) for y, bits in enumerate(SMALL_TYPE[ch])
+           for x in range(3) if int(bits, 8) & (4 >> x)]
+    H, W = t.shape[:2]
+    if outline is not None:
+        for y, x in pts:
+            for dy in (-1, 0, 1):
+                for dx in (-1, 0, 1):
+                    if 0 <= y + dy < H and 0 <= x + dx < W: t[y + dy, x + dx] = outline
+    for y, x in pts:
+        if 0 <= y < H and 0 <= x < W: t[y, x] = col
 def put(t, text, font, size, cx, cy, col, outline=None, glow=None, maxw=None):
     if isinstance(t, S2):
         return put_n(t.base, 2, text, font, size, cx, cy, col, outline, glow, maxw)
+    if size <= 7 and font != 'script' and all(c in SMALL_TYPE for c in text.upper()) and \
+            (not maxw or len(text) * 4 - 1 <= maxw + 4):
+        return put_px(t, text, cx, cy, col, outline)
     return put_n(t, 1, text, font, size, cx, cy, col, outline, glow, maxw)
 def put_n(t, n, text, font, size, cx, cy, col, outline=None, glow=None, maxw=None):
     """put() at n texels per sign texel: the size, place, outline and glow scale with n"""
@@ -107,7 +134,7 @@ def rosas_diner(t):
     box(t, 1, 1, 59, 13, C(210, 214, 220)); frame(t, 1, 1, 59, 13, C(130, 134, 140))
     for x in range(2, 58, 2): t[12, x] = C(240, 242, 246)
     put(t, "Rosa's", 'script', 8, 14, 7, C(30, 120, 140), maxw=22)
-    put(t, 'DINER', 'black', 9, 41, 7, C(255, 70, 70), glow=C(255, 40, 40), maxw=30)
+    put(t, 'DINER', 'black', 9, 41, 7, C(214, 30, 36), maxw=30)    # no red glow: it smeared into a blob
 def nails(t):
     lightbox(t, 6, 2, 54, 12, C(244, 170, 200), C(150, 60, 100))
     put(t, 'NAILS', 'serif', 8, 22, 7, C(120, 20, 70), maxw=26)
@@ -127,21 +154,15 @@ def cafe_luna(t):
 def bolt_hardware(t):
     lightbox(t, 2, 1, 58, 12, C(236, 120, 30), C(80, 40, 10))
     put(t, 'BOLT', 'black', 9, 15, 6, C(20, 20, 24), maxw=22)
-    put(t, 'HARDWARE', 'cond', 6, 40, 6, C(255, 255, 255), maxw=30)
+    put(t, 'HARDWARE', 'cond', 6, 37, 6, C(255, 255, 255), maxw=30)
     for (x, y) in ((54, 2), (53, 4), (55, 4), (54, 6), (53, 8), (54, 10)): t[y:y + 2, x] = C(255, 240, 60)
 def lobby_number(t):
     put(t, '1200', 'serif', 8, 30, 3, C(220, 180, 90), outline=C(60, 44, 20))
 def garage(t):
-    put(t, 'NO PARKING', 'cond', 6, 19, 5, C(250, 250, 250), outline=C(170, 20, 20), maxw=34)
+    put(t, 'NO PARKING', 'cond', 6, 21, 5, C(250, 250, 250), outline=C(170, 20, 20), maxw=40)
 SIGNS = {'pizza': sals_pizza, 'deli': lucky_deli, 'bodega': bodega, 'laundry': suds, 'bar': rusty_nail, 'diner': rosas_diner,
          'nails': nails, 'grocery': fresh_market, 'cafe': cafe_luna, 'hardware': bolt_hardware, 'lobby': lobby_number, 'garage': garage}
 
-# At half resolution a 9 px typeface turns into a blur. Hand-set the short
-# names on a three by five grid instead. Each octal digit describes one row.
-SMALL_TYPE = dict(A='25755', B='65656', C='34443', D='65556', E='74647',
-                  F='74644', G='34553', H='55755', I='72227', L='44447',
-                  N='57775', O='25552', P='65644', R='65655', S='34216',
-                  T='72222', U='55552', Z='71247')
 SMALL_SIGNS = {
     'deli': ('DELI', (245,240,207), (12,64,44)),
     'pizza': ('PIZZA', (153,22,32), (255,218,118)),
