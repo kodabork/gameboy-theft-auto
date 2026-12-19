@@ -69,7 +69,7 @@ def put_px(t, text, cx, cy, col, outline=None):
 def put(t, text, font, size, cx, cy, col, outline=None, glow=None, maxw=None):
     if isinstance(t, S2):
         return put_n(t.base, 2, text, font, size, cx, cy, col, outline, glow, maxw)
-    if size <= 7 and font != 'script' and all(c in SMALL_TYPE for c in text.upper()) and \
+    if (size <= 7 or (font == 'script' and size <= 8)) and all(c in SMALL_TYPE for c in text.upper()) and \
             (not maxw or len(text) * 4 - 1 <= maxw + 4):
         return put_px(t, text, cx, cy, col, outline)
     return put_n(t, 1, text, font, size, cx, cy, col, outline, glow, maxw)
@@ -137,7 +137,7 @@ def rosas_diner(t):
     put(t, 'DINER', 'black', 9, 41, 7, C(214, 30, 36), maxw=30)    # no red glow: it smeared into a blob
 def nails(t):
     lightbox(t, 6, 2, 54, 12, C(244, 170, 200), C(150, 60, 100))
-    put(t, 'NAILS', 'serif', 8, 22, 7, C(120, 20, 70), maxw=26)
+    put(t, 'NAILS', 'bold', 9, 22, 7, C(120, 20, 70), maxw=28)
     put(t, 'by Kim', 'script', 7, 42, 7, C(255, 255, 255), maxw=18)
 def fresh_market(t):
     for i, ch in enumerate('FRESH'):                                   # channel letters straight on the wall
