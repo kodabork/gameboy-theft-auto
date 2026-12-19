@@ -344,6 +344,16 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.4
+
+- **Sharper buildings.** Walls at normal street distance now use the double-detail textures that used
+  to switch on only when you were right next to a wall: window frames, doors, stoops and shop windows
+  are crisper. Costs about 1% of frame time in the busiest part of the test drive.
+- **Readable shop signs.** Signs are drawn at double detail in that texture set too, so "Cafe Luna",
+  "Rosa's" and the rest can be read instead of turning into blocks.
+- **Crosswalks removed for good** (your pick from v2.3), and their code left out, which frees fast
+  memory for later speed work.
+
 ## What's new in v2.3
 - **Cleaner streets.** The road surface is now plain asphalt with bold, simple markings: one solid
   yellow centre line on avenues and highways and wider lane lines. The thin worn-lane edges, sidewalk

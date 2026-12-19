@@ -14,6 +14,25 @@ for key, fallback in [('italic', 'DejaVuSans-BoldOblique.ttf'), ('black', 'DejaV
 
 def C(*c): return np.array(c, np.float32) / 255
 
+class S2:
+    """a 2x canvas (20 texels/m) that the sign functions draw on with their 10 texel/m coordinates:
+    the close-up texture bank (make_photo_textures.py) gets the same signs with twice the detail."""
+    def __init__(self, base): self.base = base; self.shape = (base.shape[0] // 2, base.shape[1] // 2) + base.shape[2:]
+    @staticmethod
+    def _k(key):
+        if isinstance(key, np.ndarray): return key.repeat(2, 0).repeat(2, 1)
+        if not isinstance(key, tuple): key = (key,)
+        out = []
+        for k in key:
+            if isinstance(k, slice):
+                assert k.step is None and (k.start is None or k.start >= 0) and (k.stop is None or k.stop >= 0)
+                out.append(slice(None if k.start is None else 2 * k.start, None if k.stop is None else 2 * k.stop))
+            else:
+                assert k >= 0; out.append(slice(2 * k, 2 * k + 2))
+        return tuple(out)
+    def __getitem__(self, key): return self.base[self._k(key)]
+    def __setitem__(self, key, val): self.base[self._k(key)] = val
+
 def mask(text, font, size, w=60, h=40, x=0, y=0, sw=0):
     """1-bit text mask at texel resolution (no anti-aliasing: palette-friendly)"""
     im = Image.new('L', (w, h), 0); d = ImageDraw.Draw(im)
@@ -24,17 +43,23 @@ def mask(text, font, size, w=60, h=40, x=0, y=0, sw=0):
 def text_box(text, font, size):
     f = ImageFont.truetype(FONTS[font], size); b = f.getbbox(text); return b[2] - b[0], b[3] - b[1], b
 def put(t, text, font, size, cx, cy, col, outline=None, glow=None, maxw=None):
+    if isinstance(t, S2):
+        return put_n(t.base, 2, text, font, size, cx, cy, col, outline, glow, maxw)
+    return put_n(t, 1, text, font, size, cx, cy, col, outline, glow, maxw)
+def put_n(t, n, text, font, size, cx, cy, col, outline=None, glow=None, maxw=None):
+    """put() at n texels per sign texel: the size, place, outline and glow scale with n"""
+    size *= n; cx *= n; cy *= n; maxw = maxw and maxw * n
     w, h, b = text_box(text, font, size)
-    while maxw and w > maxw and size > 5:
+    while maxw and w > maxw and size > 5 * n:
         size -= 1; w, h, b = text_box(text, font, size)
     x, y = int(round(cx - w / 2 - b[0])), int(round(cy - h / 2 - b[1]))
     if glow is not None:                                              # neon halo
         m = mask(text, font, size, t.shape[1], t.shape[0], x, y)
-        g = np.asarray(Image.fromarray((m * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.2))).astype(np.float32) / 255
+        g = np.asarray(Image.fromarray((m * 255).astype(np.uint8)).filter(ImageFilter.GaussianBlur(1.2 * n))).astype(np.float32) / 255
         g = np.clip(g * 1.6, 0, 1)[..., None]
         t[:] = t * (1 - g * 0.85) + glow * g * 0.85
     if outline is not None:
-        m = mask(text, font, size, t.shape[1], t.shape[0], x, y, sw=1); t[m] = outline
+        m = mask(text, font, size, t.shape[1], t.shape[0], x, y, sw=n); t[m] = outline
     m = mask(text, font, size, t.shape[1], t.shape[0], x, y); t[m] = col
 def box(t, x0, y0, x1, y1, col): t[y0:y1, x0:x1] = col
 def frame(t, x0, y0, x1, y1, col): t[y0, x0:x1] = col; t[y1 - 1, x0:x1] = col; t[y0:y1, x0] = col; t[y0:y1, x1 - 1] = col

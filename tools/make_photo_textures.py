@@ -189,11 +189,17 @@ def glass_mask(f, w, h):
 
 import signs
 sign_masks = []
+sign_masks2 = []
 def signed(f, key):
     t = shrink(f)
     before = t.copy()
     if key: signs.SIGNS[key](t)
     sign_masks.append(Image.fromarray((np.abs(t-before).max(-1) > .05).astype(np.uint8)*255))
+    # the same sign drawn at 20 texels/m for the close-up bank (not the 10 texel/m blow-up)
+    hi = close_tiles[-1]; hb = hi.copy()
+    if key: signs.SIGNS[key](signs.S2(hi))
+    close_tiles[-1] = np.clip(hi, 0, 1)
+    sign_masks2.append(np.abs(close_tiles[-1] - hb).max(-1) > .05)
     return np.clip(t, 0, 1)
 tiles = [shrink(t) for t in STOREY] + [signed(t, k) for t, k in zip(GROUND, GSIGN)] + [shrink(t) for t in CORNICE] + TOWERS
 NS, NG, NC, NT = len(STOREY), len(GROUND), len(CORNICE), len(TOWERS)
@@ -332,10 +338,18 @@ for tile, t in enumerate(tiles):
                     avg = hi.reshape(h,2,w,2,3).mean((1,3))
                     def twice(a): return a.repeat(2,0).repeat(2,1)
                     sharp = twice(img) + 1.12*(hi-twice(avg))
+                    if NS <= tile < NS+NG:
+                        sharp[sign_masks2[tile-NS]] = hi[sign_masks2[tile-NS]]   # the 2x sign as drawn
                     fine = quant(variant(np.clip(sharp,0,1),l,0),amp=0)
                     keep = (q == 73) | (q >= SIGN_BASE)
                     if NS <= tile < NS+NG:
-                        keep |= sign
+                        # signs come from the 20 texel/m drawing; neon colours by the same rule as above
+                        keep = q == 73
+                        sign2 = sign_masks2[tile-NS]
+                        r, g, b = hi.transpose(2,0,1)
+                        fine[sign2 & (r > .58) & (g < .55*r)] = SIGN_BASE
+                        fine[sign2 & (r > .80) & (g > .65)] = SIGN_BASE+1
+                        fine[sign2 & (b > .62) & (b > 1.38*r)] = SIGN_BASE+2
                     fine[twice(keep)] = twice(q)[twice(keep)]
                     fine = fine.reshape(2*h,w,2).transpose(1,0,2).astype(np.uint8)
                     close_bank += np.pad(fine, ((0,0),(0,2*TEX_PAD),(0,0)), mode='edge').tobytes()

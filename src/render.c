@@ -333,7 +333,7 @@ static inline u16 *texcol1_c(u16 *p, int n, const u8 *c, u32 t, u32 dt)
 {
     const u8 *pair = tex_pixels + TEX_BYTES/3 + 2*(c - tex_pixels);
 #ifdef HOST
-    if (dt < 0x8000) {
+    if (dt < 0x10000) {   /* magnified: the 20 texel/m bank (wallcol.s .Lpaired / .Lpaired2) */
         const u8 *close = tex_pixels + TEX_BYTES;
         for (unsigned i = 0; i < sizeof tex_tiles / sizeof tex_tiles[0]; i++) {
             const TexTile *tile = &tex_tiles[i];

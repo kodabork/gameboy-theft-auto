@@ -88,9 +88,10 @@ tex_interpolate:
     cmp     r6, #0x10000
     beq     .Lbase
     @ Negative byte offset selects a full-resolution paired column.
-    @ When magnified at least 2x, use the double-height pair bank.
-    @ Keep DVT0 unchanged for wall geometry and double only the scan step.
-    cmp     r6, #0x8000
+    @ Magnified (under one texel a row): use the double-height pair bank (20 texels/m).
+    @ Keep DVT0 unchanged for wall geometry and double only the scan step; a doubled
+    @ step of one texel or more goes through .Lpaired2.
+    cmp     r6, #0x10000
     movlo   r6, r6, lsl #1
     movlo   r8, r8, lsr #14
     movhs   r8, r8, lsr #10
@@ -227,6 +228,8 @@ tex_interpolate:
 @ through a 16-row group, leaving the last texel advance until we
 @ know another group is needed. r0 is the continuation, r3 the count.
 .Lpaired:
+    cmp     r6, #0x10000
+    bhs     .Lpaired2
     ldrh    r12, [r2]
     rsb     lr, r3, #0
     and     lr, lr, #15
@@ -244,6 +247,28 @@ tex_interpolate:
     bxle    r0
     adds    r1, r1, r6, lsl #16
     ldrhcs  r12, [r2, #2]!
+    b       1b
+@ The same for a scan step of 1..2 texels (the 20 texel/m bank at 1..2 rows a texel):
+@ always one texel on, a second one when the fraction carries.
+.Lpaired2:
+    ldrh    r12, [r2]
+    rsb     lr, r3, #0
+    and     lr, lr, #15
+    add     pc, pc, lr, lsl #4
+    nop
+1:
+    .rept 15
+    strh    r12, [r11], #240
+    adds    r1, r1, r6, lsl #16
+    addcs   r2, r2, #2
+    ldrh    r12, [r2, #2]!
+    .endr
+    strh    r12, [r11], #240
+    subs    r3, r3, #16
+    bxle    r0
+    adds    r1, r1, r6, lsl #16
+    addcs   r2, r2, #2
+    ldrh    r12, [r2, #2]!
     b       1b
 .Lnear_end:
     cmp     r10, r8
