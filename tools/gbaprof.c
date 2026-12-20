@@ -42,7 +42,7 @@ static int vblank_done;
 static u32 trace_car;
 static int car_state[100000][4];
 static int frame_hash, check_gaps, check_flips;
-static long flips; static u64 flip_cyc[100000], wait_cyc[100000]; static u64 wait_acc; static u32 wait_lo, wait_hi; static u32 count_pc, count_n, count_at[100000]; static u32 flipmin_addr; static int prof_count; static int ncall; static u32 call_lr[256], call_n[256]; static long incl_f0, incl_f1 = 1L << 30; static int incl_n, incl_on[8]; static u32 incl_pc[8], incl_ret[8]; static u64 incl_c0[8], incl_acc[8], incl_calls[8]; static u8 flipmin_at[100000]; static u32 work_addr; static u16 work_at[100000];
+static long flips; static u64 flip_cyc[100000], wait_cyc[100000]; static u64 wait_acc; static u32 wait_lo, wait_hi; static u32 count_pc, count_n, count_at[100000]; static u32 flipmin_addr; static int prof_count; static u32 rh_pc; static u64 rh[64]; static int incl_log; static int ncall; static u32 call_lr[256], call_n[256]; static long incl_f0, incl_f1 = 1L << 30; static int incl_n, incl_on[8]; static u32 incl_pc[8], incl_ret[8]; static u64 incl_c0[8], incl_acc[8], incl_calls[8]; static u8 flipmin_at[100000]; static u32 work_addr; static u16 work_at[100000];
 static u32 rd8n(u32 a);
 static u32 min_sp = 0xFFFFFFFF, min_isp = 0xFFFFFFFF, min_sp_pc, min_sp_lr; static u8 min_stack[0x800];
 static u32 callee_addr; static u32 call_hist[1000000]; static long ncall_hist;
@@ -163,7 +163,7 @@ static void io_wr16(u32 a, u16 v)
                 if (flips && previous == cycles / FRAME_CYC) fatal("two flips in VBlank, line", line);
                 previous = cycles / FRAME_CYC;
             }
-            if (flips < 100000) { flip_cyc[flips] = cycles; wait_cyc[flips] = wait_acc; count_at[flips] = count_n; if (flipmin_addr) flipmin_at[flips] = (u8)rd8n(flipmin_addr); if (work_addr) work_at[flips] = (u16)(rd8n(work_addr) | rd8n(work_addr + 1) << 8); }
+            if (flips < 100000) { flip_cyc[flips] = cycles; wait_cyc[flips] = wait_acc; count_at[flips] = count_n; if (incl_log && flips > incl_f0 && flips <= incl_f1) { static u64 last[8]; printf("F %ld", flips); for (int q = 0; q < incl_n; q++) { printf(" %llu", (unsigned long long)(incl_acc[q] - last[q])); last[q] = incl_acc[q]; } printf("\n"); } if (flipmin_addr) flipmin_at[flips] = (u8)rd8n(flipmin_addr); if (work_addr) work_at[flips] = (u16)(rd8n(work_addr) | rd8n(work_addr + 1) << 8); }
             if (check_gaps) {
                 static const u32 begin[] = {0x9600, 0x13600, 0x16080};
                 static const u32 end[] = {0xA000, 0x14000, 0x17000};
@@ -802,7 +802,7 @@ int main(int argc, char **argv)
     /* For targeted profiling keep one frame of samples until its duration
        is known. Use the same flip indices as the HIST summary below. */
     long min_vbl = getenv("PROF_MIN_VBLANKS") ? atol(getenv("PROF_MIN_VBLANKS")) : 0;
-    prof_count = getenv("PROFN") != 0;
+    prof_count = getenv("PROFN") != 0; if (getenv("REGHIST")) rh_pc = (u32)strtoul(getenv("REGHIST"), 0, 16); incl_log = getenv("INCLLOG") != 0;
     if (getenv("INCLF")) sscanf(getenv("INCLF"), "%ld-%ld", &incl_f0, &incl_f1);
     if (getenv("INCL")) { char *q = getenv("INCL"); while (*q && incl_n < 8) { incl_pc[incl_n++] = (u32)strtoul(q, &q, 16) & ~1u; if (*q == ',') q++; } }
     if (getenv("WORKADDR")) work_addr = (u32)strtoul(getenv("WORKADDR"), 0, 16);
@@ -853,6 +853,9 @@ int main(int argc, char **argv)
             arm_step(op, pc);
         }
         if (wait_hi && pc >= wait_lo && pc < wait_hi) wait_acc += cycles - c0;
+        if (rh_pc && pc == rh_pc && flips > incl_f0 && flips <= incl_f1) {   /* REGHIST=pc: r7 (scale) weighted by r1 (rows) */
+            u32 v = r[7] >> 12; if (v > 63) v = 63; rh[v] += r[1];
+        }
         if (count_pc && pc == count_pc) { count_n++; if (flips > incl_f0 && flips <= incl_f1) { u32 l = r[14] & ~1u; int q; for (q = 0; q < ncall && call_lr[q] != l; q++) ; if (q == ncall && ncall < 256) call_lr[ncall++] = l; if (q < 256) call_n[q]++; } }
         if (incl_n) for (int q = 0; q < incl_n; q++) {   /* INCL=a,b,..: inclusive cycles of these functions */
             if (!incl_on[q] && pc == incl_pc[q]) { incl_on[q] = 1; incl_ret[q] = r[14] & ~1u; incl_c0[q] = c0; }
@@ -950,6 +953,7 @@ int main(int argc, char **argv)
                 printf("work per frame (VBlanks):"); for (int b = 0; b < 64; b++) if (h[b]) printf(" %d.%d:%ld", b / 10, b % 10, h[b]);
                 printf("  mean %.3f\n", n ? sum / n / 228 : 0);
             }
+            if (rh_pc) { printf("reghist (r7>>12: rows):"); for (int q = 0; q < 64; q++) if (rh[q]) printf(" %d:%llu", q, (unsigned long long)rh[q]); printf("\n"); }
             for (int q = 0; q < ncall; q++) printf("caller %08x %u\n", call_lr[q], call_n[q]);
             for (int q = 0; q < incl_n; q++) printf("incl %08x: %llu calls, %llu cycles total (whole run)\n", incl_pc[q], (unsigned long long)incl_calls[q], (unsigned long long)incl_acc[q]);
             if (bn) printf("mean busy cycles per frame: %llu (%.2f fps if never idle)\n", (unsigned long long)(bsum / bn), 16777216.0 * bn / (double)bsum);
