@@ -809,6 +809,7 @@ void hud_draw(u16 *fb)
             if (g_hud.weapon > 0) { fmt_int(buf, g_hud.ammo); text(XL - 3 - text_width(buf, 1), 20, buf, COL_WHITE, 1); }   /* left of the money */
         }
     }
+    if (g_hud.in_car && g_hud.car_hp >= 0) text(68, 150, "NOS", COL_WHITE, 1);   /* label for the nitro bar (OBJs from x 88) */
     /* race progress / countdown */
     if (g_hud.countdown > 0) { buf[0] = (char)('0' + g_hud.countdown); buf[1] = 0; text_center(50, buf, COL_YELLOW, 4); }
     if (g_hud.race_total) {
