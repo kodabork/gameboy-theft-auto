@@ -467,6 +467,10 @@ int main(void)
                 }
                 fade_lv = 16;
             } else if (fade_lv > 0 && !(REG_DISPCNT & 0x6000)) {
+                if (fade_lv == 16 && city) {                 /* first frame of the new scene: the whole radar, not a quarter */
+                    for (int q = 0; q < 4; q++) radar_build(radar_buf, q);
+                    copy_radar(radar_buf);
+                }
                 fade_lv -= 3;
                 if (fade_lv <= 0) { fade_lv = 0; REG16(0x04000050) = 0; REG16(0x04000054) = 0; }
                 else REG16(0x04000054) = (u16)fade_lv;

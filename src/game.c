@@ -4363,8 +4363,25 @@ static void garage_menu(u16 keys, u16 pressed, int dt)
     }
 }
 
+/* the HUD values every screen shares: filled in play and on the menus and story pages too, so the first
+   frame back on the street never shows stale or zero values (TIME 0:00, PRESSURE, 00:00) */
+static void hud_basics(void)
+{
+    g_hud.clock_min = game_tod();
+    g_hud.hp = pl.hp; g_hud.money = pl.money; g_hud.wanted = wanted;
+    g_hud.wanted_flash = wanted > 0 && wanted_cool > 4 * TICKS;
+    g_hud.weapon = pl.in_car >= 0 ? 0 : pl.weapon;
+    g_hud.weapon_name = weapon_names[g_hud.weapon];
+    g_hud.ammo = pl.ammo[pl.weapon];
+    g_hud.race_total = 0;
+    g_hud.car_hp = pl.in_car >= 0 ? 100 - cars[pl.in_car].dmg / 10 : -1;
+    g_hud.timer_s = time_left >= 0 ? (time_left + TICKS - 1) / TICKS : -1;
+    g_hud.pressure = (mission == 7 && mstate == 1 && chase_phase == 0) ? pressure * 100 / (4 * TICKS) : story_pressure();
+}
+
 static __attribute__((noinline)) void meta_update(u16 keys, u16 pressed, int dt)
 {
+    hud_basics();
     g_snd.engine_vol = 0; g_snd.skid = 0; g_snd.horn = 0; g_snd.siren = 0; g_snd.nitro = 0;
     int up = pressed & KEY_UP, down = pressed & KEY_DOWN, ok = pressed & (KEY_A | KEY_START);
     g_hud.dlg_l1 = 0; g_hud.menu_n = 0; g_hud.title = 0; g_hud.shop = 0; g_hud.stats_n = 0;
@@ -4902,16 +4919,7 @@ void game_update(u16 keys, int dt)
             int dx = (cars[i].x - pl.x) >> 8, dy = (cars[i].y - pl.y) >> 8;
             if (iabs(dx) < M(3.5) && iabs(dy) < M(3.5) && dx * dx + dy * dy < M(3.5) * M(3.5)) g_hud.near_car = 1;   /* box first: far cars would overflow the square */
         }
-    g_hud.clock_min = game_tod();
-    g_hud.hp = pl.hp; g_hud.money = pl.money; g_hud.wanted = wanted;
-    g_hud.wanted_flash = wanted > 0 && wanted_cool > 4 * TICKS;
-    g_hud.weapon = pl.in_car >= 0 ? 0 : pl.weapon;
-    g_hud.weapon_name = weapon_names[g_hud.weapon];
-    g_hud.ammo = pl.ammo[pl.weapon];
-    g_hud.race_total = 0;
-    g_hud.car_hp = pl.in_car >= 0 ? 100 - cars[pl.in_car].dmg / 10 : -1;
-    g_hud.timer_s = time_left >= 0 ? (time_left + TICKS - 1) / TICKS : -1;
-    g_hud.pressure = (mission == 7 && mstate == 1 && chase_phase == 0) ? pressure * 100 / (4 * TICKS) : story_pressure();
+    hud_basics();
     /* radar */
     g_hud.px = plx(); g_hud.py = ply(); g_hud.pang = cam_ang >> 8;
     /* Only the last quarter of radar_build consumes the icon lists.
