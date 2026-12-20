@@ -458,6 +458,11 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - The radar OBJ (OAM 20) is semi-transparent (attr0 bit 10). BLDCNT base 0x0400 (2nd target BG2) and BLDALPHA 13 | 4 << 8 are set at boot; the fade restores `BLD_BASE` (gba_main.c), as does the old headlight path. 12/6 was too see-through (the radar's roads mixed with bright shopfronts). gbaprof dumps emulate semi-transparent 4bpp OBJs.
 - Tried: a narrower field of view (FX 100 / FY 200: 62 instead of 70 degrees; everything about 15% bigger, -2% busy cycles). The C path (PC build) worked after regenerating `gen_tables.py` tables and changing the chunk-cull norm (render.c 107 -> 118), `vfill.s` (`mov r8, #86`, `cmp r12, #0x4400` = WALL_FOG_COUNT << 8). On the GBA the walls zoomed but the ground and sprites did not: more assembly (nmrun.s/hills.s or tables they read) still has FY = 172 baked in. Reverted; finding those is the next step if the owner wants it.
 
+## Prettier (v2.13; the owner rejected a narrower field of view)
+- `palette_grade` (world.c, ROM, once at boot on `day_pal`, GBA and PC builds): saturation x1.15, contrast x1.06, warm highlights / cool shadows (r +6%, g +2.1%, b -4.8% of luminance - mid); entries 252-255 untouched. `-DPAL_GRADE=0` turns it off. Previews: scratchpad `mk/grade.py` (looks A/B/C; B was chosen).
+- make_photo_textures.py `WALL_AO`: ground-floor tiles get up to 38% darker over their bottom 6 texels (12 in the close bank).
+- Looked at and left: mip sharpening (no visible gain), water palette cycling (two shades in 2 m cells would flash), checkerboard car shadows (true translucent shadows need a read-modify-write in the sprite column loops).
+
 ## Trades for speed (v2.7, owner allowed tiny trade-offs)
 - Flat hazy walls (`wall_fog` bit 0, render.c) from fog level 24 (about 115 m) instead of 40 (171 m): 603289 -> 593743 busy cycles (frames 313-520, -1.6%). Level 32 (143 m) gave -0.65%.
 - Measured and dropped: walkers behind the camera at half rate (-0.17%, and it changes the bench drive); the radar is already built in quarters over 4 frames; the mixer already runs at 10.5 kHz; drawing mid-distance walls in 4-pixel columns would save under 2% (per-column set-up only; copying a column costs about as much per row as texturing it).

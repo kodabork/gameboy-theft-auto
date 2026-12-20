@@ -344,6 +344,14 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.13
+
+- **Richer colours.** A colour grade over the whole picture: a little more saturation and contrast,
+  warmer sunlit surfaces and cooler shade, like a film grade. It is applied to the palette once at
+  start-up, so it costs nothing per frame. Night and the shop and minigame screens get it too.
+- **Buildings sit on the street.** The bottom 0.6 m of every ground floor is softly darker where the
+  wall meets the sidewalk, which gives the streets more depth.
+
 ## What's new in v2.12
 
 - **See-through radar.** The radar is drawn with the Game Boy's hardware blending (about 80% radar,

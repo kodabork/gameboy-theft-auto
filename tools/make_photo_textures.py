@@ -203,6 +203,12 @@ def signed(f, key):
     return np.clip(t, 0, 1)
 tiles = [shrink(t) for t in STOREY] + [signed(t, k) for t, k in zip(GROUND, GSIGN)] + [shrink(t) for t in CORNICE] + TOWERS
 NS, NG, NC, NT = len(STOREY), len(GROUND), len(CORNICE), len(TOWERS)
+# v2.13: soft shading where the wall meets the sidewalk (the bottom 0.6 m of every ground floor, up to 38% darker), baked in
+if os.environ.get('WALL_AO', '1') == '1':
+    for _i in range(NS, NS + NG):
+        for _t, _n in ((tiles[_i], 6), (close_tiles[_i], 12)):
+            _r = np.arange(_n, dtype=np.float32)                    # 0 = bottom row
+            _t[-_n:] *= (1 - 0.38 * (1 - _r / _n) ** 1.5)[::-1, None, None]
 # styles: storey tiles, ground tiles, cornice
 STYLES = [((0, 0, 1, 2), (0, 1, 2, 3), 0),          # 0 brick tenement
           ((3,), (4, 4, 5, 4), 1),                  # 1 brownstone
