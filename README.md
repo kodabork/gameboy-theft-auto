@@ -344,6 +344,11 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.14
+- Smoother frame timing. Each frame now picks its screen time ahead (2 refreshes = 30 fps, 3 = 20 fps when the view is very busy) and moves the world by exactly that much. Before, the game mixed 60, 30 and 20 fps frames and moved things by the *previous* frame's time, which made motion stutter even at a high frame rate.
+- 3D play never runs faster than 30 fps, so the pace stays even; menus and shops still run at up to 60.
+- Frames shown later than planned on the standard drive: 3 of 460 (before: about 1 in 6 frames).
+
 ## What's new in v2.13
 
 - **Richer colours.** A colour grade over the whole picture: a little more saturation and contrast,

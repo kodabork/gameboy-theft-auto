@@ -127,8 +127,13 @@ irq_handler:
     tst     r1, #1
     bxeq    lr
     stmfd   sp!, {r0, lr}
-    ldr     r3, =flip_req           @ page flip requested by the main loop?
-    ldrb    r1, [r3]
+    ldr     r3, =vbl_decide         @ C: count this VBlank; 1 = show the queued frame now (frame pacing)
+    mov     lr, pc
+    bx      r3
+    ldr     r3, =flip_now
+    strb    r0, [r3]
+    mov     r1, r0
+    mov     r0, #0x04000000
     ldrh    r2, [r0]
     mov     r0, r2, lsr #4          @ headlight windows for the page shown from now (restarted every VBlank)
     and     r0, r0, #1
@@ -137,10 +142,11 @@ irq_handler:
     mov     lr, pc
     bx      r3
     ldmfd   sp!, {r0, lr}
-    ldr     r3, =flip_req
+    ldr     r3, =flip_now
     ldrb    r2, [r3]
     cmp     r2, #0
     beq     1f
+    ldr     r3, =flip_req
     mov     r2, #0
     strb    r2, [r3]
     ldrh    r2, [r0]                @ DISPCNT ^= frame select

@@ -42,7 +42,8 @@ static int vblank_done;
 static u32 trace_car;
 static int car_state[100000][4];
 static int frame_hash, check_gaps, check_flips;
-static long flips; static u64 flip_cyc[100000], wait_cyc[100000]; static u64 wait_acc; static u32 wait_lo, wait_hi;
+static long flips; static u64 flip_cyc[100000], wait_cyc[100000]; static u64 wait_acc; static u32 wait_lo, wait_hi; static u32 count_pc, count_n, count_at[100000]; static u32 flipmin_addr; static u8 flipmin_at[100000];
+static u32 rd8n(u32 a);
 static u32 min_sp = 0xFFFFFFFF, min_isp = 0xFFFFFFFF, min_sp_pc, min_sp_lr; static u8 min_stack[0x800];
 static u32 callee_addr; static u32 call_hist[1000000]; static long ncall_hist;
 static u32 keys_now;
@@ -162,7 +163,7 @@ static void io_wr16(u32 a, u16 v)
                 if (flips && previous == cycles / FRAME_CYC) fatal("two flips in VBlank, line", line);
                 previous = cycles / FRAME_CYC;
             }
-            if (flips < 100000) { flip_cyc[flips] = cycles; wait_cyc[flips] = wait_acc; }
+            if (flips < 100000) { flip_cyc[flips] = cycles; wait_cyc[flips] = wait_acc; count_at[flips] = count_n; if (flipmin_addr) flipmin_at[flips] = (u8)rd8n(flipmin_addr); }
             if (check_gaps) {
                 static const u32 begin[] = {0x9600, 0x13600, 0x16080};
                 static const u32 end[] = {0xA000, 0x14000, 0x17000};
@@ -801,6 +802,9 @@ int main(int argc, char **argv)
     /* For targeted profiling keep one frame of samples until its duration
        is known. Use the same flip indices as the HIST summary below. */
     long min_vbl = getenv("PROF_MIN_VBLANKS") ? atol(getenv("PROF_MIN_VBLANKS")) : 0;
+    if (getenv("FLIPMIN")) flipmin_addr = (u32)strtoul(getenv("FLIPMIN"), 0, 16);
+    if (getenv("COUNTPC")) count_pc = (u32)strtoul(getenv("COUNTPC"), 0, 16) & ~1u;
+    long max_vbl = getenv("PROF_MAX_VBLANKS") ? atol(getenv("PROF_MAX_VBLANKS")) : 1000000;
     long first = 0, last = 0, selected = 0;
     if (min_vbl && (!profp || min_vbl < 1 || !getenv("HIST") ||
                     sscanf(getenv("HIST"), "%ld-%ld", &first, &last) != 2 ||
@@ -845,6 +849,7 @@ int main(int argc, char **argv)
             arm_step(op, pc);
         }
         if (wait_hi && pc >= wait_lo && pc < wait_hi) wait_acc += cycles - c0;
+        if (count_pc && pc == count_pc) count_n++;
         if (profp && (!min_vbl || (frame > first && frame <= last))) {
             u64 *counter = NULL;
             if ((pc >> 24) >= 8) {
@@ -867,7 +872,7 @@ int main(int argc, char **argv)
             }
             if (min_vbl && frame != flips) {
                 u64 duration = flip_cyc[frame] - flip_cyc[frame - 1];
-                if ((duration + FRAME_CYC / 2) / FRAME_CYC >= (u64)min_vbl) {
+                if ((duration + FRAME_CYC / 2) / FRAME_CYC >= (u64)min_vbl && (duration + FRAME_CYC / 2) / FRAME_CYC <= (u64)max_vbl) {
                     for (size_t i = 0; i < used; i++) *samples[i].counter += samples[i].cost;
                     selected++;
                 }
@@ -921,6 +926,15 @@ int main(int argc, char **argv)
                 if (flip_cyc[i - 1] < from || i <= f0 || i > f1) continue;
                 u64 busy = (flip_cyc[i] - flip_cyc[i - 1]) - (wait_cyc[i] - wait_cyc[i - 1]);
                 long b = (long)(busy * 10 / FRAME_CYC); if (b > 79) b = 79; bh[b]++; bsum += busy; bn++;
+                if (getenv("BUSYLIST") && busy * 10 / FRAME_CYC >= (u64)atoi(getenv("BUSYLIST"))) printf("heavy frame %ld busy %.2f VBlanks at %.2f s count %u\n", i, (double)busy / FRAME_CYC, (double)flip_cyc[i] / 16777216.0, count_at[i] - count_at[i - 1]);
+            }
+            if (flipmin_addr) {   /* frames shown later than they planned (their motion step is then short) */
+                long late = 0, n = 0;
+                for (long i = f0 + 1; i <= f1 && i < flips; i++) {
+                    long iv = (long)((flip_cyc[i] - flip_cyc[i - 1] + FRAME_CYC / 2) / FRAME_CYC);
+                    n++; if (iv > flipmin_at[i]) late++;
+                }
+                printf("frames shown late (interval > planned): %ld of %ld\n", late, n);
             }
             if (bn) printf("mean busy cycles per frame: %llu (%.2f fps if never idle)\n", (unsigned long long)(bsum / bn), 16777216.0 * bn / (double)bsum);
             printf("busy per frame (VBlanks): "); for (int b = 0; b < 80; b++) if (bh[b]) printf(" %d.%d:%ld", b / 10, b % 10, bh[b]); printf("\n");

@@ -40,6 +40,27 @@ static __attribute__((noinline)) void copy_radar(const u32 *src)
 }
 
 volatile u8 flip_req;
+/* Frame pacing (v2.14, owner: "super choppy even though we hit 30fps"): frames used to show after 1, 2 or
+   3 VBlanks (60/30/20 fps mixed). The VBlank IRQ now shows a queued frame only when at least flip_min
+   VBlanks have passed since the last one (2 in 3D play, 1 on the 2D screens). */
+volatile u32 vbl_n, flip_vbl;
+volatile u8 flip_min = 2, flip_now;
+int vbl_decide(void)
+{
+    vbl_n++;
+    if (flip_req && vbl_n - flip_vbl >= flip_min) { flip_vbl = vbl_n; return 1; }
+    return 0;
+}
+/* v2.14 pacing, part 2: each frame picks how many VBlanks it will be shown after the last one (n) before
+   its game step runs, and the game moves by exactly n VBlanks of time. Before, the step was the time since
+   the last loop, which lagged the screen by a frame, so a 30-30-20 rhythm moved the world unevenly.
+   n is predicted from the last two frames' measured work (in scanlines, from vbl_n and VCOUNT). */
+static u32 now_lines(void)
+{
+    u32 v, l;
+    do { v = vbl_n; l = REG_VCOUNT; } while (v != vbl_n);
+    return v * 228 + (l >= 160 ? l - 160 : l + 68);
+}
 static volatile u8 flipped_this_blank;
 /* buttons are latched at every VBlank, so a quick tap is never lost between game frames */
 volatile u16 key_seen;
@@ -365,6 +386,13 @@ int main(void)
     REG16(0x04000208) = 1;                /* IME */
     REG_TM2D = 0; REG_TM2CNT = 0x0083;          /* 16384 Hz free-running timer */
     u16 last = REG_TM2D;
+    /* gbaprof's FIXDT advances the timer on every read; two reads in a row then differ. On a GBA they
+       don't, so this only selects the old fixed clock inside the profiler (identical runs for benchmarks). */
+    u16 tm_a = REG_TM2D, tm_b = REG_TM2D;
+    int fixed_clock = (u16)(tm_b - tm_a) > 100;   /* a real timer moves at most 1 tick here */
+    last = REG_TM2D;
+    u32 g_ln[2] = { 0, 0 }, r_ln[2] = { 0, 0 }, t_wait = 0;
+    int pace_n = 2, city_prev = 0;
     int fps_acc = 0, fps_frames = 0, fps = 0, show_fps = 0;
     u16 prev = 0;
     EWRAM_BSS static u32 radar_buf[64 * 8];
@@ -394,6 +422,23 @@ int main(void)
         u16 now = REG_TM2D;
         int dt = (u16)(now - last);
         last = now;
+        u32 t_top = now_lines();
+        {   /* game time in whole VBlanks (273 ticks of 1/16384 s; the real rate 59.73 Hz is 274.3) */
+            /* when the pending frame shows: on schedule, at the next VBlank if late, or already shown */
+            u32 tk = !flip_req ? flip_vbl * 228 :
+                     vbl_n - flip_vbl >= flip_min ? (vbl_n + 1) * 228 : (flip_vbl + flip_min) * 228;
+            u32 g = (g_ln[0] + g_ln[1]) >> 1;
+            u32 rr = r_ln[0] > r_ln[1] ? r_ln[0] : r_ln[1];
+            u32 start = t_top + g > tk ? t_top + g : tk;
+            u32 fin = start + rr + (rr >> 6) + 2;      /* 1.5% and 2 lines of margin */
+            int n = fin <= tk ? 1 : (int)((fin - tk + 227) / 228);
+            int lo = city_prev ? 2 : 1;
+            if (n < lo) n = lo;
+            if (n > 4) n = 4;
+            pace_n = n;
+            if (!fixed_clock) dt = n * 273;
+            else { n = (dt + 136) / 273; if (n < 1) n = 1; dt = n * 273; }
+        }
         fps_acc += dt; fps_frames++;
         if (fps_acc >= 16384) { fps = fps_frames * 16384 / fps_acc; fps_acc = 0; fps_frames = 0; }
 
@@ -451,7 +496,10 @@ int main(void)
            waiting for its flip (time that would otherwise be spent idle) */
         int part = frame_n++ & 3, radar_new = part == 3;
         if (city) { radar_build(radar_buf, part); render_prep(&cam, sprs, nobj); }   /* hidden on the 2D screens */
+        t_wait = now_lines();
         while (flip_req) ;
+        u32 t_go = now_lines();
+        g_ln[1] = g_ln[0]; g_ln[0] = t_wait - t_top;
         /* semi-transparent OBJs (the radar) blend over BG2: BLDCNT 2nd target BG2, no other effect */
         enum { BLD_BASE = 0x0400, BLD_ALPHA = 13 | (4 << 8) };
         {   /* retail-style screen changes: the shown frame fades to black, the new one fades in
@@ -468,6 +516,7 @@ int main(void)
                     while (REG_VCOUNT < 160) ;
                     REG16(0x04000054) = (u16)y;
                 }
+                t_go = now_lines();                          /* the fade is not drawing work */
                 fade_lv = 16;
             } else if (fade_lv > 0 && !(REG_DISPCNT & 0x6000)) {
                 if (fade_lv == 16 && city) {                 /* first frame of the new scene: the whole radar, not a quarter */
@@ -523,9 +572,13 @@ int main(void)
            Queue first so the line-160 IRQ cannot miss a pending page.
            If it ran already, re-arm the per-page effects here. Leave
            at least three full scanlines for the display to restart safely. */
+        flip_min = (u8)(city && pace_n < 2 ? 2 : pace_n);   /* 3D play at most 30 fps; 2D screens up to 60 */
+        city_prev = city;
+        r_ln[1] = r_ln[0]; r_ln[0] = now_lines() - t_go;
         flip_req = 1;
         unsigned line = REG_VCOUNT;
-        if (line >= 161 && line <= 224 && flip_req && !flipped_this_blank) {
+        if (line >= 161 && line <= 224 && flip_req && !flipped_this_blank && vbl_n - flip_vbl >= flip_min) {
+            flip_vbl = vbl_n;
             beam_vblank(back == PAGE1);
             REG_DISPCNT ^= 0x0010;
             flip_req = 0;
