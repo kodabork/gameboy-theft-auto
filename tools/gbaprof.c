@@ -716,7 +716,20 @@ static void dump_page(long fl)
             int t = tile + (ty / 8) * (w / 8) + tx / 8;
             u8 b = vram[0x10000 + ((t * 32) & 0x7FFF) + (ty & 7) * 4 + (tx & 7) / 2];
             int ci = (tx & 1) ? b >> 4 : b & 15;
-            if (ci) scr[sy][sx] = *(u16 *)&pal[0x200 + bank * 32 + ci * 2];
+            if (ci) {
+                u16 oc = *(u16 *)&pal[0x200 + bank * 32 + ci * 2];
+                u16 bcn = *(u16 *)&io[0x50], ba = *(u16 *)&io[0x52];
+                if (((a0 >> 10) & 3) == 1 && (bcn & 0x0400)) {   /* semi-transparent OBJ over BG2 */
+                    int ea = ba & 31, eb = (ba >> 8) & 31; if (ea > 16) ea = 16; if (eb > 16) eb = 16;
+                    u16 bg = scr[sy][sx]; int rr = 0, sh;
+                    for (sh = 0; sh < 15; sh += 5) {
+                        int v = (((oc >> sh) & 31) * ea + ((bg >> sh) & 31) * eb) >> 4; if (v > 31) v = 31;
+                        rr |= v << sh;
+                    }
+                    oc = (u16)rr;
+                }
+                scr[sy][sx] = oc;
+            }
         }
     }
     {   u16 bc = *(u16 *)&io[0x50]; int Y = *(u16 *)&io[0x54] & 31; if (Y > 16) Y = 16;

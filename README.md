@@ -344,6 +344,11 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.12
+
+- **See-through radar.** The radar is drawn with the Game Boy's hardware blending (about 80% radar,
+  20% street), so people and cars behind it stay faintly visible. Its roads stay easy to read.
+
 ## What's new in v2.11
 
 - **Bright fire.** Burning cars and wrecks have big red, orange and yellow flames with a white-hot

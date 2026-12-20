@@ -217,7 +217,7 @@ void beam_vblank(int page)
     *(volatile u32 *)0x04000028 = walking ? FOOT_X : 0;
     *(volatile u32 *)0x0400002C = walking ? FOOT_Y : 0;
     if (!beam_on[page]) {
-        if (REG_DISPCNT & 0x6000) { REG16(0x040000DE) = 0; REG_DISPCNT &= (u16)~0x6000; REG16(0x04000050) = 0; }
+        if (REG_DISPCNT & 0x6000) { REG16(0x040000DE) = 0; REG_DISPCNT &= (u16)~0x6000; REG16(0x04000050) = 0x0400; }   /* back to the radar blend */
         return;
     }
     REG16(0x040000DE) = 0;                                   /* stop DMA 3 */
@@ -373,6 +373,7 @@ int main(void)
     static const u16 radar_pal[16] = { 0, 0x2082, 0x7399, 0x55C1, 0x7FFC, 0x7EBA, 0x13FF, 0x13E4, 0x033F, 0x7D08, 0x4569, 0x3644, 0x3ED8, 0x7FE4, 0x0C7F, 0x7C1F };
     for (int i = 0; i < 16; i++) PAL_OBJ[16 + i] = radar_pal[i];
     REG_DISPCNT = 0x0004 | 0x0400 | 0x1000 | 0x0040;   /* mode 4, BG2, OBJ, 1D */
+    REG16(0x04000050) = 0x0400; REG16(0x04000052) = 13 | (4 << 8);   /* radar blend (BLD_BASE, BLD_ALPHA) */
 #if defined(BENCH) || defined(DEBUG_SWEEP)
     /* benchmark build: drives a fixed route with a fixed game clock (the same game on any hardware),
        times displayed frames BENCH_F0..BENCH_F1 with the real timer, then shows fps x 10 top left */
@@ -451,6 +452,8 @@ int main(void)
         int part = frame_n++ & 3, radar_new = part == 3;
         if (city) { radar_build(radar_buf, part); render_prep(&cam, sprs, nobj); }   /* hidden on the 2D screens */
         while (flip_req) ;
+        /* semi-transparent OBJs (the radar) blend over BG2: BLDCNT 2nd target BG2, no other effect */
+        enum { BLD_BASE = 0x0400, BLD_ALPHA = 13 | (4 << 8) };
         {   /* retail-style screen changes: the shown frame fades to black, the new one fades in
                (hardware brightness, no drawing cost; only when the headlight windows are off) */
             static int scene_last = -1, fade_lv;
@@ -472,7 +475,7 @@ int main(void)
                     copy_radar(radar_buf);
                 }
                 fade_lv -= 3;
-                if (fade_lv <= 0) { fade_lv = 0; REG16(0x04000050) = 0; REG16(0x04000054) = 0; }
+                if (fade_lv <= 0) { fade_lv = 0; REG16(0x04000050) = BLD_BASE; REG16(0x04000054) = 0; }
                 else REG16(0x04000054) = (u16)fade_lv;
             }
             scene_last = sk;
@@ -561,7 +564,8 @@ int main(void)
                 o[0] = (u16)((g_face_y & 255) | 0x2000); o[1] = (u16)((g_face_x & 511) | 0xC000); o[2] = (u16)896;
             } else o[0] = 0x0200;
         }
-        { volatile u16 *o = OAM + 20 * 4; o[0] = hide ? 0x0200 : (u16)(94 & 255); o[1] = (u16)(2 | 0xC000); o[2] = (u16)((512 + 16) | (1 << 12)); }
+        { volatile u16 *o = OAM + 20 * 4; o[0] = hide ? 0x0200 : (u16)((94 & 255) | 0x0400);   /* radar: semi-transparent (v2.12), the street shows through */
+          o[1] = (u16)(2 | 0xC000); o[2] = (u16)((512 + 16) | (1 << 12)); }
         /* OAM retains the nitro bar until the fill level changes. */
         static int last_nitro = -2;
         int level = g_hud.in_car && !hide ? (g_hud.nitro + 62) / 125 : -1;
