@@ -344,6 +344,16 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.10
+
+- **No junk on screen when the street comes back.** The first frame after a story scene (and after
+  menus) showed a stray "TIME 0:00", an empty PRESSURE bar and a 00:00 clock. The HUD now always
+  has its real values, and the radar is complete as the picture fades in (it used to fill in over
+  three frames).
+- **NOS label** beside the nitro bar, so it is clear what the cyan bar is.
+- The gameplay test suite passes again (two checks were out of date: shaded junctions and the
+  v2.3 camera distances).
+
 ## What's new in v2.9
 
 - **Screen fades.** The screen fades to black and back when the scene changes: title to story, story

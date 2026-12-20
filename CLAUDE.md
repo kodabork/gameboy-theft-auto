@@ -446,6 +446,11 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Markers: `FX_BEAM` (append_fx.py, 0 yellow, 1 green; checkerboard body, solid rims, ground ring) replaces `FX_MARKER` in game.c. It is appended after the palette is fixed, so no other sprite changes.
 - ROM: portraits' hardware data (`face_pal`, `face_tiles`) is built only with `-DPORTRAIT_HW` (26 KB); the unused title words `img_sub`/`img_city` are gone. The ROM cap is 30,000,000 bytes.
 
+## Polish (v2.10)
+- `hud_basics()` (game.c, above `meta_update`) fills clock, hp, money, wanted, weapon, timer, pressure and car_hp; called from play and at the start of `meta_update`, so a hand-over frame (dialogue -> play) never draws zeros. The first fade-in frame builds all four radar quarters (gba_main.c).
+- HUD: "NOS" (OBJ text at x 68, y 150) left of the nitro bar while driving.
+- `tools/test_gameplay.sh` passes (street_test accepts shaded junction words `0xff00 + 9 + MAT_TRIM * 8` and the v2.3 on-foot distances).
+
 ## Trades for speed (v2.7, owner allowed tiny trade-offs)
 - Flat hazy walls (`wall_fog` bit 0, render.c) from fog level 24 (about 115 m) instead of 40 (171 m): 603289 -> 593743 busy cycles (frames 313-520, -1.6%). Level 32 (143 m) gave -0.65%.
 - Measured and dropped: walkers behind the camera at half rate (-0.17%, and it changes the bench drive); the radar is already built in quarters over 4 frames; the mixer already runs at 10.5 kHz; drawing mid-distance walls in 4-pixel columns would save under 2% (per-column set-up only; copying a column costs about as much per row as texturing it).
