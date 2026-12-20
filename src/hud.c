@@ -1013,7 +1013,7 @@ FAST_CODE(3) static void radar_compass(u32 *t, int c, int s)
     }
 }
 
-/* Built a quarter of the disc per frame (part 0..3) from values latched at part 0, so the cost is
+/* Built an eighth of the disc per frame (part 0..7; quarters before v2.16) from values latched at part 0, so the cost is
    spread evenly instead of landing on one frame; the finished picture is shown after part 3. */
 #ifdef NEWMAP
 _Static_assert(NM_RADAR_W == 1536 && NM_LEN_RADAR_PIXELS == 1536*768, "wallcol.s radar stride");
@@ -1039,7 +1039,7 @@ IWRAM_ARM void radar_build(u32 *t, int part)
     }
     const int sxx = (SCALE * s) >> 3, sxy = -(SCALE * c) >> 3;     /* per +x radar px (>>14, <<11) */
     const int syx = -(SCALE * c) >> 3, syy = -(SCALE * s) >> 3;    /* per +y radar px */
-    static const s8 ystart[5] = { -29, -14, 0, 14, 30 };
+    static const s8 ystart[9] = { -29, -22, -14, -7, 0, 7, 14, 22, 30 };   /* eighths (v2.16) */
     for (int y = ystart[part]; y < ystart[part + 1]; y++) {
         int ay = y < 0 ? -y : y;
         int xi = span_i[ay], py = 32 + y;
@@ -1066,7 +1066,7 @@ IWRAM_ARM void radar_build(u32 *t, int part)
             trow[(x>>3)*8] |= color << ((x&7)*4);
         }
     }
-    if (part != 3) return;
+    if (part != 7) return;
     radar_compass(t, c, s);
     radar_icons(t, c, s, px0, py0);
 }

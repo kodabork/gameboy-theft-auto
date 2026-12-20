@@ -472,6 +472,11 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Measured but not done (the owner asked for these looks): no near-street edge smoothing (`road_detail` bit 7 off) -10k (-1.7%); the close wall bank is about -1%. Walkers out of view at quarter rate saved nothing measurable.
 - gbaprof: `WORKADDR=<pace_work addr>` histograms the game's own per-frame work, `INCL=a,b,..` with `INCLF=f0-f1` gives inclusive cycles per function, `COUNTPC` also lists callers (`caller` lines), `PROFN=1` records instruction counts instead of cycles. Scratchpad `pace.sh rom elf` runs the standard report.
 
+## Steady rhythm and radar eighths (v2.16, owner: "consistent timing is as important as 30 fps")
+- gba_main.c pacing: `slow_hist` remembers which of the last `PACE_WIN` (20) frames were planned at 3 VBlanks. At `PACE_LOCK` (4) or more, `lock3` alternates slots 2, 3, 2, 3 (`alt`; a frame that needs more takes it and counts as the long slot) until `PACE_CALM` (30) frames in a row were planned at 2 with `PACE_ROOM` (12) scanlines to spare. All four are `-D` overridable. Off on 2D screens.
+- gbaprof with `FLIPMIN` prints `rhythm breaks` (an interval unlike the one two frames back; 2,2,2 and 2,3,2,3 count none) and `cadence changes` / runs of 2s. Standard drive 60-520: v2.15 + radar eighths 90 breaks at 27.26 fps; v2.16 37 breaks at 25.44 fps (downtown 43 -> 24, 27.78 -> 26.08 fps). Tried: a plain 20 fps hold (halves breaks but 23.5 fps), looser locks (LOCK 6 / CALM 15: 26.65 fps downtown, 36 breaks).
+- Radar in eighths: `radar_build` parts 0..7 (`ystart[9]`), shown after part 7; the blip lists are still refreshed every 4th frame (`frame_no & 3`, 7 = 3 mod 4). Downtown 30 fps frames 81% -> 85% before the rhythm rule.
+
 ## Prettier (v2.13; the owner rejected a narrower field of view)
 - `palette_grade` (world.c, ROM, once at boot on `day_pal`, GBA and PC builds): saturation x1.15, contrast x1.06, warm highlights / cool shadows (r +6%, g +2.1%, b -4.8% of luminance - mid); entries 252-255 untouched. `-DPAL_GRADE=0` turns it off. Previews: scratchpad `mk/grade.py` (looks A/B/C; B was chosen).
 - make_photo_textures.py `WALL_AO`: ground-floor tiles get up to 38% darker over their bottom 6 texels (12 in the close bank).

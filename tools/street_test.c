@@ -233,7 +233,7 @@ int main(int argc, char **argv)
             game_update(keys, (f + 1) * TICKS / 30 - f * TICKS / 30);
             game_build_scene(&cam, sprites, &n);
             assert(n >= 0 && n <= MAX_SPRITES);
-            radar_build(radar, f & 3);
+            radar_build(radar, f & 7);
             game_beam(beam, levels, &cam);
             assert(game_tod() == (540 + (f + 1) / 30) % 1440);
         }

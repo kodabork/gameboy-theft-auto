@@ -946,6 +946,21 @@ int main(int argc, char **argv)
                     n++; if (iv > flipmin_at[i]) late++;
                 }
                 printf("frames shown late (interval > planned): %ld of %ld\n", late, n);
+                long brk = 0, p1 = 0, p2 = 0;   /* rhythm breaks: an interval unlike the one two frames back */
+                for (long i = f0 + 1; i <= f1 && i < flips; i++) {
+                    long iv = (long)((flip_cyc[i] - flip_cyc[i - 1] + FRAME_CYC / 2) / FRAME_CYC);
+                    if (p2 && iv != p2) brk++;
+                    p2 = p1; p1 = iv;
+                }
+                printf("rhythm breaks: %ld\n", brk);
+                long sw = 0, prev = 0, run = 0, runs = 0, rsum = 0, rmin = 1 << 30;   /* cadence: changes between 2 and 3 VBlanks, runs of 2s */
+                for (long i = f0 + 1; i <= f1 && i < flips; i++) {
+                    long iv = (long)((flip_cyc[i] - flip_cyc[i - 1] + FRAME_CYC / 2) / FRAME_CYC);
+                    if (prev && iv != prev) sw++;
+                    if (iv == 2) run++; else if (run) { runs++; rsum += run; if (run < rmin) rmin = run; run = 0; }
+                    prev = iv;
+                }
+                printf("cadence changes: %ld, runs of 30 fps frames: %ld (mean %.1f, shortest %ld)\n", sw, runs, runs ? (double)rsum / runs : 0.0, runs ? rmin : 0);
             }
             if (work_addr) {   /* the game's own work measure (scanlines), in tenths of a VBlank */
                 long h[64] = {0}; double sum = 0; long n = 0;

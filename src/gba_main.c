@@ -61,7 +61,20 @@ static u32 now_lines(void)
     do { v = vbl_n; l = REG_VCOUNT; } while (v != vbl_n);
     return v * 228 + (l >= 160 ? l - 160 : l + 68);
 }
-volatile u32 pace_work;   /* last frame's measured work in scanlines (read by gbaprof WORKADDR) */
+volatile u32 pace_work;
+#ifndef PACE_WIN
+#define PACE_WIN 20      /* frames looked back over */
+#endif
+#ifndef PACE_LOCK
+#define PACE_LOCK 4      /* this many 20 fps frames among them: hold 20 fps */
+#endif
+#ifndef PACE_CALM
+#define PACE_CALM 30     /* frames that fit 30 fps with room to spare before going back */
+#endif
+#ifndef PACE_ROOM
+#define PACE_ROOM 12     /* scanlines of room */
+#endif
+static u32 slow_hist; static int lock3, calm, alt;   /* last frame's measured work in scanlines (read by gbaprof WORKADDR) */
 static volatile u8 flipped_this_blank;
 /* buttons are latched at every VBlank, so a quick tap is never lost between game frames */
 volatile u16 key_seen;
@@ -436,6 +449,24 @@ int main(void)
             int lo = city_prev ? 2 : 1;
             if (n < lo) n = lo;
             if (n > 4) n = 4;
+            /* Steady rhythm (v2.16, owner: consistent timing matters as much as 30 fps). Single 20 fps frames
+               among 30 fps ones are fine, but a scene that keeps needing them breaks the rhythm several times a
+               second. Then frames alternate 2 and 3 VBlanks (an even 24 fps, like film on a 60 Hz screen)
+               until the work has fitted 30 fps with room to spare for PACE_CALM frames in a row. */
+            if (city_prev) {
+                slow_hist = (slow_hist << 1 | (n >= 3)) & ((1u << PACE_WIN) - 1);
+                int k = 0; for (u32 h = slow_hist; h; h &= h - 1) k++;
+                if (!lock3 && k >= PACE_LOCK) { lock3 = 1; calm = 0; alt = n >= 3; }
+                if (lock3) {
+                    if (n == 2 && fin + PACE_ROOM <= tk + 2 * 228) calm++; else calm = 0;
+                    if (calm >= PACE_CALM) { lock3 = 0; slow_hist = 0; }
+                    else {
+                        alt ^= 1;                      /* 2, 3, 2, 3 ... */
+                        if (n < 2 + alt) n = 2 + alt;
+                        else if (n > 2 + alt) alt = 1; /* a late one counts as the long slot */
+                    }
+                }
+            } else { lock3 = 0; slow_hist = 0; }
             pace_n = n;
             if (!fixed_clock) dt = n * 273;
             else { n = (dt + 136) / 273; if (n < 1) n = 1; dt = n * 273; }
@@ -495,7 +526,7 @@ int main(void)
         if (city) game_build_scene(&cam, sprs, &nobj); else nobj = 0;
         /* the radar picture goes to its own buffer, so it is built while the last frame may still be
            waiting for its flip (time that would otherwise be spent idle) */
-        int part = frame_n++ & 3, radar_new = part == 3;
+        int part = frame_n++ & 7, radar_new = part == 7;   /* the radar in eighths (v2.16, owner's choice for speed) */
         if (city) { radar_build(radar_buf, part); render_prep(&cam, sprs, nobj); }   /* hidden on the 2D screens */
         t_wait = now_lines();
         while (flip_req) ;
@@ -521,7 +552,7 @@ int main(void)
                 fade_lv = 16;
             } else if (fade_lv > 0 && !(REG_DISPCNT & 0x6000)) {
                 if (fade_lv == 16 && city) {                 /* first frame of the new scene: the whole radar, not a quarter */
-                    for (int q = 0; q < 4; q++) radar_build(radar_buf, q);
+                    for (int q = 0; q < 8; q++) radar_build(radar_buf, q);
                     copy_radar(radar_buf);
                 }
                 fade_lv -= 3;
