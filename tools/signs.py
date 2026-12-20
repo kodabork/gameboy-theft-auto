@@ -182,8 +182,17 @@ def small_sign(img, key):
     start = (img.shape[1] - len(word)*4 + 1)//2
     img[:7, 2:-2] = C(*board)
     img[7, 2:-2] *= .55
-    for i, ch in enumerate(word):
-        for y, bits in enumerate(SMALL_TYPE[ch]):
-            for x in range(3):
-                if int(bits) & (4 >> x):
-                    img[1+y, start+i*4+x] = C(*ink)
+    if os.environ.get('SMALL_SIGN_TEXT') == '1':      # the old 3x5 lettering (aliases on the 2-pixel wall columns)
+        for i, ch in enumerate(word):
+            for y, bits in enumerate(SMALL_TYPE[ch]):
+                for x in range(3):
+                    if int(bits) & (4 >> x):
+                        img[1+y, start+i*4+x] = C(*ink)
+        return
+    # At this size the wall columns can't hold the letters, so the word is a soft ink bar of its length:
+    # a lettered board at a distance instead of broken glyphs
+    b, k = C(*board), C(*ink)
+    x0, x1 = start, start + len(word)*4 - 1
+    img[2:5, x0:x1] = b + (k - b) * 0.75
+    img[1, x0+1:x1-1] = b + (k - b) * 0.35
+    img[5, x0+1:x1-1] = b + (k - b) * 0.35

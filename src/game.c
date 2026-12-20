@@ -143,7 +143,7 @@ AINL int plx(void) { return pl.x >> 8; }
 AINL int ply(void) { return pl.y >> 8; }
 
 static void msg(const char *a, const char *b, int secs) { g_hud.msg1 = a; g_hud.msg2 = b; g_hud.msg_t = secs * TICKS; }
-static void big(const char *t, int color, int secs) { g_hud.big = t; g_hud.big_color = color; g_hud.big_t = secs * TICKS; }
+static void big(const char *t, int color, int secs) { g_hud.big = t; g_hud.big_img = 0; g_hud.big_color = color; g_hud.big_t = secs * TICKS; }
 
 /* ------------------------------------------------------------ traffic */
 static void lane_point(int dir, int road, int cross, int *ox, int *oy)
@@ -1811,7 +1811,7 @@ static void player_hurt(int dmg)
     g_hud.hurt_t = TICKS / 6;
     if (pl.hp <= 0) {
         pl.hp = 0; pl.dead_t = 3 * TICKS; pl.dead_kind = 0;
-        big("WASTED", 0, 3); g_snd.sfx |= SFX_FAIL;
+        big("WASTED", 0, 3); g_hud.big_img = 1; g_snd.sfx |= SFX_FAIL;
         if (pl.in_car < 0) {
             Ped fake; fake.x = pl.x; fake.y = pl.y;
             spray_blood(plx(), ply(), 0, 0); (void)fake;
@@ -3091,7 +3091,7 @@ static void reward(int money, const char *text)
     story_clear();
     pl.money += money;
     g_snd.sfx |= SFX_PASS;
-    big(text, 1, 4);
+    big(text, 1, 4); g_hud.big_img = 3;
     time_left = -1;
     int done = mission;
     mission++; mstate = 0; phase = 0;
@@ -3676,6 +3676,7 @@ static void respawn_player(void)
     for (int i = PED_CREW0; i < PED_MISSION0; i++) peds[i].active = 0;
     if (mstate == 1) mission_fail(arrested ? "BUSTED" : "WASTED");
     big(0, 0, 0);
+    g_hud.scene++;                               /* fade through black to the hospital or station */
 }
 
 /* ------------------------------------------------------------ init */
@@ -4805,7 +4806,7 @@ void game_update(u16 keys, int dt)
             wanted_cool += dt;
             if (wanted_cool > 7 * TICKS) { wanted--; wanted_cool = 0; heat = heat_star[wanted]; }
         }
-        if (pl.arrest_t > TICKS * 6 / 5 && pl.dead_t <= 0) { pl.dead_t = 3 * TICKS; pl.dead_kind = 1; big("BUSTED", 0, 3); g_snd.sfx |= SFX_FAIL; }
+        if (pl.arrest_t > TICKS * 6 / 5 && pl.dead_t <= 0) { pl.dead_t = 3 * TICKS; pl.dead_kind = 1; big("BUSTED", 0, 3); g_hud.big_img = 2; g_snd.sfx |= SFX_FAIL; }
     } else {
         for (int i = 0; i < NPOLICE; i++) {
             Car *c = &cars[SLOT_POLICE0 + i];

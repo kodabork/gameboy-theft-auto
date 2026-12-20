@@ -451,6 +451,28 @@ int main(void)
         int part = frame_n++ & 3, radar_new = part == 3;
         if (city) { radar_build(radar_buf, part); render_prep(&cam, sprs, nobj); }   /* hidden on the 2D screens */
         while (flip_req) ;
+        {   /* retail-style screen changes: the shown frame fades to black, the new one fades in
+               (hardware brightness, no drawing cost; only when the headlight windows are off) */
+            static int scene_last = -1, fade_lv;
+            int sk = g_hud.title ? 1 : g_hud.shop ? 2 : g_hud.mini ? 3 : g_hud.garage_open ? 4 :
+                     (g_hud.cutscene && g_hud.dlg_l1) ? 5 : 0;
+            if ((g_hud.map || g_hud.stats_n || g_hud.menu_n) && scene_last >= 0) sk = scene_last >> 8;   /* menus cut, as before */
+            sk = sk << 8 | (g_hud.scene & 0xFF);
+            if (scene_last >= 0 && sk != scene_last && !(REG_DISPCNT & 0x6000)) {
+                REG16(0x04000050) = 0x00F4;                  /* darken BG2, OBJ, backdrop */
+                for (int y = 2; y <= 16; y += 2) {           /* 8 VBlanks */
+                    while (REG_VCOUNT >= 160) ;
+                    while (REG_VCOUNT < 160) ;
+                    REG16(0x04000054) = (u16)y;
+                }
+                fade_lv = 16;
+            } else if (fade_lv > 0 && !(REG_DISPCNT & 0x6000)) {
+                fade_lv -= 3;
+                if (fade_lv <= 0) { fade_lv = 0; REG16(0x04000050) = 0; REG16(0x04000054) = 0; }
+                else REG16(0x04000054) = (u16)fade_lv;
+            }
+            scene_last = sk;
+        }
         u16 *back = (REG_DISPCNT & 0x0010) ? PAGE0 : PAGE1;
         int hide = g_hud.title || g_hud.dlg_l1 || g_hud.menu_n || g_hud.shop || g_hud.mini || g_hud.stats_n || g_hud.map || g_hud.garage_open;
         int pitch = !hide && !g_hud.in_car;

@@ -660,10 +660,10 @@ void hud_draw(u16 *fb)
     if (g_hud.dlg_l1) {                          /* story dialogue: RPG-style box with the speaker's portrait */
         /* portraits are switched off until there is art the owner likes (SHOW_PORTRAITS) */
         int face = SHOW_PORTRAITS ? face_of(g_hud.dlg_who) : -1;
-        if (g_hud.cutscene) rect(0, 0, 240, 12, COL_BLACK);
+        if (g_hud.cutscene) { rect(0, 0, 240, 12, COL_BLACK); rect(0, 12, 240, 1, WPAL(MAT_ASPHALT, 0, 0)); }
         rect(0, 107, 240, 53, COL_BLACK);
         rect(0, 107, 240, 1, WPAL(MAT_GLASS, 0, 0));
-        rect(0, 107, 40, 1, COL_YELLOW);
+        rect(0, 158, 240, 1, WPAL(MAT_ASPHALT, 0, 0));
         int tx = 8, width = 37;
         if (face >= 0) {
             /* 64x64 portrait in a white frame, standing a little above the box like an RPG */
@@ -676,11 +676,18 @@ void hud_draw(u16 *fb)
 #endif
             tx = 74; width = 27;
         }
-        if (g_hud.dlg_who && g_hud.dlg_who[0]) text(tx, 112, g_hud.dlg_who, COL_YELLOW, 1);
+        if (g_hud.dlg_who && g_hud.dlg_who[0]) {     /* the speaker, with the pause menu's yellow accents */
+            int w = text_width(g_hud.dlg_who, 1) + 12;
+            rect(tx - 8, 108, 3, 11, COL_YELLOW);
+            rect(tx - 8, 107, w, 1, COL_YELLOW);
+            rect(tx - 5, 119, w - 3, 1, WPAL(MAT_ASPHALT, 0, 0));
+            text(tx, 110, g_hud.dlg_who, COL_YELLOW, 1);
+        }
         EWRAM_BSS static char lines[3][40];
         int n = wrap_lines(g_hud.dlg_l1, g_hud.dlg_l2, width, lines);
         for (int i = 0; i < n; i++) text(tx, 123 + i * 10, lines[i], COL_WHITE, 1);
-        text(228, 150, ">", COL_YELLOW, 1);
+        static u8 bob;                           /* the "next page" arrow bobs */
+        text(228, 148 + ((++bob >> 4) & 1), ">", COL_YELLOW, 1);
         return;
     }
     if (g_hud.mini) {                            /* bowling / pool, and its pause menu on top */
@@ -749,7 +756,13 @@ void hud_draw(u16 *fb)
         city_pause();
         return;
     }
-    if (g_hud.radio_t > 0 && g_hud.radio_name) text_center(4, g_hud.radio_name, COL_YELLOW, 1);   /* radio station */
+    if (g_hud.radio_t > 0 && g_hud.radio_name) {   /* radio station: centred, but clear of the clock and the weapon icon */
+        int w = text_width(g_hud.radio_name, 1), x = 120 - w / 2;
+        int lim = (g_hud.weapon >= 0 && g_hud.car_hp < 0) ? 237 - 7 * 5 - 4 - 32 - 4 : 196;
+        if (x + w > lim) x = lim - w;
+        if (x < 2) x = 2;
+        text(x, 4, g_hud.radio_name, COL_YELLOW, 1);
+    }
     /* GTA-style cluster, flush with the right edge: clock, money, health (and the car), stars stacked in
        one column the width of the money; the weapon icon and ammo sit to its left while on foot */
     {
@@ -811,7 +824,11 @@ void hud_draw(u16 *fb)
         if (g_hud.msg1) text_center(42, g_hud.msg1, COL_WHITE, 1);       /* up in the sky, off the road */
         if (g_hud.msg2) text_center(51, g_hud.msg2, COL_WHITE, 1);
     }
-    if (g_hud.big_t > 0 && g_hud.big) text_center(64, g_hud.big, g_hud.big_color ? COL_YELLOW : COL_RED, 2);
+    if (g_hud.big_t > 0 && g_hud.big_img) {         /* pre-drawn banner (WASTED, BUSTED, MISSION PASSED) */
+        const Img *im = g_hud.big_img == 1 ? &img_wasted : g_hud.big_img == 2 ? &img_busted : &img_passed;
+        blit_img(im, (240 - im->w) / 2, 56);
+        if (g_hud.big_img == 3 && g_hud.big) text_center(56 + im->h + 3, g_hud.big, COL_WHITE, 1);   /* the job and its pay */
+    } else if (g_hud.big_t > 0 && g_hud.big) text_center(64, g_hud.big, g_hud.big_color ? COL_YELLOW : COL_RED, 2);
 }
 
 /* ------------------------------------------------------------- radar */

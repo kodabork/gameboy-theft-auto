@@ -719,6 +719,14 @@ static void dump_page(long fl)
             if (ci) scr[sy][sx] = *(u16 *)&pal[0x200 + bank * 32 + ci * 2];
         }
     }
+    {   u16 bc = *(u16 *)&io[0x50]; int Y = *(u16 *)&io[0x54] & 31; if (Y > 16) Y = 16;
+        if (((bc >> 6) & 3) == 3 && Y)                /* brightness decrease (screen fades) */
+            for (int i = 0; i < 240 * 160; i++) {
+                u16 c = scr[i / 240][i % 240]; int cr = c & 31, cg = (c >> 5) & 31, cb = (c >> 10) & 31;
+                cr -= cr * Y / 16; cg -= cg * Y / 16; cb -= cb * Y / 16;
+                scr[i / 240][i % 240] = (u16)(cr | cg << 5 | cb << 10);
+            }
+    }
     for (int i = 0; i < 240 * 160; i++) {
         u16 c = scr[i / 240][i % 240];
         u8 px[3] = { (u8)((c & 31) << 3), (u8)(((c >> 5) & 31) << 3), (u8)(((c >> 10) & 31) << 3) };
