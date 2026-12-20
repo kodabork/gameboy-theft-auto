@@ -110,7 +110,7 @@ int main(int argc, char **argv)
                     }
                     assert(~c == word && word < NM_N_SEGS);
                 } else if (c == NM_JUNCTION) {
-                    assert(word == 0xff00 + 9 + MAT_ASPHALT * 8);
+                    if (word != 0xff00 + 9 + MAT_ASPHALT * 8 && word != 0xff00 + 9 + MAT_TRIM * 8) {   /* plain, or in a building's shadow */ printf("junction word %x at %d,%d expect %x\n", word, x, y, 0xff00 + 9 + MAT_ASPHALT * 8); exit(1); }
                 } else {
                     /* ARM samples the cell origin for mowing stripes and noise. */
                     static const int mat[] = { MAT_CONCRETE, MAT_WATER, MAT_GRASS, MAT_SAND,
@@ -353,7 +353,7 @@ int main(int argc, char **argv)
         for (foot_view = VIEW_CLOSE; foot_view < VIEW_COUNT; foot_view++) {
             /* Let the boom settle after changing zoom. */
             for (int i = 0; i < 30; i++) game_build_scene(&camera, scene, &count);
-            assert(camera.focus_z == M(5) + foot_view * M(1.25));
+            assert(camera.focus_z == M(5) + foot_view * M(0.625));   /* v2.3 distances: 5, 5.625, 6.25 m */
             assert((camera.h - ground_h(plx(), ply())) * 5 == camera.focus_z * 2);
             for (int down = 0; down < 2; down++) {
                 pl.dead_t = down*TICKS; pl.dead_kind = 0;
