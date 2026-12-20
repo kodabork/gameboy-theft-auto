@@ -61,6 +61,7 @@ static u32 now_lines(void)
     do { v = vbl_n; l = REG_VCOUNT; } while (v != vbl_n);
     return v * 228 + (l >= 160 ? l - 160 : l + 68);
 }
+volatile u32 pace_work;   /* last frame's measured work in scanlines (read by gbaprof WORKADDR) */
 static volatile u8 flipped_this_blank;
 /* buttons are latched at every VBlank, so a quick tap is never lost between game frames */
 volatile u16 key_seen;
@@ -574,7 +575,7 @@ int main(void)
            at least three full scanlines for the display to restart safely. */
         flip_min = (u8)(city && pace_n < 2 ? 2 : pace_n);   /* 3D play at most 30 fps; 2D screens up to 60 */
         city_prev = city;
-        r_ln[1] = r_ln[0]; r_ln[0] = now_lines() - t_go;
+        r_ln[1] = r_ln[0]; r_ln[0] = now_lines() - t_go; pace_work = g_ln[0] + r_ln[0];
         flip_req = 1;
         unsigned line = REG_VCOUNT;
         if (line >= 161 && line <= 224 && flip_req && !flipped_this_blank && vbl_n - flip_vbl >= flip_min) {

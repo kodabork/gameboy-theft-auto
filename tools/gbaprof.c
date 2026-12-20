@@ -42,7 +42,7 @@ static int vblank_done;
 static u32 trace_car;
 static int car_state[100000][4];
 static int frame_hash, check_gaps, check_flips;
-static long flips; static u64 flip_cyc[100000], wait_cyc[100000]; static u64 wait_acc; static u32 wait_lo, wait_hi; static u32 count_pc, count_n, count_at[100000]; static u32 flipmin_addr; static u8 flipmin_at[100000];
+static long flips; static u64 flip_cyc[100000], wait_cyc[100000]; static u64 wait_acc; static u32 wait_lo, wait_hi; static u32 count_pc, count_n, count_at[100000]; static u32 flipmin_addr; static int prof_count; static int ncall; static u32 call_lr[256], call_n[256]; static long incl_f0, incl_f1 = 1L << 30; static int incl_n, incl_on[8]; static u32 incl_pc[8], incl_ret[8]; static u64 incl_c0[8], incl_acc[8], incl_calls[8]; static u8 flipmin_at[100000]; static u32 work_addr; static u16 work_at[100000];
 static u32 rd8n(u32 a);
 static u32 min_sp = 0xFFFFFFFF, min_isp = 0xFFFFFFFF, min_sp_pc, min_sp_lr; static u8 min_stack[0x800];
 static u32 callee_addr; static u32 call_hist[1000000]; static long ncall_hist;
@@ -163,7 +163,7 @@ static void io_wr16(u32 a, u16 v)
                 if (flips && previous == cycles / FRAME_CYC) fatal("two flips in VBlank, line", line);
                 previous = cycles / FRAME_CYC;
             }
-            if (flips < 100000) { flip_cyc[flips] = cycles; wait_cyc[flips] = wait_acc; count_at[flips] = count_n; if (flipmin_addr) flipmin_at[flips] = (u8)rd8n(flipmin_addr); }
+            if (flips < 100000) { flip_cyc[flips] = cycles; wait_cyc[flips] = wait_acc; count_at[flips] = count_n; if (flipmin_addr) flipmin_at[flips] = (u8)rd8n(flipmin_addr); if (work_addr) work_at[flips] = (u16)(rd8n(work_addr) | rd8n(work_addr + 1) << 8); }
             if (check_gaps) {
                 static const u32 begin[] = {0x9600, 0x13600, 0x16080};
                 static const u32 end[] = {0xA000, 0x14000, 0x17000};
@@ -802,6 +802,10 @@ int main(int argc, char **argv)
     /* For targeted profiling keep one frame of samples until its duration
        is known. Use the same flip indices as the HIST summary below. */
     long min_vbl = getenv("PROF_MIN_VBLANKS") ? atol(getenv("PROF_MIN_VBLANKS")) : 0;
+    prof_count = getenv("PROFN") != 0;
+    if (getenv("INCLF")) sscanf(getenv("INCLF"), "%ld-%ld", &incl_f0, &incl_f1);
+    if (getenv("INCL")) { char *q = getenv("INCL"); while (*q && incl_n < 8) { incl_pc[incl_n++] = (u32)strtoul(q, &q, 16) & ~1u; if (*q == ',') q++; } }
+    if (getenv("WORKADDR")) work_addr = (u32)strtoul(getenv("WORKADDR"), 0, 16);
     if (getenv("FLIPMIN")) flipmin_addr = (u32)strtoul(getenv("FLIPMIN"), 0, 16);
     if (getenv("COUNTPC")) count_pc = (u32)strtoul(getenv("COUNTPC"), 0, 16) & ~1u;
     long max_vbl = getenv("PROF_MAX_VBLANKS") ? atol(getenv("PROF_MAX_VBLANKS")) : 1000000;
@@ -849,7 +853,11 @@ int main(int argc, char **argv)
             arm_step(op, pc);
         }
         if (wait_hi && pc >= wait_lo && pc < wait_hi) wait_acc += cycles - c0;
-        if (count_pc && pc == count_pc) count_n++;
+        if (count_pc && pc == count_pc) { count_n++; if (flips > incl_f0 && flips <= incl_f1) { u32 l = r[14] & ~1u; int q; for (q = 0; q < ncall && call_lr[q] != l; q++) ; if (q == ncall && ncall < 256) call_lr[ncall++] = l; if (q < 256) call_n[q]++; } }
+        if (incl_n) for (int q = 0; q < incl_n; q++) {   /* INCL=a,b,..: inclusive cycles of these functions */
+            if (!incl_on[q] && pc == incl_pc[q]) { incl_on[q] = 1; incl_ret[q] = r[14] & ~1u; incl_c0[q] = c0; }
+            else if (incl_on[q] && pc == incl_ret[q]) { incl_on[q] = 0; if (flips > incl_f0 && flips <= incl_f1) { incl_acc[q] += c0 - incl_c0[q]; incl_calls[q]++; } }
+        }
         if (profp && (!min_vbl || (frame > first && frame <= last))) {
             u64 *counter = NULL;
             if ((pc >> 24) >= 8) {
@@ -858,7 +866,7 @@ int main(int argc, char **argv)
             } else if ((pc >> 24) == 3) counter = hiw + ((pc & 0x7FFF) >> 1);
             else if ((pc >> 24) == 6) counter = hvideo + (vptr(pc) - vram) / 2;
             if (counter && c0 >= prof_from) {
-                if (!min_vbl) *counter += cycles - c0;
+                if (!min_vbl) *counter += prof_count ? 1 : cycles - c0;
                 else {
                     if (used == capacity) {
                         /* Bound memory if the game hangs without flipping. */
@@ -867,7 +875,7 @@ int main(int argc, char **argv)
                         samples = realloc(samples, capacity * sizeof(*samples));
                         if (!samples) { perror("frame profile"); return 1; }
                     }
-                    samples[used++] = (struct Sample){counter, cycles - c0};
+                    samples[used++] = (struct Sample){counter, prof_count ? 1 : cycles - c0};
                 }
             }
             if (min_vbl && frame != flips) {
@@ -936,6 +944,14 @@ int main(int argc, char **argv)
                 }
                 printf("frames shown late (interval > planned): %ld of %ld\n", late, n);
             }
+            if (work_addr) {   /* the game's own work measure (scanlines), in tenths of a VBlank */
+                long h[64] = {0}; double sum = 0; long n = 0;
+                for (long i = f0 + 1; i <= f1 && i < flips; i++) { int b = work_at[i] * 10 / 228; if (b > 63) b = 63; h[b]++; sum += work_at[i]; n++; }
+                printf("work per frame (VBlanks):"); for (int b = 0; b < 64; b++) if (h[b]) printf(" %d.%d:%ld", b / 10, b % 10, h[b]);
+                printf("  mean %.3f\n", n ? sum / n / 228 : 0);
+            }
+            for (int q = 0; q < ncall; q++) printf("caller %08x %u\n", call_lr[q], call_n[q]);
+            for (int q = 0; q < incl_n; q++) printf("incl %08x: %llu calls, %llu cycles total (whole run)\n", incl_pc[q], (unsigned long long)incl_calls[q], (unsigned long long)incl_acc[q]);
             if (bn) printf("mean busy cycles per frame: %llu (%.2f fps if never idle)\n", (unsigned long long)(bsum / bn), 16777216.0 * bn / (double)bsum);
             printf("busy per frame (VBlanks): "); for (int b = 0; b < 80; b++) if (bh[b]) printf(" %d.%d:%ld", b / 10, b % 10, bh[b]); printf("\n");
         }

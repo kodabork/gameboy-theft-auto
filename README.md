@@ -344,6 +344,11 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.15
+- More downtown frames at 30 fps: on the standard downtown drive 81% of frames now run at 30 fps (v2.14: 77%), and the rest are evenly timed 20 fps frames.
+- Traffic behind or well beside the camera is updated half as often, like distant traffic (you can't see the difference).
+- Far walls switch to their flat hazy look from about 77 m instead of 115 m (barely visible: the haze is already heavy there).
+
 ## What's new in v2.14
 - Smoother frame timing. Each frame now picks its screen time ahead (2 refreshes = 30 fps, 3 = 20 fps when the view is very busy) and moves the world by exactly that much. Before, the game mixed 60, 30 and 20 fps frames and moved things by the *previous* frame's time, which made motion stutter even at a high frame rate.
 - 3D play never runs faster than 30 fps, so the pace stays even; menus and shops still run at up to 60.

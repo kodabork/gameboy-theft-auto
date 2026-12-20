@@ -1486,6 +1486,17 @@ FAST_CODE(1) static void pack_car_positions(void)
     }
 }
 
+/* the last camera, for game logic: actors well outside the view can be updated less often (v2.15) */
+static int vw_x, vw_y, vw_c, vw_s, vw_ok;
+static inline int out_of_view(int x, int y)
+{
+    if (!vw_ok) return 0;
+    int dx = x - vw_x, dy = y - vw_y;
+    int z = (dx * vw_c + dy * vw_s) >> 14;
+    if (z < -M(6)) return 1;                                   /* behind the camera */
+    int xs = (dx * vw_s - dy * vw_c) >> 14;
+    return __builtin_abs(xs) * FX > (z > 0 ? z : 0) * 95 + M(10) * FX;   /* well off either side */
+}
 FAST_CODE(2) static void update_peds(int dt0)
 {
     {   /* a street person who could not be placed (no sidewalk within reach: a bridge, the sea, a highway)
@@ -4675,7 +4686,7 @@ FAST_CODE(3) static void update_cars(u16 keys, int dt, int pbx, int pby, u16 *md
         if (i == pl.in_car) drive(c, keys, dt);
         else if (c->ai == AI_TRAFFIC) {
             int distance = car_distance[i];
-            int far = distance > M(80);
+            int far = distance > M(80) || (distance > M(25) && out_of_view(c->x >> 8, c->y >> 8));   /* distant or unseen traffic: half rate */
             if (far && ((frame_no + i) & 1)) continue;          /* distant traffic: half rate */
             int dts = far ? dt * 2 : dt;
             if (i >= SLOT_TRAFFIC0 && i < SLOT_TRAFFIC0 + NTRAFFIC && distance > M(150)) {
@@ -5509,6 +5520,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     }
 
     sp = out; nsp = 0; cm = cam;
+    vw_x = cam->x; vw_y = cam->y; vw_c = cam->c; vw_s = cam->s; vw_ok = 1;
     /* Project the subject directly on the camera axis. Reconstructing it
        from integral world coordinates makes it wobble as the boom turns. */
     int chase = gstate != GS_TITLE && !(gstate == GS_DIALOG && cut_on);

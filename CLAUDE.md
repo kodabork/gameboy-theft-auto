@@ -465,6 +465,13 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Before: VBlanks per frame 1:145 2:239 3:75 with the step lagging a frame. After: 2:362 3:97, 3 of 460 frames late (`FLIPMIN=<flip_min addr>` in gbaprof counts them). On foot 2:253 3:47, none late.
 - gbaprof: `BUSYLIST=n` lists frames busy >= n/10 VBlanks (with `WAITPC`), `COUNTPC=addr` counts hits per frame, `PROF_MAX_VBLANKS`. Busy over 2 VBlanks on the downtown drive (frames 313-520 mean 611k cycles) is steady work, not spikes: more speed there means fewer 20 fps frames.
 
+## Downtown speed (v2.15)
+- Measured on the downtown part of the drive (frames 313-520, FIXDT 819): work per frame averages 2.16 VBlanks (2.13 at a realistic 546 dt); every frame at 30 fps needs under 2.0. Inclusive per frame: render_frame 426k (buildings 202k, sprites 68k, ground and sky ~156k), game_update 99k (85k at dt 546: fewer car substeps), game_build_scene 33k, render_prep 25k, radar_build 17k, sound 18k (the drive has gunfire).
+- Wall texels: 9.6k wall rows a frame; the row loops are near their minimum (a ROM texel load on most rows). Setup is spread thin. Ground near rows: the zone table lookup is an EWRAM ldrb (5-6 cycles); IWRAM, VRAM and EWRAM are all full (golf's `govh` 38 KB could be shared with city-only tables if ever needed).
+- Done: traffic out of view (`out_of_view`, game.c, from the last camera: behind by 6 m or 10 m beyond the side edges) and over 25 m runs at half rate like traffic over 80 m (-2.3k). Hazy flat walls from fog level 16 (77 m) instead of 24 (-8k, -1.4%). Result: VBlanks per frame 2:168 3:39 downtown (v2.14 2:159 3:48).
+- Measured but not done (the owner asked for these looks): no near-street edge smoothing (`road_detail` bit 7 off) -10k (-1.7%); the close wall bank is about -1%. Walkers out of view at quarter rate saved nothing measurable.
+- gbaprof: `WORKADDR=<pace_work addr>` histograms the game's own per-frame work, `INCL=a,b,..` with `INCLF=f0-f1` gives inclusive cycles per function, `COUNTPC` also lists callers (`caller` lines), `PROFN=1` records instruction counts instead of cycles. Scratchpad `pace.sh rom elf` runs the standard report.
+
 ## Prettier (v2.13; the owner rejected a narrower field of view)
 - `palette_grade` (world.c, ROM, once at boot on `day_pal`, GBA and PC builds): saturation x1.15, contrast x1.06, warm highlights / cool shadows (r +6%, g +2.1%, b -4.8% of luminance - mid); entries 252-255 untouched. `-DPAL_GRADE=0` turns it off. Previews: scratchpad `mk/grade.py` (looks A/B/C; B was chosen).
 - make_photo_textures.py `WALL_AO`: ground-floor tiles get up to 38% darker over their bottom 6 texels (12 in the close bank).
