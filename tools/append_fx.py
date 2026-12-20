@@ -146,6 +146,36 @@ for k in range(6):
     mixw = np.clip((k - 1.5) / 3.5 + (1 - hot) * 0.6, 0, 1)[..., None] if k > 1 else np.zeros_like(hot)[..., None]
     col = (fire * (1 - mixw) + smoke * mixw).astype(np.float32)
     add_image(col, mask, -S // 2, -S * 3 // 4, int(0.05 * 16 * 256))
+def beam(c, W_=24, H_=120, RH=7, core=None, rimc=None, ringc=None):
+    """a light column: steady checkerboard body (no noisy dither), solid rims, a glowing ring on the ground"""
+    c = np.array(c, np.float32)
+    H = H_ + RH // 2 + 1
+    j, i = np.mgrid[0:H, 0:W_]
+    xr = np.abs(i - W_ / 2 + 0.5) / (W_ / 2)
+    t = j / H_                                           # 0 top .. 1 ground
+    body = (j < H_) & (xr <= 1.0)
+    chk = ((i + j) & 1) == 0
+    sparse = ((i & 1) == 0) & ((j & 1) == 0)
+    m = body & np.where(t > 0.45, chk, np.where(t > 0.15, sparse, sparse & (((i + j) >> 1) & 1 == 0)))
+    rim = body & (xr > 0.80) & (t > 0.25) & (chk | (t > 0.6))
+    m |= rim
+    col = np.zeros((H, W_, 3), np.float32); col[:] = c * 0.85
+    col[xr < 0.45] = np.minimum(c * 1.15 + 0.15, 1) if core is None else core   # bright core
+    col[rim] = c * 0.65 if rimc is None else rimc
+    # the ring where it meets the ground
+    cy = H_ - 1
+    ex = (i - W_ / 2 + 0.5) / (W_ / 2); ey = (j - cy) / (RH / 2)
+    rr = np.sqrt(ex ** 2 + ey ** 2)
+    ring = (rr <= 1.0) & (rr > 0.62)
+    m |= ring
+    col[ring] = np.minimum(c * 1.2 + 0.25, 1) if ringc is None else ringc
+    col[ring & (j > cy)] = c * 0.9 if rimc is None else rimc                         # front of the ring a little darker
+    return col, m, -W_ // 2, -cy - 1
+begin('FX_BEAM')                          # v2.9 job and door markers: 0 yellow, 1 green (FX_MARKER's speckled beams stay unused)
+G = np.array((66, 156, 74), np.float32) / 255           # the sprite palette's brightest green: paler greens map to grey
+for c, kw in (((1.0, 0.82, 0.10), {}), (tuple(G * 0.92), dict(core=G, rimc=np.array((41, 82, 41), np.float32) / 255, ringc=G))):
+    col, m, ox, oy = beam(c, **kw)
+    add_image(col, m, ox, oy, int(0.035 * 16 * 256))
 print('rendered', len(table), flush=True)
 open(bfile, 'wb').write(blob)
 head, rest = csrc.split('const SprFrame spr_frames', 1)

@@ -43,7 +43,7 @@ typedef struct {
     int clock_min;                               /* time of day for the HUD clock */     /* pause menu > STATS page */
     const char *dlg_who, *dlg_l1, *dlg_l2;       /* story dialogue page */
     int cutscene;                                /* letterbox the dialogue */
-    int big_img;                                 /* banner art for the big text: 1 WASTED, 2 BUSTED, 3 MISSION PASSED */
+    int big_img;                                 /* banner art for the big text: 1 WASTED, 2 BUSTED, 3 MISSION PASSED, 4 FAILED */
     int scene;                                   /* bumped when the view jumps (respawn): the screen fades */
     const char *radio_name; int radio_t;         /* station name, shown briefly after a change */
 #define MAX_PK_BLIPS 16

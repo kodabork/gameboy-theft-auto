@@ -21,4 +21,5 @@ extern const Img img_mtitle;
 extern const Img img_wasted;
 extern const Img img_busted;
 extern const Img img_passed;
+extern const Img img_failed;
 #endif

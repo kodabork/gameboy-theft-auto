@@ -276,6 +276,7 @@ if __name__ == '__main__':
         L = lab_(img.reshape(-1, 3))
         hosts.append(GI[((L[:, None, :] - lab_(GP)[None]) ** 2).sum(-1).argmin(1)].reshape(OUT, OUT))
         print('%-6s %3d colours' % (name, len(uniq)))
+    out.append('#ifdef PORTRAIT_HW   /* hardware portraits are off (gba_main PORTRAIT_TILES): leave 26 KB out of the ROM */')
     out.append('const u16 face_pal[NFACES][160] = {')
     for p_ in pals: out.append('  { ' + ','.join(str(v) for v in p_) + ' },')
     out.append('};')
@@ -285,6 +286,7 @@ if __name__ == '__main__':
         for i in range(0, len(w), 8): out.append('    ' + ','.join('0x%08X' % v for v in w[i:i + 8]) + ',')
         out.append('  },')
     out.append('};')
+    out.append('#endif')
     out.append('#ifdef HOST   /* the PC build draws them into the framebuffer with the game palette */')
     for (name, _), idx_ in zip(CAST, hosts):
         out.append('static const u8 face_%s_px[%d] = {' % (name.lower(), OUT * OUT))

@@ -721,7 +721,15 @@ void hud_draw(u16 *fb)
         blit_img(clerk_img[t][pose], clerk_pos[t][pose][0], clerk_pos[t][pose][1]);
         blit_img(front_img[t], 0, front_y[t]);
         if (t == 6 && g_hud.floor_mode) { floor_draw(); return; }
-        shade_band(98, 160);
+        {   /* the counter menu: a solid panel with the pause menu's accents */
+            const int ink = WPAL(MAT_GLASS, 0, 0);
+            rect(0, 98, 240, 62, COL_BLACK);
+            rect(0, 98, 240, 1, ink);
+            rect(0, 98, text_width(g_hud.shop_name, 1) + 12, 1, COL_YELLOW);
+            rect(0, 99, 3, 10, COL_YELLOW);
+            rect(0, 148, 240, 1, WPAL(MAT_ASPHALT, 0, 0));
+            if (g_hud.menu_n) rect(4, 110 + g_hud.menu_sel * 8, 232, 9, ink);
+        }
         text_f(6, 101, g_hud.shop_name, COL_YELLOW, 1);
         buf[0] = '$'; fmt_int(buf + 1, g_hud.money);
         text_f(234 - text_width(buf, 1), 101, buf, COL_WHITE, 1);
@@ -825,9 +833,10 @@ void hud_draw(u16 *fb)
         if (g_hud.msg2) text_center(51, g_hud.msg2, COL_WHITE, 1);
     }
     if (g_hud.big_t > 0 && g_hud.big_img) {         /* pre-drawn banner (WASTED, BUSTED, MISSION PASSED) */
-        const Img *im = g_hud.big_img == 1 ? &img_wasted : g_hud.big_img == 2 ? &img_busted : &img_passed;
+        static const Img *const ban[4] = { &img_wasted, &img_busted, &img_passed, &img_failed };
+        const Img *im = ban[(g_hud.big_img - 1) & 3];
         blit_img(im, (240 - im->w) / 2, 56);
-        if (g_hud.big_img == 3 && g_hud.big) text_center(56 + im->h + 3, g_hud.big, COL_WHITE, 1);   /* the job and its pay */
+        if (g_hud.big_img >= 3 && g_hud.big) text_center(56 + im->h + 3, g_hud.big, COL_WHITE, 1);   /* the job and its pay, or why it failed */
     } else if (g_hud.big_t > 0 && g_hud.big) text_center(64, g_hud.big, g_hud.big_color ? COL_YELLOW : COL_RED, 2);
 }
 

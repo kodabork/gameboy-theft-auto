@@ -3108,7 +3108,7 @@ static void story_after(int done);
 static void mission_fail(const char *why)
 {
     story_clear();
-    big(why, 0, 3);
+    big(why, 0, 3); g_hud.big_img = 4;
     g_snd.sfx |= SFX_FAIL;
     mstate = 0; time_left = -1; phase = 0;
     for (int i = 0; i < 3; i++) { int s = gang_slot[i]; if (cars[s].active && pl.in_car != s) cars[s].active = 0; }
@@ -3674,8 +3674,8 @@ static void respawn_player(void)
 #endif
     for (int i = 0; i < NPOLICE; i++) cars[SLOT_POLICE0 + i].active = 0;
     for (int i = PED_CREW0; i < PED_MISSION0; i++) peds[i].active = 0;
-    if (mstate == 1) mission_fail(arrested ? "BUSTED" : "WASTED");
-    big(0, 0, 0);
+    if (mstate == 1) mission_fail(arrested ? "BUSTED" : "WASTED");   /* MISSION FAILED shows as the screen fades in */
+    else big(0, 0, 0);
     g_hud.scene++;                               /* fade through black to the hospital or station */
 }
 
@@ -5367,7 +5367,7 @@ static void scene_doors(void)
         int x = shops[i].x, y = shops[i].y;
         if ((unsigned)(x - cam->x + M(45)) > 2u*M(45) ||
             (unsigned)(y - cam->y + M(45)) > 2u*M(45)) continue;
-        if (view_dist(x,y,0) >= 0) push(x,y,FX_MARKER+1);
+        if (view_dist(x,y,0) >= 0) push(x,y,FX_BEAM+1);
     }
 }
 
@@ -5632,7 +5632,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     for (int i = 0; i < MAX_FLASH; i++)
         if (flashes[i].t > 0) push_h(flashes[i].x, flashes[i].y, FX_FLASH, flashes[i].h);
     /* mission markers and checkpoints */
-    if (mk_col >= 0 && pl.dead_t <= 0 && !cut_on && view_dist(mk_x, mk_y, 0) >= 0) push(mk_x, mk_y, FX_MARKER + mk_col);
+    if (mk_col >= 0 && pl.dead_t <= 0 && !cut_on && view_dist(mk_x, mk_y, 0) >= 0) push(mk_x, mk_y, FX_BEAM + mk_col);
     if (!cut_on) scene_doors();
     for (int slot = 0; slot < nsmoking; slot++) {
         int i = smoking[slot];

@@ -344,6 +344,22 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.9
+
+- **Screen fades.** The screen fades to black and back when the scene changes: title to story, story
+  scenes in and out, walking into a shop or a minigame, the garage, and coming round at the hospital or
+  police station. Done with the Game Boy's brightness hardware, so it costs no frame rate.
+- **Big banners.** WASTED, BUSTED, MISSION PASSED (with the job and its pay underneath) and MISSION
+  FAILED (with the reason) appear as bold outlined lettering, like the title menu. Dying during a job
+  now shows MISSION FAILED after the respawn instead of nothing.
+- **Tidier dialogue box and shop menus.** The speaker's name has yellow accents, the "next" arrow
+  bobs, and the shop counter menu is a solid panel with a highlighted row instead of a dotted band.
+- **Radio name no longer runs into the weapon icon** next to the clock on foot.
+- **Cleaner distant shop signs.** Far signs show a clean board with a soft line of lettering instead of
+  broken letter fragments (the walls are drawn in 2-pixel columns, which cut the tiny letters apart).
+- **New job and door markers.** A glowing column with a ring on the ground replaces the speckled beam.
+- The unused cutscene portraits are left out of the ROM (26 KB).
+
 ## What's new in v2.8
 
 - **Easier-to-read text.** Mission messages and other HUD text have a full dark outline instead of a

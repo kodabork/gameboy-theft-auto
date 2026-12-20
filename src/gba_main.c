@@ -547,11 +547,13 @@ int main(void)
             volatile u16 *o = OAM + 127 * 4;
             /* The portrait's tiles (384..511) hold code (gba.ld GAP3) while portraits are off. */
             if (PORTRAIT_TILES && g_face >= 0) {
+#if PORTRAIT_TILES                               /* the face data is built only with -DPORTRAIT_HW */
                 if (g_face != face_loaded) {
                     for (int i = 0; i < 64 * 16; i++) OBJ_TILES[384 * 8 + i] = face_tiles[g_face][i];
                     for (int i = 0; i < 160; i++) PAL_OBJ[96 + i] = face_pal[g_face][i];
                     face_loaded = g_face;
                 }
+#endif
                 o[0] = (u16)((g_face_y & 255) | 0x2000); o[1] = (u16)((g_face_x & 511) | 0xC000); o[2] = (u16)896;
             } else o[0] = 0x0200;
         }
