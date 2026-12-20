@@ -352,7 +352,7 @@ int main(void)
     render_init();
     for (int i = 0; i < 256; i++) PAL_BG[i] = pal[i];
     EWRAM_BSS static u16 day_pal[256];
-    for (int i = 0; i < 256; i++) day_pal[i] = pal[i];
+    for (int i = 0; i < 256; i++) day_pal[i] = pal[i]; palette_grade(day_pal);
     int tod_shown = -1;
     for (int i = 0; i < 128; i++) set_sprite(i, 0, 0, -1);
     make_tiles();

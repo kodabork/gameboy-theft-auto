@@ -38,7 +38,7 @@ int main(int argc, char **argv)
     { FILE *xf = fopen("../build/textures.bin", "rb"); fread(tex_pixels, 1, sizeof tex_pixels, xf); fclose(xf); }
     FILE *tf = fopen("../build/terrain.bin", "rb"); fread(terrain_m, 1, sizeof terrain_m, tf); fread(terrain_r, 1, sizeof terrain_r, tf); fread(radar_map, 1, sizeof radar_map, tf); fclose(tf);
     palette_build(pal);
-    static u16 day_pal[256]; for (int i = 0; i < 256; i++) day_pal[i] = pal[i];
+    static u16 day_pal[256]; for (int i = 0; i < 256; i++) day_pal[i] = pal[i]; palette_grade(day_pal);
     render_init();
     game_init();
     /* script: "frames:keys,frames:keys,...@dumpframe,..." keys hex */

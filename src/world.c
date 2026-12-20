@@ -207,6 +207,30 @@ static int warmth(int m)                                 /* 0..256, peaks at sun
     int d = a < b ? a : b;
     return d >= 90 ? 0 : (90 - d) * 256 / 90;
 }
+/* v2.13 colour grade of the base palette (owner: "make it prettier"), applied once at boot: saturation x1.15,
+   contrast x1.06 round mid grey, warm highlights and cool shadows. Entries 252..255 (HUD) are left alone.
+   PAL_GRADE=0 at build time turns it off. */
+__attribute__((section(".romcode"))) void palette_grade(u16 *pal)
+{
+#if PAL_GRADE
+    for (int i = 0; i < 252; i++) {
+        int c = pal[i], ch[3] = { (c & 31) << 5, ((c >> 5) & 31) << 5, ((c >> 10) & 31) << 5 };   /* 0..992 */
+        int l = (ch[0] * 299 + ch[1] * 587 + ch[2] * 114) / 1000;
+        for (int k = 0; k < 3; k++) {
+            int v = l + (ch[k] - l) * 115 / 100;                /* saturation */
+            ch[k] = 512 + (v - 512) * 106 / 100;                /* contrast */
+        }
+        int l2 = (ch[0] * 299 + ch[1] * 587 + ch[2] * 114) / 1000 - 512;
+        ch[0] += l2 * 60 / 1000; ch[1] += l2 * 21 / 1000; ch[2] -= l2 * 48 / 1000;   /* warm light, cool shade */
+        int o = 0;
+        for (int k = 0; k < 3; k++) { int v = (ch[k] + 16) >> 5; if (v < 0) v = 0; if (v > 31) v = 31; o |= v << (5 * k); }
+        pal[i] = (u16)o;
+    }
+#else
+    (void)pal;
+#endif
+}
+
 __attribute__((section(".romcode"))) void palette_tod(volatile u16 *out, const u16 *day, int minute)
 {
     int dl = tod_daylight(minute), w = warmth(minute), n = 256 - dl;
