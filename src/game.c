@@ -5657,6 +5657,9 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
             if (l > 0) { ex += tx * (hw + M(0.3)) / l; ey += ty * (hw + M(0.3)) / l; }
             if (!IS_WRECK(c) || c->burn > 12 * TICKS) {
                 push_h(ex, ey, FX_FIRE + (ph & 3), M(0.6));
+                /* a second flame toward the engine bay (v2.11: one small flame looked dim on a burning car) */
+                int ox = (icos(a) * (hl / 2)) >> 14, oy = (isin(a) * (hl / 2)) >> 14;
+                push_h(ex + ox, ey + oy, FX_FIRE + ((ph + 2) & 3), M(0.4));
                 if (glow_night) add_glow(cx, cy, M(5.5) + ((ph & 3) << 3), 1 + glow_night * (4 + (ph & 1)) / 200);   /* flickers */
             }
             push_h(fx, fy, FX_SMOKE + 2 + ((ph >> 2) & 1), M(2.2) + ((ph & 7) << 2));

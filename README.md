@@ -344,6 +344,13 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.11
+
+- **Bright fire.** Burning cars and wrecks have big red, orange and yellow flames with a white-hot
+  core, about 1.8 m tall (they were small, about 1 m, and their hot base came out a dull beige), and a
+  second flame toward the engine. The explosion fireball uses the same bright colours and turns to
+  smoke without the muddy brown in between.
+
 ## What's new in v2.10
 
 - **No junk on screen when the street comes back.** The first frame after a story scene (and after

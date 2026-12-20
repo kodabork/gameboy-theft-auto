@@ -451,6 +451,9 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - HUD: "NOS" (OBJ text at x 68, y 150) left of the nitro bar while driving.
 - `tools/test_gameplay.sh` passes (street_test accepts shaded junction words `0xff00 + 9 + MAT_TRIM * 8` and the v2.3 on-foot distances).
 
+## Fire (v2.11, owner: "the flame is dim")
+- append_fx.py `RAMP`/`flame()`: FX_FIRE and FX_EXPL take exact palette colours (156,41,41 -> 206,33,41 -> 247,41,33 -> 255,107,58 -> 255,214,58 -> 247,247,247) with an ordered dither between steps. A plain nearest match had turned the white-hot base into skin-tone peach. Fire frames are 24x36 at 0.05 m/px (1.2 x 1.8 m); explosion pixels are fire or smoke, never a blend. game.c adds a second flame half a body length toward the front. The scratchpad `mk/fxprev.py` previews the effect frames with the palette without running the pipeline.
+
 ## Trades for speed (v2.7, owner allowed tiny trade-offs)
 - Flat hazy walls (`wall_fog` bit 0, render.c) from fog level 24 (about 115 m) instead of 40 (171 m): 603289 -> 593743 busy cycles (frames 313-520, -1.6%). Level 32 (143 m) gave -0.65%.
 - Measured and dropped: walkers behind the camera at half rate (-0.17%, and it changes the bench drive); the radar is already built in quarters over 4 frames; the mixer already runs at 10.5 kHz; drawing mid-distance walls in 4-pixel columns would save under 2% (per-column set-up only; copying a column costs about as much per row as texturing it).
