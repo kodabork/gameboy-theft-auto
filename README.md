@@ -46,11 +46,18 @@ customize and store each one. The starter AE86 is still white. Back up
 your save before upgrading. The new build reads older garages, but
 older versions cannot read garages holding cars 64–69.
 
-The new models are built from original geometry in `tools/borough.py`.
+Cars 40–69 use 30 separate CC BY meshes. See the [vehicle and creator
+list](art/borough/CREDITS.md). The game build reads the rendered views in
+`art/borough` offline. To render them again, run
+`python3 tools/bake_fleet.py build/mesh-cache` before `bash build.sh`.
+This downloads the GLBs from Objaverse and checks each file against
+the catalog. Pass individual car numbers after the cache directory to
+render a subset. The 69-car save layout retains the old slot numbers,
+so a saved car from the first expansion takes its replacement model.
 The build packs 17 near and 9 distant views per car, sharing adjacent
 headings and elevations across the engine’s 100 frame slots. The other
-side uses the engine’s normal mirror flag. The geometry, paint masks,
-dimensions, lamp positions and handling data are generated together.
+side uses the engine’s normal mirror flag. The sprite masks come from mesh materials. The game uses the catalog
+for dimensions, approximate lamp positions and handling.
 After building, run `python3 tools/fleet_sheet.py` with LLVM and DejaVu
 fonts installed to preview the cartridge sprites in `build/Borough-Collection.png`.
 
@@ -103,7 +110,7 @@ excluded from the five-route average. Use the route name with
 | Gull Island at dusk | `dusk` | 29.94 |
 | City at night | `night` | 27.91 |
 
-The 69-car retail build measured **29,965,544 bytes**.
+The 69-car retail build measured **29,819,000 bytes**.
 The default build omits the old grid map’s radar, lane tables and
 coastline data.
 The build rejects padded images of 30,000,000 bytes or more.
@@ -138,7 +145,7 @@ This project is under the **PolyForm Noncommercial License 1.0.0** (see `LICENSE
 read and learn from the code, change it and share it for free. You may **not** sell it, sell
 cartridges or ROMs of it, or use it in anything commercial without written permission from the
 copyright holder (kodabork).
-The vehicle sprites are made from CC BY 4.0 models; their creators are credited in `art/fleet/CREDITS.md`.
+The vehicle sprites are made from CC BY 4.0 models; their creators are credited in [the original fleet list](art/fleet/CREDITS.md) and [the expansion list](art/borough/CREDITS.md).
 
 ## Waterfront visual update
 

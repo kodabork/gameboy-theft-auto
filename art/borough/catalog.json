@@ -1,0 +1,858 @@
+[
+  {
+    "id": 40,
+    "name": "Toyota Supra",
+    "size": [
+      4.52,
+      1.81,
+      1.28,
+      2.55
+    ],
+    "speed": 64,
+    "reverse": false,
+    "paint": [
+      5
+    ],
+    "color": "bd3030",
+    "glass": [
+      14
+    ],
+    "remove": [],
+    "title": "Toyota Supra 1997",
+    "artist": "David_Holiday",
+    "url": "https://sketchfab.com/models/9d5567162cc44e70a3b6cb7279e09d1e",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-152/9d5567162cc44e70a3b6cb7279e09d1e.glb",
+    "sha256": "50c93e9b317f79d27ea8c5673435c07a3a76ae5f4bb8fe67620d53d37860266b",
+    "display": "Toyota Supra Mk IV"
+  },
+  {
+    "id": 41,
+    "name": "BMW M3 E30",
+    "size": [
+      4.35,
+      1.68,
+      1.37,
+      2.56
+    ],
+    "speed": 57,
+    "reverse": false,
+    "paint": [
+      3
+    ],
+    "color": "c45329",
+    "glass": [
+      17,
+      19
+    ],
+    "remove": [
+      8
+    ],
+    "title": "BMW M3 E30",
+    "artist": "temp0.crazy",
+    "url": "https://sketchfab.com/models/6d67d12a2abe4e119842f65e46fa2f67",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-134/6d67d12a2abe4e119842f65e46fa2f67.glb",
+    "sha256": "4dccd89b3a0f601ee63f1a38fcc161c482d0f71a7566ec901f166eec3745e56f",
+    "display": "BMW M3 E30"
+  },
+  {
+    "id": 42,
+    "name": "VW Golf R32",
+    "size": [
+      4.15,
+      1.74,
+      1.44,
+      2.51
+    ],
+    "speed": 56,
+    "reverse": false,
+    "paint": [
+      0
+    ],
+    "color": "3161aa",
+    "glass": [
+      16,
+      29,
+      30
+    ],
+    "remove": [],
+    "title": "Golf R32",
+    "artist": "nickbroad",
+    "url": "https://sketchfab.com/models/8171332b39be45e896a7fdf3c3e66354",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-060/8171332b39be45e896a7fdf3c3e66354.glb",
+    "sha256": "cc53aa1b3b673227ca1fde1a503df9a2a31ab083d654038e4a689d72dac9b8df",
+    "display": "Volkswagen Golf R32"
+  },
+  {
+    "id": 43,
+    "name": "Ford F-150",
+    "size": [
+      5.55,
+      2.03,
+      1.94,
+      3.45
+    ],
+    "speed": 47,
+    "reverse": false,
+    "paint": [
+      4
+    ],
+    "color": "5a778e",
+    "glass": [
+      3
+    ],
+    "remove": [],
+    "title": "Ford F150 Tremor",
+    "artist": "David_Holiday",
+    "url": "https://sketchfab.com/models/9d08472f29d146e2b37475f9725aad97",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-002/9d08472f29d146e2b37475f9725aad97.glb",
+    "sha256": "2588afc0a86d5ad982123ccec6af112886c81d548176a6467d026e5cbc570c51",
+    "display": "Ford F-150"
+  },
+  {
+    "id": 44,
+    "name": "Lancer Evo IX",
+    "size": [
+      4.49,
+      1.77,
+      1.45,
+      2.63
+    ],
+    "speed": 61,
+    "reverse": false,
+    "paint": [
+      5
+    ],
+    "color": "e2b42f",
+    "glass": [
+      7
+    ],
+    "remove": [],
+    "title": "Mitsubishi Lancer Evolution IX",
+    "artist": "benitkibabu",
+    "url": "https://sketchfab.com/models/ee88ad9414884bdabaf0658943ac339b",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-014/ee88ad9414884bdabaf0658943ac339b.glb",
+    "sha256": "526627d1ec7eff0315274f025600d7c6df18a18f6891c0615ef78987723466e1",
+    "display": "Mitsubishi Lancer Evolution IX"
+  },
+  {
+    "id": 45,
+    "name": "Cadillac Escalade",
+    "size": [
+      5.05,
+      2.0,
+      1.93,
+      2.95
+    ],
+    "speed": 49,
+    "reverse": false,
+    "paint": [
+      5,
+      6
+    ],
+    "color": "ebe9df",
+    "glass": [
+      2,
+      15,
+      34
+    ],
+    "remove": [],
+    "title": "Cadillac Escalade 2006",
+    "artist": "David_Holiday",
+    "url": "https://sketchfab.com/models/68ec88df589b47e797f35a15fa4e977c",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-061/68ec88df589b47e797f35a15fa4e977c.glb",
+    "sha256": "486c7273c6f4cc3f35ed35fb633edba980e559e21e7e3bfbe82bba96fac7228e",
+    "display": "Cadillac Escalade"
+  },
+  {
+    "id": 46,
+    "name": "Mercedes 300 SL",
+    "size": [
+      4.52,
+      1.79,
+      1.3,
+      2.4
+    ],
+    "speed": 59,
+    "reverse": false,
+    "paint": [
+      11
+    ],
+    "color": "b1bbc0",
+    "glass": [
+      5
+    ],
+    "remove": [],
+    "title": "Mercedes-Benz 300 SL Gullwing",
+    "artist": "Lexyc16",
+    "url": "https://sketchfab.com/models/505241c829c540a4921533000736904e",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-042/505241c829c540a4921533000736904e.glb",
+    "sha256": "2fd0f8b1a458398ecd5ee7ea01b2d28ee63c00078e45ada987ef981f1a8b9056",
+    "display": "Mercedes-Benz 300 SL Gullwing"
+  },
+  {
+    "id": 47,
+    "name": "Mercedes W124",
+    "size": [
+      4.74,
+      1.74,
+      1.43,
+      2.8
+    ],
+    "speed": 51,
+    "reverse": false,
+    "paint": [
+      14
+    ],
+    "color": "40576a",
+    "glass": [
+      15
+    ],
+    "remove": [],
+    "title": "Mercedes-Benz E-class W124 (unfinished)",
+    "artist": "San.Dro",
+    "url": "https://sketchfab.com/models/4b468dbe4b6d4ca994bc7066b90781e2",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-114/4b468dbe4b6d4ca994bc7066b90781e2.glb",
+    "sha256": "1c938900f43e9ea7faf23ea2d187283d023405a9ac642dea05a8af59e91bc7fc",
+    "display": "Mercedes-Benz E-Class W124"
+  },
+  {
+    "id": 48,
+    "name": "Datsun 240Z",
+    "size": [
+      4.14,
+      1.63,
+      1.28,
+      2.3
+    ],
+    "speed": 55,
+    "reverse": false,
+    "paint": [
+      2
+    ],
+    "color": "cc5427",
+    "glass": [
+      3
+    ],
+    "remove": [
+      0
+    ],
+    "title": "Datsun 240Z",
+    "artist": "nikitakorneev89",
+    "url": "https://sketchfab.com/models/45118a69ae0d4c7399968a51c96ff8d7",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-001/45118a69ae0d4c7399968a51c96ff8d7.glb",
+    "sha256": "56a55c46a5d74e4a74b9c8d1640fe81a94973ae6cb31329a32306a852489ccbd",
+    "display": "Datsun 240Z"
+  },
+  {
+    "id": 49,
+    "name": "Mini Cooper S",
+    "size": [
+      3.71,
+      1.69,
+      1.43,
+      2.47
+    ],
+    "speed": 53,
+    "reverse": true,
+    "paint": [
+      0
+    ],
+    "color": "b92826",
+    "glass": [],
+    "remove": [],
+    "title": "Mini Cooper S",
+    "artist": "cenobyte",
+    "url": "https://sketchfab.com/models/b262744901a04cda823f17289d1a4847",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-031/b262744901a04cda823f17289d1a4847.glb",
+    "sha256": "acddbb115227cf2c4d49d52fc6c43b970abffa2053a1c1ba7dfefd8d0749f8d1",
+    "display": "Mini Cooper S"
+  },
+  {
+    "id": 50,
+    "name": "Impreza WRX STI",
+    "size": [
+      4.47,
+      1.74,
+      1.44,
+      2.54
+    ],
+    "speed": 62,
+    "reverse": false,
+    "paint": [
+      0
+    ],
+    "color": "2c57b1",
+    "glass": [
+      2,
+      3
+    ],
+    "remove": [],
+    "title": "2006 Subaru Impreza WRX STI",
+    "artist": "iammoney45",
+    "url": "https://sketchfab.com/models/d2a7a11fec074476a797fec81ac4b0e8",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-107/d2a7a11fec074476a797fec81ac4b0e8.glb",
+    "sha256": "8b251847b4c42cd16b12014a3a7425edc6bbf93853fb7b94afbb8f5dd59ea9f1",
+    "display": "Subaru Impreza WRX STI"
+  },
+  {
+    "id": 51,
+    "name": "Chevy C10",
+    "size": [
+      4.91,
+      2.0,
+      1.78,
+      2.92
+    ],
+    "speed": 44,
+    "reverse": true,
+    "paint": [
+      8
+    ],
+    "color": "387478",
+    "glass": [],
+    "remove": [
+      0,
+      1,
+      2,
+      3,
+      4,
+      5,
+      6,
+      7,
+      10,
+      11,
+      9
+    ],
+    "title": "Chevrolet C10 Stepside 1966",
+    "artist": "Raphael.Baget",
+    "url": "https://sketchfab.com/models/0a2ae2eea2cf4073a843ee7a381c74af",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-025/0a2ae2eea2cf4073a843ee7a381c74af.glb",
+    "sha256": "8b4dbf80fefc3cef39360c79db4d0d6985623fcb3ba64205b3f2217b398dcc09",
+    "display": "Chevrolet C10 Stepside"
+  },
+  {
+    "id": 52,
+    "name": "Fiat 500",
+    "size": [
+      3.0,
+      1.32,
+      1.33,
+      1.84
+    ],
+    "speed": 36,
+    "reverse": false,
+    "paint": [
+      0,
+      5
+    ],
+    "color": "e3b937",
+    "glass": [
+      1
+    ],
+    "remove": [
+      12
+    ],
+    "title": "Fiat 500",
+    "artist": "Invictus.Art.00",
+    "url": "https://sketchfab.com/models/60f3c33c126a49c28b1d1adb60008a58",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-119/60f3c33c126a49c28b1d1adb60008a58.glb",
+    "sha256": "e506c651a7cbe5c506ef810a9f77a538022242347752a589c1cd1ede9d5a436c",
+    "display": "Fiat 500"
+  },
+  {
+    "id": 53,
+    "name": "Nissan Silvia S15",
+    "size": [
+      4.44,
+      1.76,
+      1.27,
+      2.53
+    ],
+    "speed": 61,
+    "reverse": false,
+    "paint": [
+      2
+    ],
+    "color": "b33344",
+    "glass": [
+      0,
+      31
+    ],
+    "remove": [],
+    "title": "Nissan Silvia S15 Custom",
+    "artist": "Socksthecat",
+    "url": "https://sketchfab.com/models/2c3481e502c24d818d23a5eb2be8dac9",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-097/2c3481e502c24d818d23a5eb2be8dac9.glb",
+    "sha256": "bb0290f15ddde17c2717c49996abf32bb7a83c3d90cdbf133f354f4af27f5465",
+    "display": "Nissan Silvia S15"
+  },
+  {
+    "id": 54,
+    "name": "Range Rover Evoque",
+    "size": [
+      4.37,
+      1.9,
+      1.64,
+      2.66
+    ],
+    "speed": 52,
+    "reverse": false,
+    "paint": [
+      4
+    ],
+    "color": "a4acb7",
+    "glass": [
+      1
+    ],
+    "remove": [],
+    "title": "Range Rover Evoque",
+    "artist": "minghau",
+    "url": "https://sketchfab.com/models/e0bb09118ab84fe0a0530bd0df2fd74a",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-080/e0bb09118ab84fe0a0530bd0df2fd74a.glb",
+    "sha256": "16103c076a87afc43eabedae1834661b8cb9468be584bdec487bb7406dce9e56",
+    "display": "Range Rover Evoque"
+  },
+  {
+    "id": 55,
+    "name": "Pagani Zonda",
+    "size": [
+      4.89,
+      2.01,
+      1.14,
+      2.79
+    ],
+    "speed": 70,
+    "reverse": true,
+    "paint": [
+      0,
+      7
+    ],
+    "color": "505360",
+    "glass": [
+      3
+    ],
+    "remove": [],
+    "title": "Pagani Zonda Revolucion",
+    "artist": "Yuniesque",
+    "url": "https://sketchfab.com/models/86a9a131abc74ceea43608851c759cc6",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-133/86a9a131abc74ceea43608851c759cc6.glb",
+    "sha256": "76474a9df09714487aefbc7be3ea9eeaa3af8c9cc4f7dbee842e279aadb31dc6",
+    "display": "Pagani Zonda Revolución"
+  },
+  {
+    "id": 56,
+    "name": "Toyota Celica",
+    "size": [
+      4.34,
+      1.74,
+      1.3,
+      2.6
+    ],
+    "speed": 54,
+    "reverse": false,
+    "paint": [
+      1
+    ],
+    "color": "dfae29",
+    "glass": [
+      8
+    ],
+    "remove": [],
+    "title": "2002 Toyota Celica",
+    "artist": "iammoney45",
+    "url": "https://sketchfab.com/models/9cb69481170c498b8c97d40e6d54ce13",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-048/9cb69481170c498b8c97d40e6d54ce13.glb",
+    "sha256": "5b850454dcfc72734480c49f078915d7fe069972eca0c3ce742b3477447374c6",
+    "display": "Toyota Celica"
+  },
+  {
+    "id": 57,
+    "name": "Honda Integra SJ",
+    "size": [
+      4.45,
+      1.7,
+      1.39,
+      2.62
+    ],
+    "speed": 50,
+    "reverse": false,
+    "paint": [
+      5
+    ],
+    "color": "86a6ab",
+    "glass": [
+      2,
+      3,
+      4
+    ],
+    "remove": [],
+    "title": "honda Integra-SJ",
+    "artist": "Tonnkatu500.jp",
+    "url": "https://sketchfab.com/models/e2615087f89a4c6083c7aa9132dafbe0",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-077/e2615087f89a4c6083c7aa9132dafbe0.glb",
+    "sha256": "d84c065de0b533d483a358fb258d899ad7483a70635b78bcdcb1453e7984a018",
+    "display": "Honda Integra SJ"
+  },
+  {
+    "id": 58,
+    "name": "Audi Ur-Quattro",
+    "size": [
+      4.4,
+      1.72,
+      1.34,
+      2.52
+    ],
+    "speed": 58,
+    "reverse": false,
+    "paint": [
+      5
+    ],
+    "color": "deddda",
+    "glass": [
+      17
+    ],
+    "remove": [],
+    "title": "1980 Audi Ur Quattro",
+    "artist": "RDoman",
+    "url": "https://sketchfab.com/models/b9ccdd8ddc154ee99ab153794042fd07",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-041/b9ccdd8ddc154ee99ab153794042fd07.glb",
+    "sha256": "4d2c5381ce44187c2bf174ec88a42c5e3519c142d5ba0f7583d99ee5e50671da",
+    "display": "Audi Ur-Quattro"
+  },
+  {
+    "id": 59,
+    "name": "Lancia Delta",
+    "size": [
+      3.9,
+      1.77,
+      1.36,
+      2.48
+    ],
+    "speed": 58,
+    "reverse": false,
+    "paint": [
+      1
+    ],
+    "color": "b9282a",
+    "glass": [
+      2
+    ],
+    "remove": [],
+    "title": "FREE Lancia Delta HF Integrale evo 2",
+    "artist": "begemot.988888",
+    "url": "https://sketchfab.com/models/85614131e0dc4613a948472aaa935fc7",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-140/85614131e0dc4613a948472aaa935fc7.glb",
+    "sha256": "1c2c2b08224f0197b0f63f9866d2e417a5b2d25384cdc74809ed5530ae10d9de",
+    "display": "Lancia Delta HF Integrale Evo II"
+  },
+  {
+    "id": 60,
+    "name": "Jaguar E-Type",
+    "size": [
+      4.45,
+      1.66,
+      1.22,
+      2.44
+    ],
+    "speed": 59,
+    "reverse": true,
+    "paint": [
+      0
+    ],
+    "color": "275a49",
+    "glass": [
+      1
+    ],
+    "remove": [],
+    "title": "Jaguar E_TYPE",
+    "artist": "kikumi",
+    "url": "https://sketchfab.com/models/32aa25ea6e1b40f395b2aff33ca0a279",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-144/32aa25ea6e1b40f395b2aff33ca0a279.glb",
+    "sha256": "9ababf1542c24a0676cc9dfda6fd822516492088c4af41d840677fc3b95dbf3b",
+    "display": "Jaguar E-Type"
+  },
+  {
+    "id": 61,
+    "name": "Mercedes 190E Evo",
+    "size": [
+      4.54,
+      1.72,
+      1.34,
+      2.66
+    ],
+    "speed": 59,
+    "reverse": false,
+    "paint": [
+      15
+    ],
+    "color": "505967",
+    "glass": [
+      24,
+      38
+    ],
+    "remove": [],
+    "title": "Mercedes 190E EVO 1982 3D Model Free",
+    "artist": "betier",
+    "url": "https://sketchfab.com/models/15e5576f4b724f2db357165caed3492b",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-051/15e5576f4b724f2db357165caed3492b.glb",
+    "sha256": "917f2cc15afcfa96cfff655f63a744a6b762166da1f5654b1ac38bc266872d9c",
+    "display": "Mercedes-Benz 190E Evo"
+  },
+  {
+    "id": 62,
+    "name": "Renault 5 Turbo",
+    "size": [
+      3.66,
+      1.75,
+      1.32,
+      2.43
+    ],
+    "speed": 54,
+    "reverse": true,
+    "paint": [
+      3,
+      4
+    ],
+    "color": "3974b2",
+    "glass": [
+      11
+    ],
+    "remove": [],
+    "title": "Renault 5 Turbo",
+    "artist": "kevincallofdutyyt",
+    "url": "https://sketchfab.com/models/d316d14bc56c4e88b77390ddd6c4cc87",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-036/d316d14bc56c4e88b77390ddd6c4cc87.glb",
+    "sha256": "cf8df48e847b4db35a4797515e23e2353a3edbdc7fb26e79f15c5c3f1b7bc656",
+    "display": "Renault 5 Turbo"
+  },
+  {
+    "id": 63,
+    "name": "Mercedes-AMG GT",
+    "size": [
+      4.55,
+      1.94,
+      1.29,
+      2.63
+    ],
+    "speed": 65,
+    "reverse": false,
+    "paint": [
+      1
+    ],
+    "color": "508d98",
+    "glass": [
+      28
+    ],
+    "remove": [
+      0
+    ],
+    "title": "Mercedes Benz AMG GT",
+    "artist": "carvalhoyan",
+    "url": "https://sketchfab.com/models/661dcab94455463784651a3ebc63cfb9",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-136/661dcab94455463784651a3ebc63cfb9.glb",
+    "sha256": "28efb2e0cd593d8b02103fd051a826b5eb35e0314baa3f4a5df8c58de561080b",
+    "display": "Mercedes-AMG GT"
+  },
+  {
+    "id": 64,
+    "name": "Toyota Hilux",
+    "size": [
+      5.24,
+      1.83,
+      1.84,
+      3.09
+    ],
+    "speed": 45,
+    "reverse": false,
+    "paint": [
+      5,
+      9
+    ],
+    "color": "c7b592",
+    "glass": [
+      6
+    ],
+    "remove": [],
+    "title": "Toyota Hilux",
+    "artist": "David_Holiday",
+    "url": "https://sketchfab.com/models/417915f419f945c8a424b2a7943eb25a",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-009/417915f419f945c8a424b2a7943eb25a.glb",
+    "sha256": "db095fdef510a0d83da0156a36b6fad5c3d2ff30eac481447b9166fdfcf36013",
+    "display": "Toyota Hilux"
+  },
+  {
+    "id": 65,
+    "name": "VW Passat",
+    "size": [
+      4.7,
+      1.75,
+      1.46,
+      2.7
+    ],
+    "speed": 51,
+    "reverse": false,
+    "paint": [
+      7
+    ],
+    "color": "317059",
+    "glass": [
+      1
+    ],
+    "remove": [],
+    "title": "Volkswagen Passat",
+    "artist": "I3D99",
+    "url": "https://sketchfab.com/models/480c0793f02b43d78b0d0c4a0eb6acb6",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-052/480c0793f02b43d78b0d0c4a0eb6acb6.glb",
+    "sha256": "fe341f6bfde9eb4a71b6e640049c32a01baf82fe06fccc73d89e816681ddf349",
+    "display": "VW Passat"
+  },
+  {
+    "id": 66,
+    "name": "Pontiac GTO",
+    "size": [
+      5.23,
+      1.89,
+      1.39,
+      2.92
+    ],
+    "speed": 57,
+    "reverse": false,
+    "paint": [
+      1
+    ],
+    "color": "982936",
+    "glass": [
+      7
+    ],
+    "remove": [],
+    "title": "1965 Pontiac GTO 6.5L Muscle Car",
+    "artist": "ajrem1",
+    "url": "https://sketchfab.com/models/b8e67c62115d44ea922a1a2c56cee2eb",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-047/b8e67c62115d44ea922a1a2c56cee2eb.glb",
+    "sha256": "b780940d839d5462ada6bb8bc88420136cb0dce0a994c9ae22e950911b073d32",
+    "display": "Pontiac GTO"
+  },
+  {
+    "id": 67,
+    "name": "Jaguar XJ8",
+    "size": [
+      5.02,
+      1.8,
+      1.31,
+      2.87
+    ],
+    "speed": 55,
+    "reverse": false,
+    "paint": [
+      1
+    ],
+    "color": "c3bdab",
+    "glass": [
+      7
+    ],
+    "remove": [],
+    "title": "2000 Jaguar XJ Sport (X308 XJ8)",
+    "artist": "ministephen",
+    "url": "https://sketchfab.com/models/192011ef37994e8ca2f09cd1d73ca166",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-093/192011ef37994e8ca2f09cd1d73ca166.glb",
+    "sha256": "e56338d7134d5c0b71fddc586a33df982df24b43165044b90cf19d0657e2be97",
+    "display": "Jaguar XJ8 X308"
+  },
+  {
+    "id": 68,
+    "name": "Suzuki Swift",
+    "size": [
+      3.85,
+      1.7,
+      1.51,
+      2.45
+    ],
+    "speed": 49,
+    "reverse": true,
+    "paint": [
+      34,
+      35,
+      36,
+      37,
+      38,
+      39,
+      40,
+      41,
+      42
+    ],
+    "color": "d26439",
+    "glass": [
+      48,
+      49,
+      50,
+      51,
+      52,
+      53,
+      54
+    ],
+    "remove": [],
+    "title": "Suzuki Swift",
+    "artist": "dhawalgaur17",
+    "url": "https://sketchfab.com/models/3b872d0c0a3a48bc84ddc25495b602ec",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-066/3b872d0c0a3a48bc84ddc25495b602ec.glb",
+    "sha256": "f8d3206cf4ab6beb998475e025a4588474a478b7d23ca490765d6fcd2a66d079",
+    "display": "Suzuki Swift"
+  },
+  {
+    "id": 69,
+    "name": "Citroen 2CV",
+    "size": [
+      3.83,
+      1.48,
+      1.6,
+      2.4
+    ],
+    "speed": 35,
+    "reverse": true,
+    "paint": [
+      2,
+      3
+    ],
+    "color": "d8b440",
+    "glass": [
+      4
+    ],
+    "remove": [],
+    "title": "Citroën 2 CV",
+    "artist": "helijah",
+    "url": "https://sketchfab.com/models/tsUhcbfiXRKN6XODFXz8jMHOWI9",
+    "license": "https://creativecommons.org/licenses/by/4.0/",
+    "path": "glbs/000-113/tsUhcbfiXRKN6XODFXz8jMHOWI9.glb",
+    "sha256": "d56dbb3dfb708145bb1586d7c981e44bab6e1c2259b07f70ab4637a50ae51453",
+    "display": "Citroën 2CV"
+  }
+]
