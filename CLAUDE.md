@@ -482,6 +482,11 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Tried and dropped: repeating patterns 2,2,2,3 / 2,2,3 / 2,3 / 3 chosen from an 8-frame work average (`w_avg`). Frames that overran a short slot reset the pattern, so it gave 25.3 fps overall with more breaks.
 - Speed search after v2.15 (nothing invisible of useful size found): ROM Thumb is 15.6% of the downtown profile (game_build_scene 12k, game_update 7k self) but VRAM and IWRAM are full; sprites run at 1.1-1.25 source px per screen px (`REGHIST`), so no row reuse; car-car collisions, divisions, update_peds, wall setup and street sampling are all already tuned.
 
+## Driving feel (v2.18, owner: "make driving feel better")
+- `drive()` steering ramp: `steer_q` (-256..256) moves toward the d-pad at 2600/s (4300/s back to centre, twice as fast when reversing direction); the turn rate is `omega * steer_q / 256`. Handbrake detection still uses the raw d-pad. Reset on foot.
+- Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
+- Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
+
 ## Prettier (v2.13; the owner rejected a narrower field of view)
 - `palette_grade` (world.c, ROM, once at boot on `day_pal`, GBA and PC builds): saturation x1.15, contrast x1.06, warm highlights / cool shadows (r +6%, g +2.1%, b -4.8% of luminance - mid); entries 252-255 untouched. `-DPAL_GRADE=0` turns it off. Previews: scratchpad `mk/grade.py` (looks A/B/C; B was chosen).
 - make_photo_textures.py `WALL_AO`: ground-floor tiles get up to 38% darker over their bottom 6 texels (12 in the close bank).

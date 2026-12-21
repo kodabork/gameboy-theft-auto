@@ -124,6 +124,8 @@ static int wanted, wanted_cool;
 static int heat; static u32 last_crime_frame;     /* next version: stars come from accumulated heat, one count per incident */
 static int nitro = 1000;
 static int drifting, boosting;
+static int steer_q;                /* v2.18 player steering, -256..256 (ramped) */
+static int shake_t, shake_amp;     /* v2.18 camera shake after a hard crash (ticks, units) */
 enum { VIEW_CLOSE, VIEW_MEDIUM, VIEW_FAR, VIEW_COUNT };
 static int drive_view = VIEW_CLOSE, foot_view = VIEW_MEDIUM;
 static int cam_ang, cam_dist = M(7);
@@ -737,14 +739,21 @@ static __attribute__((noinline)) void drive(Car *c, u16 keys, int dt)
     drifting = lat > Q8(M(3)) || lat < -Q8(M(3));
     nitro += (drifting ? 170 : 25) * dt / TICKS;
     if (nitro > 1000) nitro = 1000;
-    if (steer) {
+    {   /* v2.18: the d-pad steers through a short ramp (full lock in about 0.1 s, back to centre in about
+           0.06 s) instead of jumping straight to the full turn rate, so turns start and end smoothly */
+        int want = steer * 256, step = (want == 0 ? 4300 : 2600) * dt / TICKS + 1;
+        if (want && steer_q && (want > 0) != (steer_q > 0)) step *= 2;          /* flicking across: quicker */
+        if (steer_q < want) { steer_q += step; if (steer_q > want) steer_q = want; }
+        else if (steer_q > want) { steer_q -= step; if (steer_q < want) steer_q = want; }
+    }
+    if (steer_q) {
         int v = fwd >> 8, av = iabs(v);
         int R = M(1) * hd->r0 / 10 + av * hd->rk / 32;
         if (suspension == 1) R -= R/10;
         int omega = v * 652 / R;
         if (handbrake || drifting) omega = omega * 3 / 2;
         if (av < M(1)) omega = 0;
-        c->head = (c->head + steer * omega * dt / 64) & (Q8(4096) - 1);
+        c->head = (c->head + omega * steer_q / 256 * dt / 64) & (Q8(4096) - 1);
     }
     c->vx = ((fwd >> 4) * ca + (lat >> 4) * sa) >> 10;
     c->vy = ((fwd >> 4) * sa - (lat >> 4) * ca) >> 10;
@@ -770,6 +779,25 @@ static void dims_of(int model, int *hl, int *hw)
     *hl = car_dims[k][0]; *hw = car_dims[k][1];
 }
 
+/* v2.18 tyre smoke: puffs left behind the rear wheels while the player's car slides or skids */
+#define NPUFF 6
+EWRAM_BSS static struct { int x, y, t; } puff[NPUFF];   /* t: age in ticks + 1, 0 unused */
+#define PUFF_LIFE (TICKS * 7 / 10)
+static void tyre_smoke(const Car *c, int on, int dt)
+{
+    static int next, side, cd;
+    for (int i = 0; i < NPUFF; i++) if (puff[i].t > 0 && (puff[i].t += dt) >= PUFF_LIFE) puff[i].t = 0;
+    if (!on) { cd = 0; return; }
+    if ((cd -= dt) > 0) return;
+    cd = TICKS / 10;                                  /* ten puffs a second, wheels in turn */
+    int hl, hw, a = c->head >> 8; dims_of(c->model, &hl, &hw);
+    int ca = icos(a), sa = isin(a), back = hl * 3 / 4, lat = side ? hw * 3 / 4 : -hw * 3 / 4;
+    side ^= 1;
+    puff[next].x = (c->x >> 8) - ((ca * back) >> 14) + ((sa * lat) >> 14);
+    puff[next].y = (c->y >> 8) - ((sa * back) >> 14) - ((ca * lat) >> 14);
+    puff[next].t = 1;
+    next = (next + 1) % NPUFF;
+}
 /* sprite frame for a car: 64 view angles at the two nearest elevation levels, 32 at the others.
    Cars are left/right symmetric, so only headings 0..n/2 are stored; the rest are drawn mirrored
    (bit 15 of the frame number = flip horizontally). */
@@ -4846,6 +4874,7 @@ void game_update(u16 keys, int dt)
     update_mission(dt);
 
     /* chase camera */
+    if (shake_t > 0) shake_t -= dt;
     if (pl.in_car >= 0) {
         foot_travel = 0;
         int target = cars[pl.in_car].head;
@@ -4903,12 +4932,15 @@ void game_update(u16 keys, int dt)
         if ((keys & KEY_B) && v > 12) skid = 40;
         if ((keys & (KEY_A | KEY_R)) == (KEY_A | KEY_R) && v > 6) skid = 44;
         g_snd.skid = skid > 48 ? 48 : skid;
+        tyre_smoke(c, skid && av > 4, dt);
         int dv = iabs(pspeed_before - c->speed) / 4096;
         if (impact > dv) dv = impact;
         if (dv > 5 && !(keys & KEY_B)) g_snd.crash = dv > 20 ? 64 : dv * 3;
         if (dv > 16) g_snd.sfx |= SFX_GLASS;                    /* hard hit: breaking glass */
+        if (dv > 7) { int amp = dv * M(0.012); if (amp > M(0.3)) amp = M(0.3); if (amp > shake_amp || shake_t <= 0) { shake_amp = amp; shake_t = TICKS * 3 / 10; } }
     } else {
         g_hud.speed_mph = 0; g_hud.in_car = 0; g_snd.horn = 0; g_snd.skid = 0; g_snd.nitro = 0;
+        tyre_smoke(0, 0, dt); steer_q = 0;
         int best = 0x7fffffff, bi = -1;
         for (int i = 0; i < ncars; i++) {
             if (!cars[i].active || !cars[i].speed) continue;
@@ -5462,6 +5494,13 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         cam_rel_h = cam->h - gt;
     }
     cam->c = c; cam->s = s;
+    if (shake_t > 0 && pl.in_car >= 0 && gstate == GS_PLAY) {   /* v2.18: a hard crash jolts the camera for 0.3 s */
+        static const s8 jx[8] = { 7, -8, 5, -6, 8, -4, 6, -7 }, jy[8] = { -5, 6, -7, 4, -6, 7, -3, 5 };
+        int amp = shake_amp * shake_t / (TICKS * 3 / 10), k = frame_no & 7;
+        int ox = amp * jx[k] / 8, oz = amp * jy[k] / 16;
+        cam->x += (s * ox) >> 14; cam->y -= (c * ox) >> 14;   /* sideways (right of heading is (s, -c)) */
+        cam->h += oz;
+    }
     if (gstate == GS_DIALOG && cut_on && peds[PED_ACTOR].active) {
         /* cutscene: an establishing two-shot, then over-the-shoulder cuts to whoever is talking */
         const Ped *ap = &peds[PED_ACTOR];
@@ -5676,6 +5715,11 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
             }
             push_h(fx, fy, FX_SMOKE + 2 + ((ph >> 2) & 1), M(2.2) + ((ph & 7) << 2));
         } else push_h(fx, fy, FX_SMOKE + ((ph >> 1) & 3), M(1.0) + ((ph & 7) << 3));
+    }
+    for (int i = 0; i < NPUFF; i++) {                  /* tyre smoke: grows, rises a little, thins */
+        if (puff[i].t <= 0 || view_dist(puff[i].x, puff[i].y, 0) < 0) continue;
+        int k = puff[i].t * 4 / PUFF_LIFE;
+        push_h(puff[i].x, puff[i].y, FX_TSMOKE + k, puff[i].t * M(0.35) / PUFF_LIFE);
     }
     for (int i = 0; i < MAX_BOOMS; i++) {
         if (booms[i].t <= 0 || booms[i].t >= BOOM_LEN) continue;

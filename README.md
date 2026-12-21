@@ -344,6 +344,11 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.18
+- Smoother steering: the d-pad now eases into a turn (full lock in about a tenth of a second) and back out, instead of snapping straight to full turn and back. Flicking from one side to the other is quicker.
+- Tyre smoke: light puffs roll off the rear wheels while you drift, handbrake or skid, and hang in the air behind you.
+- Crash jolt: a hard hit shakes the camera for a moment (bigger hits shake more).
+
 ## What's new in v2.17
 - Stays at 30 fps more: the steady 2-3 rhythm now kicks in only when a scene really keeps missing 30 fps, and hands back to 30 fps sooner. Standard drive: 26.7 fps (v2.16: 25.4) with 66 rhythm breaks (v2.16: 37; without the rule: 90); downtown 27.7 fps (v2.16: 26.1).
 

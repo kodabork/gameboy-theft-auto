@@ -184,6 +184,17 @@ G = np.array((66, 156, 74), np.float32) / 255           # the sprite palette's b
 for c, kw in (((1.0, 0.82, 0.10), {}), (tuple(G * 0.92), dict(core=G, rimc=np.array((41, 82, 41), np.float32) / 255, ringc=G))):
     col, m, ox, oy = beam(c, **kw)
     add_image(col, m, ox, oy, int(0.035 * 16 * 256))
+begin('FX_TSMOKE')                        # v2.18 tyre smoke: 4 frames, low wide light puffs that grow and thin
+for k in range(4):
+    W_ = 26 + k * 8; H_ = int(W_ * 0.62)
+    yy, xx = np.mgrid[0:H_, 0:W_].astype(np.float32)
+    r = np.hypot((xx - W_ / 2 + 0.5) / (W_ / 2), (yy - H_ * 0.55) / (H_ * 0.55))
+    n = noise2(H_, W_, 4)
+    dens = np.clip((1 - r) * 1.7 + (n - 0.5) * 0.8, 0, 1) * (1.0 - k * 0.2)
+    mask = dens > BAY[(yy.astype(int) & 3), (xx.astype(int) & 3)] * 0.95 + 0.06
+    v = 0.74 + 0.16 * n + 0.08 * (1 - yy / H_)
+    col = np.stack([v, v * 0.99, v * 0.97], -1).astype(np.float32)
+    add_image(col, mask, -W_ // 2, -H_, int(0.03 * 16 * 256))
 print('rendered', len(table), flush=True)
 open(bfile, 'wb').write(blob)
 head, rest = csrc.split('const SprFrame spr_frames', 1)

@@ -79,7 +79,7 @@ extern const unsigned char car_lamps[][5];  /* front/rear lamp height, front/rea
 #define FX_ROCKET 13085
 #define TREE 13086
 #define LAMP 13087
-#define SPR_NFRAMES 13347
+#define SPR_NFRAMES 13351
 #define PROP_TLIGHT 13095
 #define PROP_HYDRANT 13103
 #define PROP_TRASH 13104
@@ -94,4 +94,5 @@ extern const unsigned char car_lamps[][5];  /* front/rear lamp height, front/rea
 #define FX_FIRE 13335
 #define FX_EXPL 13339
 #define FX_BEAM 13345
+#define FX_TSMOKE 13347
 #endif
