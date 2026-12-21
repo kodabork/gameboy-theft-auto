@@ -2153,6 +2153,14 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) int render_ground_hidde
     int c = px >> 1, izs = recip_z[z > 4095 ? 4095 : z];
     return WALL_Z(c) > izs && y >= WALL_TOP(c);
 }
+/* v2.23: does screen pixel (px 0..239, y) show the ground, not a wall or the sky? (water glints: building
+   glass and signs share the water colours) */
+__attribute__((noinline, section(".romcode"), THUMB_FN)) int render_shows_ground(int px, int y)
+{
+    if ((unsigned)px >= SCR_W * 2 || (unsigned)y >= SCR_H || y < ytop) return 0;
+    int c = px >> 1, z = row_z[y];
+    return !(WALL_Z(c) > recip_z[z > 4095 ? 4095 : z] && y >= WALL_TOP(c));
+}
 #define IS_DECAL(f) ((unsigned)(((f) & 0x7FFF) - BLOOD_POOL) < 12u)
 static int sprite_count;
 static __attribute__((noinline)) void prepare_sprites(const Sprite *spr, int n)

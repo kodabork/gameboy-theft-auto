@@ -182,6 +182,7 @@ static void text_objs(void)
    random screen points are read back from the page just drawn; one that shows near water starts a glint
    there (small, star, small: 6 frames). No drawing cost, a few VRAM reads. */
 #define NGLINT 6
+int render_shows_ground(int px, int y);   /* render.c */
 static void water_glints(const u8 *page, int on)
 {
     static struct { u8 x, y, t; } g[NGLINT];
@@ -196,7 +197,7 @@ static void water_glints(const u8 *page, int on)
                 int x = 8 + (int)((((seed >> 8) & 0xFFF) * 224u) >> 12), y = 24 + (int)(((seed >> 20) * 126u) >> 12);   /* no division */
                 if (x < 74 && y > 88) continue;             /* not under the radar */
                 unsigned c = page[y * 240 + x] - W0;
-                if (c < 8) { g[i].x = (u8)x; g[i].y = (u8)y; g[i].t = 6 + (seed >> 29); break; }   /* water (any of the 4 fog levels) */
+                if (c < 8 && render_shows_ground(x, y)) { g[i].x = (u8)x; g[i].y = (u8)y; g[i].t = 6 + (seed >> 29); break; }   /* water (any of the 4 fog levels) */
             }
         }
         if (g[i].t == 0 || g[i].t > 6) { if (g[i].t > 6) g[i].t--; o[0] = 0x0200; continue; }   /* a random short delay first */

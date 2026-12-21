@@ -224,6 +224,17 @@ static void blit_img(const Img *im, int x0, int y0)     /* palette-index image, 
         if (sx < xe) { int v = src[sx]; if (v) { volatile u16 *q = row + (sx >> 1); *q = (u16)((*q & 0xFF00) | v); } }
     }
 }
+extern u16 ol_buf[];                            /* render.c: a whole-screen buffer, free on the 2D screens */
+static int shop_key = -1;                       /* what ol_buf holds for the shop screen (-1: nothing) */
+static void copy_screen(const u16 *src, u16 *dst)
+{
+#ifdef HOST
+    for (int i = 0; i < 120 * 160; i++) dst[i] = src[i];
+#else
+    *(volatile u32 *)0x040000D4 = (u32)src; *(volatile u32 *)0x040000D8 = (u32)dst;
+    *(volatile u32 *)0x040000DC = (240 * 160 / 4) | 0x84000000u;      /* DMA3, 32-bit words, start now */
+#endif
+}
 static void shade_band(int y0, int y1)          /* darken a strip of the frame (checker of black) */
 {
     for (int y = y0; y < y1; y++) {
@@ -728,6 +739,7 @@ void hud_draw(u16 *fb)
 {
     FBH = fb;
     if (!g_hud.map) map_forget();                /* other screens draw over both pages */
+    if (!g_hud.shop || g_hud.club_booth || g_hud.mini) shop_key = -1;   /* golf and the city reuse ol_buf */
     g_face = -1;
 #ifndef HOST
     g_ntxt = 0;
@@ -822,16 +834,26 @@ void hud_draw(u16 *fb)
             if (g_hud.shop_line) text_f(120 - text_width(g_hud.shop_line, 1) / 2, 151, g_hud.shop_line, COL_WHITE, 1);
             return;
         }
-        blit_img(room_img[t], 0, 0);
-        if (t == 6) {                            /* the club: dancers on the stage (out of step) and the bouncer */
-            int f = g_hud.club_fr;
-            blit_img(stage_img[0][f], stage_pos[0][f][0], stage_pos[0][f][1]);
-            int g = (f + 3) & (NCLUB_FR - 1);
-            blit_img(stage_img[1][g], stage_pos[1][g][0], stage_pos[1][g][1]);
-            blit_img(&bouncer_img, bouncer_pos[0], bouncer_pos[1]);
+        /* v2.23: the room, dancers, bouncer, clerk and counter are put together once in render.c's
+           whole-screen buffer (free on the 2D screens) whenever the shop, pose or dance frame changes, then
+           copied in one DMA each frame. The clerk and counter layers used to be pasted pixel by pixel every
+           frame, which held the shops at 20 fps. */
+        int key = t | pose << 4 | (t == 6 ? g_hud.club_fr : 0) << 8;
+        if (key != shop_key) {
+            u16 *keep = FBH; FBH = ol_buf;
+            blit_img(room_img[t], 0, 0);
+            if (t == 6) {                        /* the club: dancers on the stage (out of step) and the bouncer */
+                int f = g_hud.club_fr;
+                blit_img(stage_img[0][f], stage_pos[0][f][0], stage_pos[0][f][1]);
+                int g = (f + 3) & (NCLUB_FR - 1);
+                blit_img(stage_img[1][g], stage_pos[1][g][0], stage_pos[1][g][1]);
+                blit_img(&bouncer_img, bouncer_pos[0], bouncer_pos[1]);
+            }
+            blit_img(clerk_img[t][pose], clerk_pos[t][pose][0], clerk_pos[t][pose][1]);
+            blit_img(front_img[t], 0, front_y[t]);
+            FBH = keep; shop_key = key;
         }
-        blit_img(clerk_img[t][pose], clerk_pos[t][pose][0], clerk_pos[t][pose][1]);
-        blit_img(front_img[t], 0, front_y[t]);
+        copy_screen(ol_buf, FBH);
         if (t == 6 && g_hud.floor_mode) { floor_draw(); return; }
         {   /* the counter menu: a solid panel with the pause menu's accents */
             const int ink = WPAL(MAT_GLASS, 0, 0);

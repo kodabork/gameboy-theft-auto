@@ -344,6 +344,11 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.23
+- Snappy shops: every shop, club and venue counter screen now runs at 60 fps (it was 20 fps). The room picture is put together once and copied to the screen in one go, instead of re-pasting the clerk and counter pixel by pixel every frame. The picture is unchanged.
+- Fix: the water sparkles from v2.19 could appear on shop windows and signs, which share the water's colours. They now only appear on water you can actually see on the ground.
+- Checked: saving from the pause menu and choosing CONTINUE after a reboot restores the game; two more 40-minute emulator soaks and 150 memory-checked PC sessions ran clean.
+
 ## What's new in v2.22
 - Smooth city map: the pause-menu map used to redraw the whole city every frame and ran at 6-7 fps, so scrolling and zooming felt sluggish. It now redraws only when the view changes, slides the picture you already see when you scroll and draws only the newly revealed strip. It scrolls at 30 fps and looks exactly the same.
 - Shop icons just left of or above the middle of the map were drawn one pixel out of place; they now line up.
