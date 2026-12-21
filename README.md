@@ -344,6 +344,11 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.22
+- Smooth city map: the pause-menu map used to redraw the whole city every frame and ran at 6-7 fps, so scrolling and zooming felt sluggish. It now redraws only when the view changes, slides the picture you already see when you scroll and draws only the newly revealed strip. It scrolls at 30 fps and looks exactly the same.
+- Shop icons just left of or above the middle of the map were drawn one pixel out of place; they now line up.
+- Release checks: six 40-minute random play sessions in the emulator (with checks for screen-flip timing, code memory and stack depth) and about 1,000 random sessions on the PC build with memory checking, all clean.
+
 ## What's new in v2.21
 - Green trees: the street trees were almost black, so they read as dark blobs. They're now relit with sunlight on their tops and sunny side, a leafy texture and brown bark trunks.
 - City glow at night: the haze over the skyline now glows a warm sodium orange fading up into the navy sky, and the city lights catch the undersides of the clouds, the way a big city's night sky looks.

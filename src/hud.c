@@ -313,6 +313,9 @@ static int pal_near(const u16 *pal, int r, int g, int b)    /* closest day-palet
 const u16 map_marker_rgb[7] = { 0x033F, 0x7D08, 0x0C7F, 0x13E4, 0x13FF, 0x7EBA, 0x7C1F };
 static u8 map_icol[10];         /* you, job, bowling, pool, guns, store, pawn, cars, clubs, golf */
 static u8 map_lut[16];          /* radar colour -> day palette entry */
+#ifdef NEWMAP
+EWRAM_BSS static u16 map_lutw[256];   /* a radar byte (two texels) -> both palette entries */
+#endif
 static int map_ready;
 int hud_map_span(void) { return MM_W * 32; }
 int hud_map_origin(void) { return MM_ORIGIN; }
@@ -321,6 +324,9 @@ static void map_build(void)
     u16 pal[256]; palette_build(pal);
     for (int i = 0; i < 16; i++) { int c = radar_rgb[i]; map_lut[i] = (u8)pal_near(pal, c & 31, (c >> 5) & 31, (c >> 10) & 31); }
     map_lut[0] = map_lut[3];                                /* outside the map: sea */
+#ifdef NEWMAP
+    for (int b = 0; b < 256; b++) map_lutw[b] = (u16)(map_lut[b & 15] | (map_lut[b >> 4] << 8));
+#endif
     /* marker colours: you white, job yellow (HUD colours), the shops in sky entries 1..7, which the map
        screen does not use and gba_main loads with map_marker_rgb while the map is up */
     static const u8 icol[10] = { COL_WHITE, COL_YELLOW, 1, 2, 3, 4, 5, 6, 7, COL_WHITE };   /* golf: white, as on the radar */
@@ -336,8 +342,12 @@ static int map_px(int tx, int ty)                          /* radar colour at a 
    both have the right of heading (c, s) at (s, -c), so with +x to the right, +y must point up) */
 static void map_to_screen(int wx, int wy, int *sx, int *sy)
 {
-    *sx = MAP_X0 + MAP_PX / 2 + (wx - g_hud.map_cx) / g_hud.map_upp;
-    *sy = MAP_PX / 2 - (wy - g_hud.map_cy) / g_hud.map_upp;
+    /* floor division (v2.22): rounding toward zero put icons left of or above the centre one pixel off,
+       so they did not move in step with the picture when the view slides */
+    int u = g_hud.map_upp, dx = wx - g_hud.map_cx, dy = wy - g_hud.map_cy;
+    int fx = dx >= 0 ? dx / u : -((-dx + u - 1) / u), fy = dy >= 0 ? dy / u : -((-dy + u - 1) / u);
+    *sx = MAP_X0 + MAP_PX / 2 + fx;
+    *sy = MAP_PX / 2 - fy;
 }
 static void map_put(int x, int y, int col)
 {
@@ -386,6 +396,75 @@ static void map_arrow(int x, int y, int ang)               /* you: an arrow poin
         else if (near) map_put(x + i - 8, y + j - 8, COL_BLACK);
     }
 }
+/* v2.22: the map used to resample all 25,600 texels, the shop icons and the arrow every frame (6-7 fps,
+   so panning and zooming felt sluggish). Each video page remembers the view it last drew; an unchanged
+   view skips straight to the blinking job markers and the OBJ text. map_forget() runs while the map is shut
+   (the 3D view overwrites both pages). The fill uses a per-column table of texel offsets. */
+typedef struct { const u16 *fb; int cx, cy, upp, px, py, pang, ax, ay; } MapSig;
+EWRAM_BSS static MapSig map_sig[2];
+static void map_forget(void) { map_sig[0].fb = map_sig[1].fb = 0; }
+/* fill screen rows ya..yb-1, pixel pairs qa..qb-1 of the map view (pair 0 = screen x MAP_X0) */
+static void map_fill(int step, int tx0, int ya, int yb, int qa, int qb)
+{
+    if (ya < 0) ya = 0; if (yb > 160) yb = 160; if (qa < 0) qa = 0; if (qb > MAP_PX / 2) qb = MAP_PX / 2;
+    if (ya >= yb || qa >= qb) return;
+#ifdef NEWMAP
+    /* per screen column: the texel's byte offset in a radar row and which nibble (0 or 8 = shift into
+       map_lutw); the columns on the map form one run xa..xb-1, the rest are sea */
+    EWRAM_BSS static u16 coff[MAP_PX]; EWRAM_BSS static u8 csh[MAP_PX];
+    int xa = MAP_PX, xb = 0;
+    for (int x = 2 * qa, tx = tx0 + 2 * qa * step; x < 2 * qb; x++, tx += step) {
+        int u = tx >> 16;
+        if ((unsigned)u < NM_RADAR_W) { coff[x] = (u16)(u >> 1); csh[x] = (u8)((u & 1) << 3); if (x < xa) xa = x; xb = x + 1; }
+    }
+    const int sea = map_lut[3];
+    const u16 seaw = (u16)(sea * 0x0101);
+    int pa = (xa + 1) >> 1, pb = xb >> 1;                    /* pairs with both columns on the map */
+    if (pa < qa) pa = qa; if (pb > qb) pb = qb;
+#endif
+    for (int y = ya; y < yb; y++) {
+        u16 *d = FBH + y * 120 + MAP_X0 / 2;
+        int ty = (((g_hud.map_cy - MM_ORIGIN) << 11) + (MAP_PX / 2 - y) * step) >> 16;
+#ifdef NEWMAP
+        if ((unsigned)ty >= NM_RADAR_W || xa >= xb) {
+            for (int x = qa; x < qb; x++) d[x] = seaw;
+            continue;
+        }
+        const u8 *row = nm_radar_pixels + ty * (NM_RADAR_W / 2);
+        const u16 *lw = map_lutw;
+#define MAPC(c) ((c) >= xa && (c) < xb ? (lw[row[coff[c]]] >> csh[c]) & 255 : sea)
+        for (int x = qa; x < pa; x++) d[x] = (u16)(MAPC(2 * x) | (MAPC(2 * x + 1) << 8));   /* west edge */
+        {   const u16 *co = coff + 2 * pa; const u8 *cs = csh + 2 * pa;
+            u16 *dd = d + pa, *de = d + pb;
+            while (dd < de) {
+                unsigned c0 = (lw[row[co[0]]] >> cs[0]) & 255, c1 = (lw[row[co[1]]] >> cs[1]) & 255;
+                *dd++ = (u16)(c0 | (c1 << 8));
+                co += 2; cs += 2;
+            }
+        }
+        for (int x = pb > pa ? pb : pa; x < qb; x++) d[x] = (u16)(MAPC(2 * x) | (MAPC(2 * x + 1) << 8));   /* east edge */
+#undef MAPC
+#else
+        int tx = tx0 + 2 * qa * step;
+        for (int x = qa; x < qb; x++, tx += 2 * step)
+            d[x] = (u16)(map_lut[map_px(tx >> 16, ty)] | (map_lut[map_px((tx + step) >> 16, ty)] << 8));
+#endif
+    }
+}
+/* move the map view's pixels on this page: content moves left by k pixels (k even) and down by m rows */
+static void map_shift(int k, int m)
+{
+    int q = k / 2;                                           /* pairs */
+    int ya = m > 0 ? 159 : 0, yb = m > 0 ? -1 : 160, dy = m > 0 ? -1 : 1;
+    for (int y = ya; y != yb; y += dy) {
+        int sy = y - m;
+        if (sy < 0 || sy >= 160) continue;
+        u16 *d = FBH + y * 120 + MAP_X0 / 2;
+        const u16 *s_ = FBH + sy * 120 + MAP_X0 / 2;
+        if (q >= 0) for (int x = 0; x + q < MAP_PX / 2; x++) d[x] = s_[x + q];
+        else for (int x = MAP_PX / 2 - 1; x + q >= 0; x--) d[x] = s_[x + q];
+    }
+}
 static void map_draw(void)
 {
     if (!map_ready) map_build();
@@ -393,19 +472,49 @@ static void map_draw(void)
     /* texel steps in 16.16: one texel is 32 units */
     const int step = upp << 11;
     const int tx0 = ((g_hud.map_cx - MM_ORIGIN) << 11) - (MAP_PX / 2) * step;
-    for (int y = 0; y < 160; y++) {
-        u16 *r = FBH + y * 120;
-        for (int x = 0; x < MAP_X0 / 2; x++) { r[x] = (u16)(COL_BLACK * 0x0101); r[x + (MAP_X0 + MAP_PX) / 2] = (u16)(COL_BLACK * 0x0101); }
-        int ty = (((g_hud.map_cy - MM_ORIGIN) << 11) + (MAP_PX / 2 - y) * step) >> 16;
-        int tx = tx0;
-        u16 *d = r + MAP_X0 / 2;
-        for (int x = 0; x < MAP_PX / 2; x++, tx += 2 * step)
-            d[x] = (u16)(map_lut[map_px(tx >> 16, ty)] | (map_lut[map_px((tx + step) >> 16, ty)] << 8));
+    /* where the arrow goes (clamped to the view's edge when you are off it) */
+    int ax, ay, aclamp = 0;
+    map_to_screen(g_hud.px, g_hud.py, &ax, &ay);
+    if (ax < MAP_X0 + 4) { ax = MAP_X0 + 4; aclamp = 1; } if (ax > MAP_X0 + MAP_PX - 5) { ax = MAP_X0 + MAP_PX - 5; aclamp = 1; }
+    if (ay < 4) { ay = 4; aclamp = 1; } if (ay > MAP_PX - 5) { ay = MAP_PX - 5; aclamp = 1; }
+    MapSig now = { FBH, g_hud.map_cx, g_hud.map_cy, upp, g_hud.px, g_hud.py, g_hud.pang, ax, ay };
+    MapSig *slot = map_sig[0].fb == FBH ? &map_sig[0] : map_sig[1].fb == FBH ? &map_sig[1] : !map_sig[0].fb ? &map_sig[0] : &map_sig[1];
+    MapSig old = *slot;
+    *slot = now;
+    int same = old.fb == FBH && old.cx == now.cx && old.cy == now.cy && old.upp == now.upp &&
+               old.px == now.px && old.py == now.py && old.pang == now.pang;
+    /* v2.22: panning moves the view by whole pixels; slide the picture already on this page and draw
+       only the strips it uncovers (same sampling grid, so the result is identical to a full redraw) */
+    int k = 0, m = 0, slid = 0;
+    if (!same && old.fb == FBH && old.upp == upp && old.px == now.px && old.py == now.py && old.pang == now.pang &&
+        (now.cx - old.cx) % upp == 0 && (now.cy - old.cy) % upp == 0) {
+        k = (now.cx - old.cx) / upp; m = (now.cy - old.cy) / upp;
+        slid = !(k & 1) && k > -MAP_PX / 2 && k < MAP_PX / 2 && m > -80 && m < 80;
+    }
+    if (slid) {
+        map_shift(k, m);
+        if (k > 0) map_fill(step, tx0, 0, 160, MAP_PX / 2 - k / 2, MAP_PX / 2);
+        if (k < 0) map_fill(step, tx0, 0, 160, 0, -k / 2);
+        if (m > 0) map_fill(step, tx0, 0, m, 0, MAP_PX / 2);
+        if (m < 0) map_fill(step, tx0, 160 + m, 160, 0, MAP_PX / 2);
+        /* the fixed overlays moved with the picture: repaint under them (north marker, an arrow held
+           at the edge, the shop icons near the edges are redrawn below in any case) */
+        int ak = k < 0 ? -k : k, am = m < 0 ? -m : m;
+        map_fill(step, tx0, 0, 16 + am, (MAP_PX - 14 - ak) / 2, MAP_PX / 2);
+        int ox = old.ax - k - MAP_X0, oy = old.ay + m;            /* where the old arrow now sits */
+        map_fill(step, tx0, oy - 10, oy + 11, (ox - 10) / 2, (ox + 12) / 2);
+        (void)aclamp;
+    } else if (!same) {
+        for (int y = 0; y < 160; y++) {
+            u16 *r = FBH + y * 120;
+            for (int x = 0; x < MAP_X0 / 2; x++) { r[x] = (u16)(COL_BLACK * 0x0101); r[x + (MAP_X0 + MAP_PX) / 2] = (u16)(COL_BLACK * 0x0101); }
+        }
+        map_fill(step, tx0, 0, 160, 0, MAP_PX / 2);
     }
     static const u8 shop_icon[8] = { 4, 5, 6, 7, 2, 3, 8, 9 };   /* SHOP_GUN, STORE, PAWN, CARS, BOWL, POOL, CLUB, GOLF -> colour slot */
     static int tick; tick++;
     int blink = (tick >> 3) & 1;
-    for (int i = 0; i < g_hud.map_n; i++) {
+    if (!same) for (int i = 0; i < g_hud.map_n; i++) {
         int x, y; map_to_screen(g_hud.map_x[i], g_hud.map_y[i], &x, &y);
         int t = g_hud.map_t[i];
         if (t >= 10) map_store(x, y, map_icol[shop_icon[(t - 10) & 7]]);
@@ -415,26 +524,28 @@ static void map_draw(void)
         int t = g_hud.map_t[i];
         if (t == 1 || t == 2) map_mark(x, y, 2, blink ? map_icol[1] : COL_RED);
     }
-    {   int x, y; map_to_screen(g_hud.px, g_hud.py, &x, &y);
-        if (x < MAP_X0 + 4) x = MAP_X0 + 4; if (x > MAP_X0 + MAP_PX - 5) x = MAP_X0 + MAP_PX - 5;   /* off the view: at its edge */
-        if (y < 4) y = 4; if (y > MAP_PX - 5) y = MAP_PX - 5;
-        map_arrow(x, y, g_hud.pang);
+    if (!same) {
+        map_arrow(ax, ay, g_hud.pang);
     }
     /* north marker in the view's top right corner */
-    for (int j = 0; j < 13; j++) for (int i = 0; i < 9; i++) put_px(MAP_X0 + MAP_PX - 12 + i, 2 + j, COL_BLACK);
-    for (int j = 0; j < 3; j++) for (int i = -j; i <= j; i++) put_px(MAP_X0 + MAP_PX - 8 + i, 3 + j, COL_RED);
+    if (!same) {
+        for (int j = 0; j < 13; j++) for (int i = 0; i < 9; i++) put_px(MAP_X0 + MAP_PX - 12 + i, 2 + j, COL_BLACK);
+        for (int j = 0; j < 3; j++) for (int i = -j; i <= j; i++) put_px(MAP_X0 + MAP_PX - 8 + i, 3 + j, COL_RED);
+    }
     text(MAP_X0 + MAP_PX - 10, 7, "N", COL_RED, 1);
     /* legend down the two side panels, controls at the bottom */
     static const char *names[10] = { "YOU", "JOB", "BOWL", "POOL", "GUNS", "STORE", "PAWN", "CARS", "CLUBS", "GOLF" };
-    rect(2, 15, 36, 1, COL_YELLOW);
-    rect(202, 15, 36, 1, COL_YELLOW);
-    rect(2, 114, 36, 1, WPAL(MAT_GLASS, 0, 0));
-    rect(202, 114, 36, 1, WPAL(MAT_GLASS, 0, 0));
+    if (!same) {
+        rect(2, 15, 36, 1, COL_YELLOW);
+        rect(202, 15, 36, 1, COL_YELLOW);
+        rect(2, 114, 36, 1, WPAL(MAT_GLASS, 0, 0));
+        rect(202, 114, 36, 1, WPAL(MAT_GLASS, 0, 0));
+    }
     text(4, 4, "MAP", COL_YELLOW, 1);
     text(202, 4, "SHOPS", COL_YELLOW, 1);
     for (int i = 0; i < 10; i++) {
         int px = i < 4 ? 2 : MAP_X0 + MAP_PX + 2, py = 22 + (i < 4 ? i : i - 4) * 14;
-        rect(px, py, 5, 5, i == 0 ? COL_WHITE : map_icol[i]);
+        if (!same) rect(px, py, 5, 5, i == 0 ? COL_WHITE : map_icol[i]);
         text(px + 7, py, names[i], COL_WHITE, 1);
     }
     text(2, 120, "PAD", COL_YELLOW, 1); text(2, 130, "MOVE", COL_WHITE, 1);
@@ -616,6 +727,7 @@ static void city_pause(void)
 void hud_draw(u16 *fb)
 {
     FBH = fb;
+    if (!g_hud.map) map_forget();                /* other screens draw over both pages */
     g_face = -1;
 #ifndef HOST
     g_ntxt = 0;
