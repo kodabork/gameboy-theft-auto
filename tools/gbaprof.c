@@ -41,6 +41,7 @@ static int vblank_done;
    The standard drives keep the player in car slot zero. */
 static u32 trace_car;
 static int car_state[100000][4];
+static int od_on; static u8 od_last[0x14000 / 2];
 static int frame_hash, check_gaps, check_flips;
 static long flips; static u64 flip_cyc[100000], wait_cyc[100000]; static u64 wait_acc; static u32 wait_lo, wait_hi; static u32 count_pc, count_n, count_at[100000]; static u32 flipmin_addr; static int prof_count; static u32 rh_pc; static u64 rh[64]; static int incl_log; static int ncall; static u32 call_lr[256], call_n[256]; static long incl_f0, incl_f1 = 1L << 30; static int incl_n, incl_on[8]; static u32 incl_pc[8], incl_ret[8]; static u64 incl_c0[8], incl_acc[8], incl_calls[8]; static u8 flipmin_at[100000]; static u32 work_addr; static u16 work_at[100000];
 static u32 rd8n(u32 a);
@@ -174,6 +175,7 @@ static void io_wr16(u32 a, u16 v)
                         fatal("VRAM code region changed", 0x06000000 + begin[i]);
             }
             flips++;
+            if (od_on) memset(od_last + ((v & 0x10) ? 0 : 0x5000), 0, 0x5000);
             if (frame_hash) {
                 const u8 *page = vram + ((v & 0x10) ? 0xA000 : 0);
                 u64 hash = 14695981039346656037ull;
@@ -244,6 +246,18 @@ u32 rd32n(u32 a)
     }
     return rd16n(a) | (rd16n(a + 2) << 16);
 }
+/* OVERDRAW=file (lines "start end class", hex hex 1..15; needs OVERF=f0-f1): who drew each frame-buffer halfword and who
+   painted over it before the flip. */
+static long od_f0, od_f1; static u64 od_m[16][16];
+static struct { u32 a, b; int c; } od_r[512]; static int od_n;
+static void od_write(u32 a, int n)
+{
+    a &= 0x1FFFF;
+    if (a >= 0x14000 || flips < od_f0 || flips >= od_f1) return;
+    static u32 lpc; static int lc;
+    if (r[15] != lpc) { lpc = r[15]; lc = 0; for (int i = 0; i < od_n; i++) if (lpc >= od_r[i].a && lpc < od_r[i].b) { lc = od_r[i].c; break; } }
+    for (; n > 0; n -= 2, a += 2) { od_m[od_last[a >> 1]][lc]++; od_last[a >> 1] = (u8)lc; }
+}
 static void wr8n(u32 a, u8 v)
 {
     switch (a >> 24) {
@@ -251,7 +265,7 @@ static void wr8n(u32 a, u8 v)
     case 0x03: iwram[a & 0x7FFF] = v; return;
     case 0x04: { u16 h = *(u16 *)&io[a & 0x3FE]; if (a & 1) h = (h & 0xFF) | (v << 8); else h = (h & 0xFF00) | v; io_wr16(a & ~1, h); return; }
     case 0x05: *(u16 *)&pal[a & 0x3FE] = v | (v << 8); return;
-    case 0x06: *(u16 *)vptr(a & ~1) = v | (v << 8); return;
+    case 0x06: if (od_on) od_write(a & ~1, 2); *(u16 *)vptr(a & ~1) = v | (v << 8); return;
     case 0x0E: sram[a & 0x7FFF] = v; return;
     }
 }
@@ -263,7 +277,7 @@ void wr16n(u32 a, u16 v)
     case 0x03: *(u16 *)&iwram[a & 0x7FFF] = v; return;
     case 0x04: io_wr16(a, v); return;
     case 0x05: *(u16 *)&pal[a & 0x3FF] = v; return;
-    case 0x06: *(u16 *)vptr(a) = v; return;
+    case 0x06: if (od_on) od_write(a, 2); *(u16 *)vptr(a) = v; return;
     case 0x07: *(u16 *)&oam[a & 0x3FF] = v; return;
     }
 }
@@ -792,6 +806,12 @@ int main(int argc, char **argv)
     long vframe = 0;
     keys_now = keys_for_frame(0);
     u64 icount = 0;
+    if (getenv("OVERDRAW")) {
+        FILE *f = fopen(getenv("OVERDRAW"), "r"); char ln[200];
+        while (f && fgets(ln, sizeof ln, f) && od_n < 512) if (sscanf(ln, "%x %x %d", &od_r[od_n].a, &od_r[od_n].b, &od_r[od_n].c) == 3) od_n++;
+        if (f) fclose(f);
+        sscanf(getenv("OVERF"), "%ld-%ld", &od_f0, &od_f1); od_on = 1;
+    }
     if (getenv("WAITPC")) { wait_lo = (u32)strtoul(getenv("WAITPC"), 0, 16); wait_hi = wait_lo + 16; }
     if (getenv("CALLEE")) callee_addr = (u32)strtoul(getenv("CALLEE"), 0, 16) & ~1u;
     const char *profp = getenv("PROF");
@@ -902,6 +922,7 @@ int main(int argc, char **argv)
         fclose(pf_);
     }
     if (callee_addr) { FILE *cf = fopen("callers.txt", "w"); for (long i = 0; i < ncall_hist; i++) fprintf(cf, "%08x\n", call_hist[i]); fclose(cf); }
+    if (od_on) for (int i = 0; i < 16; i++) { printf("OD %2d", i); for (int j = 0; j < 16; j++) printf(" %7.0f", (double)od_m[i][j] / (od_f1 - od_f0)); printf("\n"); }
     double t = cycles / 16777216.0;
     printf("emulated %.2f s, %llu instr, %ld flips, avg %.2f fps\n", t, (unsigned long long)icount, flips, flips / t);
     /* fps per second of emulated time */

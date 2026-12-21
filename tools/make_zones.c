@@ -6,7 +6,7 @@
      cc -DHOST -DNEWMAP -Isrc -o build/make_zones tools/make_zones.c
      build/make_zones build/newmap/newmap.bin build/newmap/zones.bin
    zones.bin: u32 [4] per variant = byte offsets of the middle of the far, mid, near and near + fringe tables
-   (variant 0 holds the unshaded avenue and highway near + fringe tables), then the tables. */
+   (row NM_N_ZVAR + 1 + class: the class without shadow), then the tables. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -29,17 +29,13 @@ int main(int argc, char **argv)
     static const int zr[5] = NM_ZR;
     int nv = NM_N_ZVAR;
     const u8 *zv = blob + NM_OFF_ZVAR;
-    int hdr = (nv + 1) * 16;
-    u8 *out = calloc(hdr + 4 * 4096 + nv * 10 * 32 * 64, 1);
+    int hdr = (nv + 6) * 16;
+    u8 *out = calloc(hdr + (nv + 5) * 5 * 1024, 1);
     u32 *idx = (u32 *)out;
     int pos = hdr;
-    for (int c = 3; c < 5; c++) {                  /* unshaded avenue and highway, near rows with the lane line fringe */
-        idx[c - 3] = pos + 1024;
-        memcpy(out + pos, detf[c], 2048);
-        pos += 2048;
-    }
-    for (int v = 1; v <= nv; v++) {
-        int c = zv[(v - 1) * 4], lo = (s8)zv[(v - 1) * 4 + 1], hi = (s8)zv[(v - 1) * 4 + 2];
+    /* rows nv + 1 + class: the unshaded near tables (their far and mid tables stay in EWRAM) */
+    for (int v = 1; v <= nv + 5; v++) {
+        int un = v > nv, c = un ? v - nv - 1 : zv[(v - 1) * 4], lo = un ? 0 : (s8)zv[(v - 1) * 4 + 1], hi = un ? 0 : (s8)zv[(v - 1) * 4 + 2];
         int r8 = zr[c];                            /* half size in 1/8 m bins */
         for (int ln = 0; ln < 4; ln++) {
             int scale = ln >= 2 ? 4 : 1, half = r8 * scale;
@@ -52,6 +48,13 @@ int main(int argc, char **argv)
                 out[pos + half + i] = (u8)e;
             }
             pos += 2 * half;
+            if (ln >= 2) {
+                /* v2.30: 1024 bytes on, the number of the zone each entry lies in (it changes wherever the code
+                   does), so two entries with the same number have only that code between them: nmrun.s .Lrun */
+                u8 *z = out + pos - 2 * half, *id = z + 1024;
+                for (int i = 1; i < 2 * half; i++) id[i] = id[i - 1] + (z[i] != z[i - 1]);
+                pos += 2048 - 2 * half;
+            }
         }
         pos = (pos + 3) & ~3;
     }

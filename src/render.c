@@ -1025,8 +1025,8 @@ static inline const u8 *nm_ztab(const NmSeg *s, int lanes)
 {
     int var = nm_segx[s - nm_segs].var;
     if (var) return NM_ZONES + ((const u32 *)NM_ZONES)[var * 4 + lanes];
-    if (lanes == 3 && s->cls >= NM_C_AVENUE) return NM_ZONES + ((const u32 *)NM_ZONES)[s->cls - NM_C_AVENUE];
-    return lanes >= 2 ? road_detail[s->cls] + 1024 : nm_zs[lanes][s->cls] + 256;
+    if (lanes >= 2) return NM_ZONES + ((const u32 *)NM_ZONES)[(NM_N_ZVAR + 1 + s->cls) * 4 + lanes];
+    return nm_zs[lanes][s->cls] + 256;
 }
 typedef struct { const NmSeg *s; s32 lat, lon, dlat, dlon; const u8 *zt; u8 sb[2]; u8 xw, far; s32 shlo, shhi, la, lb, aw; s32 A, B; const u16 *p0; } NmSegRun;
 /* near pair rows: the row below's map point minus this row's, as u32 sums: Du at the pixel at u16 address

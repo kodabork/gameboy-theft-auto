@@ -196,7 +196,15 @@ nm_run_wide:
     cmpcc   lr, r10, lsl #21
     add     r12, r0, #16
     cmpcc   r12, r1
-    bcs     .Lpair0
+    bcs     .Lpair4
+    @ One zone from here to the first sample of the next group (the zone numbers 1024 bytes on, make_zones.c)?
+    add     lr, r7, #0x2000000
+    add     r12, lr, r8, lsl #3
+    ldrb    lr, [r9, lr, asr #15]
+    ldrb    r12, [r9, r12, asr #15]
+    cmp     lr, r12
+    beq     .Lrun
+.Lmixed:
     .rept 4
     ldrb    r12, [r9, r7, asr #15]
     cmp     r12, #0x80
@@ -214,6 +222,74 @@ nm_run_wide:
     add     r2, r2, r4, lsl #3
     add     r3, r3, r5, lsl #3
     b       .Lpairwide
+
+@ Eight pairs of one colour, then on while the next eight stay in the zone, the cell and the row (v2.30).
+.Lrun:
+    ldrb    r6, [r9, r7, asr #15]
+    cmp     r6, #0x80
+    blo     1f
+    sub     r6, r6, #0xF0
+    cmp     r6, #2                      @ beyond the sidewalk: one colour as well
+    addlo   r6, r6, sp
+    ldrblo  r6, [r6, #RS_SB]
+    bhs     3f                          @ an edge or a dash: pixel by pixel
+1:  orr     r6, r6, r6, lsl #8
+    tst     r0, #2                      @ words need an even column: one pair on its own first
+    bne     5f
+    orr     r6, r6, r6, lsl #16
+2:  .rept 4
+    str     r6, [r0, #240]
+    str     r6, [r0], #4
+    .endr
+    add     r7, r7, r8, lsl #3
+    add     r2, r2, r4, lsl #3
+    add     r3, r3, r5, lsl #3
+    add     lr, r2, r4, lsl #3
+    cmp     lr, r10, lsl #21
+    add     lr, r3, r5, lsl #3
+    cmpcc   lr, r10, lsl #21
+    add     lr, r0, #16
+    cmpcc   lr, r1
+    bcs     4f
+    add     lr, r7, #0x2000000
+    add     lr, lr, r8, lsl #3
+    ldrb    lr, [r9, lr, asr #15]
+    cmp     lr, r12
+    beq     2b
+    mov     r6, #0x80000000
+    orr     r6, r6, #0x8000
+    b       .Lmixed
+5:  strh    r6, [r0, #240]
+    strh    r6, [r0], #2
+    add     r7, r7, r8
+    add     r2, r2, r4
+    add     r3, r3, r5
+    mov     r6, #0x80000000
+    orr     r6, r6, #0x8000
+    b       .Lpairwide
+3:  mov     r6, #0x80000000
+    orr     r6, r6, #0x8000
+    b       .Lmixed
+4:  mov     r6, #0x80000000
+    orr     r6, r6, #0x8000
+.Lpair4:
+    add     r12, r2, r4, lsl #2
+    add     lr, r3, r5, lsl #2
+    cmp     r12, r10, lsl #21
+    cmpcc   lr, r10, lsl #21
+    add     r12, r0, #8
+    cmpcc   r12, r1
+    bcs     .Lpair0
+    .rept 4
+    ldrb    r12, [r9, r7, asr #15]
+    cmp     r12, #0x80
+    blhs    .Ldetail
+    strb    r12, [r0, #240]
+    strb    r12, [r0], #2
+    add     r7, r7, r8
+    .endr
+    add     r2, r2, r4, lsl #2
+    add     r3, r3, r5, lsl #2
 .Lpair0:
     ldrb    r12, [r9, r7, asr #15]
     cmp     r12, #0x80
@@ -410,17 +486,15 @@ nm_run_wide:
     ldrb    r0, [sp, #24+RS_LANES]
     mov     r2, r2, lsr #24
     cmp     r0, #2
-    ldrhs   r9, =road_detail+1024
-    addhs   r9, r9, r2, lsl #11
+    ldrhs   r12, =nm_zones+(NM_N_ZVAR+1)*16     @ near rows: this class's table in zones.bin
+    addhs   r12, r12, r2, lsl #4
+    ldrhs   r9, [r12, r0, lsl #2]
+    ldrhs   r12, =nm_zones
+    addhs   r9, r9, r12
     ldrlo   r9, =nm_zs+256
     addlo   r3, r2, r0
     addlo   r3, r3, r0, lsl #2
     addlo   r9, r9, r3, lsl #9
-    cmphi   r2, #2                      @ near rows past FRINGE_Z (lanes 3) on an avenue or highway (class 3, 4):
-    ldrhi   r12, =nm_zones              @ the near table with the lane line fringe
-    addhi   r9, r12, r2, lsl #2
-    ldrhi   r9, [r9, #-12]
-    addhi   r9, r9, r12
     @ street details (gen_map.py street_details): a street in a building's shadow reads a shaded copy of
     @ its zone table (zones.bin); a crosswalk piece goes on to nm_xwgo (nmxw.s), which sets up its bands
     ldr     r12, [sp, #24+RS_SEG]
