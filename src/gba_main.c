@@ -66,10 +66,10 @@ volatile u32 pace_work;
 #define PACE_WIN 20      /* frames looked back over */
 #endif
 #ifndef PACE_LOCK
-#define PACE_LOCK 4      /* this many 20 fps frames among them: hold 20 fps */
+#define PACE_LOCK 6      /* this many 20 fps frames among them: switch to the 2-3 rhythm (v2.17: 6, was 4) */
 #endif
 #ifndef PACE_CALM
-#define PACE_CALM 30     /* frames that fit 30 fps with room to spare before going back */
+#define PACE_CALM 15     /* frames that fit 30 fps with room to spare before going back (v2.17: 15, was 30) */
 #endif
 #ifndef PACE_ROOM
 #define PACE_ROOM 12     /* scanlines of room */

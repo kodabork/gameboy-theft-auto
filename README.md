@@ -344,6 +344,9 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.17
+- Stays at 30 fps more: the steady 2-3 rhythm now kicks in only when a scene really keeps missing 30 fps, and hands back to 30 fps sooner. Standard drive: 26.7 fps (v2.16: 25.4) with 66 rhythm breaks (v2.16: 37; without the rule: 90); downtown 27.7 fps (v2.16: 26.1).
+
 ## What's new in v2.16
 - Steadier frame timing. When a busy scene keeps needing the odd slower frame, the game switches to an even 2-3-2-3 rhythm (24 fps, like film on a TV) instead of breaking the 30 fps rhythm at random several times a second. It goes back to 30 fps once the scene is lighter. On the standard drive the rhythm breaks 60% less often (90 -> 37).
 - The radar picture is redrawn in eighths instead of quarters (your choice for speed): it updates about 4 times a second.

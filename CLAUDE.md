@@ -477,6 +477,11 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - gbaprof with `FLIPMIN` prints `rhythm breaks` (an interval unlike the one two frames back; 2,2,2 and 2,3,2,3 count none) and `cadence changes` / runs of 2s. Standard drive 60-520: v2.15 + radar eighths 90 breaks at 27.26 fps; v2.16 37 breaks at 25.44 fps (downtown 43 -> 24, 27.78 -> 26.08 fps). Tried: a plain 20 fps hold (halves breaks but 23.5 fps), looser locks (LOCK 6 / CALM 15: 26.65 fps downtown, 36 breaks).
 - Radar in eighths: `radar_build` parts 0..7 (`ystart[9]`), shown after part 7; the blip lists are still refreshed every 4th frame (`frame_no & 3`, 7 = 3 mod 4). Downtown 30 fps frames 81% -> 85% before the rhythm rule.
 
+## Rhythm tuning (v2.17, owner: "keep working on speed so it stays at 30 more")
+- `PACE_LOCK` 6 (was 4) and `PACE_CALM` 15 (was 30). Standard drive 60-520: 26.67 fps, 66 rhythm breaks; downtown 27.66 fps, 38 breaks.
+- Tried and dropped: repeating patterns 2,2,2,3 / 2,2,3 / 2,3 / 3 chosen from an 8-frame work average (`w_avg`). Frames that overran a short slot reset the pattern, so it gave 25.3 fps overall with more breaks.
+- Speed search after v2.15 (nothing invisible of useful size found): ROM Thumb is 15.6% of the downtown profile (game_build_scene 12k, game_update 7k self) but VRAM and IWRAM are full; sprites run at 1.1-1.25 source px per screen px (`REGHIST`), so no row reuse; car-car collisions, divisions, update_peds, wall setup and street sampling are all already tuned.
+
 ## Prettier (v2.13; the owner rejected a narrower field of view)
 - `palette_grade` (world.c, ROM, once at boot on `day_pal`, GBA and PC builds): saturation x1.15, contrast x1.06, warm highlights / cool shadows (r +6%, g +2.1%, b -4.8% of luminance - mid); entries 252-255 untouched. `-DPAL_GRADE=0` turns it off. Previews: scratchpad `mk/grade.py` (looks A/B/C; B was chosen).
 - make_photo_textures.py `WALL_AO`: ground-floor tiles get up to 38% darker over their bottom 6 texels (12 in the close bank).
