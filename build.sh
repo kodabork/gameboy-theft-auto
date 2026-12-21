@@ -21,10 +21,11 @@ export NEXT_ASSETS=1 CAR_PR=1 PEOPLE_PR=1 CAR_HDRI="${CAR_HDRI:-$PWD/art/hdri/wi
 [ -x tools/raster ] && [ tools/raster -nt tools/raster.c ] || cc -O2 -o tools/raster tools/raster.c -lm
 [ -f build/textures.bin ] && [ build/textures.bin -nt tools/make_photo_textures.py ] && [ build/textures.bin -nt tools/signs.py ] && [ build/textures.bin -nt tools/sky_palette.py ] || \
     python3 tools/make_photo_textures.py art/cc0 src/textures.c src/textures.h build/textures_prev.png > /dev/null
-if [ -n "$REGEN_ASSETS" ] || [ ! -f build/assets.bin ] || [ tools/fleet.py -nt build/assets.bin ] || [ tools/mh_street.py -nt build/assets.bin ] || [ tools/make_assets.py -nt build/assets.bin ]; then
+if [ -n "$REGEN_ASSETS" ] || [ ! -f build/assets.bin ] || [ tools/fleet.py -nt build/assets.bin ] || [ tools/mh_street.py -nt build/assets.bin ] || [ tools/make_assets.py -nt build/assets.bin ] || [ tools/tree_light.py -nt build/assets.bin ]; then
     python3 tools/make_assets.py src/assets.c build/assets.bin
     python3 tools/append_props.py src/assets.c src/assets.h build/assets.bin
     python3 tools/append_fx.py src/assets.c src/assets.h build/assets.bin
+    python3 tools/tree_light.py src/assets.c src/assets.h build/assets.bin
 fi
 # Keep scratch files separate: material masks refer to unshared columns.
 if [ ! -f build/finished.raw ] || [ ! -f build/sprpack.bin ] || [ ! -f build/mods.bin ] || [ ! -f build/packed.stamp ] ||

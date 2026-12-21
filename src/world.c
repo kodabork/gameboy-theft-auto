@@ -264,6 +264,10 @@ __attribute__((section(".romcode"))) void palette_tod(volatile u16 *out, const u
     for (int i = 0; i < 16; i++) {
         int t = i == 14 ? 17 : i == 15 ? 11 : i;
         int r = 8 + 4*t, g = 16 + 4*t, b = 48 + 6*t;
+        /* v2.21: the city lights the haze above the skyline (sodium orange fading up into the navy) and the
+           undersides of the clouds. gl 0..6 over the lowest sky bands. */
+        {   int gl = i == 15 ? 4 : i == 14 ? 2 : i > 7 && i < 14 ? i - 7 : 0;
+            r += gl * gl * 3; g += gl * gl * 5 / 4; b -= gl * gl / 2; }
         r += (sky_day[i][0] - r) * dl >> 8;
         g += (sky_day[i][1] - g) * dl >> 8;
         b += (sky_day[i][2] - b) * dl >> 8;

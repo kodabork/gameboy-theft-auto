@@ -344,6 +344,11 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.21
+- Green trees: the street trees were almost black, so they read as dark blobs. They're now relit with sunlight on their tops and sunny side, a leafy texture and brown bark trunks.
+- City glow at night: the haze over the skyline now glows a warm sodium orange fading up into the navy sky, and the city lights catch the undersides of the clouds, the way a big city's night sky looks.
+- Both cost nothing: the trees are the same size, and the glow is only a colour change.
+
 ## What's new in v2.20
 - Sharper player: your character's sprite was stored at two and a half times the size it's drawn, and the game skipped pixels to shrink it, so the jacket, arms and face broke up into noise and the outline had gaps. It's now shrunk properly ahead of time: smooth shading, a clean outline all round, same size on screen. It also frees 1.1 MB of ROM (28.8 MB now).
 - Puffier clouds: the sky's clouds are now round, layered cumulus, lit from above with a shaded flat underside, instead of the old spiky shapes. Same places and sizes, so the sky costs the same to draw.
