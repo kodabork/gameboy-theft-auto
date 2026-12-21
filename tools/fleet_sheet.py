@@ -3,6 +3,7 @@
 from pathlib import Path
 from struct import unpack_from
 import json
+from car_pack import decode
 from PIL import Image, ImageDraw, ImageFont
 import subprocess
 
@@ -30,12 +31,14 @@ pal[223] = (101, 113, 122)
 def sprite(index):
     w, h = read("BB", symbols["spr_frames"] + 12 * index)
     table = base + read("I", base + index * 4)[0]
-    start = base + read("I", table)[0]
+    address = read("I", table)[0]
+    start = base + (address & 0x7fffffff)
+    pixels = decode(rom, start) if address >> 31 else memoryview(rom)[start:]
     out = Image.new("RGBA", (w, h))
     for x in range(w):
         off, lo, hi = read("HBB", table + 4 + 4 * x)
         for y in range(lo, hi):
-            pixel = rom[start + off + y - lo]
+            pixel = pixels[off + y - lo]
             if pixel:
                 out.putpixel((x, y), pal[pixel] + (255,))
     return out
@@ -83,7 +86,7 @@ draw.text((82, 62), "Borough Collection", font=font(65), fill="white")
 draw.text((2268, 76), "30 NEW CARS", font=font(43), fill=orange, anchor="rm")
 draw.text(
     (2268, 125),
-    "REAR  +  FRONT     /     3× PIXELS",
+    "REAR  +  FRONT     /     2× PIXELS",
     font=font(21, "SansMono-Bold"),
     fill="white",
     anchor="rm",
@@ -100,7 +103,7 @@ for n, name in enumerate(names):
     for offset, pose in ((184, 10), (550, 24)):
         car = sprite(3900 + n * 100 + pose)
         w, h = car.size
-        assert w * 3 <= 358 and h * 3 <= 182
-        car = car.resize((w * 3, h * 3), Image.Resampling.NEAREST)
-        page.paste(car, (x + offset - w * 3 // 2, y + 141 - h * 3 // 2), car)
+        assert w * 2 <= 358 and h * 2 <= 182
+        car = car.resize((w * 2, h * 2), Image.Resampling.NEAREST)
+        page.paste(car, (x + offset - w * 2 // 2, y + 141 - h * 2 // 2), car)
 page.save("build/Borough-Collection.png")

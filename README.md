@@ -54,10 +54,18 @@ This downloads the GLBs from Objaverse and checks each file against
 the catalog. Pass individual car numbers after the cache directory to
 render a subset. The 69-car save layout retains the old slot numbers,
 so a saved car from the first expansion takes its replacement model.
-The build packs 17 near and 9 distant views per car, sharing adjacent
-headings and elevations across the engine’s 100 frame slots. The other
-side uses the engine’s normal mirror flag. The sprite masks come from mesh materials. The game uses the catalog
-for dimensions, approximate lamp positions and handling.
+
+All 69 cars use the same heading counts, camera elevations and sprite
+resolution settings. Each car has 100 independently rendered views
+(33 at 16°, 33 at 11°, 17 at 7° and 17 at 4°). The other side uses
+the engine’s mirror flag. The new cars use mesh materials for their
+tuning masks and the catalog for dimensions, lamp positions and handling.
+
+The build uses a host C compiler to pack selected near views with a
+lossless LZ encoder. Each encoded strip is checked against its source
+during the build. Common chase angles and all distant views are read
+directly from ROM. The street and garage share a single 15,000-byte
+buffer for decompression and paint changes.
 After building, run `python3 tools/fleet_sheet.py` with LLVM and DejaVu
 fonts installed to preview the cartridge sprites in `build/Borough-Collection.png`.
 
@@ -110,7 +118,10 @@ excluded from the five-route average. Use the route name with
 | Gull Island at dusk | `dusk` | 29.94 |
 | City at night | `night` | 27.91 |
 
-The 69-car retail build measured **29,819,000 bytes**.
+The full-detail 69-car retail build measured **29,861,768 bytes**.
+On the standard 460-frame emulator drive, the previous 26-view expansion
+measured 26.17 FPS and this build measured 26.02 FPS. These numbers are
+separate from the historical route benchmarks above.
 The default build omits the old grid map’s radar, lane tables and
 coastline data.
 The build rejects padded images of 30,000,000 bytes or more.

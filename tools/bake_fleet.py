@@ -11,6 +11,7 @@ from math import sin, cos, pi, radians
 from pathlib import Path
 import numpy as np
 import gltf_load
+import fleet
 
 folder = Path("art/borough")
 cars = json.loads((folder / "catalog.json").read_text())
@@ -223,11 +224,12 @@ for car in cars:
     print(car["id"], car["name"], flush=True)
     geo = load(car)
     views = {}
-    for count, el, step in [(16, 13, 0.052), (8, 6, 0.088)]:
+    for level, (el, _) in enumerate(fleet.ELEV):
+        count = fleet.CAR_ANGLES[level] // 2
         for i in range(count + 1):
-            resolution = 0.040 if count == 16 and i == 0 else step
+            resolution = fleet.detail_scale(level, i)
             pixels, meta = render(car, geo, pi * i / count, el, resolution)
-            key = f"v{count}_{i}"
+            key = f"v{level}_{i}"
             views[key] = pixels
             views[key + "_pivot"] = np.array(meta, "<i2")
     np.savez_compressed(folder / f"{car['id']}.npz", **views)

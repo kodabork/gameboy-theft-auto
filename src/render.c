@@ -1770,18 +1770,51 @@ u8 mod_data[4 << 20] __attribute__((aligned(4)));
 #else
 extern const u8 mod_data[];
 #endif
+/* Byte-aligned streams in ROM, decoded only on oblique near views.
+   Copies can overlap, including a distance of one for long solid runs. */
+static FAST_CODE(3) __attribute__((noinline, THUMB_FN))
+void decode_car(u8 *dst, const u8 *src)
+{
+    u8 *end = dst + (src[0] | (src[1] << 8));
+    src += 2;
+    while (dst < end) {
+        unsigned code = *src++;
+        if (code <= 120) {
+            *dst++ = code == 120 ? 0 : 104 + code;
+        } else if (code < 128) {
+            unsigned n = code - 119;
+            u8 color = dst[-1];
+            do { *dst++ = color; } while (--n);
+        } else {
+            unsigned n = 3 + ((code - 128) >> 2);
+            const u8 *ref = dst - (1 + ((code & 3) << 8) + *src++);
+            do { *dst++ = *ref++; } while (--n);
+        }
+    }
+}
+
 __attribute__((noinline,section(".romcode")))
-const u8 *custom_pixels(int id, unsigned mods, const u8 *src)
+const u8 *custom_pixels(int id, unsigned mods, u32 offset)
 {
     EWRAM_BSS static u8 pixels[15000];
     static unsigned cached;
+    const u8 *src = spr_pack + (offset & 0x7fffffff);
     mods &= 63;
-    if (!mods || id >= CAR_NSETS * CAR_SET_FRAMES) return src;
 #ifdef HOST
-    if (!mod_data[1]) return src;
+    if (!mod_data[1]) mods = 0;
 #endif
-    unsigned key = (id << 8) | mods;
+    if (!mods && !(offset >> 31)) return src;
+    unsigned key = ((id+1) << 8) | mods;
     if (cached == key) return pixels;
+    if (offset >> 31) {
+        decode_car(pixels, src);
+        src = pixels;
+        if (!mods) {
+            cached = key;
+            return pixels;
+        }
+    }
+    if (id >= CAR_NSETS * CAR_SET_FRAMES) return src;
     const u8 *ramps = mod_data + CAR_NSETS*CAR_SET_FRAMES*4;
     const u16 *meta = (const u16 *)(mod_data + ((const u32 *)mod_data)[id]);
     /* Unpack only on a cosmetic cache miss. Distance copies may overlap. */
@@ -1967,8 +2000,8 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned 
 #endif
     /* packed pixels (tools/make_pack.py): column x holds rows top..end-1 at pix + rel */
     const u32 *cent = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[f - spr_frames]);
-    const u8 *pix = spr_pack + cent[0];
-    if (mods & 63) pix = custom_pixels(f-spr_frames, mods, pix);
+    const u8 *pix = ((mods & 63) | (cent[0] >> 31))
+        ? custom_pixels(f-spr_frames, mods, cent[0]) : spr_pack + cent[0];
     cent++;
     /* source columns of the pair: ((((px << 8) + 128 - xl) * i4) >> 4) >> 16, stepped by an exact add */
     u32 xhalf = 256u * i4;

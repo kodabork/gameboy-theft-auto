@@ -628,7 +628,7 @@ static void garage_car(int frame)
     int id = frame & 0x7fff;
     const SprFrame *f = &spr_frames[id];
     const u32 *cols = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[id]);
-    const u8 *pix = custom_pixels(id, g_hud.tune, spr_pack + cols[0]);
+    const u8 *pix = custom_pixels(id, g_hud.tune, cols[0]);
     for (int x = 0; x < f->w; x++) {
         u32 span = cols[x+1];
         int top = (span >> 16) & 255, end = span >> 24;

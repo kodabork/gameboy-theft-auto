@@ -3,7 +3,8 @@
 from pathlib import Path
 import json, re, struct
 import numpy as np
-from PIL import Image
+import fleet
+import car_pack
 from pack_masks import compress
 
 folder = Path("art/borough")
@@ -46,22 +47,22 @@ PLATES = (
 )
 
 
-def view(views, n, i, model):
-    key = f"v{n}_{i}"
+def view(views, level, i, model):
+    key = f"v{level}_{i}"
     pixels = views[key]
     tag, mask = pixels[:, :, 3], pixels[:, :, 4]
     ox, oy, upx = map(int, views[key + "_pivot"])
     height = PLATES[model["id"] - 40]
-    if height and n == 16 and i <= 5:
+    if height and level < 2 and i <= 10:
         # Resample at sprite resolution so the border survives palette quantization.
-        yaw = i * np.pi / n
+        yaw = i * np.pi / 32
         scale = 4096 / upx
         along = 0.481 * model["size"][0]
         u = round(along * np.sin(yaw) * scale - ox)
         v = round(
             (
-                along * np.cos(yaw) * np.sin(np.radians(13))
-                - height * np.cos(np.radians(13))
+                along * np.cos(yaw) * np.sin(np.radians(fleet.ELEV[level][0]))
+                - height * np.cos(np.radians(fleet.ELEV[level][0]))
             )
             * scale
             - oy
@@ -87,7 +88,7 @@ def view(views, n, i, model):
 def store(frame):
     img, tags, x0, y0, upx = frame
     h, w = img.shape
-    assert h <= 79 and max(-x0, x0 + w) * upx <= 60 * 256
+    assert h <= 255 and max(-x0, x0 + w) * upx <= 60 * 256
     cols = bytearray()
     pixels = bytearray()
     runs = bytearray()
@@ -161,7 +162,7 @@ if __name__ == "__main__":
         lut[r] = 104 + (((rgb[:, :, None, :] - pal[:-1]) ** 2) * [3, 4, 2]).sum(
             -1
         ).argmin(-1)
-    sheet = Image.new("RGB", (5 * 174, 6 * 68), "#858789")
+
     desc = []
     dims = []
     lamps = []
@@ -202,33 +203,14 @@ if __name__ == "__main__":
                 round(24 - mass / 2),
             )
         )
-        # Share adjacent elevations and headings without changing the game frame IDs.
-        for n in (16, 8):
-            views = []
-            for i in range(n + 1):
-                frame = view(atlas, n, i, model)
-                views.append(store(frame))
-                if n == 16 and i in (5, 15):
-                    img = frame[0]
-                    rgb = pal[np.maximum(0, img.astype(int) - 104)] * 255 // 31
-                    rgb[img == 0] = [133, 135, 137]
-                    rgb[img == 223] = [56, 57, 60]
-                    sheet.paste(
-                        Image.fromarray(rgb.astype("u1")),
-                        (
-                            174 * (m % 5) + (0 if i == 5 else 106),
-                            68 * (m // 5) + 59 - img.shape[0],
-                        ),
-                    )
-            for level in range(2):
-                for j in range(n * 2 + 1):
-                    table, mask, line = views[(j + 1) // 2]
-                    offset = 4 * (3900 + len(desc))
-                    struct.pack_into("<I", pack, offset, table)
-                    struct.pack_into("<I", mods, offset, mask)
-                    desc.append(line)
+        for level, angles in enumerate(fleet.CAR_ANGLES):
+            for i in range(angles // 2 + 1):
+                table, mask, line = store(view(atlas, level, i, model))
+                offset = 4 * (3900 + len(desc))
+                struct.pack_into("<I", pack, offset, table)
+                struct.pack_into("<I", mods, offset, mask)
+                desc.append(line)
         atlas.close()
-    sheet.save("build/borough.png")
     assert len(desc) == count
     lines = src.splitlines()
     lines[3903:3903] = desc
@@ -263,6 +245,5 @@ if __name__ == "__main__":
             )
         ).encode(),
     )
-    put("build/sprpack.bin", pack)
-    put("build/mods.bin", mods)
-    print("Expanded sprite and tuning data", len(pack), len(mods))
+    put("build/sprpack.bin", car_pack.repack(pack, old + count))
+    put("build/mods.bin", car_pack.trim_masks(mods))

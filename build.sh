@@ -44,6 +44,7 @@ fi
 # Append the second fleet after compacting the original sprite columns.
 if [ ! -f build/sprpack.bin ] || [ ! -f build/mods.bin ] || [ ! -f src/borough.inc ] ||
    [ build/packed.stamp -nt build/borough.stamp ] || [ tools/borough.py -nt build/borough.stamp ] ||
+   [ tools/car_pack.py -nt build/borough.stamp ] || [ tools/car_pack.c -nt build/borough.stamp ] ||
    [ ! -f build/borough.stamp ] || [ -n "$(find art/borough -newer build/borough.stamp -print -quit)" ]; then
     python3 tools/borough.py
     touch build/borough.stamp
