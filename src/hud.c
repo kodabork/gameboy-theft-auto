@@ -809,9 +809,16 @@ void hud_draw(u16 *fb)
         }
         EWRAM_BSS static char lines[3][40];
         int n = wrap_lines(g_hud.dlg_l1, g_hud.dlg_l2, width, lines);
-        for (int i = 0; i < n; i++) text(tx, 123 + i * 10, lines[i], COL_WHITE, 1);
+        int left = g_hud.dlg_show;               /* v2.26: the line types itself out */
+        for (int i = 0; i < n && left > 0; i++) {
+            int k = 0; while (lines[i][k]) k++;
+            if (k > left) lines[i][left] = 0;
+            left -= k;
+            text(tx, 123 + i * 10, lines[i], COL_WHITE, 1);
+        }
         static u8 bob;                           /* the "next page" arrow bobs */
-        text(228, 148 + ((++bob >> 4) & 1), ">", COL_YELLOW, 1);
+        bob++;
+        if (left > 0) text(228, 148 + ((bob >> 4) & 1), ">", COL_YELLOW, 1);
         return;
     }
     if (g_hud.mini) {                            /* bowling / pool, and its pause menu on top */

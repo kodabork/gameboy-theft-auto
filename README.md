@@ -344,6 +344,13 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.26
+- Walls no longer grab your car: clipping a building used to turn the car nose-in and stop it dead. The car now slides along the wall and swings straight, and loses speed by how hard you hit. A 45 degree hit at 40 mph with the gas held used to leave you crawling at about 6 mph after 2 seconds; now you are back at about 25. Near head-on crashes still stop you.
+- The camera keeps you in view: with a building right behind you, the camera used to close in until your car dropped off the screen. It now stays back.
+- Walls stop bullets, for you and for everyone shooting at you. Auto-aim ignores people behind buildings, and gunmen without a clear shot run for a better angle.
+- Bullets leave a spark and a puff of dust where they hit a wall.
+- Story scenes: text types itself out (A or B finishes the line, then turns the page; START skips the scene), the camera pans slowly, and the opening shot of each scene now shows the two people talking (it used to face down the street).
+
 ## What's new in v2.25
 - Smarter traffic: city drivers used to plough into each other several times a minute. Now they:
   - steer round cars parked at the kerb instead of stopping and then ramming through them;

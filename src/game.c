@@ -841,11 +841,17 @@ static void dims_of(int model, int *hl, int *hw)
 
 /* v2.18 tyre smoke: puffs left behind the rear wheels while the player's car slides or skids */
 #define NPUFF 6
-EWRAM_BSS static struct { int x, y, t; } puff[NPUFF];   /* t: age in ticks + 1, 0 unused */
+EWRAM_BSS static struct { int x, y, t, h; } puff[NPUFF];   /* t: age in ticks + 1, 0 unused; h: start height */
 #define PUFF_LIFE (TICKS * 7 / 10)
+static int puff_next;
+static void add_puff(int x, int y, int h)
+{
+    puff[puff_next].x = x; puff[puff_next].y = y; puff[puff_next].h = h; puff[puff_next].t = 1;
+    puff_next = (puff_next + 1) % NPUFF;
+}
 static void tyre_smoke(const Car *c, int on, int dt)
 {
-    static int next, side, cd;
+    static int side, cd;
     for (int i = 0; i < NPUFF; i++) if (puff[i].t > 0 && (puff[i].t += dt) >= PUFF_LIFE) puff[i].t = 0;
     if (!on) { cd = 0; return; }
     if ((cd -= dt) > 0) return;
@@ -853,10 +859,7 @@ static void tyre_smoke(const Car *c, int on, int dt)
     int hl, hw, a = c->head >> 8; dims_of(c->model, &hl, &hw);
     int ca = icos(a), sa = isin(a), back = hl * 3 / 4, lat = side ? hw * 3 / 4 : -hw * 3 / 4;
     side ^= 1;
-    puff[next].x = (c->x >> 8) - ((ca * back) >> 14) + ((sa * lat) >> 14);
-    puff[next].y = (c->y >> 8) - ((sa * back) >> 14) - ((ca * lat) >> 14);
-    puff[next].t = 1;
-    next = (next + 1) % NPUFF;
+    add_puff((c->x >> 8) - ((ca * back) >> 14) + ((sa * lat) >> 14), (c->y >> 8) - ((sa * back) >> 14) - ((ca * lat) >> 14), 0);
 }
 /* sprite frame for a car: 64 view angles at the two nearest elevation levels, 32 at the others.
    Cars are left/right symmetric, so only headings 0..n/2 are stored; the rest are drawn mirrored
@@ -900,6 +903,32 @@ static void add_spin(Car *c, int rx, int ry, int nx10, int ny10, int j)
     c->spin += ds;
 }
 
+/* v2.26: how the player's car takes a wall. Scraping costs speed by how hard the car presses on the wall
+   (it used to lose a sixth on every contact step, which glued it there), and a glancing hit swings the nose
+   along the wall instead of leaving the car stuck nose-in. Near head-on hits still stop it dead. */
+#ifndef WALL_TURN
+#define WALL_MU 80                        /* scrape friction, 1/256 of the push into the wall */
+#define WALL_TURN 9                       /* how fast the nose swings along the wall (1/s) */
+#endif
+__attribute__((noinline)) static void player_wall(Car *c, int nx, int ny, int vn, int dt)
+{
+    int j = -vn * 13 / 10;                                                   /* restitution 0.3 */
+    int tvx = c->vx - ((vn >> 2) * nx >> 8), tvy = c->vy - ((vn >> 2) * ny >> 8);
+    c->vx += (j >> 2) * nx >> 8; c->vy += (j >> 2) * ny >> 8;
+    int lim = (j >> 8) * WALL_MU, tv = dist_approx(tvx, tvy);
+    int f = tv ? clampi((lim >> 4) * 256 / ((tv >> 4) + 1), 0, 43) : 0;      /* share of the speed lost, at most 1/6 */
+    c->vx -= (tvx >> 8) * f; c->vy -= (tvy >> 8) * f;
+    int a = c->head >> 8, ca = icos(a), sa = isin(a);
+    int into = -(ca * nx + sa * ny) >> 10;                                   /* sine of the angle into the wall, Q14 */
+    if (into > 0 && into <= 14600 && c->speed > 0) {                  /* 63 degrees or more: head-on */
+        int turn = (into * 652 >> 14) * WALL_TURN * dt / (TICKS / 256);      /* Q8 heading units */
+        c->head = (c->head + (sa * nx - ca * ny > 0 ? -turn : turn)) & (Q8(4096) - 1);
+        a = c->head >> 8;
+    }
+    c->speed = ((c->vx >> 4) * icos(a) + (c->vy >> 4) * isin(a)) >> 10;
+    int v = -vn / 4096; if (v > impact) impact = v;
+}
+
 FAST_CODE(1) static void move_car(Car *c, int dt)
 {
     int player = is_player_car(c);
@@ -936,16 +965,14 @@ FAST_CODE(1) static void move_car(Car *c, int dt)
         int vx, vy; car_vel(c, &vx, &vy);
         int vn = ((vx >> 2) * nx + (vy >> 2) * ny) >> 8;          /* q8 units/s, <0 = into the wall */
         if (vn >= 0) continue;
-        int j = -vn * 13 / 10;                                    /* restitution 0.3 */
-        int tvx = vx - ((vn >> 2) * nx >> 8), tvy = vy - ((vn >> 2) * ny >> 8);
-        car_add_vel(c, ((j >> 2) * nx >> 8) - tvx / 6, ((j >> 2) * ny >> 8) - tvy / 6);
-        add_spin(c, qx - x, qy - y, nx, ny, j / 2);
-        { int v = -vn / 4096; if (v > 5) car_damage(c, (v - 5) * 7, player); }
-        if (player) {
-            int v = -vn / 4096; if (v > impact) impact = v;
-            int a2 = c->head >> 8;
-            c->speed = ((c->vx >> 4) * icos(a2) + (c->vy >> 4) * isin(a2)) >> 10;
+        if (player) player_wall(c, nx, ny, vn, dt);
+        else {
+            int j = -vn * 13 / 10;                                /* restitution 0.3 */
+            int tvx = vx - ((vn >> 2) * nx >> 8), tvy = vy - ((vn >> 2) * ny >> 8);
+            car_add_vel(c, ((j >> 2) * nx >> 8) - tvx / 6, ((j >> 2) * ny >> 8) - tvy / 6);
         }
+        add_spin(c, qx - x, qy - y, nx, ny, -vn * 13 / 20);
+        { int v = -vn / 4096; if (v > 5) car_damage(c, (v - 5) * 7, player); }
     }
 }
 
@@ -1544,6 +1571,34 @@ FAST_CODE(2) static void ped_move(Ped *p, int head_target, int speed, int dt, in
 
 static void player_hurt(int dmg);
 
+/* v2.26: is there a building between two points? (shots used to pass through walls, and auto-aim locked on to
+   people behind them) A segment and a convex building miss each other only if an edge of the building or the
+   line of the segment itself separates them, so this is exact. Guard rails don't stop a shot. */
+static __attribute__((noinline)) int wall_between(int ax, int ay, int bx, int by)
+{
+#ifdef NEWMAP
+    int x0 = ax < bx ? ax : bx, x1 = ax < bx ? bx : ax, y0 = ay < by ? ay : by, y1 = ay < by ? by : ay;
+    int cx0 = clampi((x0 >> 10) - 1, 0, NM_NC - 1), cx1 = clampi((x1 >> 10) + 1, 0, NM_NC - 1);
+    int cy0 = clampi((y0 >> 10) - 1, 0, NM_NC - 1), cy1 = clampi((y1 >> 10) + 1, 0, NM_NC - 1);
+    for (int j = cy0; j <= cy1; j++)
+        for (int k = nm_bstart[j * NM_NC + cx0], e = nm_bstart[j * NM_NC + cx1 + 1]; k < e; k++) {
+            const NmBld *b = &nm_blds[k];
+            if (b->x1 <= x0 || b->x0 >= x1 || b->y1 <= y0 || b->y0 >= y1 || (b->flags & 2)) continue;
+            int q = 0, side = 0;
+            for (; q < 4; q++) {
+                if ((ax - b->x[q]) * b->nx[q] + (ay - b->y[q]) * b->ny[q] >= 0 &&
+                    (bx - b->x[q]) * b->nx[q] + (by - b->y[q]) * b->ny[q] >= 0) break;
+                int s = (b->x[q] - ax) * (by - ay) - (b->y[q] - ay) * (bx - ax);
+                side |= s >= 0 ? 1 : 2;
+            }
+            if (q == 4 && side == 3) return 1;
+        }
+#else
+    (void)ax; (void)ay; (void)bx; (void)by;
+#endif
+    return 0;
+}
+
 static void ped_shoot_at_player(Ped *p, int dt, int d)
 {
     p->aim = 1;
@@ -1687,7 +1742,8 @@ FAST_CODE(2) static void update_peds(int dt0)
             int armed = (p->type == P_GUARD) || (p->type == P_COP && wanted >= 2);
             if (p->type == P_COP && wanted == 0) { p->state = S_WALK; break; }
             if (pl.dead_t > 0) { p->state = S_IDLE; break; }
-            if (armed && dpl < M(18) && dpl > M(3)) { ped_shoot_at_player(p, dt, dpl); break; }
+            if (armed && dpl < M(18) && dpl > M(3) &&          /* no clear shot: keep coming */
+                !(p->cd <= 0 && wall_between(x, y, plx(), ply()))) { ped_shoot_at_player(p, dt, dpl); break; }
             if (dpl > M(1.4)) ped_move(p, iatan2(ply() - y, plx() - x), Q8(M(5.0)), dt, 1);
             if (p->type == P_COP && wanted == 1 && dpl < M(1.8) && pl.in_car < 0) pl.arrest_t += dt;
             if (p->type == P_GUARD && dpl > M(40)) p->state = S_IDLE;
@@ -1840,7 +1896,7 @@ __attribute__((noinline)) static void street_copchase(Ped *p, int dt)
     Ped *t = &peds[p->tgt];
     if (!t->active || t->down || !t->crim) { p->state = S_WALK; p->tgt = -1; return; }
     int x = p->x >> 8, y = p->y >> 8, tx = t->x >> 8, ty = t->y >> 8, d = dist_approx(tx - x, ty - y);
-    if (t->crim == 2 && d < M(16) && d > M(3)) {     /* armed: the cop opens fire */
+    if (t->crim == 2 && d < M(16) && d > M(3) && !(p->cd <= 0 && wall_between(x, y, tx, ty))) {     /* armed: the cop opens fire */
         p->aim = 1; int a = iatan2(ty - y, tx - x); p->head = Q8(a);
         p->cd -= dt >> 6;
         if (p->cd <= 0) {
@@ -2055,6 +2111,28 @@ static void hit_ped(Ped *p, int dmg, int aimang)
     }
 }
 
+/* v2.26: where a shot that hits nobody lands: a spark and a puff of dust on the wall, a splash on water */
+static __attribute__((noinline)) void bullet_impact(int ang, int range)
+{
+    int a = (ang + (int)(rnd() % 41) - 20) & 4095, c = icos(a), s = isin(a);
+    int x = plx(), y = ply();
+    for (int leg = 0; leg < 3 && range > M(1); leg++) {
+        int n = (range - M(1)) / M(0.5) + 1; if (n > 36) n = 36;
+        int k = world_first_blocked(x, y, -c, -s, n, 0);
+        int t = M(1) + (k < n ? k : n - 1) * M(0.5);
+        x += (c * t) >> 14; y += (s * t) >> 14; range -= t;
+        if (k == n) continue;
+        if (ground_mat(x, y) == TM_WATER) { add_puff(x, y, 0); return; }
+        x -= (c * M(0.6)) >> 14; y -= (s * M(0.6)) >> 14;             /* in front of the wall */
+        int h = M(0.55) + (int)(rnd() & 15);
+        add_puff(x, y, h);
+        for (int i = 0; i < MAX_FLASH; i++) if (flashes[i].t <= 0) {
+            flashes[i].x = x; flashes[i].y = y; flashes[i].h = h; flashes[i].t = 20; break;
+        }
+        return;
+    }
+}
+
 static void player_fire(u16 keys, u16 pressed, int dt)
 {
     if (pl.fire_cd > 0) pl.fire_cd -= dt;
@@ -2080,7 +2158,7 @@ static void player_fire(u16 keys, u16 pressed, int dt)
             int dx = (c->x >> 8) - plx(), dy = (c->y >> 8) - ply(), d = dist_approx(dx, dy);
             if (d >= bd || d < M(3)) continue;
             int a = iatan2(dy, dx);
-            if (iabs(angdiff(a, ph)) > 400) continue;
+            if (iabs(angdiff(a, ph)) > 400 || wall_between(plx(), ply(), c->x >> 8, c->y >> 8)) continue;
             bd = d; aim = a;
         }
         pl.head = Q8(aim);
@@ -2102,7 +2180,7 @@ static void player_fire(u16 keys, u16 pressed, int dt)
         int d = dist_approx(dx, dy);
         if (d > range) continue;
         int ad = iabs(angdiff(iatan2(dy, dx), ph));
-        if (ad > cone) continue;
+        if (ad > cone || wall_between(plx(), ply(), p->x >> 8, p->y >> 8)) continue;
         int score = d + ad * 4;
         for (int k = 0; k < 3; k++) if (score < cs[k]) {
             for (int m = 2; m > k; m--) { cs[m] = cs[m - 1]; cand[m] = cand[m - 1]; }
@@ -2122,6 +2200,7 @@ static void player_fire(u16 keys, u16 pressed, int dt)
             int dmg = w_dmg[w];
             if (w == 3) { dmg = d < M(6) ? 100 : d < M(10) ? 70 : 40; if (k) chance = 70; }
             if ((int)(rnd() % 100) < chance) hit_ped(q, dmg, aimang);
+            else if (!k) bullet_impact(aimang, range);
         }
     }
     else {                                              /* nobody in the sights: shoot the nearest car ahead */
@@ -2133,7 +2212,7 @@ static void player_fire(u16 keys, u16 pressed, int dt)
             int dx = (c->x >> 8) - plx(), dy = (c->y >> 8) - ply();
             int d = dist_approx(dx, dy);
             if (d > range || d < M(1.5)) continue;
-            if (iabs(angdiff(iatan2(dy, dx), ph)) > 300) continue;
+            if (iabs(angdiff(iatan2(dy, dx), ph)) > 300 || wall_between(plx(), ply(), c->x >> 8, c->y >> 8)) continue;
             if (d < bd) { bd = d; bc = i; }
         }
         if (bc >= 0) {
@@ -2143,9 +2222,13 @@ static void player_fire(u16 keys, u16 pressed, int dt)
             car_damage(c, car_dmg[w], 1);
             if (c->police) crime(2); else if (c->ai == AI_TRAFFIC && cop_nearby(M(25))) crime(1);
             g_snd.hit = 1; g_snd.sfx |= SFX_RICOCHET;              /* bullet on sheet metal */
-        } else if ((rnd() & 3) == 0) g_snd.sfx |= SFX_RICOCHET;   /* a miss whines off a wall */
+        } else {
+            bullet_impact(ph, range);
+            if ((rnd() & 3) == 0) g_snd.sfx |= SFX_RICOCHET;   /* a miss whines off a wall */
+        }
     }
-    muzzle(plx(), ply(), aimang, M(1.35));
+    /* a little to the right: straight ahead, the player's own back hid the flash */
+    muzzle(plx() + ((isin(aimang) * M(0.32)) >> 14), ply() - ((icos(aimang) * M(0.32)) >> 14), aimang, M(1.35));
     st.shots++;
     g_snd.shot = w; g_snd.shot_vol = 64;
     if (w == 3) g_snd.sfx |= SFX_PUMP; else if (w == 4) g_snd.sfx |= SFX_BOLT; else if (w == 1) g_snd.sfx |= SFX_SHELL;
@@ -2540,7 +2623,7 @@ static __attribute__((noinline)) void update_pickups(int dt)
    of hiding: Moran sank the Lucky Marie, the tug of Roman's old friend Sal, for refusing him.
    It ends at the old pier, and Moran's phone points at Councilman Pryce (Act Two). */
 typedef struct { const char *who, *l1, *l2; } Page;
-static const Page *dlg; static int dlg_n, dlg_i, dlg_then;      /* dlg_then: 1 = start mission */
+static const Page *dlg; static int dlg_n, dlg_i, dlg_t, dlg_full, dlg_then;      /* dlg_then: 1 = start mission */
 #define NPAGES(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
 static const Page st_intro[] = {
@@ -3009,7 +3092,7 @@ static void shop_update(u16 keys, u16 pressed, int dt)
 
 static void dialog(const Page *pg, int n, int then)
 {
-    dlg = pg; dlg_n = n; dlg_i = 0; dlg_then = then; gstate = GS_DIALOG; cut_on = 0;
+    dlg = pg; dlg_n = n; dlg_i = 0; dlg_t = 0; dlg_full = 0; dlg_then = then; gstate = GS_DIALOG; cut_on = 0;
 }
 
 /* a cutscene: the speaker stands facing Niko and the camera cuts between them */
@@ -4663,11 +4746,25 @@ static __attribute__((noinline)) void meta_update(u16 keys, u16 pressed, int dt)
         return;
     }
     if (gstate == GS_DIALOG) {
-        cut_t += dt;
+        cut_t += dt; if (dlg_t < 10 * TICKS) dlg_t += dt;
         const Page *pg = &dlg[dlg_i];
         g_hud.dlg_who = pg->who; g_hud.dlg_l1 = pg->l1; g_hud.dlg_l2 = pg->l2;
-        if (pressed & (KEY_A | KEY_START | KEY_B)) {
-            if (++dlg_i >= dlg_n) {
+        /* v2.26: the text types out at 55 letters a second. A or B finishes the line, then turns the page;
+           START skips the rest of the scene */
+        int len = 0;
+        for (const char *p = pg->l1; p && *p; p++) len++;
+        for (const char *p = pg->l2; p && *p; p++) len++;
+        int typed = g_hud.dlg_all || dlg_full ? 999 : dlg_t * 55 / TICKS;
+        g_hud.dlg_show = (s16)(typed > 999 ? 999 : typed);
+        if ((pressed & (KEY_A | KEY_B)) && !(pressed & KEY_START) && typed < len) {
+            dlg_full = 1; g_hud.dlg_show = 999;
+        } else if (pressed & (KEY_A | KEY_START | KEY_B)) {
+            if (pressed & KEY_START) dlg_i = dlg_n - 1;
+            dlg_t = 0; dlg_full = 0;
+            if (++dlg_i < dlg_n) {
+                pg = &dlg[dlg_i];
+                g_hud.dlg_who = pg->who; g_hud.dlg_l1 = pg->l1; g_hud.dlg_l2 = pg->l2; g_hud.dlg_show = g_hud.dlg_all ? 999 : 0;
+            } else {
                 gstate = GS_PLAY; g_hud.dlg_l1 = 0;
                 if (cut_on) { cut_on = 0; peds[PED_ACTOR].state = S_WALK; }
                 if (dlg_then == 1) start_mission();
@@ -5494,6 +5591,38 @@ static void scene_doors(void)
     }
 }
 
+#ifdef NEWMAP
+/* v2.26: backed up against a building, the boom used to fold until the car or the player filled the screen or
+   dropped out of it. Building faces are never drawn from behind, so the camera may stand inside the building
+   (or over the water and rails) as long as nothing else lies between it and the subject. */
+static __attribute__((noinline)) int cam_can_back(int tx, int ty, int c, int s, int dist)
+{
+    int px = tx - ((c * dist) >> 14), py = ty - ((s * dist) >> 14);
+    int x0 = px < tx ? px : tx, x1 = px < tx ? tx : px, y0 = py < ty ? py : ty, y1 = py < ty ? ty : py;
+    int cx0 = clampi((x0 >> 10) - 1, 0, NM_NC - 1), cx1 = clampi((x1 >> 10) + 1, 0, NM_NC - 1);
+    int cy0 = clampi((y0 >> 10) - 1, 0, NM_NC - 1), cy1 = clampi((y1 >> 10) + 1, 0, NM_NC - 1);
+    const NmBld *in = 0, *cand[8]; int nc = 0;
+    for (int j = cy0; j <= cy1; j++)
+        for (int k = nm_bstart[j * NM_NC + cx0], e = nm_bstart[j * NM_NC + cx1 + 1]; k < e; k++) {
+            const NmBld *b = &nm_blds[k];
+            if (b->x1 <= x0 || b->x0 >= x1 || b->y1 <= y0 || b->y0 >= y1 || (b->flags & 2)) continue;
+            if (nc == 8) return 0;
+            cand[nc++] = b;
+        }
+    for (int t = dist; t > M(1); t -= M(0.75)) {               /* from the camera to the subject */
+        int x = tx - ((c * t) >> 14), y = ty - ((s * t) >> 14);
+        for (int i = 0; i < nc; i++) {
+            const NmBld *b = cand[i];
+            int q = 0;
+            for (; q < 4; q++) if ((((x - b->x[q]) * b->nx[q] + (y - b->y[q]) * b->ny[q]) >> 14) >= 0) break;
+            if (q < 4) continue;
+            if (t == dist) in = b; else if (b != in) return 0;
+        }
+    }
+    return 1;
+}
+#endif
+
 void game_build_scene(Camera *cam, Sprite *out, int *nout)
 {
     int tx, ty, camh, want;
@@ -5536,6 +5665,8 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
             if (ground_h(tx - ((c * t) >> 14), ty - ((s * t) >> 14)) > glim) { fb = k; break; }
         }
         if (fb < n) d = M(1) + fb * M(0.5) - M(0.5);
+        int keep = pl.in_car >= 0 ? want - M(2) : want - M(1.5);
+        if (d < keep && !bank && cam_can_back(tx, ty, c, s, keep)) d = keep;
     }
 #else
     for (int t = M(1); t <= want; t += M(0.5)) {
@@ -5581,6 +5712,9 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         const char *who = dlg[dlg_i].who;
         int shot = (dlg_i == 0 || !who || !who[0]) ? 0 : is_hero(who) ? 2 : 1;
         int cx = 0, cy = 0, ok = 0;
+        /* v2.26: a slow pan while the line is spoken (3.5 degrees over 5 s) keeps the shot alive; the angle
+           has much finer steps than the camera's position, so it glides */
+        int pan = g_hud.dlg_all ? 0 : 20 - 40 * (dlg_t > 5 * TICKS ? 5 * TICKS : dlg_t) / (5 * TICKS);
         if (shot) {
             int fx = shot == 1 ? ex : ax, fy = shot == 1 ? ey : ay;     /* listener: the camera stands behind them */
             int tx2 = shot == 1 ? ax : ex, ty2 = shot == 1 ? ay : ey;   /* speaker */
@@ -5597,7 +5731,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
                 }
             }
             ok = !world_point_blocked(cx, cy, M(0.4));
-            if (ok) { int la = iatan2(ty2 - cy, tx2 - cx); cam->c = icos(la); cam->s = isin(la); }
+            if (ok) { int la = iatan2(ty2 - cy, tx2 - cx) + pan; cam->c = icos(la); cam->s = isin(la); }
         }
         if (!ok) {                                               /* two-shot from the side, slowly pushing in */
             int mx = (ax + ex) >> 1, my = (ay + ey) >> 1;
@@ -5606,7 +5740,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
             for (int k = 0; k < 2; k++) {
                 int look = (a2 + (k ? -1024 : 1024)) & 4095;
                 cx = mx - ((icos(look) * d2) >> 14); cy = my - ((isin(look) * d2) >> 14);
-                cam->c = c; cam->s = s;
+                cam->c = icos(look + pan); cam->s = isin(look + pan);     /* at the two of them (it looked along the street) */
                 if (!world_point_blocked(cx, cy, M(0.4))) break;
             }
         }
@@ -5791,7 +5925,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     for (int i = 0; i < NPUFF; i++) {                  /* tyre smoke: grows, rises a little, thins */
         if (puff[i].t <= 0 || view_dist(puff[i].x, puff[i].y, 0) < 0) continue;
         int k = puff[i].t * 4 / PUFF_LIFE;
-        push_h(puff[i].x, puff[i].y, FX_TSMOKE + k, puff[i].t * M(0.35) / PUFF_LIFE);
+        push_h(puff[i].x, puff[i].y, FX_TSMOKE + k, puff[i].h + puff[i].t * M(0.35) / PUFF_LIFE);
     }
     for (int i = 0; i < MAX_BOOMS; i++) {
         if (booms[i].t <= 0 || booms[i].t >= BOOM_LEN) continue;

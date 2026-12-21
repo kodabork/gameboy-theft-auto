@@ -42,6 +42,8 @@ typedef struct {
     const char *stats_line[16]; int stats_n;
     int clock_min;                               /* time of day for the HUD clock */     /* pause menu > STATS page */
     const char *dlg_who, *dlg_l1, *dlg_l2;       /* story dialogue page */
+    s16 dlg_show;                                /* letters typed out so far */
+    u8 dlg_all;                                  /* 1: whole pages at once (emulator benchmark runs: the key scripts count on it) */
     int cutscene;                                /* letterbox the dialogue */
     int big_img;                                 /* banner art for the big text: 1 WASTED, 2 BUSTED, 3 MISSION PASSED, 4 FAILED */
     int scene;                                   /* bumped when the view jumps (respawn): the screen fades */

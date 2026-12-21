@@ -440,6 +440,7 @@ int main(void)
        don't, so this only selects the old fixed clock inside the profiler (identical runs for benchmarks). */
     u16 tm_a = REG_TM2D, tm_b = REG_TM2D;
     int fixed_clock = (u16)(tm_b - tm_a) > 100;   /* a real timer moves at most 1 tick here */
+    g_hud.dlg_all = (u8)fixed_clock;
     last = REG_TM2D;
     u32 g_ln[2] = { 0, 0 }, r_ln[2] = { 0, 0 }, t_wait = 0;
     int pace_n = 2, city_prev = 0;

@@ -487,6 +487,14 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
 - Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
 
+## Walls, boom, shots, scenes (v2.26)
+- `player_wall` (game.c, called from `move_car` for the player's car only): scrape friction is at most `WALL_MU`/256 of the push into the wall (it was 1/6 of the speed per contact step); under 63 degrees the heading swings along the wall at `WALL_TURN`. `tools/wall_test.c` prints speed kept, end angle and distance for 7 angles x 3 speeds on long building faces. `-DWALL_TURN=0 -DWALL_MU=20000` is close to the old behaviour.
+- `cam_can_back`: when the boom would fold below `want - 2 m` (car) or `want - 1.5 m` (foot), the camera may stand inside the building behind the player (faces are never drawn from behind) or over water and rails, unless another building lies between.
+- `wall_between(ax, ay, bx, by)`: exact segment against building quads (separating axes; rails don't count). Used by auto-aim (people, cars, rockets), `S_CHASE` shooters and `street_copchase`; a shooter whose cool-down is over and has no line keeps running. Checked against point sampling on 19,892 random lines.
+- `bullet_impact`: spark (`flashes`) and dust (`puff[]`, shared with tyre smoke; `add_puff`) where a miss lands.
+- Dialogue: `dlg_t` types 55 letters/s into `g_hud.dlg_show`; `g_hud.dlg_all` (set under gbaprof `FIXDT`) shows whole pages at once and turns the pan off, so the benchmark key scripts still work. The two-shot now looks along `look`, not the chase camera's heading.
+- The repo to work in and push to is kodabork/gameboy-theft-auto (not the codex one).
+
 ## Traffic driving (v2.25, owner: "play great")
 - Measured with temporary host counters over 32 seeded random drives (seeds 500-531, 9000 frames). Traffic-vs-traffic and traffic-vs-parked contacts above 3 m/s: 1445 -> 335. Mean nearby traffic speed 5.19 -> 4.36 m/s, time stopped 23.6% -> 29.5%. v2.24 flowed faster partly because stopped cars drove through whatever blocked them after the 50-frame wait.
 - Causes found:
