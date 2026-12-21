@@ -40,6 +40,7 @@ int main(int argc, char **argv)
     palette_build(pal);
     static u16 day_pal[256]; for (int i = 0; i < 256; i++) day_pal[i] = pal[i]; palette_grade(day_pal);
     render_init();
+    g_hud.dlg_all = !getenv("TYPE");   /* key scripts count on one press per dialogue page; TYPE=1 types the text out */
     game_init();
     /* script: "frames:keys,frames:keys,...@dumpframe,..." keys hex */
     const char *script = argc > 1 ? argv[1] : "1:0";
