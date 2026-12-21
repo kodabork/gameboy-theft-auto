@@ -155,29 +155,25 @@ for k in range(6):
     col = np.where(smoky[..., None], smoke, fire).astype(np.float32)
     add_image(col, mask, -S // 2, -S * 3 // 4, int(0.05 * 16 * 256))
 def beam(c, W_=24, H_=120, RH=7, core=None, rimc=None, ringc=None):
-    """a light column: steady checkerboard body (no noisy dither), solid rims, a glowing ring on the ground"""
+    """a light column (v2.28): hoops of light rising from the ground ring, each thinner than the one below, between two
+    solid edges that end a third of the way up. No checkerboard: it shimmered and looked low-res."""
     c = np.array(c, np.float32)
     H = H_ + RH // 2 + 1
     j, i = np.mgrid[0:H, 0:W_]
-    xr = np.abs(i - W_ / 2 + 0.5) / (W_ / 2)
-    t = j / H_                                           # 0 top .. 1 ground
-    body = (j < H_) & (xr <= 1.0)
-    chk = ((i + j) & 1) == 0
-    sparse = ((i & 1) == 0) & ((j & 1) == 0)
-    m = body & np.where(t > 0.45, chk, np.where(t > 0.15, sparse, sparse & (((i + j) >> 1) & 1 == 0)))
-    rim = body & (xr > 0.80) & (t > 0.25) & (chk | (t > 0.6))
-    m |= rim
-    col = np.zeros((H, W_, 3), np.float32); col[:] = c * 0.85
-    col[xr < 0.45] = np.minimum(c * 1.15 + 0.15, 1) if core is None else core   # bright core
-    col[rim] = c * 0.65 if rimc is None else rimc
-    # the ring where it meets the ground
     cy = H_ - 1
-    ex = (i - W_ / 2 + 0.5) / (W_ / 2); ey = (j - cy) / (RH / 2)
-    rr = np.sqrt(ex ** 2 + ey ** 2)
-    ring = (rr <= 1.0) & (rr > 0.62)
-    m |= ring
-    col[ring] = np.minimum(c * 1.2 + 0.25, 1) if ringc is None else ringc
-    col[ring & (j > cy)] = c * 0.9 if rimc is None else rimc                         # front of the ring a little darker
+    lit = np.minimum(c * 1.2 + 0.25, 1) if ringc is None else ringc
+    dark = c * 0.65 if rimc is None else rimc
+    ex = (i - W_ / 2 + 0.5) / (W_ / 2)
+    m = np.zeros((H, W_), bool); col = np.zeros((H, W_, 3), np.float32)
+    edge = (np.abs(ex) > 0.90) & (j <= cy) & (j > cy - H_ * 0.36)
+    m |= edge; col[edge] = dark
+    for up, th in ((100, 1), (80, 1), (61, 2), (43, 2), (27, 3), (13, 3), (0, 4)):
+        cj = cy - up * H_ // 120
+        arc = (RH / 2 - 0.5) * np.sqrt(np.clip(1 - ex ** 2, 0, 1))
+        back = np.abs(j - (cj - arc)) < max(th - 1, 1) / 2 + 0.01      # far side of the hoop
+        front = (j >= cj + arc - th / 2) & (j < cj + arc + th / 2)      # near side: thicker and brighter
+        m |= back | front
+        col[back] = dark; col[front] = lit if th > 1 else c * 0.9
     return col, m, -W_ // 2, -cy - 1
 begin('FX_BEAM')                          # v2.9 job and door markers: 0 yellow, 1 green (FX_MARKER's speckled beams stay unused)
 G = np.array((66, 156, 74), np.float32) / 255           # the sprite palette's brightest green: paler greens map to grey
@@ -191,7 +187,7 @@ for k in range(4):
     r = np.hypot((xx - W_ / 2 + 0.5) / (W_ / 2), (yy - H_ * 0.55) / (H_ * 0.55))
     n = noise2(H_, W_, 4)
     dens = np.clip((1 - r) * 1.7 + (n - 0.5) * 0.8, 0, 1) * (1.0 - k * 0.2)
-    mask = dens > BAY[(yy.astype(int) & 3), (xx.astype(int) & 3)] * 0.95 + 0.06
+    mask = dens > (0.30, 0.34, 0.38, 0.40)[k]          # solid clumps that break up (v2.28; was a dither)
     v = 0.74 + 0.16 * n + 0.08 * (1 - yy / H_)
     col = np.stack([v, v * 0.99, v * 0.97], -1).astype(np.float32)
     add_image(col, mask, -W_ // 2, -H_, int(0.03 * 16 * 256))

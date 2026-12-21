@@ -24,6 +24,10 @@ for index, (w, h, ox, oy, upx, off) in enumerate(fr):
         raise ValueError(f"Frame {index} exceeds draw_sprites reach. Increase the culling margin in render.c.")
 d = np.fromfile(binf, np.uint8)
 n = len(fr)
+hdr = open('src/assets.h').read()
+fx = lambda name: int(re.search(r'#define %s (\d+)' % name, hdr).group(1))
+FX = range(fx('FX_SIREN'), fx('FX_ROCKET') + 1), range(fx('FX_SMOKE'), fx('FX_BEAM') + 2), range(fx('FX_TSMOKE'), fx('FX_TSMOKE') + 4)
+FX = set().union(*FX)                                # effects: their dither is on purpose
 slots = fleet.load('art/fleet')['slots']
 views = fleet.headings()
 tabsize = 4 * n + sum(4 * (1 + f[0]) for f in fr)
@@ -72,6 +76,14 @@ for i, (w, h, ox, oy, upx, off) in enumerate(fr):
             valid[valid] = parts[y+v[valid],x+u[valid]]!=0
             a.T[valid & (a.T==0) & (sy>1.0)] = 1
         a.T[core & (a.T==0)] = 223-PAL_BASE
+    elif i not in FX:
+        # People, trees and props carry the same checkerboard: make it one solid shape (v2.28; the holes
+        # shimmered and looked low-res). Only shadow pixels with no direct shadow neighbour belong to it.
+        s = np.pad(a == 223-PAL_BASE, 1)
+        nb = s[:-2, 1:-1].astype(int) + s[2:, 1:-1] + s[1:-1, :-2] + s[1:-1, 2:]
+        s = s[1:-1, 1:-1]
+        if (s & (nb == 0)).sum() > 0.6 * s.sum() > 0:
+            a[(a == 0) & (nb >= 2)] = 223-PAL_BASE
     base = tabsize + len(pix); cols = np.zeros(w, np.uint32); rel = 0
     # Close cars often span two source columns per output pair.
     # Pad those columns once so the inner loop can skip bounds checks.

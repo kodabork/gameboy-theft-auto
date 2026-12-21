@@ -83,7 +83,7 @@ typedef struct {
     int x, y, head, phase, speed;
     u16 model; u8 bx, by, corner, cw;
     u8 active, down, pool, type, state, run, aim;
-    s16 timer, hp, cd;
+    s16 timer, hp, cd, stun; /* stun: reeling from a hit (1/256 s) */
     int fx, fy;      /* threat / goal point (units) */
     int rvx, rvy, rvz, rh;   /* ragdoll: velocity (q8 units/s) and height above the ground (q8 units) */
     u16 rang; s16 rspin; u8 rag, rbounce;   /* tumble pitch (4096/turn), spin (per s), flying?, bounces */
@@ -126,6 +126,11 @@ static int nitro = 1000;
 static int drifting, boosting;
 static int steer_q;                /* v2.18 player steering, -256..256 (ramped) */
 static int shake_t, shake_amp;     /* v2.18 camera shake after a hard crash (ticks, units) */
+static void jolt(int amp) { if (amp > shake_amp || shake_t <= 0) { shake_amp = amp; shake_t = TICKS * 3 / 10; } }
+/* v2.28 on-foot fights: the person you are fighting (-1 none), kept while you keep attacking. You face them,
+   the d-pad circles them, and they get the red outline. */
+static int lock_i = -1, punch_t, punch_n;
+static inline int fighting(void) { return lock_i >= 0 && pl.aim_t > 0; }
 enum { VIEW_CLOSE, VIEW_MEDIUM, VIEW_FAR, VIEW_COUNT };
 static int drive_view = VIEW_CLOSE, foot_view = VIEW_MEDIUM;
 static int cam_ang, cam_dist = M(7);
@@ -1127,7 +1132,7 @@ static void explode_at(int x, int y, Car *src)
     { int v = d < M(40) ? 64 : d < M(90) ? 40 : d < M(160) ? 20 : 8;     /* far-off blasts are quieter */
       g_snd.shot = 5; g_snd.shot_vol = v; g_snd.crash = v; }
     panic(x, y, M(40));
-    if (d < M(28)) g_hud.hurt_t = TICKS / 4;
+    if (d < M(28)) { g_hud.hurt_t = TICKS / 4; if (pl.in_car < 0) jolt(d < M(14) ? M(0.3) : 2); }
     for (int i = 0; i < ncars; i++) {                          /* blast: nearby cars catch it too */
         Car *c = &cars[i];
         if (!c->active || c == src || IS_WRECK(c)) continue;
@@ -1596,6 +1601,7 @@ static void kill_ped(Ped *p, int vx, int vy, int by_player, int fling_m)
         p->rvz = up; p->rh = Q8(M(0.05)); p->rang = 0; p->rspin = (s16)spin; p->rag = 1; p->rbounce = 0;
     }
     p->head = Q8(iatan2(vy, vx));
+    p->stun = 0;
     p->down = 1; p->pool = 0; p->timer = 30 * 256; p->run = 0; p->aim = 0;
     hit_sound(p->x >> 8, p->y >> 8);
     if (by_player) { st.kills++; if (p->type == P_COP) st.cops++; if (p->crim) st.vigil++; }
@@ -1729,8 +1735,14 @@ static void ped_shoot_at_player(Ped *p, int dt, int d)
 {
     p->aim = 1;
     int want = iatan2(ply() - (p->y >> 8), plx() - (p->x >> 8));
-    p->head = Q8(want);
     p->cd -= dt >> 6;
+    if (p->cd > 130 && pl.in_car < 0) {                  /* v2.28: a few steps to the side after each shot */
+        int go = want + (((p - peds) ^ (frame_time >> 15)) & 1 ? 1024 : -1024);
+        p->aim = 0; p->head = Q8(go & 4095);
+        ped_move(p, go & 4095, Q8(M(1.8)), dt, 1);
+        return;
+    }
+    p->head = Q8(want);
     if (p->cd <= 0) {
         p->cd = 230 + (int)(rnd() % 80);
         muzzle(p->x >> 8, p->y >> 8, want, M(1.35));
@@ -1814,6 +1826,7 @@ FAST_CODE(2) static void update_peds(int dt0)
             continue;
         }
         p->aim = 0;
+        if (p->stun > 0) { p->stun -= dt >> 6; if (p->cd < 70) p->cd = 70; continue; }
         if (i == PED_ACTOR && !cut_on && dpl > M(60)) { p->active = 0; continue; }
         /* keep the street population around the player */
         if (i < PED_CIV_END && p->state != S_CHASE && dpl > M(95)) { place_ped_near(p, M(50)); continue; }
@@ -2101,6 +2114,7 @@ static void player_hurt(int dmg)
     if (pl.dead_t > 0) return;
     pl.hp -= dmg;
     g_hud.hurt_t = TICKS / 6;
+    if (pl.in_car < 0) jolt(2);
     if (pl.hp <= 0) {
         pl.hp = 0; pl.dead_t = 3 * TICKS; pl.dead_kind = 0;
         big("WASTED", 0, 3); g_hud.big_img = 1; g_snd.sfx |= SFX_FAIL;
@@ -2115,6 +2129,15 @@ static void player_hurt(int dmg)
    room, then ease into a bounded orbit even on a full about-face. */
 static void follow_on_foot(int step, int dt)
 {
+    if (fighting()) {                                    /* over the shoulder, so your own back does not hide them */
+        const Ped *q = &peds[lock_i];
+        int d = dist_approx((q->x >> 8) - plx(), (q->y >> 8) - ply()); if (d < M(1)) d = M(1);
+        int sw = angdiff((pl.head >> 8) + 110 + 400 * M(1) / d, cam_ang >> 8) * 5;   /* the closer, the more from the side */
+        sw = clampi(sw, -1500, 1500);
+        cam_ang = (cam_ang + sw * dt / (TICKS / 256)) & (Q8(4096) - 1);
+        foot_travel = 0;
+        return;
+    }
     if (step <= 0) { foot_travel = 0; return; }
     const int delay = Q8(M(0.75)), ramp = Q8(M(1));
     foot_travel += step;
@@ -2132,17 +2155,29 @@ static void follow_on_foot(int step, int dt)
 static void walk(u16 keys, int dt)
 {
     int turn = (keys & KEY_LEFT) ? 1 : (keys & KEY_RIGHT) ? -1 : 0;
+    int side = 0;
+    if (fighting() && !(keys & KEY_B)) {                 /* circle the person you are fighting (B: break away) */
+        const Ped *q = &peds[lock_i];
+        pl.head = Q8(iatan2((q->y >> 8) - ply(), (q->x >> 8) - plx()));
+        side = turn * Q8(M(2.6)); turn = 0;
+    }
     pl.head = (pl.head + turn * Q8(900) * dt / TICKS) & (Q8(4096) - 1);
     int sp = 0;
     if (keys & KEY_UP) sp = (keys & KEY_B) ? Q8(M(5.5)) : Q8(M(1.9));
     else if (keys & KEY_DOWN) sp = -Q8(M(1.2));
-    pl.moving = sp != 0;
+    if (side) sp = sp > 0 ? Q8(M(1.8)) : sp;
+    pl.moving = sp != 0 || side != 0;
     pl.running = sp > Q8(M(3));
     int dist = (sp / 64) * dt / (TICKS / 64);
     int a = pl.head >> 8;
     pl.x += (dist * icos(a)) >> 14;
     pl.y += (dist * isin(a)) >> 14;
     int adist = iabs(dist);
+    if (side) {                                          /* left of the heading is (-s, c) */
+        int sd = (side / 64) * dt / (TICKS / 64);
+        pl.x -= (sd * isin(a)) >> 14; pl.y += (sd * icos(a)) >> 14;
+        if (!dist) adist = iabs(sd);
+    }
     if (sp >= 0) pl.phase += adist * 512 / (pl.running ? Q8(M(2.6)) : Q8(M(1.4)));
     else pl.phase -= adist * 512 / Q8(M(1.2));
     int x = plx(), y = ply();
@@ -2166,7 +2201,6 @@ static const char *const weapon_names[NWEAP] = { "FISTS", "PISTOL", "SMG", "SHOT
 static const s16 w_rate[NWEAP]  = { 0, TICKS * 3 / 10, TICKS / 11, TICKS * 9 / 10, TICKS * 2 / 5, TICKS * 6 / 5 };
 static const s16 w_range[NWEAP] = { 0, M(32), M(26), M(15), M(55), M(80) };
 static const u8 w_dmg[NWEAP]    = { 0, 50, 22, 70, 100, 0 };
-static const u8 w_auto[NWEAP]   = { 0, 0, 1, 0, 0, 0 };
 
 /* rockets: real projectiles. A direct hit sets the car ablaze at once; the blast does the rest */
 #define MAX_ROCKETS 3
@@ -2230,6 +2264,13 @@ static void hit_ped(Ped *p, int dmg, int aimang)
     if (p->hp <= 0) kill_ped(p, vx, vy, 1, 0);
     else {
         spray_blood(p->x >> 8, p->y >> 8, vx / 4, vy / 4);
+        /* reel back from the hit: a short stagger, during which they neither run nor shoot */
+        p->stun = dmg >= 45 ? 72 : 44;
+        p->rang = iabs(angdiff(aimang, p->head >> 8)) > 1024 ? 3584 : 512;
+        int kx = (p->x >> 8) + ((icos(aimang) * (dmg >= 45 ? 5 : 2)) >> 14), ky = (p->y >> 8) + ((isin(aimang) * (dmg >= 45 ? 5 : 2)) >> 14);
+        world_collide(&kx, &ky, M(0.35));
+        p->x = Q8(kx); p->y = Q8(ky);
+        hit_sound(p->x >> 8, p->y >> 8);
         if (p->type == P_CIV) { p->state = S_FLEE; p->timer = 10 * 256; p->fx = plx(); p->fy = ply(); }
         else if (p->type == P_COP) { p->state = S_CHASE; crime(2); }
         else if (p->type == P_TARGET) { p->state = S_FLEE; p->timer = 20 * 256; p->fx = plx(); p->fy = ply(); }
@@ -2251,7 +2292,7 @@ static __attribute__((noinline)) void bullet_impact(int ang, int range)
         if (ground_mat(x, y) == TM_WATER) { add_puff(x, y, 0); return; }
         x -= (c * M(0.6)) >> 14; y -= (s * M(0.6)) >> 14;             /* in front of the wall */
         int h = M(0.55) + (int)(rnd() & 15);
-        add_puff(x, y, h);
+        if (pl.weapon != 2 || !(pl.ammo[2] & 3)) add_puff(x, y, h);     /* the SMG would bury the wall in smoke */
         for (int i = 0; i < MAX_FLASH; i++) if (flashes[i].t <= 0) {
             flashes[i].x = x; flashes[i].y = y; flashes[i].h = h; flashes[i].t = 20; break;
         }
@@ -2259,10 +2300,87 @@ static __attribute__((noinline)) void bullet_impact(int ang, int range)
     }
 }
 
+/* Who would a shot go to? Best first: near and close to where you face (cone), never through a building. */
+static __attribute__((noinline)) void pick_targets(int range, int cone, int hostile, int cand[3])
+{
+    int cs[3] = { 0x7fffffff, 0x7fffffff, 0x7fffffff };
+    int ph = pl.head >> 8;
+    cand[0] = cand[1] = cand[2] = -1;
+    for (int i = 0; i < MAX_PEDS; i++) {
+        const Ped *p = &peds[i];
+        if (!p->active || p->down) continue;
+        int bad = p->crim || p->type == P_TARGET || (p->type != P_CIV && p->state == S_CHASE);
+        if (hostile && !bad) continue;
+        int dx = (p->x >> 8) - plx(), dy = (p->y >> 8) - ply();
+        int d = dist_approx(dx, dy);
+        if (d > range) continue;
+        int ad = iabs(angdiff(iatan2(dy, dx), ph));
+        if (ad > cone && !(bad && d < M(22))) continue;     /* attackers close by count all round: you turn to them */
+        int score = d + ad * 4 - (bad ? M(8) : 0);          /* whoever is after you comes before a passer-by */
+        if (score >= cs[2] || wall_between(plx(), ply(), p->x >> 8, p->y >> 8)) continue;
+        for (int k = 0; k < 3; k++) if (score < cs[k]) {
+            for (int m = 2; m > k; m--) { cs[m] = cs[m - 1]; cand[m] = cand[m - 1]; }
+            cs[k] = score; cand[k] = i; break;
+        }
+    }
+}
+
+/* Keep the target while you keep attacking; otherwise show which attacker your gun would pick. */
+static __attribute__((noinline)) void update_lock(int trig)
+{
+    int w = pl.weapon, range = w ? w_range[w] : M(4);
+    if (w == W_ROCKET) { lock_i = -1; return; }
+    if (lock_i >= 0) {
+        const Ped *p = &peds[lock_i];
+        if (!p->active || p->down || dist_approx((p->x >> 8) - plx(), (p->y >> 8) - ply()) > range + M(3) ||
+            ((frame_no & 7) == 0 && wall_between(plx(), ply(), p->x >> 8, p->y >> 8))) lock_i = -1;
+        else if (pl.aim_t > 0) return;
+    }
+    if (trig || !(frame_no & 7)) {
+        int c[3]; pick_targets(range, w == 3 ? 380 : w ? 560 : 700, !trig, c);
+        lock_i = c[0];
+    }
+}
+
+/* Fists: step in and hit; every third punch in a row lands harder. */
+static __attribute__((noinline)) void punch(void)
+{
+    if (pl.aim_t <= 0) punch_n = 0;
+    pl.fire_cd = TICKS * 36 / 100; pl.aim_t = TICKS * 7 / 10; punch_t = TICKS * 16 / 100; punch_n++;
+    if (lock_i < 0) return;
+    Ped *p = &peds[lock_i];
+    int dx = (p->x >> 8) - plx(), dy = (p->y >> 8) - ply(), d = dist_approx(dx, dy), a = iatan2(dy, dx);
+    pl.head = Q8(a);
+    int step = clampi(d - M(1), 0, M(0.8));
+    int nx = plx() + ((icos(a) * step) >> 14), ny = ply() + ((isin(a) * step) >> 14);
+    world_collide(&nx, &ny, M(0.4));
+    pl.x = Q8(nx); pl.y = Q8(ny);
+    if (d - step > M(1.5)) return;                              /* swung short */
+    int hard = punch_n % 3 == 0;
+    if (cop_nearby(M(25)) && p->type == P_CIV && !p->crim) crime(1);
+    hit_ped(p, hard ? 50 : 25, a);
+    if (hard) jolt(2);
+}
+
 static void player_fire(u16 keys, u16 pressed, int dt)
 {
+#ifdef DEBUG_FIGHT                             /* test builds: always two people to fight (1 guards, 2 passers-by) */
+    for (int i = PED_CREW0; i < PED_CREW0 + 2; i++) if (!peds[i].active || (peds[i].down && !peds[i].rag && peds[i].timer < 28 * 256)) {
+        Ped *p = &peds[i]; int k = (i & 1) ? 1 : -1, a_ = ((cam_ang >> 8) + k * 160) & 4095, r_ = DEBUG_FIGHT == 1 ? M(9) : M(3);
+        *p = (Ped){ 0 }; p->x = pl.x + Q8((icos(a_) * r_) >> 14); p->y = pl.y + Q8((isin(a_) * r_) >> 14);
+        p->active = 1; p->hp = 100; p->cd = 200; p->tgt = -1; p->model = civ_models[i % NCIV_MODELS]; p->head = Q8((a_ + 2048) & 4095);
+        p->type = DEBUG_FIGHT == 1 ? P_GUARD : P_CIV; p->state = DEBUG_FIGHT == 1 ? S_CHASE : S_IDLE; p->speed = Q8(M(1.3));
+        refresh_ped_distance(p);
+    }
+#endif
     if (pl.fire_cd > 0) pl.fire_cd -= dt;
     if (pl.aim_t > 0) pl.aim_t -= dt;
+    if (punch_t > 0) punch_t -= dt;
+    /* the trigger counts from a press made here, not from a button still held after a menu or a talk */
+    static int trig; static u32 last;
+    if ((u32)frame_no - last > 1) { trig = 0; lock_i = -1; }
+    last = (u32)frame_no;
+    if (pressed & KEY_A) trig = 1; else if (!(keys & KEY_A)) trig = 0;
     if (pressed & KEY_L) {                      /* cycle owned weapons */
         for (int k = 1; k <= NWEAP; k++) {
             int w = (pl.weapon + k) % NWEAP;
@@ -2270,9 +2388,15 @@ static void player_fire(u16 keys, u16 pressed, int dt)
         }
     }
     int w = pl.weapon;
-    if (w == 0 || !(keys & KEY_A) || pl.fire_cd > 0) return;
-    if (!w_auto[w] && !(pressed & KEY_A)) return;          /* semi-auto: one shot per press */
-    if (pl.ammo[w] <= 0) { pl.weapon = 0; g_snd.sfx |= SFX_DRY; return; }
+    update_lock(trig);
+    if (!trig || pl.fire_cd > 0) return;                   /* v2.28: every gun keeps firing while A is held */
+    if (w == 0) { punch(); return; }
+    if (pl.ammo[w] <= 0) {                                 /* empty: on to the best gun that still has rounds */
+        static const u8 best[4] = { 4, 3, 2, 1 };
+        pl.weapon = 0; g_snd.sfx |= SFX_DRY; pl.fire_cd = TICKS / 4;
+        for (int k = 0; k < 4; k++) if (((pl.owned >> (best[k] - 1)) & 1) && pl.ammo[best[k]] > 0) { pl.weapon = best[k]; break; }
+        return;
+    }
     pl.fire_cd = w_rate[w];
     pl.ammo[w]--;
     pl.aim_t = TICKS / 2;
@@ -2296,23 +2420,13 @@ static void player_fire(u16 keys, u16 pressed, int dt)
     }
     int range = w_range[w];
     int ph = pl.head >> 8;
-    /* candidates in front, best first (auto-aim) */
-    int cand[3] = { -1, -1, -1 }, cs[3] = { 0x7fffffff, 0x7fffffff, 0x7fffffff };
-    int cone = w == 3 ? 380 : 560;
-    for (int i = 0; i < MAX_PEDS; i++) {
-        Ped *p = &peds[i];
-        if (!p->active || p->down) continue;
-        int dx = (p->x >> 8) - plx(), dy = (p->y >> 8) - ply();
-        int d = dist_approx(dx, dy);
-        if (d > range) continue;
-        int ad = iabs(angdiff(iatan2(dy, dx), ph));
-        if (ad > cone || wall_between(plx(), ply(), p->x >> 8, p->y >> 8)) continue;
-        int score = d + ad * 4;
-        for (int k = 0; k < 3; k++) if (score < cs[k]) {
-            for (int m = 2; m > k; m--) { cs[m] = cs[m - 1]; cand[m] = cand[m - 1]; }
-            cs[k] = score; cand[k] = i; break;
-        }
+    int cand[3] = { lock_i, -1, -1 };
+    if (w == 3) {                                          /* the shotgun also catches people beside the target */
+        int c[3], n = 1; pick_targets(range, 380, 0, c);
+        for (int k = 0; k < 3 && n < 3; k++) if (c[k] >= 0 && c[k] != lock_i) cand[n++] = c[k];
+        if (cand[0] < 0) { cand[0] = cand[1]; cand[1] = cand[2]; cand[2] = -1; }
     }
+    if (w >= 3) jolt(w == 3 ? 3 : 2);                      /* the big guns kick */
     int aimang = ph;
     if (cand[0] >= 0) {
         Ped *p = &peds[cand[0]];
@@ -2322,7 +2436,7 @@ static void player_fire(u16 keys, u16 pressed, int dt)
         for (int k = 0; k < nt && cand[k] >= 0; k++) {
             Ped *q = &peds[cand[k]];
             int d = dist_approx((q->x >> 8) - plx(), (q->y >> 8) - ply());
-            int chance = w == 4 ? 95 : d < M(12) ? 90 : 65;
+            int chance = w == 4 ? 97 : d < M(12) ? 95 : 78;
             int dmg = w_dmg[w];
             if (w == 3) { dmg = d < M(6) ? 100 : d < M(10) ? 70 : 40; if (k) chance = 70; }
             if ((int)(rnd() % 100) < chance) hit_ped(q, dmg, aimang);
@@ -5073,7 +5187,7 @@ void game_update(u16 keys, int dt)
             if (shops[i].cd > 0) shop_cooling = 1;
         }
     }
-    if (pl.in_car < 0 && pl.dead_t <= 0) {                 /* walk into a shop door */
+    if (pl.in_car < 0 && pl.dead_t <= 0 && pl.aim_t <= 0) {   /* walk into a shop door (not in the middle of a fight) */
         int near = -1, count = nearby_shops(plx(), ply());
         for (int k = 0; k < count; k++) {
             int i = local_shops.ids[k];
@@ -5236,7 +5350,7 @@ void game_update(u16 keys, int dt)
         if (impact > dv) dv = impact;
         if (dv > 5 && !(keys & KEY_B)) g_snd.crash = dv > 20 ? 64 : dv * 3;
         if (dv > 16) g_snd.sfx |= SFX_GLASS;                    /* hard hit: breaking glass */
-        if (dv > 7) { int amp = dv * M(0.012); if (amp > M(0.3)) amp = M(0.3); if (amp > shake_amp || shake_t <= 0) { shake_amp = amp; shake_t = TICKS * 3 / 10; } }
+        if (dv > 7) { int amp = dv * M(0.012); jolt(amp > M(0.3) ? M(0.3) : amp); }
     } else {
         g_hud.speed_mph = 0; g_hud.in_car = 0; g_snd.horn = 0; g_snd.skid = 0; g_snd.nitro = 0;
         tyre_smoke(0, 0, dt); steer_q = 0;
@@ -5827,7 +5941,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         cam_rel_h = cam->h - gt;
     }
     cam->c = c; cam->s = s;
-    if (shake_t > 0 && pl.in_car >= 0 && gstate == GS_PLAY) {   /* v2.18: a hard crash jolts the camera for 0.3 s */
+    if (shake_t > 0 && gstate == GS_PLAY) {   /* v2.18: a hard crash jolts the camera for 0.3 s */
         static const s8 jx[8] = { 7, -8, 5, -6, 8, -4, 6, -7 }, jy[8] = { -5, 6, -7, 4, -6, 7, -3, 5 };
         int amp = shake_amp * shake_t / (TICKS * 3 / 10), k = frame_no & 7;
         int ox = amp * jx[k] / 8, oz = amp * jy[k] / 16;
@@ -5910,12 +6024,14 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
             int rel = ((pl.head >> 8) - view) & 4095;
             int dir = ((rel + 256) >> 9) & 7;
             if (pl.dead_t > 0 && pl.dead_kind == 0) push(plx(), ply(), PED_PLAYER + PED_DOWN + dir);
+            else if (punch_t > 0)                                 /* a jab: the running pose with one arm out, left and right in turn */
+                push(plx(), ply(), ped_frame(PED_PLAYER, rel, 1, 1, 0, (punch_n & 1) ? 0 : 256, 0));
             else if (pl.aim_t > 0 && pl.weapon >= 2) {     /* two-handed stance for the SMG, shotgun, rifle, rocket launcher */
                 int d = ((rel + 128) >> 8) & 15, flip = 0;
                 if (d > 8) { d = 16 - d; flip = 0x8000; }
                 push(plx(), ply(), (PED_PLAYER + PED_STANCE + d * PED_NSTANCE + pl.weapon - 2) | flip);
             }
-            else push(plx(), ply(), ped_frame(PED_PLAYER, rel, pl.moving, pl.running, pl.aim_t > 0, pl.phase, (int)(frame_time >> 13)));
+            else push(plx(), ply(), ped_frame(PED_PLAYER, rel, pl.moving, pl.running, pl.aim_t > 0 && pl.weapon, pl.phase, (int)(frame_time >> 13)));
         }
     }
     view_lim = M(110);
@@ -6006,9 +6122,14 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
             push_h(x + hx, y + hy, BLOOD_POOL + el * 4 + p->pool, SPR_DECAL);
             push(x, y, base + PED_DOWN + dir);
         } else {
+            if (p->stun > 0) {                                   /* reeling from a hit */
+                push_h(x, y, ped_tumble_frame(base, rel, p->rang) | (i == lock_i ? SPR_OUTLINE : 0), -M(0.29));
+                continue;
+            }
             int moving = p->state != S_IDLE && !p->aim;
             int f = ped_frame(base, rel, moving, p->run, p->aim, p->phase, (int)(frame_time >> 13) + i);
-            if (p->crim && i == crim_ped && (frame_no & 8)) f |= SPR_OUTLINE;   /* a street criminal at work: flashing red outline */
+            if (i == lock_i) f |= SPR_OUTLINE;                   /* the one you are aiming at */
+            else if (p->crim && i == crim_ped && (frame_no & 8)) f |= SPR_OUTLINE;   /* a street criminal at work: flashing red outline */
             push(x, y, f);
         }
     }
