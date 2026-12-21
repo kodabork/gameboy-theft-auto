@@ -81,7 +81,8 @@ ld.lld -T src/gba.ld -o build/steelharbor.elf build/crt0.o build/vfill.o build/w
 if command -v llvm-objdump >/dev/null 2>&1; then python3 tools/check_vram.py build/steelharbor.elf; fi
 llvm-objcopy -O binary build/steelharbor.elf build/steelharbor.gba
 python3 tools/fixrom.py build/steelharbor.gba "$LOGO_ROM"
-# crash guard: no write to the EWRAM timing register (0x04000800) unless a test build asked for it
+# crash guard: no write to the EWRAM timing register (0x04000800) unless a test build asked for it. Code can only load
+# the address from a word-aligned literal, so only aligned words count (picture bytes can spell it by chance)
 case "$EXTRA_CF" in *ALLOW_FAST_MEMORY*) ;; *)
-    python3 -c "import struct,sys; d=open('build/steelharbor.gba','rb').read(); sys.exit('crash guard: ROM references the EWRAM timing register' if struct.pack('<I',0x04000800) in d else 0)" || exit 1 ;; esac
+    python3 -c "import struct,sys; d=open('build/steelharbor.gba','rb').read(); sys.exit('crash guard: ROM references the EWRAM timing register' if 0x04000800 in struct.unpack('<%dI' % (len(d)//4), d[:len(d)//4*4]) else 0)" || exit 1 ;; esac
 echo "built build/steelharbor.gba"

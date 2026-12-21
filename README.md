@@ -6,7 +6,7 @@ written from scratch in C. It's inspired by the GTA IV look but has no Rockstar 
 ## Controls
 | | In a car | On foot |
 |---|---|---|
-| A | Gas | Fire (auto-aims at the nearest person in front) |
+| A | Gas | Punch or fire; hold to keep firing (locks on to whoever is after you, or the nearest person in front) |
 | B | Brake / reverse; B + steer at speed = handbrake drift | Run (hold with Up) |
 | A + R | Handbrake (hold A, press R): the back end slides | |
 | L | Nitro | Switch weapon (fists, pistol, SMG, shotgun, rifle, rockets) |
@@ -343,6 +343,18 @@ Run `tools/test_gameplay.sh` for the host gameplay tests. Use `tools/bench.sh pa
 for the standard 460-frame drive. For a dedicated automatic drive on hardware, build with
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
+
+## What's new in v2.28
+- Sharper city: distant walls used to be mixed with haze in a checkerboard, and walls seen at an angle skipped parts of their texture. Both are fixed: windows, storeys and shop signs stay clean along the whole street, and buildings keep their windows out to 115 m (was 77 m).
+- Solid shadows under people, trees and street props, and clean rings of light for the job and shop markers. Both were checkerboards. Smoke puffs are solid too.
+- Lock-on: the person you are fighting gets a red outline, you keep facing them, and left and right circle round them. Hold B to break away. The camera moves over your shoulder so your own back doesn't hide them.
+- Attackers first: A picks whoever is after you before a passer-by, and turns you round if they are behind you.
+- Every gun keeps firing while you hold A. When a gun runs dry you switch to the best one you have left.
+- Fists work: A steps in and punches, and every third punch in a row lands harder.
+- Hits count: people reel back when they're hit and can't shoot while they do. Shotguns, rifles and rockets kick, and so does getting hit. Your aim is a little better too.
+- Gunmen take a few steps sideways between shots instead of standing still.
+- You no longer walk into a shop by accident in the middle of a fight.
+- Speed: driving is the same as v2.27 (about 26 fps on the test drive). Walking runs at 29 to 30 fps. A long gunfight right in front of a wall is the slow case, at about 24.
 
 ## What's new in v2.27
 - Police that can drive: patrol cars used to steer straight at you, through whatever was in between, and spent 57% of a chase stuck against buildings. They now know the streets: they take the quickest way through the city until they have a clear run at you, slow down for corners, then come straight for you. In test chases they are stuck about 1% of the time and there are about twice as many of them on you.

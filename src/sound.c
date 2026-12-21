@@ -536,15 +536,26 @@ static void mix(s8 *out)
         GunVoice *v = &gv[k];
         if ((v->ec | v->eb | v->ebo | v->et) < 256) continue;
         int ec = v->ec, eb = v->eb, ebo = v->ebo, et = v->et, lb = v->lb, lt = v->lt;
-        u32 ph = v->ph, f = v->f; const u32 f1 = v->f1;
-        const int kc = v->kc, kb = v->kb, kbo = v->kbo, kt = v->kt, lpb = v->lpb, lpt = v->lpt;
-        for (i = 0; i < SAMPLES; i++) {
-            int n = noise();
-            lb += (n - lb) >> lpb; lt += (n - lt) >> lpt;
-            ph += f; f -= (f - f1) >> 7;
-            int s = ((n * (ec >> 8)) >> 7) + ((lb * (eb >> 8)) >> 6) + ((sin_tab[ph >> 20] * (ebo >> 8)) >> 14) + ((lt * (et >> 8)) >> 5);
-            acc[i] += s;
-            ec -= (ec >> kc) + (ec > 0); eb -= (eb >> kb) + (eb > 0); ebo -= (ebo >> kbo) + (ebo > 0); et -= (et >> kt) + (et > 0);   /* +1: fades really end */
+        u32 ph = v->ph, f = v->f;
+        const int lpb = v->lpb, lpt = v->lpt;
+        /* v2.28: the fades and the pitch step every 4 samples (0.4 ms) instead of every sample, and the four
+           parts share one shift. A gunfight used to spend a fifth of the frame here. */
+        s16 *o = acc;
+        for (int b = 0; b < SAMPLES / 4; b++) {
+            const int A = (ec >> 8) << 7, B = (eb >> 8) << 8, C = ebo >> 8, D = (et >> 8) << 9;
+            for (i = 0; i < 4; i++) {
+                int n = noise();
+                lb += (n - lb) >> lpb; lt += (n - lt) >> lpt;
+                ph += f;
+                *o++ += (n * A + lb * B + sin_tab[ph >> 20] * C + lt * D) >> 14;
+            }
+            f -= (f - v->f1) >> 5;
+            ec -= ((ec >> v->kc) << 2) + 4; eb -= ((eb >> v->kb) << 2) + 4;      /* + 4: fades really end */
+            ebo -= ((ebo >> v->kbo) << 2) + 4; et -= ((et >> v->kt) << 2) + 4;
+            if (ec < 0) ec = 0;
+            if (eb < 0) eb = 0;
+            if (ebo < 0) ebo = 0;
+            if (et < 0) et = 0;
         }
         v->ec = ec; v->eb = eb; v->ebo = ebo; v->et = et; v->lb = lb; v->lt = lt; v->ph = ph; v->f = f;
     }

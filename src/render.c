@@ -75,7 +75,7 @@ static inline int fog16(int z)
 #define FOG_CHECKER 0
 #endif
 #ifndef WALL_FLAT
-#define WALL_FLAT 32          /* flat hazy walls from this haze level: 16 = 77 m, 24 = 115 m, 32 = 143 m, 40 = 171 m */
+#define WALL_FLAT 24          /* flat hazy walls from this haze level: 16 = 77 m, 24 = 115 m, 32 = 143 m, 40 = 171 m */
 #endif
 #define FOG_DITHER(i) (FOG_CHECKER ? bayer[i] : 8)
 static inline int fog_pick(int f16, int dither)
@@ -338,8 +338,8 @@ static inline u16 *tex_run(u16 *p, int cr, int r1, const TexTile *T, int x, int 
     if (x < 0) x = 0;
     const u8 *c = tex_pixels + T->off[v] + 2 * tex_cols[T->w / 20 - 1][row][x];
     s32 d = (cr << 16) + 32768 - y16; if (d < 0) d = 0;
-    u64 t = (u64)(u32)d * step;
-    for (int n = r1 - cr; n > 0; n--, p += SCR_W, t += (u64)step << 16) { const u8 *q = c + 2 * (t >> 32); *p = q[0] | (q[1] << 8); }
+    unsigned long long t = (unsigned long long)(unsigned)d * step;
+    for (int n = r1 - cr; n > 0; n--, p += SCR_W, t += (unsigned long long)step << 16) { const u8 *q = c + 2 * (t >> 32); *p = q[0] | (q[1] << 8); }
     return p;
 }
 #endif
@@ -2054,48 +2054,70 @@ static __attribute__((noinline,THUMB_FN)) NM_ROM_THUMB void lamp_dot(int sx8, in
     }
 }
 
-/* a street criminal: the sprite as usual, then a ring of HUD red (never night-tinted) on the pixels round
-   the ones it drew. The frame buffer under the sprite's box is saved first, so "drawn" also respects
-   walls and nearer ground. Rare (one person, while the outline is lit): compact Thumb in ROM. */
+/* The person you are fighting, or a street criminal: a ring of HUD red (never night-tinted) round the sprite.
+   v2.28: drawn from the packed sprite's own column bounds, before the sprite itself, which then covers
+   whatever falls inside it. Each column's bounds already include its neighbours' (tools/make_pack.py), so
+   the ring in column x runs from just above its top down to the lower of the tops on either side. (It used
+   to save, compare and rewrite the whole screen area round the person: 0.8 of a refresh, plus the sky cache.) */
 _Static_assert(SPR_NFRAMES <= SPR_OUTLINE, "sprite frame numbers must stay below the outline flag");
-EWRAM_BSS u16 ol_buf[SCR_W * SCR_H] __attribute__((aligned(4)));   /* also the golf shot view's buffer (minigames.c) */
+EWRAM_BSS u16 ol_buf[SCR_W * SCR_H] __attribute__((aligned(4)));   /* a whole-screen buffer: city backdrop, shops, golf */
+__attribute__((noinline, section(".romcode"), THUMB_FN)) static void red_run(int px, int a, int b, int lim)
+{
+    if (a < 0) a = 0;
+    if (b > lim) b = lim;
+    volatile u16 *p = FB + a * SCR_W + (px >> 1);
+    if (px & 1) for (; a < b; a++, p += SCR_W) *p = (u16)((*p & 0x00FF) | 252 << 8);
+    else for (; a < b; a++, p += SCR_W) *p = (u16)((*p & 0xFF00) | 252);
+}
 __attribute__((noinline, section(".romcode"), THUMB_FN)) static void blit_outline(const SprFrame *f, int sx8, int sb8, int z, int flip)
 {
+    int izs = recip_z[z > 4095 ? 4095 : z];
     int inv = (int)(((u32)z << 16) / f->upx) * 64 / 43;
     if (inv < 4096) inv = 4096;
-    int i4 = inv >> 4;
+    int i4 = inv >> 4, ri = (1 << 28) / i4;                        /* (a * ri) >> 8: source to screen pixels, 8.8 (a up to 511) */
     int ox = flip ? -(f->ox + f->w) : f->ox;
-    int xl = (sx8 << 1) + (ox << 20) / i4, xr = xl + (f->w << 20) / i4;   /* physical px, 8.8 (as blit) */
-    int yt = sb8 + (f->oy << 20) / i4, yb = yt + (f->h << 20) / i4;
-    int h0 = ((xl >> 8) - 3) >> 1, h1 = ((xr >> 8) + 4) >> 1, y0 = (yt >> 8) - 2, y1 = (yb >> 8) + 3;
-    if (h0 < 0) h0 = 0; if (h1 > SCR_W) h1 = SCR_W; if (y0 < 0) y0 = 0; if (y1 > SCR_H) y1 = SCR_H;
-    if (h0 >= h1 || y0 >= y1) { blit(f, sx8, sb8, z, flip, 0); return; }
-#ifdef CACHE_CITY
-    sky_heading[sky_page()] = 0;
-    backdrop_valid = 0;   /* outline scratch overwrites the backdrop */
+    int xl = (sx8 << 1) + ((ox * ri) >> 8), xr = xl + ((f->w * ri) >> 8), yt = sb8 + ((f->oy * ri) >> 8);
+    int p0 = (xl + 127) >> 8, p1 = (xr + 127) >> 8, lim = SCR_H;
+#ifdef HILLS
+    if (lim > spr_ylim) lim = spr_ylim;
 #endif
-    int w = h1 - h0;
-    for (int y = y0; y < y1; y++) { const u16 *p = FB + y * SCR_W + h0; u16 *q = ol_buf + y * SCR_W + h0; for (int x = 0; x < w; x++) q[x] = p[x]; }
-    blit(f, sx8, sb8, z, flip, 0);
-    for (int y = y0; y < y1; y++) {                    /* the buffer becomes a mask: 0x0001 left / 0x0100 right pixel drawn */
-        const u16 *p = FB + y * SCR_W + h0; u16 *q = ol_buf + y * SCR_W + h0;
-        for (int x = 0; x < w; x++) { u32 d = p[x] ^ q[x]; q[x] = (u16)((d & 0xFF ? 1 : 0) | (d & 0xFF00 ? 0x100 : 0)); }
-    }
-    for (int y = y0; y < y1; y++) {
-        const u16 *q = ol_buf + y * SCR_W;
-        const u16 *qu = y > y0 ? q - SCR_W : 0, *qd = y + 1 < y1 ? q + SCR_W : 0;
-        u16 *p = FB + y * SCR_W;
-        for (int x = h0; x < h1; x++) {
-            u32 m = q[x];
-            if (m == 0x101) continue;                  /* both pixels are the sprite's */
-            u32 l = x > h0 ? q[x - 1] : 0, r = x + 1 < h1 ? q[x + 1] : 0;
-            u32 v = (qu ? qu[x] : 0) | (qd ? qd[x] : 0);
-            u32 set = 0;
-            if (!(m & 1) && ((m & 0x100) || (l & 0x100) || (v & 1))) set |= 0x00FF;   /* left pixel */
-            if (!(m & 0x100) && ((m & 1) || (r & 1) || (v & 0x100))) set |= 0xFF00;   /* right pixel */
-            if (set) { volatile u16 *pp = p + x; *pp = (u16)((*pp & ~set) | (252 * 0x0101 & set)); }
+    const u32 *cent = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[f - spr_frames]) + 1;
+    if (p0 < 1) p0 = 1;
+    if (p1 > SCR_W * 2 - 1) p1 = SCR_W * 2 - 1;
+    if (p0 < p1) {
+#ifndef HOST
+        int r = (yt >> 8) - 2;
+        sky_damage((p0 - 1) >> 1, (p1 + 2) >> 1, r < 0 ? 0 : r);
+#endif
+        int ta = 999, ea = -999, tb = 999, eb = -999;              /* the column to the left, this column */
+        for (int px = p0 - 1; px <= p1; px++) {                    /* works out px + 1, draws px */
+            int tc = 999, ec = -999, q = px + 1;
+            if (q < p1) {
+                int u = (((q << 8) + 128 - xl) * (i4 >> 4)) >> 16;
+                if (u < 0) u = 0;
+                if (u >= f->w) u = f->w - 1;
+                u32 c = cent[flip ? f->w - 1 - u : u];
+                int t = (c >> 16) & 255, e = c >> 24;
+                if (t < e) { tc = (yt + ((t * ri) >> 8) + 127) >> 8; ec = (yt + ((e * ri) >> 8) + 127) >> 8; }
+            }
+            if (tb < eb) {
+                int c = px >> 1, l = lim;
+                if (izs < WALL_Z(c) && WALL_TOP(c) < l) l = WALL_TOP(c);
+#ifdef NEWMAP
+                if (HAS_RAIL(c) && izs < col_liz[c] && col_ltop[c] < l) l = col_ltop[c];
+#endif
+                int a = ta > tc ? ta : tc, b = ea < ec ? ea : ec;  /* the lower top and the higher bottom beside it */
+                if (a > eb) a = eb;
+                if (b < tb) b = tb;
+                if (a < tb) a = tb;
+                if (b > eb) b = eb;
+                red_run(px, tb - 1, a, l);
+                red_run(px, b, eb + 1, l);
+            }
+            ta = tb; ea = eb; tb = tc; eb = ec;
         }
     }
+    blit(f, sx8, sb8, z, flip, 0);
 }
 
 /* game_lights: is the ground point at physical column px, row y, depth z hidden by a nearer wall? */

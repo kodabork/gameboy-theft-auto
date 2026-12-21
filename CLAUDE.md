@@ -487,6 +487,19 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
 - Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
 
+## Sharper walls, on-foot combat (v2.28, owner: "feels really low-res", "make on-foot combat feel better")
+- Haze: one fog level per wall column (`FOG_CHECKER` 0, render.c; 1 brings the old checkerboard back).
+- Wall textures: one bank of texel *pairs* (both pixels of a halfword) with horizontal levels 0..3 as well as the vertical mips. `make_photo_textures.py` writes `tex_cols[shape][mip * 4 + level][x]`; the close bank is mip 0. Level 1 has a pair starting at every pixel. `.Lhoriz` in wallcol.s picks the level from the u step over 4 columns (10/22/44); the C reference is `tex_column` / `tex_run`. This replaces what the v2.4 and v2.9 notes say about banks and mip choice.
+- `WALL_FLAT` 24: flat hazy walls from 115 m. 16 (77 m) is +0.6 fps downtown, 32 (143 m) is -0.4.
+- `make_pack.py` fills the checkerboard shadows of people, trees and props (effects are left alone). `FX_BEAM` is stacked hoops; `FX_TSMOKE` solid clumps.
+- Combat (game.c): `lock_i` = the target, kept while `pl.aim_t > 0` (`fighting()`); `update_lock`, `pick_targets` (attackers score 8 m nearer and count all round within 22 m), `punch`, `Ped.stun` (reeling; drawn as a 45 degree tumble frame), `jolt` (camera kick), strafing in `walk`, shoulder camera in `follow_on_foot`, sidestep in `ped_shoot_at_player`. The trigger needs a press made in play (`trig`), so a held menu button never fires.
+- `blit_outline` draws the ring from the packed column bounds before the sprite (23k cycles, was 218k plus the sky cache).
+- Gun voices (sound.c): fades and pitch step every 4 samples; loudness checked against the old mixer with `sfx_wav`.
+- The build.sh crash guard now looks at word-aligned literals only: a picture's bytes spelled 0x04000800 at an odd address. Checked that a real reference still fails the build.
+- Test build: `EXTRA_CF="-DDEBUG_SHOP=3 -DDEBUG_FIGHT=1 -DDEBUG_GUNS=2"` always keeps two armed guards around you (2 = passers-by).
+- When render.c changes, rebuild the PC tests and check they compiled: an old `build/mt` happily prints PASS.
+- Bench: 26.04 fps, downtown 26.19 (v2.27 26.14 / 26.42). Scripted gunfight 21.8 -> 24.2. IWRAM `__bss_end` 0x75A8, deepest stack in three 40-minute soaks 0x788C.
+
 ## Police chases (v2.27)
 - `nav_routes` (gen_map.py) writes blob section `nav_next`: 4 bits per (from, to) junction pair = which link of `from` starts the quickest way (212 KB; `nm_nnext`, `nav_link`). A junction may have at most 14 links.
 - `update_police` (patrol cars and `AI_RIVAL` hunters): every 8 frames each car picks `c->road` = 1 (over 45 m away, searching, or `drive_clear` finds something in the way: follow the network with `hunt_join` / `hunt_advance`) or 0 (straight at the target). `hunt_e` is the target's road edge, shared by all chasing cars and renewed every 8 frames. Chasing cars drive down the middle (`nav_target`).
