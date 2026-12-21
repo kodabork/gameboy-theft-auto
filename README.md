@@ -344,6 +344,9 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.19
+- Sun glints: by day, small sparkles twinkle on the harbour and rivers as you drive along the water. They use spare hardware sprites, so they cost no frame rate.
+
 ## What's new in v2.18
 - Smoother steering: the d-pad now eases into a turn (full lock in about a tenth of a second) and back out, instead of snapping straight to full turn and back. Flicking from one side to the other is quicker.
 - Tyre smoke: light puffs roll off the rear wheels while you drift, handbrake or skid, and hang in the air behind you.

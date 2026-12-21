@@ -487,6 +487,9 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
 - Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
 
+## Sun glints (v2.19)
+- `water_glints` (gba_main.c, ROM): OAM 120..125 (free: text uses 24..119, the portrait 127), tiles 153 (small) and 154 (star), OBJ palette 0 (1 white, 4 pale). Each frame a free slot tries 4 random screen points (not under the radar) on the page just drawn; a water pixel (`8 + MAT_WATER * 8` + 0..7) starts a glint: a random 0-7 frame delay, then small, star, small (6 frames). Only by day (07:00-18:30), in the 3D view, driving or on foot without the foot pitch, and never on hidden-HUD screens. Cost within bench noise.
+
 ## Prettier (v2.13; the owner rejected a narrower field of view)
 - `palette_grade` (world.c, ROM, once at boot on `day_pal`, GBA and PC builds): saturation x1.15, contrast x1.06, warm highlights / cool shadows (r +6%, g +2.1%, b -4.8% of luminance - mid); entries 252-255 untouched. `-DPAL_GRADE=0` turns it off. Previews: scratchpad `mk/grade.py` (looks A/B/C; B was chosen).
 - make_photo_textures.py `WALL_AO`: ground-floor tiles get up to 38% darker over their bottom 6 texels (12 in the close bank).

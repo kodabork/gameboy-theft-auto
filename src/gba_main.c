@@ -145,6 +145,12 @@ static void make_tiles(void)
         0x288ee882, 0x22222222, 0x02000020, 0
     };
     for (int y = 0; y < 8; y++) OBJ_TILES[152*8+y] = rear_view[y];
+    {   /* v2.19 sun glints on the water (tiles 153, 154; OBJ palette 0: 1 white, 4 pale yellow) */
+        static const u32 glint[2][8] = {
+            { 0, 0, 0x00004000, 0x00041400, 0x00004000, 0, 0, 0 },                       /* small */
+            { 0x00004000, 0x00004000, 0x00041400, 0x04411144, 0x00041400, 0x00004000, 0x00004000, 0 } };   /* star */
+        for (int f = 0; f < 2; f++) for (int y = 0; y < 8; y++) OBJ_TILES[(153 + f) * 8 + y] = glint[f][y];
+    }
     /* HUD text glyphs (tiles 592..), palette banks 2 white, 3 yellow, 4 red, 5 black */
     for (int g = 0; g < hud_nglyphs(); g++) { u32 t[8]; hud_glyph_tile(g, t); for (int y = 0; y < 8; y++) OBJ_TILES[(80 + g) * 8 + y] = t[y]; }
     static const u16 tcol[4] = { 0x7FFF, 0x03FF, 0x10DF, 0x0000 };
@@ -169,6 +175,35 @@ static void text_objs(void)
         o[0] = (u16)((t->y & 255) | (t->scale > 1 ? 0x0300 : 0) | sh0[t->shape]);
         o[1] = (u16)((t->x & 511) | sh1[t->shape]);
         o[2] = (u16)(t->tile | (t->bank << 12));
+    }
+}
+
+/* v2.19 sun glints: a few hardware objects (OAM 120..125) twinkle on visible water. Each frame a handful of
+   random screen points are read back from the page just drawn; one that shows near water starts a glint
+   there (small, star, small: 6 frames). No drawing cost, a few VRAM reads. */
+#define NGLINT 6
+static void water_glints(const u8 *page, int on)
+{
+    static struct { u8 x, y, t; } g[NGLINT];
+    static u32 seed = 12345;
+    enum { W0 = 8 + MAT_WATER * 8 };
+    for (int i = 0; i < NGLINT; i++) {
+        volatile u16 *o = OAM + (120 + i) * 4;
+        if (!on) g[i].t = 0;
+        if (g[i].t == 0 && on) {
+            for (int k = 0; k < 4; k++) {                   /* four tries per free slot */
+                seed = seed * 1664525u + 1013904223u;
+                int x = 8 + (int)((((seed >> 8) & 0xFFF) * 224u) >> 12), y = 24 + (int)(((seed >> 20) * 126u) >> 12);   /* no division */
+                if (x < 74 && y > 88) continue;             /* not under the radar */
+                unsigned c = page[y * 240 + x] - W0;
+                if (c < 8) { g[i].x = (u8)x; g[i].y = (u8)y; g[i].t = 6 + (seed >> 29); break; }   /* water (any of the 4 fog levels) */
+            }
+        }
+        if (g[i].t == 0 || g[i].t > 6) { if (g[i].t > 6) g[i].t--; o[0] = 0x0200; continue; }   /* a random short delay first */
+        o[0] = (u16)((g[i].y - 3) & 255);
+        o[1] = (u16)((g[i].x - 3) & 511);
+        o[2] = (u16)(512 + (g[i].t == 3 || g[i].t == 4 ? 154 : 153));
+        g[i].t--;
     }
 }
 
@@ -600,6 +635,7 @@ int main(void)
         if (hide || g_hud.countdown > 0 || g_hud.pressure >= 0 || g_ntxt >= MAX_TXT)
             sky_heading[back != PAGE0] = 0;
         if (radar_new) copy_radar(radar_buf);
+        { int tod = game_tod(); water_glints((const u8 *)back, city && !hide && !pitch && tod >= 7 * 60 && tod < 18 * 60 + 30); }
         /* A frame finished during blanking can still make this scanout.
            Queue first so the line-160 IRQ cannot miss a pending page.
            If it ran already, re-arm the per-page effects here. Leave
