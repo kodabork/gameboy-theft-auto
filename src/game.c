@@ -393,7 +393,7 @@ FAST_CODE(3) static int ped_ahead(const Car *c)
     int hx = icos(c->head >> 8), hy = isin(c->head >> 8);
     int cx = c->x >> 8, cy = c->y >> 8;
     int sp = c->speed >> 8; if (sp < 0) sp = 0;
-    int look = M(5) + (sp * 10 >> 4);                       /* 5 m + 0.62 s of travel (looks come every 4th frame) */
+    int look = M(6) + (sp * 13 >> 4);                       /* 6 m + 0.8 s of travel (looks come every 4th frame) */
     for (int k = 0; k < n_ped_near; k++) {
         int dx = ped_near[k].x - cx, dy = ped_near[k].y - cy;
         if (iabs(dx) > look + M(2) || iabs(dy) > look + M(2)) continue;
@@ -402,7 +402,7 @@ FAST_CODE(3) static int ped_ahead(const Car *c)
         int lat = (dx * hy - dy * hx) >> 14, lat2 = lat;
         const Ped *p = ped_near[k].ped;
         if (p->state != S_IDLE) {                           /* moving: where it will be in about a second (walk 1.4 m/s, run 4) */
-            int a = p->head >> 8, d = p->run || p->state == S_FLEE ? M(4) : M(1.4);
+            int a = p->head >> 8, d = p->run || p->state == S_FLEE ? M(4) : M(2.8);   /* run 1 s, walk 2 s ahead */
             lat2 += (d * ((icos(a) * hy - isin(a) * hx) >> 14)) >> 14;
         }
         if (lat > lat2) { int t = lat; lat = lat2; lat2 = t; }
@@ -536,7 +536,7 @@ FAST_CODE(3) static __attribute__((noinline)) void update_traffic(int i, int dt,
     if (target == 0 && c->speed == 0) { if (++c->wait > 50) c->wait = -25; }
     else if (c->wait < 0) c->wait++;
     else if (c->wait == 0) c->wait = 1;
-    approach_speed(c, target, Q8(M(4)), Q8(M(12)), dt);
+    approach_speed(c, target, Q8(M(4)), c->pstop ? Q8(M(18)) : Q8(M(12)), dt);   /* someone in the lane: brake hard */
 }
 
 /* ------------------------------------------------------------ police */
@@ -1209,7 +1209,18 @@ static void ped_nav_target(const Ped *p, int *tx, int *ty)   /* once per walking
         if (back < 0) back = 0;
         if (start) back = -back;                          /* the corner past the junction, on the new street */
     }
-    *tx = P[k].x - (dy * off + dx * back) / L; *ty = P[k].y + (dx * off - dy * back) / L;
+    int nx = -dy * 16384 / L, ny = dx * 16384 / L;        /* unit normal (Q14) of the piece walked in on */
+    if (!end && !start) {                                 /* a bend inside the street: the sidewalk corner lies on the bisector,
+                                                             so on the inside of a sharp bend it stays off the next stretch of road */
+        int kn = p->nd ? k - 1 : k + 1, ex = P[kn].x - P[k].x, ey = P[kn].y - P[k].y, L2 = dist_approx(ex, ey);
+        if (L2 > 0) {
+            int mx = nx - ey * 16384 / L2, my = ny + ex * 16384 / L2;              /* n1 + n2 */
+            int c = 16384 + ((dx * 16384 / L) * ex + (dy * 16384 / L) * ey) / L2;  /* 1 + u1.u2 (Q14) */
+            if (c < 8192) c = 8192;                       /* at most twice the offset on the outside of a hairpin */
+            nx = mx * 16384 / c; ny = my * 16384 / c;
+        }
+    }
+    *tx = P[k].x + (nx * off >> 14) - dx * back / L; *ty = P[k].y + (ny * off >> 14) - dy * back / L;
 }
 static void ped_arm(Ped *p)                       /* time allowed to reach the target: twice the walk, plus 3 s */
 {

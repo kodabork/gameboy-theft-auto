@@ -344,6 +344,11 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.24
+- People stay on the sidewalk: on streets that bend sharply, pedestrians used to cut the corner straight through the middle of the road, where ordinary traffic ran them over. They now walk round the corner on the sidewalk.
+- Careful drivers: traffic looks a little farther ahead, notices people who are about to step into the road (it now watches two seconds of their walk, not one) and brakes harder when someone is in the way. In test drives, calm traffic (not counting panicking drivers or police) ran over 7 people where it used to run over 18, and the traffic flows just as before.
+- Checked: all 40 missions, the gameplay tests, 200 memory-checked PC sessions and a 40-minute emulator soak ran clean; frame rate unchanged.
+
 ## What's new in v2.23
 - Snappy shops: every shop, club and venue counter screen now runs at 60 fps (it was 20 fps). The room picture is put together once and copied to the screen in one go, instead of re-pasting the clerk and counter pixel by pixel every frame. The picture is unchanged.
 - Fix: the water sparkles from v2.19 could appear on shop windows and signs, which share the water's colours. They now only appear on water you can actually see on the ground.
