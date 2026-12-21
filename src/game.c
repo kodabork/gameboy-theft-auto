@@ -2129,6 +2129,7 @@ static void toggle_car(void)
         for (int i = 0; i < ncars; i++) {
             if (!cars[i].active || IS_WRECK(&cars[i])) continue;
             int dx = (cars[i].x - pl.x) >> 8, dy = (cars[i].y - pl.y) >> 8;
+            if (iabs(dx) >= M(3.5) || iabs(dy) >= M(3.5)) continue;   /* box first: a car 2.9 km away overflowed the square */
             int d2 = dx * dx + dy * dy;
             if (d2 < bd) { bd = d2; best = i; }
         }
@@ -6043,6 +6044,7 @@ void game_debug_block(int bx, int by, int dir)   /* drop the player's car on roa
 #ifdef HOST
 void game_debug_mission(int m)         /* jump to mission m, standing next to its marker */
 {
+    if (m < 0 || m >= NMISSIONS) return;
     mission = m; mstate = 0; phase = 0; wanted = 0;
     if (pl.in_car >= 0) { cars[pl.in_car].ai = AI_NONE; pl.in_car = -1; }
     int x, y; story_marker(m, &x, &y);

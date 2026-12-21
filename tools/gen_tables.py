@@ -1,5 +1,5 @@
 # Generates lookup tables for the engine (sin, reciprocal depth, row distance, ground tile, atan).
-import math, sys
+import math, sys, os
 from sky_palette import SKY, CLOUD
 FX, FY, HORIZON = 86, 172, 80
 out = []
@@ -111,6 +111,65 @@ def panorama():
             elif r < 16:
                 sky[x][y] = SKY[min(13, y//5 + round((16-r)*.55))]
 
+    if os.environ.get('OLD_CLOUDS') != '1':
+        cumulus(sky, rng, width)
+    else:
+        old_clouds(sky, rng, width, rect)
+    return finish(sky, rng, width, rect)
+
+def cumulus(sky, rng, width):
+    """v2.20: puffy cumulus. Each cloud is a row of round puffs (bigger in the middle) on a flat base.
+    Lit (6) where a puff faces up or toward the sun, shaded (7) on the lower half, a blue-grey band
+    along the flat underside, and the lightest sky step as a 1 px soft rim on the sunny tops.
+    Same places and sizes as the old clouds, so the sky costs the same to draw."""
+    for k in range(24):
+        x0 = k*43+rng.randrange(-12,12)
+        base = rng.choice([15,25,36,46,52,57])+rng.randrange(-3,4)
+        w = rng.randrange(29,77)
+        hmax = min(base-2, rng.randrange(7,12) + w//40)          # the old clouds reached 13 rows
+        puffs = []
+        n = max(2, w//15)
+        for j in range(n):
+            t = (j+.5)/n
+            r = hmax*(.42+.30*math.sin(math.pi*t))*rng.uniform(.85,1.1)
+            cx = x0 + t*w + rng.uniform(-2,2)
+            cy = base - r*.35 - hmax*.30*math.sin(math.pi*t)**1.5
+            puffs.append((cx,cy,r,max(r*rng.uniform(1.2,1.5), .6*w/n)))   # neighbours overlap   # wider than tall: distant cumulus
+        for j in range(rng.randrange(2,5)):
+            c = rng.choice(puffs[1:-1] or puffs)
+            r = c[2]*rng.uniform(.4,.6)
+            puffs.append((c[0]+rng.uniform(-c[3]*.4,c[3]*.4), c[1]-c[2]*.45, r, r*1.3))
+        sx, sy = .45, -.89                      # light from above, a little from the sun side
+        xa, xb = int(min(c[0]-c[3] for c in puffs))-1, int(max(c[0]+c[3] for c in puffs))+2
+        ya = max(0, int(min(c[1]-c[2] for c in puffs))-1, base-hmax-1)
+        inside = {}
+        for x in range(xa, xb):
+            for y in range(ya, base+1):
+                best = None
+                for cx,cy,r,rx in puffs:
+                    dx, dy = (x+.5-cx)/rx, (y+.5-cy)/r
+                    f = 1 - (dx*dx+dy*dy)
+                    if f > 0 and (best is None or f > best[0]): best = (f, dx, dy)
+                if best: inside[x,y] = best
+        for (x,y),(f,nx,ny) in inside.items():
+            lit = nx*sx + ny*sy
+            p = 6 if lit > -.05 else 7
+            if y >= base-1 and (x,y-3) in inside: p = 7
+            sky[x % width][y] = p
+        # flat grey-blue underside and a soft rim above the sunlit tops
+        for (x,y) in inside:
+            if (x,y+1) not in inside and (x,y-4) in inside and y >= base-1:
+                sky[x % width][y] = SKY[min(12, 9+y//16)]
+            if (x,y-1) not in inside and y-1 >= 0:
+                q = sky[x % width][y-1]
+                if q in SKY and inside[x,y][1]*sx + inside[x,y][2]*sy > .55:
+                    sky[x % width][y-1] = SKY[min(13, SKY.index(q)+4)]
+        # a thin wisp trailing off one side
+        if rng.random() < .6:
+            y = base - rng.randrange(1,4); x = xb + rng.randrange(1,4)
+            for i in range(rng.randrange(4,12)): sky[(x+i) % width][y] = 7
+
+def old_clouds(sky, rng, width, rect):
     # Layered cumulus, with broken horizontal wisps below the cloud deck.
     for k in range(24):
         x = k*43+rng.randrange(-12,12)
@@ -133,6 +192,7 @@ def panorama():
         rect(x+w+3,y-2,rng.randrange(3,10),1,7)
         rect(x+w//3,y+2,rng.randrange(5,16),1,7)
 
+def finish(sky, rng, width, rect):
     # The glass fog ramps give three depths of skyline. Light-facing
     # windows warm up with the same palette entries as the street facades.
     for layer in range(2):

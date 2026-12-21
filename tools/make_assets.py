@@ -228,6 +228,33 @@ while jobs:
 frames = [done[f] if isinstance(f, int) else f for f in frames]
 print('rendered', round(time.time() - t0, 1), flush=True)
 
+# ----------------------------------------------------------- player frames at screen size
+# v2.20: the player block is rendered at 0.016 m per pixel (from when the near camera showed the player at
+# about 100 px), but the foot cameras now show the player at about 45 px, so the blitter skipped 2 of every
+# 2.5 source pixels and the jacket, arms and face broke into noise. Average each 2x2 block (weighted by
+# coverage) into a 0.032 m frame, the same scale as the other people's near frames: the drawn size is the
+# same (upx doubles), the picture is properly filtered, and the player frames take a quarter of the ROM.
+# PLAYER_DS=1 keeps the old frames.
+PLAYER_DS = int(os.environ.get('PLAYER_DS', '2'))
+frames_pal = list(frames)          # the palette is built from the frames as rendered, so no colour changes
+def shrink(f, k):
+    rgb, mask, smask, ox, oy, upx = f
+    px, py = ox % k, oy % k                              # pad so the block grid lines up with the anchor
+    h, w = mask.shape
+    H, W = -(-(h + py) // k) * k, -(-(w + px) // k) * k
+    R = np.zeros((H, W, 3), np.float32); M_ = np.zeros((H, W), np.float32); S_ = np.zeros((H, W), np.float32)
+    R[py:py + h, px:px + w] = rgb * mask[..., None]; M_[py:py + h, px:px + w] = mask; S_[py:py + h, px:px + w] = smask
+    blk = lambda a: a.reshape(H // k, k, W // k, k, *a.shape[2:]).sum((1, 3))
+    cov, sh = blk(M_), blk(S_)
+    out = blk(R) / np.maximum(cov, 1e-6)[..., None]
+    m = cov >= k * k / 2
+    s = (sh + cov >= k * k / 2) & ~m
+    return crop(out, m, s, (ox - px) // k, (oy - py) // k, upx * k)
+if PLAYER_DS > 1:
+    a = dict(sets)['PED_PLAYER']; b = min(s for _, s in sets if s > a)
+    for i in range(a, b): frames[i] = shrink(frames[i], PLAYER_DS)
+    print('player frames shrunk', b - a, flush=True)
+
 # ----------------------------------------------------------- outlines
 # A dark line along the inside of each silhouette (the sprite keeps its size, so drawing costs nothing
 # extra): cars and people read better against the busy facades and streets. Applied after the render
@@ -235,7 +262,6 @@ print('rendered', round(time.time() - t0, 1), flush=True)
 # brightness kept on the edge pixels (0 = black, 1 = no outline); OUTLINE_SETS picks the sets by prefix
 # (trees and lamps use OUTLINE_CAR; the street props in append_props.py use OUTLINE_PROP).
 SPR_OUTLINE = os.environ.get('SPR_OUTLINE', '1') != '0'
-frames_pal = list(frames)          # the palette is built from the frames as rendered, so no colour changes
 def outline_frame(f, k):
     rgb, mask, smask, ox, oy, upx = f
     if mask.size < 4 or not mask.any(): return f

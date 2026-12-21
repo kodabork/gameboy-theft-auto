@@ -344,6 +344,11 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.20
+- Sharper player: your character's sprite was stored at two and a half times the size it's drawn, and the game skipped pixels to shrink it, so the jacket, arms and face broke up into noise and the outline had gaps. It's now shrunk properly ahead of time: smooth shading, a clean outline all round, same size on screen. It also frees 1.1 MB of ROM (28.8 MB now).
+- Puffier clouds: the sky's clouds are now round, layered cumulus, lit from above with a shaded flat underside, instead of the old spiky shapes. Same places and sizes, so the sky costs the same to draw.
+- Bug fix: getting into a car measured the distance to every car on the map; for a car about 3 km away the sum overflowed, which could make a far-off car count as the nearest one. Found by an automated crash hunt (800 random play sessions with memory checks, all clean now).
+
 ## What's new in v2.19
 - Sun glints: by day, small sparkles twinkle on the harbour and rivers as you drive along the water. They use spare hardware sprites, so they cost no frame rate.
 
