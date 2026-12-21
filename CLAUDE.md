@@ -487,6 +487,26 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
 - Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
 
+## Traffic driving (v2.25, owner: "play great")
+- Measured with temporary host counters over 32 seeded random drives (seeds 500-531, 9000 frames). Traffic-vs-traffic and traffic-vs-parked contacts above 3 m/s: 1445 -> 335. Mean nearby traffic speed 5.19 -> 4.36 m/s, time stopped 23.6% -> 29.5%. v2.24 flowed faster partly because stopped cars drove through whatever blocked them after the 50-frame wait.
+- Causes found:
+  - after the wait (`wait < 0`) `obstacle_ahead` was skipped, so cars rammed queues and parked cars at full speed;
+  - parked cars sit `w - 1.2 m` from the road centre, which overlaps narrow-street lanes and avenue outer lanes;
+  - the obstacle test used centre points in a fixed ±1.5 m band, so angled (turning or crossing) cars were missed;
+  - followers braked at 12 m/s^2 behind leaders braking at 18 for people.
+- `obstacle_ahead(self, c, shift, lead)`: the fast loop (`.fast3`) box-filters cars within 16 m; `obs_one` (ROM) decides for each one:
+  - a parked car (`AI_NONE`, speed 0) on our right, from 18 m ahead until 5 m behind: `*shift` = how far left to go (1 = hold the line) when it is 1.6 m or less;
+  - otherwise only cars 0-11 m ahead count;
+  - crossing cars are predicted 0.75 s ahead;
+  - the band is our half width + the other car's half extent at its angle (+0.2 m), used only when angled over 15 degrees (parallel stays 1.5 m, or parked cars would block);
+  - a car going our way at over 1 m/s sets `*lead` (follow: 0 under a 2 m gap, ramped to 5 m, then its speed + (gap - 5 m)/s) instead of blocking.
+- `update_traffic`: `nav_aim` (steer 6 m ahead along the lane, `shift` left of the car's current line) at up to 5 m/s while passing; a block caps the target at 0, or at 1.5 m/s creep after the wait (never full speed); brakes at 18 m/s^2 while blocked or `pstop`.
+- Tried and dropped:
+  - a junction give-way rule (nearer car first): crashes 248 vs 255 without it, more stopping;
+  - requiring the oncoming side clear before pulling out: more stopping, few fewer crashes;
+  - see-through (checkerboard) scenery over the player: thin trunks looked glitchy, about 1% slower when parked by trees.
+- `.fast3` (GAP3) was full: `radar_compass` moved to `.fast0`.
+
 ## Pedestrians and traffic (v2.24, owner: "play great")
 - `ped_nav_target` (game.c): at a bend inside an edge (not its first or last point) the sidewalk point is on the bisector, offset `(n1 + n2) / (1 + u1.u2)` x `PED_SIDE` (at most 2x on the outside of a hairpin). It used the incoming piece's normal only, so on the inside of a sharp bend (edge 1082, 110 degrees) the target lay in the next stretch of road and walkers crossed it diagonally.
 - `ped_ahead`: look `M(6)` + 0.8 s of travel (was 5 m + 0.62 s), walkers predicted 2 s ahead (`M(2.8)`, runners still 1 s); `update_traffic` brakes at 18 m/s^2 while `pstop` (12 otherwise).

@@ -344,6 +344,14 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.25
+- Smarter traffic: city drivers used to plough into each other several times a minute. Now they:
+  - steer round cars parked at the kerb instead of stopping and then ramming through them;
+  - follow the car in front at a safe distance instead of stopping dead behind it;
+  - see turning and crossing cars by their real size and angle, and brake hard when the car ahead stops.
+- In 32 test drives, crashes between computer-driven cars fell from 1,445 to 335.
+- Frame rate unchanged.
+
 ## What's new in v2.24
 - People stay on the sidewalk: on streets that bend sharply, pedestrians used to cut the corner straight through the middle of the road, where ordinary traffic ran them over. They now walk round the corner on the sidewalk.
 - Careful drivers: traffic looks a little farther ahead, notices people who are about to step into the road (it now watches two seconds of their walk, not one) and brakes harder when someone is in the way. In test drives, calm traffic (not counting panicking drivers or police) ran over 7 people where it used to run over 18, and the traffic flows just as before.

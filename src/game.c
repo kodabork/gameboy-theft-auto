@@ -277,6 +277,18 @@ static void nav_advance(Car *c)
     else if (rnd() % 4 == 0) c->nlo ^= 1;
     nav_target(c);
 }
+/* steering point 6 m ahead along the lane from the car, `shift` units left of where it is now (passing a parked car) */
+static void nav_aim(const Car *c, int shift, int *ax, int *ay)
+{
+    const NmEdge *e = &nm_nedges[c->ne];
+    const NmPt *P = nm_npts + e->p0;
+    int k = c->nk, kp = c->nd ? k + 1 : k - 1, dx, dy;
+    if (kp >= 0 && kp < e->n) { dx = P[k].x - P[kp].x; dy = P[k].y - P[kp].y; }
+    else { int kn = c->nd ? k - 1 : k + 1; dx = P[kn].x - P[k].x; dy = P[kn].y - P[k].y; }
+    int L = dist_approx(dx, dy); if (L < 1) L = 1;
+    int ux = dx * 16384 / L, uy = dy * 16384 / L;
+    *ax = (c->x >> 8) + ((ux * M(6) - uy * shift) >> 14); *ay = (c->y >> 8) + ((uy * M(6) + ux * shift) >> 14);   /* left of travel: (-uy, ux) */
+}
 /* put a car on the network at ground segment si, going along it (nd 0) or against it (1), at the segment's
    midpoint plus `along` units in its travel direction; returns 0 if the segment has no edge */
 static int nav_place_seg(Car *c, int si, int nd, int along)
@@ -411,9 +423,49 @@ FAST_CODE(3) static int ped_ahead(const Car *c)
     return 0;
 }
 
-FAST_CODE(3) static int obstacle_ahead(int self, const Car *c)
+static void car_vel(const Car *c, int *vx, int *vy);
+static void dims_of(int model, int *hl, int *hw);
+/* one car within 16 m of c (dx, dy from c): does it block? Few calls a frame: ROM Thumb */
+__attribute__((noinline)) static int obs_one(const Car *c, int i, int dx, int dy, int *shift, int *lead)
 {
     int hx = icos(c->head >> 8), hy = isin(c->head >> 8);
+    int fwd = (dx * hx + dy * hy) >> 14;
+    int lat = (dx * hy - dy * hx) >> 14, lat2 = lat;
+    if (shift && i >= 0 && i != pl.in_car && cars[i].ai == AI_NONE && cars[i].speed == 0 && lat > 0 && fwd > -M(5) && fwd < M(18)) {
+        /* parked at the kerb on our right, from 18 m ahead until we are past it: go round if 1.6 m left is enough */
+        int ohl, ohw, mhl, mhw; dims_of(cars[i].model, &ohl, &ohw); dims_of(c->model, &mhl, &mhw);
+        int need = mhw + ohw + M(0.3) - lat;          /* further left than we are now (1: hold this line) */
+        if (need < 1) need = 1;
+        if (need <= M(1.6)) { if (need > *shift) *shift = need; return 0; }
+    }
+    if (fwd <= 0 || fwd >= M(11)) return 0;
+    int band = M(1.5);
+    if (i >= 0) {
+        int vx, vy; car_vel(&cars[i], &vx, &vy); vx >>= 8; vy >>= 8;   /* a crossing car: where it will be in 0.75 s */
+        lat2 += ((vx * hy - vy * hx) >> 14) * 3 >> 2;
+        if (lat > lat2) { int t = lat; lat = lat2; lat2 = t; }
+        /* the band: our half width plus the other car's half extent across our lane at its angle */
+        int ohl, ohw, mhl, mhw, r = angdiff(cars[i].head >> 8, c->head >> 8) & 4095;
+        dims_of(cars[i].model, &ohl, &ohw); dims_of(c->model, &mhl, &mhw);
+        int sn = iabs(isin(r)), ext = (ohw * iabs(icos(r)) + ohl * sn) >> 14;
+        if (sn > 4240) band = mhw + ext + M(0.2);   /* angled across the lane (over 15 degrees): turning or crossing */
+        if (band < M(1.5)) band = M(1.5);
+        if (lat2 > -band && lat < band && lead && cars[i].speed > Q8(M(1)) && iabs(angdiff(cars[i].head >> 8, c->head >> 8)) < 340) {
+            int gap = fwd - ohl - mhl, v;                  /* going our way: follow it, bumper to bumper */
+            if (gap < M(2)) v = 0;
+            else if (gap < M(5)) v = cars[i].speed / 3 * (gap - M(2)) / M(1);
+            else v = cars[i].speed + Q8(gap - M(5));     /* close up at (gap - 5 m) per second */
+            if (*lead < 0 || v < *lead) *lead = v;
+            return 0;
+        }
+    }
+    return lat2 > -band && lat < band;
+}
+/* a car ahead in our lane? (shift: when not 0, a parked car at the kerb that we can pass by moving left up to
+   1.6 m is not a block; *shift is how far left to go. lead: when not 0, a car going our way at over 1 m/s is not
+   a block either; *lead (start it at -1) is the speed to follow it at, slower the closer it is) */
+FAST_CODE(3) static int obstacle_ahead(int self, const Car *c, int *shift, int *lead)
+{
     int cx = c->x >> 8, cy = c->y >> 8;
     for (int k = -1; k < n_near; k++) {
         int i = k < 0 ? -1 : near_cars[k];
@@ -422,10 +474,8 @@ FAST_CODE(3) static int obstacle_ahead(int self, const Car *c)
         if (i < 0) { if (pl.in_car >= 0) continue; ox = plx(); oy = ply(); }
         else { ox = cars[i].x >> 8; oy = cars[i].y >> 8; }
         int dx = ox - cx, dy = oy - cy;
-        if (iabs(dx) > M(12) || iabs(dy) > M(12)) continue;
-        int fwd = (dx * hx + dy * hy) >> 14;
-        int lat = (dx * hy - dy * hx) >> 14;
-        if (fwd > 0 && fwd < M(11) && lat > -M(1.5) && lat < M(1.5)) return 1;
+        if (iabs(dx) > M(16) || iabs(dy) > M(16)) continue;
+        if (obs_one(c, i, dx, dy, shift, lead)) return 1;
     }
     return 0;
 }
@@ -503,7 +553,7 @@ FAST_CODE(3) static __attribute__((noinline)) void update_traffic(int i, int dt,
         int go = iabs(dh) < 1024 ? h + dh / 4 : away;  /* already heading away: keep going, bending off */
         int diff; steer_to(c, x + ((icos(go & 4095) * M(20)) >> 14), y + ((isin(go & 4095) * M(20)) >> 14), 1800, dt, &diff);
         int target = Q8(M(15));
-        if (nearp && obstacle_ahead(i, c)) target = Q8(M(3));
+        if (nearp && obstacle_ahead(i, c, 0, 0)) target = Q8(M(3));
         approach_speed(c, target, Q8(M(8)), Q8(M(14)), dt);
         if (c->flee <= 0) { c->flee = 0; traffic_rejoin(c); }
         return;
@@ -522,12 +572,22 @@ FAST_CODE(3) static __attribute__((noinline)) void update_traffic(int i, int dt,
         ai_choose(c);
 #endif
     }
-    int diff; steer_to(c, c->tx, c->ty, 1100, dt, &diff);
+    int shift = 0, lead = -1, blocked = nearp && obstacle_ahead(i, c, &shift, &lead);
+    int ax = c->tx, ay = c->ty;
+#ifdef NEWMAP
+    if (shift && !coast) nav_aim(c, shift, &ax, &ay);       /* round a parked car */
+#endif
+    int diff; steer_to(c, ax, ay, 1100, dt, &diff);
     int target = coast ? Q8(M(12)) : Q8(M(9));
     if (i == SLOT_MISSION) target = tail_mode ? Q8(M(10)) : Q8(M(17));
     if (i == crim_car) target = Q8(M(16));                    /* a carjacker making off */   /* a fleeing (or unaware, tailed) mission car */
     if (diff > 6 || diff < -6) target = Q8(M(5));
-    if (nearp && c->wait > 0 && obstacle_ahead(i, c)) target = 0;
+    if (blocked) {                                     /* a car ahead: stop; after a long wait only creep (a jam breaks, nobody is rammed) */
+        int cap = c->wait > 0 ? 0 : Q8(M(1.5));
+        if (target > cap) target = cap;
+    }
+    if (shift && target > Q8(M(5))) target = Q8(M(5));
+    if (!blocked && lead >= 0 && target > lead) target = lead;   /* following a car going our way */
     /* people in the lane: stop (after a wait, creep at walking pace so a person standing in the road can't jam traffic) */
     if (!NO_PEDSTOP && i != SLOT_MISSION && i != crim_car) {
         if (((frame_no + i) & 3) == 0) c->pstop = (u8)(nearp && ped_ahead(c));   /* look every 4th frame (people are slow) */
@@ -536,7 +596,7 @@ FAST_CODE(3) static __attribute__((noinline)) void update_traffic(int i, int dt,
     if (target == 0 && c->speed == 0) { if (++c->wait > 50) c->wait = -25; }
     else if (c->wait < 0) c->wait++;
     else if (c->wait == 0) c->wait = 1;
-    approach_speed(c, target, Q8(M(4)), c->pstop ? Q8(M(18)) : Q8(M(12)), dt);   /* someone in the lane: brake hard */
+    approach_speed(c, target, Q8(M(4)), c->pstop || blocked ? Q8(M(18)) : Q8(M(12)), dt);   /* someone in the lane or a car stopped ahead: brake hard */
 }
 
 /* ------------------------------------------------------------ police */

@@ -1132,7 +1132,7 @@ static const struct { u32 mask, pixels; } compass[4][7] = {
         {0xfff0fff,0x1110111}
     }
 };
-FAST_CODE(3) static void radar_compass(u32 *t, int c, int s)
+FAST_CODE(0) static void radar_compass(u32 *t, int c, int s)
 {
     const int RL = 23;
     for (int k = 0; k < 4; k++) {
