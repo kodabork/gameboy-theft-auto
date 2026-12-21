@@ -120,7 +120,7 @@ static struct {
     int dead_t; u8 dead_kind;
 } pl;
 
-static int wanted, wanted_cool;
+static int wanted, wanted_cool, lost_t;       /* lost_t: ticks since a cop last saw you (a dropped star does not restart it) */
 static int heat; static u32 last_crime_frame;     /* next version: stars come from accumulated heat, one count per incident */
 static int nitro = 1000;
 static int drifting, boosting;
@@ -238,7 +238,7 @@ static void nav_target(Car *c)
     if (kp >= 0 && kp < e->n) { dx = P[k].x - P[kp].x; dy = P[k].y - P[kp].y; }
     else { int kn = c->nd ? k - 1 : k + 1; dx = P[kn].x - P[k].x; dy = P[kn].y - P[k].y; }
     int L = dist_approx(dx, dy); if (L < 1) L = 1;
-    int lane = nav_lane(e, c->nlo);
+    int lane = c->ai == AI_POLICE || c->ai == AI_RIVAL ? e->w8 / 3 : nav_lane(e, c->nlo);   /* a chasing car runs down the middle, between the lanes */
     c->tx = P[k].x + dy * lane / L; c->ty = P[k].y - dx * lane / L;   /* right of travel on screen is (dy, -dx) (render.c to_cam) */
 }
 /* the travel direction (angle) of edge ed leaving its end (from_b: leaving from end b) */
@@ -603,6 +603,68 @@ FAST_CODE(3) static __attribute__((noinline)) void update_traffic(int i, int dt,
 static void crew_exit(Car *c);
 
 static void crim_target(int *tx, int *ty, int *spd);
+#ifdef NEWMAP
+/* ---- v2.27: patrol and hunter cars know the streets. In sight of the target with nothing in the way they drive
+   straight at it; otherwise they follow the road network by the quickest way (nav_next, worked out by gen_map.py) */
+#ifndef LOST_T
+#define LOST_T (TICKS * 3 / 2)          /* out of sight this long: they search where they last saw you */
+#endif
+static int hunt_e = -1, hunt_x, hunt_y;                  /* the target's road edge and position, renewed every 8 frames */
+static int nav_link(int from, int to)                    /* link to leave junction `from` by, or -1 */
+{
+    int q = from * NM_N_NAV_NODES + to, k = (nm_nnext[q >> 1] >> ((q & 1) * 4)) & 15;
+    return k == 15 ? -1 : nm_nlinks[nm_nnodes[from].e0 + k];
+}
+static int hunt_leave(int node)                          /* the link to take at a junction to get to the target */
+{
+    const NmEdge *h = &nm_nedges[hunt_e];
+    if (node == h->a) return hunt_e * 2;
+    if (node == h->b) return hunt_e * 2 + 1;
+    const NmNode *n = &nm_nnodes[node], *a = &nm_nnodes[h->a], *b = &nm_nnodes[h->b];
+    return nav_link(node, dist_approx(a->x - n->x, a->y - n->y) < dist_approx(b->x - n->x, b->y - n->y) ? h->a : h->b);
+}
+/* on to the road nearest the car, in the direction that leads to the target */
+static void hunt_join(Car *c)
+{
+    nav_rejoin(c);
+    if (hunt_e < 0) return;
+    const NmEdge *e = &nm_nedges[c->ne]; int nd = c->nd;
+    if (c->ne == hunt_e) {                               /* already in the right street: toward the nearer end to it */
+        const NmPt *P = nm_npts + e->p0;
+        int k = c->nk, best = k, bd = 0x7fffffff;
+        for (int i = 0; i < e->n; i++) { int d = dist_approx(P[i].x - hunt_x, P[i].y - hunt_y); if (d < bd) { bd = d; best = i; } }
+        if (best != k) nd = best < k;
+    } else if (hunt_leave(e->a) >> 1 == c->ne) nd = 0;
+    else if (hunt_leave(e->b) >> 1 == c->ne) nd = 1;
+    if (nd != c->nd) {
+        int k = c->nk + (nd ? -1 : 1);
+        c->nd = (u8)nd; c->nk = (u16)clampi(k, 0, e->n - 1);
+    }
+    nav_target(c);
+}
+static void hunt_advance(Car *c, int search)
+{
+    const NmEdge *e = &nm_nedges[c->ne];
+    if ((c->nd ? c->nk > 0 : c->nk + 1 < e->n) || search || hunt_e < 0) { nav_advance(c); return; }
+    int v = hunt_leave(c->nd ? e->a : e->b);
+    if (v < 0) { nav_advance(c); return; }
+    c->ne = (u16)(v >> 1); c->nd = (u8)(v & 1); c->nk = (u16)(c->nd ? nm_nedges[c->ne].n - 2 : 1);
+    nav_target(c);
+}
+/* can a car drive straight from a to b? (buildings, water and guard rails) */
+static int drive_clear(int x, int y, int bx, int by)
+{
+    int a = iatan2(by - y, bx - x), c = icos(a), s = isin(a), d = dist_approx(bx - x, by - y) - M(3);
+    while (d > M(1)) {
+        int n = (d - M(1)) / M(0.5) + 1; if (n > 36) n = 36;
+        if (world_first_blocked(x, y, -c, -s, n, M(0.9)) < n) return 0;
+        int t = M(1) + (n - 1) * M(0.5);
+        x += (c * t) >> 14; y += (s * t) >> 14; d -= t;
+    }
+    return 1;
+}
+#endif
+static int seen_x, seen_y;                               /* where the police last saw you */
 static __attribute__((noinline)) void update_police(int i, int dt)
 {
     Car *c = &cars[i];
@@ -612,15 +674,48 @@ static __attribute__((noinline)) void update_police(int i, int dt)
     else if (pl.in_car >= 0) {     /* lead the target a little */
         tx += cars[pl.in_car].vx / 512; ty += cars[pl.in_car].vy / 512;
     }
+    int search = 0;
+    if (c->ai == AI_POLICE && !chasing_crim && lost_t > LOST_T) { tx = seen_x; ty = seen_y; search = 1; }   /* lost you: to where you were */
     int d = dist_approx(tx - (c->x >> 8), ty - (c->y >> 8));
+    int turn = 1500;
+    /* fewer stars, calmer police: 24, 27, 30, 33 m/s at 1 to 4 stars */
+    int vcap = c->ai == AI_POLICE && wanted > 0 && wanted < 4 ? Q8(M(21)) + wanted * Q8(M(3)) : Q8(M(33)), vtop = vcap;
+#ifdef NEWMAP
+    static u32 hunt_t; static int hunt_kind;
+    int kind = chasing_crim | search << 1;
+    if (frame_no - hunt_t >= 8 || kind != hunt_kind || hunt_e < 0) {
+        int si = nav_nearest_seg(tx, ty, 0);
+        hunt_t = frame_no; hunt_kind = kind; hunt_x = tx; hunt_y = ty;
+        if (si >= 0) hunt_e = nm_segref[si].e;
+    }
+    if (((frame_no + i * 3) & 7) == 0 || c->rev > 0) {      /* road: 1 by the streets, 0 straight at the target */
+        int by_road = search || d > M(45) || !drive_clear(c->x >> 8, c->y >> 8, tx, ty);
+        if (by_road && (!c->road || ((frame_no >> 3) & 7) == (i & 7))) hunt_join(c);
+        c->road = (u8)by_road;
+    }
+    if (c->road && c->rev <= 0) {
+        int px = c->tx - (c->x >> 8), py = c->ty - (c->y >> 8), pd = dist_approx(px, py), h = c->head >> 8;
+        if (pd < M(5) || (pd < M(12) && px * icos(h) + py * isin(h) < 0)) {
+            hunt_advance(c, search && d < M(30));
+            px = c->tx - (c->x >> 8); py = c->ty - (c->y >> 8); pd = dist_approx(px, py);
+        }
+        const NmEdge *e = &nm_nedges[c->ne];
+        if (pd < M(22) && c->nk == (c->nd ? 0 : e->n - 1)) vcap = Q8(M(15));      /* a junction coming up */
+        int off = iabs(angdiff(iatan2(py, px), h));
+        if (off > 200) vcap = Q8(M(13));
+        if (search && vcap > Q8(M(18))) vcap = Q8(M(18));
+        tx = c->tx; ty = c->ty; turn = 1900;
+    }
+#endif
     if (c->rev > 0) {              /* backing out after getting stuck */
         c->rev -= dt >> 6;
         approach_speed(c, -Q8(M(6)), Q8(M(14)), Q8(M(20)), dt);
         int diff; steer_to(c, tx, ty, 900, dt, &diff);
         return;
     }
-    int diff; steer_to(c, tx, ty, 1500, dt, &diff);
-    int target = d > M(30) ? Q8(M(33)) : d > M(12) ? Q8(M(20)) : Q8(M(10));
+    int diff; steer_to(c, tx, ty, turn, dt, &diff);
+    int target = d > M(30) ? vtop : d > M(12) ? Q8(M(20)) : Q8(M(10));
+    if (c->road) target = d > M(30) || vcap < Q8(M(24)) ? vcap : Q8(M(24));
     if (iabs(diff) > 700) target = Q8(M(7));
     approach_speed(c, target, Q8(M(13)), Q8(M(24)), dt);
     if (c->speed < Q8(M(1.5)) && d > M(8)) { if (++c->stuck > 45) { c->stuck = 0; c->rev = 256; } }
@@ -633,10 +728,14 @@ static __attribute__((noinline)) void update_police(int i, int dt)
     }
 }
 
-static int active_police(void)
+static int out_of_view(int x, int y);
+static int active_police(void)                    /* patrol cars in the chase (not those left far behind) */
 {
     int n = 0;
-    for (int i = 0; i < NPOLICE; i++) if (cars[SLOT_POLICE0 + i].active && cars[SLOT_POLICE0 + i].ai == AI_POLICE) n++;
+    for (int i = 0; i < NPOLICE; i++) {
+        const Car *c = &cars[SLOT_POLICE0 + i];
+        if (c->active && c->ai == AI_POLICE && dist_approx((c->x >> 8) - plx(), (c->y >> 8) - ply()) < M(115)) n++;
+    }
     return n;
 }
 
@@ -660,8 +759,13 @@ static void spawn_police(void)
 {
     for (int i = 0; i < NPOLICE; i++) {
         Car *c = &cars[SLOT_POLICE0 + i];
-        if (c->active) continue;
+        if (c->active) {            /* v2.27: a car left empty, wrecked or far behind is replaced (a long chase used to run out of police) */
+            int x = c->x >> 8, y = c->y >> 8, d = dist_approx(x - plx(), y - ply());
+            if (SLOT_POLICE0 + i == pl.in_car || SLOT_POLICE0 + i == crim_police || c->ai == AI_RIVAL) continue;
+            if (d < (c->ai == AI_POLICE ? M(115) : M(60)) || !out_of_view(x, y)) continue;
+        }
         spawn_traffic_near(c);
+        if (!c->active) return;
         c->mods = 0; c->model = cop_model(); c->police = 1; c->ai = AI_POLICE; c->crew = 1; c->speed = Q8(M(15)); c->dmg = 0; c->burn = 0;
         c->stuck = 0; c->rev = 0;
         return;
@@ -1226,7 +1330,29 @@ static int cop_nearby(int range)
     }
     for (int i = 0; i < NPOLICE; i++) {
         Car *c = &cars[SLOT_POLICE0 + i];
-        if (c->active && c->police && dist_approx((c->x >> 8) - plx(), (c->y >> 8) - ply()) < range) return 1;
+        if (c->active && c->police && c->crew && dist_approx((c->x >> 8) - plx(), (c->y >> 8) - ply()) < range) return 1;
+    }
+    return 0;
+}
+
+/* v2.27: is a cop on you? Close by, or within 45 m with no building in the way: turning a corner shakes them off */
+static int wall_between(int ax, int ay, int bx, int by);
+static __attribute__((noinline)) int cop_sees_you(void)
+{
+    int px = plx(), py = ply();
+    for (int i = 0; i < MAX_PEDS + NPOLICE; i++) {
+        int x, y;
+        if (i < MAX_PEDS) {
+            const Ped *p = &peds[i];
+            if (!p->active || p->down || p->type != P_COP) continue;
+            x = p->x >> 8; y = p->y >> 8;
+        } else {
+            const Car *c = &cars[SLOT_POLICE0 + i - MAX_PEDS];
+            if (!c->active || !c->police || !c->crew) continue;
+            x = c->x >> 8; y = c->y >> 8;
+        }
+        int d = dist_approx(x - px, y - py);
+        if (d < M(12) || (d < M(wanted < 2 ? 35 : 45) && !wall_between(x, y, px, py))) return 1;
     }
     return 0;
 }
@@ -1255,7 +1381,7 @@ static void crime(int level)
     while (nw < 5 && heat >= heat_star[nw + 1]) nw++;
     int floor_ = level >= 2 ? 2 : 1;                         /* attacking police: two stars at once */
     if (nw < floor_) nw = floor_;
-    if (nw > wanted) { wanted = nw; wanted_cool = 0; }
+    if (nw > wanted) { wanted = nw; wanted_cool = lost_t = 0; }
 }
 
 /* ------------------------------------------------------------ pedestrians */
@@ -5025,14 +5151,18 @@ void game_update(u16 keys, int dt)
 
     /* wanted level: police respond, and it cools off when no cop is around */
     if (wanted > 0) {
-        if (active_police() < (wanted < 4 ? wanted : 4) && (frame_no & 31) == 0) spawn_police();
-        if (cop_nearby(M(45))) wanted_cool = 0;
+        if (active_police() < (wanted < 4 ? wanted : 4) && (frame_no & 31) == 0 && lost_t < 3 * TICKS) spawn_police();   /* no new cars once you have broken away */
+        if (lost_t <= LOST_T) { seen_x = plx(); seen_y = ply(); }
+        static int seen;
+        if ((frame_no & 3) == 0) seen = cop_sees_you();
+        if (seen) wanted_cool = lost_t = 0;
         else {
-            wanted_cool += dt;
+            wanted_cool += dt; lost_t += dt;
             if (wanted_cool > 7 * TICKS) { wanted--; wanted_cool = 0; heat = heat_star[wanted]; }
         }
         if (pl.arrest_t > TICKS * 6 / 5 && pl.dead_t <= 0) { pl.dead_t = 3 * TICKS; pl.dead_kind = 1; big("BUSTED", 0, 3); g_hud.big_img = 2; g_snd.sfx |= SFX_FAIL; }
     } else {
+        lost_t = 0;
         for (int i = 0; i < NPOLICE; i++) {
             Car *c = &cars[SLOT_POLICE0 + i];
             if (c->active && c->ai == AI_POLICE && SLOT_POLICE0 + i != crim_police) { c->ai = AI_NONE; }
@@ -5842,8 +5972,16 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
                 }
             }
         }
-        if (cars[i].police && wanted > 0 && dd < M(90))
-            push_h(x, y, FX_SIREN + ((frame_no >> 2) & 1), car_lamps[car_set_of(cars[i].model) < 0 ? 0 : car_set_of(cars[i].model)][4] + 2);
+        if (cars[i].police && (wanted > 0 || i == crim_police) && dd < M(90)) {
+            /* v2.27: a light bar: red on the left of the roof, then blue on the right (each at the car's own depth, as the lamps above) */
+            static const s16 sin_b[4] = { 4516, 3126, 1997, 1143 };
+            int set = car_set_of(cars[i].model), blue = (frame_no >> 2) & 1, side = blue ? M(0.35) : -M(0.35);
+            int ch = icos(cars[i].head >> 8), sh = isin(cars[i].head >> 8);
+            int ox = (sh * side - ch * M(0.3)) >> 14, oy = (-ch * side - sh * M(0.3)) >> 14;     /* right of (c, s) is (s, -c); the painted bar is 0.3 m behind the middle */
+            int dz = ((ox * cm->c + oy * cm->s) >> 14) + 8;
+            push_h(x + ox - ((dz * cm->c) >> 14), y + oy - ((dz * cm->s) >> 14), SPR_LIGHT + 4 + blue,
+                   car_lamps[set < 0 ? 0 : set][4] - 3 + ((dz * sin_b[elev_level(dd)]) >> 14));
+        }
     }
     view_lim = M(50);
     for (int i = 0; (i = next_actor(i,MAX_PEDS,1,&actor)) < MAX_PEDS; i++) {

@@ -1430,6 +1430,34 @@ def clean_roads(verbose=True):
     if verbose: print('junction clean-up', stats, 'roads', len(roads))
     return stats
 
+def nav_routes(nb, ne, eb):
+    """v2.27, police routing: for every pair of junctions, which link (its place in the first junction's list) starts
+    the quickest way to the other: 4 bits each, row = from, column = to, low nibble first; 15 = no way."""
+    import struct, heapq
+    nodes = [struct.unpack_from('<HHHBB', nb, 8 * i) for i in range(len(nb) // 8)]
+    links = struct.unpack('<%dH' % (len(ne) // 2), ne)
+    edges = [struct.unpack_from('<HHIHHBBH', eb, 16 * i) for i in range(len(eb) // 16)]
+    N = len(nodes); nxt = [[15] * N for _ in range(N)]
+    nbr = [[] for _ in range(N)]                          # (neighbour, metres + 10 a junction, link place)
+    for i, (x, y, e0, n, _) in enumerate(nodes):
+        assert n < 15
+        for k in range(n):
+            v = links[e0 + k]; a, b = edges[v >> 1][:2]
+            if a != b: nbr[i].append((a if v & 1 else b, edges[v >> 1][4] + 10, k))
+    for d in range(N):                                    # from every junction back out over the network
+        dist = [1e9] * N; dist[d] = 0; q = [(0, d)]
+        while q:
+            c, i = heapq.heappop(q)
+            if c > dist[i]: continue
+            for j, w, _ in nbr[i]:
+                if c + w < dist[j]: dist[j] = c + w; heapq.heappush(q, (c + w, j))
+        for i in range(N):
+            if i != d and nbr[i]:
+                w, k = min((w + dist[j], k) for j, w, k in nbr[i])
+                if w < 1e9: nxt[i][d] = k
+    flat = [v for row in nxt for v in row] + [0]
+    return bytes(flat[2 * i] | flat[2 * i + 1] << 4 for i in range(len(flat) // 2))
+
 def nav_pack(nodes, edges, adj, segref):
     import struct
     nb = bytearray(); ne = bytearray()
@@ -1442,7 +1470,7 @@ def nav_pack(nodes, edges, adj, segref):
         for x, y in P: pb += struct.pack('<HH', int(round(x * U)), int(round(y * U)))
         npts += len(P)
     sr = b''.join(struct.pack('<HH', e, i) for e, i in segref)
-    return [('nav_nodes', bytes(nb)), ('nav_nedges', bytes(ne)), ('nav_edges', bytes(eb)), ('nav_pts', bytes(pb)), ('nav_segref', sr)], \
+    return [('nav_nodes', bytes(nb)), ('nav_nedges', bytes(ne)), ('nav_edges', bytes(eb)), ('nav_pts', bytes(pb)), ('nav_segref', sr), ('nav_next', nav_routes(bytes(nb), bytes(ne), bytes(eb)))], \
            dict(nav_nodes=len(nodes), nav_edges=len(edges), nav_pts=npts)
 
 def collision_grid(chunks, table, side, buildings):

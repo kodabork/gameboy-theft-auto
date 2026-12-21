@@ -73,6 +73,7 @@ extern const u8 nm_zones[];            /* nmzones.s */
 #define nm_radar_pixels NM_T(u8, RADAR_PIXELS)
 #define nm_nnodes NM_T(NmNode, NAV_NODES)
 #define nm_nlinks NM_T(u16, NAV_NEDGES)
+#define nm_nnext  NM_T(u8, NAV_NEXT)          /* nibbles: first link of the quickest way, [from * NM_N_NAV_NODES + to] (15 none) */
 #define nm_nedges NM_T(NmEdge, NAV_EDGES)
 #define nm_npts   NM_T(NmPt, NAV_PTS)
 #define nm_segref NM_T(NmSegRef, NAV_SEGREF)

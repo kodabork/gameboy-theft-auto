@@ -344,6 +344,15 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.27
+- Police that can drive: patrol cars used to steer straight at you, through whatever was in between, and spent 57% of a chase stuck against buildings. They now know the streets: they take the quickest way through the city until they have a clear run at you, slow down for corners, then come straight for you. In test chases they are stuck about 1% of the time and there are about twice as many of them on you.
+- Long chases don't run dry: cars left far behind, wrecked or empty are replaced by new ones coming from nearby streets. On foot, the first car arrives in about 5 seconds instead of 17.
+- You can shake them off: the police have to see you now. Break the line of sight round a corner and they drive to where they last saw you and search from there, and no new cars join while they've lost you. One star is easy to lose; four stars is a real fight.
+- Fewer stars, calmer police: patrol cars drive slower at one to three stars.
+- Rival hunter cars in missions use the same street sense.
+- Police lights: red and blue lamps flash in turn on the car's own light bar. It used to be a blob that looked like a red cross floating over the roof.
+- Speed: normal driving is unchanged. The busiest case, a five-star chase downtown, runs at about 22 fps (v2.26: 23), because there is more going on around you.
+
 ## What's new in v2.26
 - Walls no longer grab your car: clipping a building used to turn the car nose-in and stop it dead. The car now slides along the wall and swings straight, and loses speed by how hard you hit. A 45 degree hit at 40 mph with the gas held used to leave you crawling at about 6 mph after 2 seconds; now you are back at about 25. Near head-on crashes still stop you.
 - The camera keeps you in view: with a building right behind you, the camera used to close in until your car dropped off the screen. It now stays back.

@@ -2066,10 +2066,13 @@ static __attribute__((noinline,section(".romcode"),THUMB_FN)) void init_lights(v
     }
 }
 
+#define BEACON_BLUE (SPR_PAL_BASE + 1 + 31)               /* the sprite palette's strongest blue */
 static __attribute__((noinline,THUMB_FN)) NM_ROM_THUMB void lamp_dot(int sx8, int sb8, int z, int tail)   /* a few dots a frame: ROM (IWRAM room for the street details) */
 {
     int izs = recip_z[z];
-    static const u8 sz[4] = { M(0.28), M(0.20), M(0.40), M(0.30) }, dmax[4] = { 5, 3, 6, 4 }, dmin[4] = { 1, 1, 1, 2 };
+    static const u8 sz[6] = { M(0.28), M(0.20), M(0.40), M(0.30), M(0.45), M(0.45) }, dmax[6] = { 5, 3, 6, 4, 6, 6 }, dmin[6] = { 1, 1, 1, 2, 2, 2 };
+    /* 4, 5: a police light bar's red and blue lamps: the street lamp's shape (rim 253, white core) with the rim recoloured */
+    int beacon = tail < 4 ? 0 : tail == 4 ? 252 : BEACON_BLUE;
     int d = (sz[tail] * izs) >> 16;
     if (d < dmin[tail]) d = dmin[tail];
     if (d > dmax[tail]) d = dmax[tail];
@@ -2080,7 +2083,7 @@ static __attribute__((noinline,THUMB_FN)) NM_ROM_THUMB void lamp_dot(int sx8, in
     if (end > spr_ylim) end = spr_ylim;
 #endif
     if (first >= end) return;
-    const u16 (*shape)[6] = light_pair[tail][d][x&1];
+    const u16 (*shape)[6] = light_pair[beacon ? 2 : tail][d][x&1];
     for (int c = x >> 1; c < (x+d+1)>>1; c++,shape++) {
         if ((unsigned)c >= SCR_W) continue;
 #ifndef HOST
@@ -2095,6 +2098,7 @@ static __attribute__((noinline,THUMB_FN)) NM_ROM_THUMB void lamp_dot(int sx8, in
         for (int row = first; row < stop; row++, dst+=SCR_W) {
             unsigned pair = (*shape)[row-y];
             if (!pair) continue;
+            if (beacon) { if ((pair & 255) == 253) pair += beacon - 253; if (pair >> 8 == 253) pair = (pair & 255) | beacon << 8; }
             if (!(pair & 255)) pair |= *dst & 255;
             else if (pair < 256) pair |= *dst & 0xff00;
             *dst = (u16)pair;
