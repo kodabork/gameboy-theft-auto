@@ -110,6 +110,15 @@ GAIT = {   # hip flexion, knee flexion curves (radians) for one leg over its cyc
                  tw=0.13, lean=0.14, lift=0.03),
 }
 
+# One stride from foot contact through recovery. Sampled at the 16
+# animation phases, with periodic interpolation for intermediate poses.
+def player_run(f):
+    t = (f * 8 / np.pi) % 16
+    hip = (31,26,18,7,-5,-16,-23,-24,-19,-6,10,26,39,45,43,37)
+    knee = (22,31,37,35,30,26,29,44,66,86,101,106,94,72,48,28)
+    return (np.radians(np.interp(t, np.arange(16), curve, period=16))
+            for curve in (hip, knee))
+
 class Human:
     def __init__(self, outfit, phase=0.0, moving=True, down=False, down_seed=0, mode=None, gun=False, tumble=0.0, weapon='pistol'):
         o = OUTFITS[outfit]
@@ -134,23 +143,46 @@ class Human:
         for sg in (1, -1):                         # sg=+1 left side (y>0), -1 right
             if mode == 'down':
                 rng = np.random.default_rng(down_seed * 7 + (sg > 0))
-                th = rng.uniform(-0.15, 0.35); kn = rng.uniform(0.0, 0.9); push = 0.0
-                spread = 0.10 + rng.uniform(0, 0.12)
-                ar_out = rng.uniform(0.5, 1.3); ar_fwd = rng.uniform(-0.6, 0.6); eb = rng.uniform(0.1, 1.0)
+                # A raised knee with the heel resting back on the road.
+                kn = rng.uniform(.12,.73)
+                th = .49*kn
+                push = 0.0
+                spread = rng.uniform(.10,.26)
+                ar_out = rng.uniform(.54,1.21)
+                ar_fwd = -.09
+                eb = rng.uniform(.14,.32)
             elif mode == 'tumble':                    # flung through the air: limbs splayed and flailing
-                th = (0.55 if sg > 0 else -0.25); kn = (0.9 if sg > 0 else 0.35); push = 0.0
-                spread = 0.16 if sg > 0 else 0.22
-                ar_out = 1.35 if sg > 0 else 1.0; ar_fwd = (2.3 if sg > 0 else -0.9); eb = 0.5
+                # Offset the two sides as the knees tuck and the arms trail.
+                f = tumble + (np.pi if sg < 0 else 0)
+                th = .29 + .55*np.sin(f+.5)
+                kn = .73 + .48*np.sin(f-.35)
+                push = .13
+                spread = .16 + .07*np.cos(f)
+                ar_out = .86 + .31*np.cos(f-.47)
+                ar_fwd = .63 + 1.32*np.sin(f+1.1)
+                eb = .66 + .38*np.cos(f)
+                twist = .18*np.sin(tumble)
+                lean = .11 + .12*np.cos(tumble)
             elif mode in GAIT:
                 g = GAIT[mode]
                 f = phase + (0.0 if sg > 0 else np.pi)
                 th = g['hip'](f); kn = g['knee'](f); push = g['push'](f) * (1.8 if REALP else 1.0)   # realistic: a proper toe-off, heel up
+                if REALP:
+                    # Shorten the airborne reach and ease into the supporting knee.
+                    if mode == 'run':
+                        th, kn = player_run(f)
+                        push = .40*bump(f, 2.5, .56)
+                    else:
+                        push *= .80
                 spread = 0.0; ar_out = 0.10
                 ar_fwd = g['sh'](f); eb = g['el'](f)        # arm swings opposite to the same-side leg
                 if REALP:                                     # looser: elbows softer, a little hip sway, arms out from the body
                     eb += 0.18 if mode == 'walk' else 0.30; ar_out = 0.16 if mode == 'walk' else 0.20
                     sway = 0.016 * np.sin(phase) if mode == 'walk' else 0.010 * np.sin(phase)
                 lean = g['lean'] + (0.08 if (REALP and mode == 'run') else 0.0); lift = g['lift'] * max(0.0, np.cos(2 * phase))
+                if REALP and mode == 'run':
+                    lift = .043*max(0, -np.sin(2*phase))**2
+                    lean = .25 + .018*np.sin(2*phase)
                 twist = g['tw'] * np.cos(phase) * (1.45 if REALP else 1.0)   # hips turn with the left leg, shoulders counter-turn
             elif mode == 'aim' and long_gun:     # two-handed: bladed stance, left foot forward
                 th = 0.20 if sg > 0 else -0.10; kn = 0.18 if sg > 0 else 0.08; push = 0.0
@@ -174,6 +206,9 @@ class Human:
                 push = 0.0
                 if sg > 0:  ar_fwd, ar_out, eb = 0.10 + 0.02 * bs, 0.16, 0.62 + 0.04 * bs
                 else:       ar_fwd, ar_out, eb = 0.00, 0.13, 0.42 + 0.03 * bs
+                if outfit == 'player':
+                    spread += .053
+                    if sg > 0: th += .085
                 sway = -0.030 - 0.004 * bs; twist = 0.10 + 0.02 * bs; lean = 0.01 + 0.01 * bs
             else:   # idle: a slow breath and weight shift over the cycle (phase 0 = the old still pose)
                 bs = np.sin(phase)
@@ -187,6 +222,10 @@ class Human:
             sha = th - kn
             ankle = knee + np.array((np.sin(sha), sg * spread * 0.5, -np.cos(sha)), f32) * 0.415
             fa = sha + np.pi / 2 - push                      # foot roughly perpendicular to the shin
+            if REALP and mode in GAIT:
+                # Let the ankle flex under load. Keep the sole close to level
+                # through mid-stance and roll off the toes before recovery.
+                fa = np.pi/2 + np.clip(.58*sha - push, -1.25, .20)
             if mode == 'down': fa = np.radians(60)
             fdir = np.array((np.sin(fa), 0, -np.cos(fa)), f32)
             heel = ankle - fdir * 0.05 + np.array((0, 0, -0.045), f32)
@@ -204,6 +243,28 @@ class Human:
                 else:
                     cw = -np.cos(f2)
                     ar_fwd = 0.62 * cw + 0.10; ar_out = 0.10; eb = 1.45 + 0.20 * max(0.0, cw)   # elbows near 90 degrees
+                if outfit == 'player':
+                    # Leave room for the sleeves, drive the elbow behind the ribs.
+                    ar_out += .095
+                    if mode == 'idle':
+                        ar_fwd -= .12
+                        eb += .21
+                    elif mode == 'walk':
+                        ar_fwd = -.12 - .41*np.cos(f2+.20)
+                        eb += .10
+                    else:
+                        swing = -np.cos(f2+.34)
+                        ar_fwd = .83*swing - .21
+                        ar_out += .13*max(0, -swing)
+                        eb = 1.31 + .24*swing
+                elif mode == 'run':
+                    ar_fwd = -.74*np.cos(f2+.34) - .19
+                    ar_out += .11
+                    eb = 1.29 - .22*np.cos(f2+.34)
+                else:
+                    ar_fwd -= .07
+                    ar_out += .073
+                    eb += .12
             arms_spec.append((sg, ar_fwd, ar_out, eb))
         self.twist = twist
         if sway:                                     # hips shift sideways over planted feet

@@ -605,21 +605,46 @@ def place_clubhouse(M, occ):
 CELL = 2.0
 JUNCTION = 127
 SEG_MAX = 96.0       # longer pieces are split: the renderer measures from a segment's midpoint in s32
-_SEGS = None; SEG_ARC = []; SEG_ROAD = []
+_SEGS = None; SEG_ARC = []; SEG_ROAD = []; SEG_XW = []
+CROSSWALKS = os.environ.get('CROSSWALKS', '0') == '1'   # owner chose no crosswalks (v2.3); 1 brings them back
+XW_PIECE = 16.0      # a road piece ending at a junction gets its own short end segment for the crosswalk
 def segments():
+    """ground segments: road pieces split at SEG_MAX. A piece that ends at a real junction (three or more
+    arms, another road among them, no highway) has its last XW_PIECE metres split off, so only that short
+    segment takes the renderer's slower crosswalk path. SEG_XW[k]: bit 0 end a, bit 1 end b at a junction."""
     global _SEGS
     if _SEGS is not None: return _SEGS
+    ends = {}
+    for ri, (pts, cls) in enumerate(roads):
+        for (ax, ay), (bx, by) in zip(pts[:-1], pts[1:]):
+            if math.hypot(bx - ax, by - ay) <= 1e-3: continue
+            for x, y in ((ax, ay), (bx, by)): ends.setdefault((round(x, 1), round(y, 1)), []).append((ri, cls))
+    def junction(x, y):
+        arms = []
+        for dx in (-0.1, 0, 0.1):
+            for dy in (-0.1, 0, 0.1):
+                arms += ends.get((round(x + dx, 1), round(y + dy, 1)), [])
+        return len(arms) >= 3 and len(set(r for r, _ in arms)) >= 2 and all(c != 'highway' for _, c in arms)
     out = []
     for ri, (pts, cls) in enumerate(roads):
         arc = 0.0
         for (ax, ay), (bx, by) in zip(pts[:-1], pts[1:]):
             L = math.hypot(bx - ax, by - ay)
             if L <= 1e-3: continue
-            k = max(1, int(math.ceil(L / SEG_MAX)))
-            for j in range(k):
-                t0, t1 = j / k, (j + 1) / k
+            ja = cls != 'highway' and junction(ax, ay); jb = cls != 'highway' and junction(bx, by)
+            cuts = []                                   # (t0, t1, xw flags)
+            lo, hi = 0.0, 1.0
+            if L < XW_PIECE * 2 - 4 and (ja or jb):
+                cuts = [(0.0, 1.0, ja | jb << 1)]
+            else:
+                if ja: cuts.append((0.0, XW_PIECE / L, 1)); lo = XW_PIECE / L
+                if jb: hi = 1 - XW_PIECE / L
+                k = max(1, int(math.ceil((hi - lo) * L / SEG_MAX)))
+                for j in range(k): cuts.append((lo + (hi - lo) * j / k, lo + (hi - lo) * (j + 1) / k, 0))
+                if jb: cuts.append((hi, 1.0, 2))
+            for t0, t1, f in cuts:
                 out.append((ax + (bx - ax) * t0, ay + (by - ay) * t0, ax + (bx - ax) * t1, ay + (by - ay) * t1, W[cls] / 2, cls))
-                SEG_ARC.append(arc + L * (t0 + t1) / 2); SEG_ROAD.append(ri)
+                SEG_ARC.append(arc + L * (t0 + t1) / 2); SEG_ROAD.append(ri); SEG_XW.append(f)
             arc += L
     _SEGS = out
     return out
@@ -841,6 +866,10 @@ SHOP_TAB = [('oldtown', SHOP_POOL), ('oldtown', SHOP_BOWL),
             ('cliffside', SHOP_STORE), ('gull', SHOP_STORE), ('gull', SHOP_GUN),
             ('oldtown', SHOP_CLUB), ('downtown', SHOP_CLUB), ('industrial', SHOP_CLUB), ('brookside', SHOP_CLUB)]
 
+# Keep the golf clubhouse at index 36 and all existing doors in place.
+OUTER_SHOPS = [('cliffside', SHOP_BOWL), ('cliffside', SHOP_POOL), ('cliffside', SHOP_CARS),
+               ('industrial', SHOP_POOL), ('brookside', SHOP_CARS), ('seaside', SHOP_BOWL)]
+
 def place_shops(M, blds, trees, lamps):
     """one door per SHOP_TAB entry: the middle of a front-row building's street face, 0.8 m out on the
     sidewalk, spread out (at least 140 m from other shops where the district allows), clear of trees and lamps.
@@ -867,7 +896,7 @@ def place_shops(M, blds, trees, lamps):
         cand.setdefault(b['d'], []).append((mx, my, nx, ny))
     for d in cand: r.shuffle(cand[d])
     out = []
-    for d, t in SHOP_TAB:
+    for d, t in SHOP_TAB + OUTER_SHOPS:
         best = None
         for sep in (140, 90, 50, 20):
             for mx, my, nx, ny in cand.get(d, ()):
@@ -1416,10 +1445,214 @@ def nav_pack(nodes, edges, adj, segref):
     return [('nav_nodes', bytes(nb)), ('nav_nedges', bytes(ne)), ('nav_edges', bytes(eb)), ('nav_pts', bytes(pb)), ('nav_segref', sr)], \
            dict(nav_nodes=len(nodes), nav_edges=len(edges), nav_pts=npts)
 
-def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs=(), navcounts=None, shops=(), dist=(b'', [])):
+def collision_grid(chunks, table, side, buildings):
+    """Conservative 4 m cells. A clear bit rules out a whole class of tests."""
+    import struct
+    grid = np.zeros((NC * 16, NC * 16), np.uint8)
+    wet = np.zeros(256, bool)
+    wet[0x81] = True
+    masks = []
+    for ids, cells in chunks:
+        for i, seg in enumerate(ids):
+            wet[i] = 0x81 in side[seg]
+        # Each road reference may have water on either side, even on bridges.
+        mask = wet[cells].reshape(16, 2, 16, 2).any(axis=(1, 3))
+        masks.append(mask)
+    for pos, idx in enumerate(table):
+        y, x = divmod(pos, NC)
+        grid[y*16:y*16+16, x*16:x*16+16] = masks[idx]
+    # Use the final integer bounds, including rails and both far edges.
+    for off in range(0, len(buildings), 56):
+        x0, y0, x1, y1 = struct.unpack_from('<4H', buildings, off+16)
+        grid[y0//64:y1//64+1, x0//64:x1//64+1] |= 2
+    # Four consecutive 2-bit flags per byte, westernmost cell in bits 0..1.
+    return (grid[:,0::4] | (grid[:,1::4] << 2) | (grid[:,2::4] << 4) | (grid[:,3::4] << 6)).tobytes()
+
+def ground_tiles(chunks, table):
+    """Resolve road IDs and colour the ground once, then share equal 4x4 blocks."""
+    # Bits 0..14 hold a global segment ID for roads. For other cells store
+    # the original surface in the high byte (0xff for junctions) and the
+    # shaded palette base in the low byte. The renderer adds fog at runtime.
+    planes = np.empty((len(chunks), 32, 32), dtype=np.uint16)
+    for i, (ids, cells) in enumerate(chunks):
+        codes = cells.reshape(32, 32).astype(np.uint16)
+        road = codes < 127
+        planes[i] = (codes | 128) << 8
+        if len(ids):
+            assert max(ids) < 0x4000
+            planes[i][road] = np.asarray(ids)[codes[road]]
+        else:
+            assert not road.any()
+    size = NC * 32
+    grid = planes[table].reshape(NC, NC, 32, 32).transpose(0, 2, 1, 3).reshape(size, size)
+    axis = np.arange(size, dtype=np.uint32)
+    shade = ((axis * 0x9E3779B1) ^ (axis[:, None] * 0x85EBCA77)) >> 31
+    materials = ('CONCRETE', 'WATER', 'GRASS', 'SAND', 'GRASS', 'SIDEWALK', 'GRASS')
+    for k, material in enumerate(materials):
+        mask = grid == ((128 + k) << 8)
+        colour = 8 + MATN[material] * 8
+        if k == 4:  # nmrun.s uses the 2 m cell floor for golf stripes
+            grid[mask] += (colour + (((axis[:, None] + axis) >> 1) & 1)[mask]).astype(np.uint16)
+        elif k == 6:
+            grid[mask] += colour + 1
+        else:
+            grid[mask] += (colour + shade[mask]).astype(np.uint16)
+    if JSHADE is not None:                     # a junction cell in a building's shadow: the asphalt shade colour
+        grid[(grid == 0xff00) & JSHADE] += 9 + MATN['TRIM'] * 8
+    grid[grid == 0xff00] += 9 + MATN['ASPHALT'] * 8
+    blocks = grid.reshape(size//4, 4, size//4, 4).transpose(0, 2, 1, 3).reshape(-1, 16)
+    # Inline a road segment ID when it covers the full eight-metre tile.
+    # Mixed tiles and background still use the 16-entry dictionary.
+    uniform = (blocks[:,0] < 0x8000) & (blocks == blocks[:,:1]).all(axis=1)
+    unique = {}
+    indices = np.empty(len(blocks), dtype='<u2')
+    indices[uniform] = blocks[uniform,0] | 0x8000
+    indices[~uniform] = [unique.setdefault(block.tobytes(), len(unique))
+                         for block in blocks[~uniform].astype('<u2')]
+    if len(unique) > 32768:
+        raise ValueError('ground tile dictionary exceeds 15-bit indices')
+    data = np.frombuffer(b''.join(unique), dtype='<u2').copy()
+    mark_quadrants(data)
+    return np.asarray(indices, dtype='<u2').tobytes(), data.tobytes()
+
+
+def mark_quadrants(data):
+    """Bit 14 marks a 4 m road square inside a mixed 8 m tile."""
+    quadrants = data.reshape(-1, 2, 2, 2, 2)
+    first = quadrants[:, :, :1, :, :1]
+    uniform = (first < 0x4000) & (quadrants == first).all(axis=(2, 4), keepdims=True)
+    quadrants |= uniform.astype(np.uint16) << 14
+
+
+
+# ------------------------------------------------------------------ street details: building shadows and crosswalks
+# Per ground segment, four bytes (section seg_x): the shaded stretch across the street, lat lo..hi in 1/4 m
+# (signed, lat as the renderer measures it: (p - mid) . (-ty, tx); lo > hi = no shadow), and the crosswalk
+# set-back from end a and end b in 1/4 m (0 = no crosswalk at that end). The sun is fixed (a sunny
+# afternoon): each point across the street is shaded when a building stands between it and the sun.
+SUN_DIR = (0.6, -0.8)        # toward the sun, map frame
+SUN_TAN = 1.5                # tan(sun elevation): shadow length = height / SUN_TAN
+ZR = [128] * 5               # 1/8 m each class's shaded zone tables cover either side of the centre line
+ZVAR = []                    # shadow variants: (class, lo, hi) in 1/4 m; segment variant v uses ZVAR[v - 1]
+JSHADE = None                # junction cells in shadow (street_details), coloured by ground_tiles
+XW_LEN, XW_GAP, XW_STOP = 3.0, 0.6, 0.625
+def street_details(segs, sid, inside_n, blds):
+    import struct
+    hb = Image.new('F', (MW, MW), 0.0); dr = ImageDraw.Draw(hb)
+    for b in blds:
+        if b.get('rail'): continue
+        dr.polygon([(x, y) for x, y in b['c']], fill=float(b['h']))
+    H = np.asarray(hb, np.float32)
+    sdx, sdy = SUN_DIR; n_ = math.hypot(sdx, sdy); sdx, sdy = sdx / n_, sdy / n_
+    out = []
+    # gather sample points for every segment: 7 along, 1/4 m across out to the sidewalk's outer edge
+    pts = []; meta = []
+    for k, (ax, ay, bx, by, w, cls) in enumerate(segs):
+        L = math.hypot(bx - ax, by - ay); tx, ty = (bx - ax) / L, (by - ay) / L
+        mx, my = (ax + bx) / 2, (ay + by) / 2
+        nl = int((w + 3.0) * 4)
+        lats = np.arange(-nl, nl + 1) / 4.0
+        lons = (np.arange(7) + 0.5) / 7 * L - L / 2
+        LA, LO = np.meshgrid(lats, lons)
+        px = mx + LO * tx + LA * -ty; py = my + LO * ty + LA * tx
+        pts.append(np.stack([px.ravel(), py.ravel()], 1)); meta.append((nl, len(lons)))
+    P = np.concatenate(pts); sh = np.zeros(len(P), bool)
+    t = 0.5
+    while t < 70:
+        x = (P[:, 0] + sdx * t).astype(np.int32); y = (P[:, 1] + sdy * t).astype(np.int32)
+        ok = (x >= 0) & (x < MW) & (y >= 0) & (y < MW)
+        hh = np.zeros(len(P), np.float32); hh[ok] = H[y[ok], x[ok]]
+        sh |= hh > t * SUN_TAN
+        t += 0.5
+    pos = 0; nsh = nxw = ndrop = 0
+    N = MW // 2
+    # junction cells (no segment): shaded by the sun test at the cell centre (2 m steps, like the junction's own edges)
+    global JSHADE
+    jj, ji = np.nonzero(inside_n >= 2)
+    Q = np.stack([(ji + 0.5) * CELL, (jj + 0.5) * CELL], 1); qs = np.zeros(len(Q), bool)
+    t = 0.5
+    while t < 70:
+        x = (Q[:, 0] + sdx * t).astype(np.int32); y = (Q[:, 1] + sdy * t).astype(np.int32)
+        ok = (x >= 0) & (x < MW) & (y >= 0) & (y < MW)
+        hh = np.zeros(len(Q), np.float32); hh[ok] = H[y[ok], x[ok]]
+        qs |= hh > t * SUN_TAN
+        t += 0.5
+    JSHADE = np.zeros((N, N), bool); JSHADE[jj[qs], ji[qs]] = True
+    # how far from its centre line a segment's cells reach, per class: the shaded zone tables cover that
+    # (plus 0.5 m for the near rows' paint smoothing; in 1/8 m) instead of the full +/-32 m
+    global ZR
+    cj, ci = np.nonzero(sid >= 0); kk = sid[cj, ci]
+    SA = np.array([(sg[0], sg[1], sg[2], sg[3]) for sg in segs]); SL = np.hypot(SA[:, 2] - SA[:, 0], SA[:, 3] - SA[:, 1])
+    tx_, ty_ = (SA[:, 2] - SA[:, 0]) / SL, (SA[:, 3] - SA[:, 1]) / SL; mx_, my_ = (SA[:, 0] + SA[:, 2]) / 2, (SA[:, 1] + SA[:, 3]) / 2
+    reach = np.zeros(len(cj))
+    for ox in (0, CELL):
+        for oy in (0, CELL):
+            px = ci * CELL + ox - mx_[kk]; py = cj * CELL + oy - my_[kk]
+            reach = np.maximum(reach, np.abs(-px * ty_[kk] + py * tx_[kk]))
+    cl = np.array([CLS_ID[sg[5]] for sg in segs])[kk]
+    ZR = [int(math.ceil((reach[cl == c].max() + 0.5) * 8)) if (cl == c).any() else 8 for c in range(5)]
+    print('zone table reach (1/8 m) per class', ZR)
+    print('shaded junction cells', int(qs.sum()), 'of', len(Q))
+    def cell_at(x, y):
+        ci, cj = int(x // CELL), int(y // CELL)
+        if not (0 <= ci < N and 0 <= cj < N): return -2
+        return -1 if inside_n[cj, ci] >= 2 else int(sid[cj, ci])
+    ZVAR.clear(); zix = {}
+    for k, (ax, ay, bx, by, w, cls) in enumerate(segs):
+        nl, nlon = meta[k]; m = sh[pos:pos + (2 * nl + 1) * nlon].reshape(nlon, 2 * nl + 1); pos += (2 * nl + 1) * nlon
+        f = m.mean(0) >= 0.5
+        # the longest shaded run across the street
+        best = (0, 1, 0); i = 0
+        while i < len(f):
+            if f[i]:
+                j = i
+                while j < len(f) and f[j]: j += 1
+                if j - i > best[2]: best = (i, j - 1, j - i)
+                i = j
+            else: i += 1
+        # in 1/4 m, rounded to whole metres (the zone tables are stored per shadow, so fewer is smaller)
+        var = 0
+        if best[2] >= 3:
+            lo = int(round((best[0] - nl) / 4.0)) * 4; hi = int(round((best[1] - nl) / 4.0)) * 4
+            if best[1] == 2 * nl or hi > nl: hi = nl       # reaches the sidewalk's outer edge: exactly to it
+            if best[0] == 0 or lo < -nl: lo = -nl
+            if lo <= hi:
+                key = (CLS_ID[cls], lo, hi)
+                if key not in zix: zix[key] = len(ZVAR) + 1; ZVAR.append(key)
+                var = zix[key]; nsh += 1
+        L = math.hypot(bx - ax, by - ay); tx, ty = (bx - ax) / L, (by - ay) / L
+        xw = [0, 0]
+        for e, (ex, ey, sg) in enumerate(((ax, ay, 1), (bx, by, -1))):
+            if not CROSSWALKS or not (SEG_XW[k] >> e) & 1: continue
+            # set-back: past the junction cells, all across the asphalt, the whole band in this segment's cells
+            d = 0.0; okd = None
+            while d < L - XW_LEN - XW_GAP - XW_STOP - 0.5:
+                good = True
+                for a_ in np.linspace(-w, w, 9):
+                    for dd in (d, d + XW_LEN / 2, d + XW_LEN + XW_GAP + XW_STOP):
+                        x, y = ex + tx * sg * dd + -ty * a_, ey + ty * sg * dd + tx * a_
+                        if cell_at(x, y) != k: good = False
+                if good: okd = d + 0.25; break
+                d += 0.25
+            if okd is not None:
+                xw[e] = max(1, int(round(okd * 4))); nxw += 1
+        # the two ends' bands (0 .. 4.24 m in from each set-back) never overlap: nmxw.s draws one end's band
+        # at a time; on a piece too short for both, end b goes without
+        if xw[0] and xw[1] and (xw[0] + xw[1]) / 4.0 + 2 * 4.24 + 0.25 > L:
+            xw[1] = 0; nxw -= 1; ndrop += 1
+        out.append(struct.pack('<HBB', var, xw[0], xw[1]))
+    zb = b''.join(struct.pack('<Bbbx', c, lo, hi) for c, lo, hi in ZVAR)
+    print('street details: crosswalks dropped where both ends would overlap', ndrop)
+    print('street details: shaded segments', nsh, 'of', len(segs), 'shadow variants', len(ZVAR), 'crosswalks', nxw, 'of', sum(bin(f).count('1') for f in SEG_XW))
+    return b''.join(out), zb
+
+def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs=(), navcounts=None, shops=(), dist=(b'', []), segx=b'', zvar=b''):
     import struct
     r = random.Random(5)
     parts = []                                            # (name, bytes)
+    # nmrun.s uses the ordinary per-cell shade on both sides and
+    # handles an additional fairway stripe on the second side.
+    assert all(128 <= a <= 131 and 128 <= b <= 132 for a,b in side)
     # segments
     sb = bytearray()
     for k, (ax, ay, bx, by, w, cls) in enumerate(segs):
@@ -1429,10 +1662,10 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
         sb += struct.pack('<HHhhHBBBBH', int(round(mx * U)), int(round(my * U)), int(round(tx * 16384)), int(round(ty * 16384)),
                           int(round(L / 2 * U)), int(round(w * 8)), CLS_ID[cls], side[k][0], side[k][1], s0)
     # chunk records and data
-    cb = bytearray(); cells = bytearray(); refs = bytearray()
+    cb = bytearray(); refs = bytearray()
+    ground_index, ground_data = ground_tiles(chunks, table)
     for ids, c_ in chunks:
-        cb += struct.pack('<IHH', len(cells), len(refs) // 2, len(ids))
-        cells += c_.astype(np.uint8).tobytes()
+        cb += struct.pack('<HH', len(refs) // 2, len(ids))
         refs += struct.pack('<%dH' % len(ids), *ids)
     ct = struct.pack('<%dH' % len(table), *table)
     # buildings, bucketed by the chunk of their centre
@@ -1504,31 +1737,26 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
     tk = bytes(k for x, y, k in tflat) + b'\0' * ((-len(tflat)) % 4)
     lflat, lstart = bucket(lamps, lambda l: (l[0], l[1]))
     lb = b''.join(struct.pack('<HHhH', int(round(x * U)), int(round(y * U)), int(round(hd / (2 * math.pi) * 4096)) & 4095, 0) for x, y, hd in lflat)
-    # radar: 32 x 32 texel chunks of 4 bits, deduped
-    N = radar.shape[0]; RT = 32; RN = N // RT
-    rchunks = bytearray(); rindex = {}; rtab = []
-    for j in range(RN):
-        for i in range(RN):
-            blk = radar[j * RT:(j + 1) * RT, i * RT:(i + 1) * RT]
-            pk = (blk[:, 0::2] | (blk[:, 1::2] << 4)).astype(np.uint8).tobytes()
-            if pk not in rindex: rindex[pk] = len(rchunks) // 512; rchunks += pk
-            rtab.append(rindex[pk])
-    rt = struct.pack('<%dH' % len(rtab), *rtab)
+    # Packed pairs in scanline order. A rotated sample now needs one
+    # ROM access, even when a row straddles several map districts.
+    assert radar.max() < 16 and radar.shape == (1536,1536)
+    radar_px = (radar[:, ::2] | (radar[:, 1::2] << 4)).astype(np.uint8).tobytes()
     shb = b''.join(struct.pack('<HHbbBB', int(round(x * U)), int(round(y * U)), int(round(ex * U)), int(round(ey * U)), t, 0) for x, y, ex, ey, t in shops)
-    secs = [('chunk_tab', ct), ('chunk_rec', bytes(cb)), ('chunk_cells', bytes(cells)), ('seg_refs', bytes(refs)), ('segs', bytes(sb)),
+    secs = [('chunk_tab', ct), ('chunk_rec', bytes(cb)), ('ground_index', ground_index), ('ground_data', ground_data), ('seg_refs', bytes(refs)), ('segs', bytes(sb)), ('seg_x', segx), ('zvar', zvar),
             ('bld_start', bstart), ('blds', bytes(bb)), ('tree_start', tstart), ('trees', tb), ('tree_kind', tk),
-            ('lamp_start', lstart), ('lamps', lb), ('hmap', HC.tobytes()), ('radar_tab', rt), ('radar_chunks', bytes(rchunks)), ('shops', shb), ('dist_chunk', dist[0]), ('tower_start', wstart), ('towers', bytes(wb))] + list(navsecs)
+            ('lamp_start', lstart), ('lamps', lb), ('hmap', HC.tobytes()), ('radar_pixels', radar_px), ('shops', shb), ('dist_chunk', dist[0]), ('tower_start', wstart), ('towers', bytes(wb))] + list(navsecs)
+    secs.append(('collision', collision_grid(chunks, table, side, bb)))
     HDR = 8 + 8 * len(secs)
     out = bytearray(); offs = []
     pos = HDR
     for name, data in secs:
         pos = (pos + 3) & ~3; offs.append((pos, len(data))); pos += len(data)
-    out += struct.pack('<4sI', b'NMAP', 1)
+    out += struct.pack('<4sI', b'NMAP', 3)
     for o, n in offs: out += struct.pack('<II', o, n)
     for (name, data), (o, n) in zip(secs, offs):
         out += b'\0' * (o - len(out)); out += data
     open(path, 'wb').write(out)
-    counts = dict(segs=len(segs), chunks=len(chunks), blds=len(bflat), trees=len(tflat), lamps=len(lflat), radar_chunks=len(rchunks) // 512, shops=len(shops))
+    counts = dict(segs=len(segs), chunks=len(chunks), blds=len(bflat), trees=len(tflat), lamps=len(lflat), shops=len(shops))
     if navcounts: counts.update(navcounts)
     print('blob', path, len(out), 'bytes', counts)
     # the header the game reads: section order and counts
@@ -1537,13 +1765,16 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
         f.write('#ifndef NEWMAP_GEN_H\n#define NEWMAP_GEN_H\n')
         for (name, data), (o, n) in zip(secs, offs): f.write('#define NM_OFF_%s %d\n#define NM_LEN_%s %d\n' % (name.upper(), o, name.upper(), n))
         for k, v in counts.items(): f.write('#define NM_N_%s %d\n' % (k.upper(), v))
+        f.write('#define NM_N_ZVAR %d\n' % (len(zvar) // 4))
+        f.write('#define NM_ZR { %s }   /* shaded zone tables: 1/8 m either side of the centre line, per class */\n' % ', '.join(str(r) for r in ZR))
+        f.write('#define NM_XWALK %d       /* crosswalks drawn (nmxw.s) */\n' % int(CROSSWALKS))
         f.write('#define NM_BLOB_SIZE %d\n' % len(out))
         f.write('#define NM_NC %d          /* 64 m chunks per side */\n' % NC)
         f.write('#define NM_HMAP_W %d     /* height map: %d m cells, (height + 1 m) * 4 */\n' % (HC.shape[0], HCELL))
-        f.write('#define NM_RADAR_W %d    /* radar: 2 m texels, chunks of 32 x 32 (4 bits) */\n' % radar.shape[0])
+        f.write('#define NM_RADAR_W %d    /* radar: 2 m texels, two per byte */\n' % radar.shape[0])
         f.write('#define NM_CLS_W8 { %s }   /* half width of each road class, 1/8 m: lane street edge avenue highway */\n' %
                 ', '.join(str(int(W[c] / 2 * 8)) for c in ('lane', 'street', 'edge', 'avenue', 'highway')))
-        f.write('enum { %s, NM_NDIST };\n' % ', '.join('NM_D_' + n.upper() for n in DIST_IDS))
+        f.write('#ifndef __ASSEMBLER__\nenum { %s, NM_NDIST };\n#endif\n' % ', '.join('NM_D_' + n.upper() for n in DIST_IDS))
         f.write('#define NM_DBOX { %s }   /* district outline bounding boxes (units): x0, y0, x1, y1 */\n' %
                 ', '.join('{ %d, %d, %d, %d }' % tuple(int(round(v * U)) for v in b) for b in dist[1]))
         x0, y0 = START
@@ -1594,9 +1825,18 @@ if __name__ == '__main__':
     # where a new game starts: the right-hand lane of the Old Town street nearest the Act One corner
     global START, START_HEAD
     tx_, ty_ = 1180 + OFS, 2010 + OFS
-    k = min((i for i, sg in enumerate(segs) if sg[5] in ('street', 'avenue') and math.hypot(sg[2] - sg[0], sg[3] - sg[1]) > 30),
-            key=lambda i: math.hypot((segs[i][0] + segs[i][2]) / 2 - tx_, (segs[i][1] + segs[i][3]) / 2 - ty_))
-    ax, ay, bx, by, w, cls = segs[k]; L = math.hypot(bx - ax, by - ay); dx, dy = (bx - ax) / L, (by - ay) / L
+    # (chosen among the plain SEG_MAX pieces, before the crosswalk ends are split off, so it stays put)
+    plain = []
+    for pts, cls in roads:
+        for (ax, ay), (bx, by) in zip(pts[:-1], pts[1:]):
+            L = math.hypot(bx - ax, by - ay)
+            if L <= 1e-3: continue
+            n_ = max(1, int(math.ceil(L / SEG_MAX)))
+            for j in range(n_):
+                plain.append((ax + (bx - ax) * j / n_, ay + (by - ay) * j / n_, ax + (bx - ax) * (j + 1) / n_, ay + (by - ay) * (j + 1) / n_, W[cls] / 2, cls))
+    k = min((i for i, sg in enumerate(plain) if sg[5] in ('street', 'avenue') and math.hypot(sg[2] - sg[0], sg[3] - sg[1]) > 30),
+            key=lambda i: math.hypot((plain[i][0] + plain[i][2]) / 2 - tx_, (plain[i][1] + plain[i][3]) / 2 - ty_))
+    ax, ay, bx, by, w, cls = plain[k]; L = math.hypot(bx - ax, by - ay); dx, dy = (bx - ax) / L, (by - ay) / L
     START = ((ax + bx) / 2 - dy * w / 2, (ay + by) / 2 + dx * w / 2)
     START_HEAD = int(round(math.atan2(dy, dx) / (2 * math.pi) * 4096)) & 4095   # game headings: forward = (cos, sin)
     print('start', START, START_HEAD, cls)
@@ -1606,10 +1846,11 @@ if __name__ == '__main__':
     rails = place_rails(M) if not os.environ.get('NO_RAILS') else []
     print('guard rails', len(rails), 'pieces', round(sum(math.hypot(r_['c'][1][0] - r_['c'][0][0], r_['c'][1][1] - r_['c'][0][1]) for r_ in rails) / 1000, 2), 'km')
     shops = place_shops(M, blds, trees, lamps)
-    shops.append(club_door + (SHOP_GOLF,))                # shop 36: the golf clubhouse
+    shops.insert(len(SHOP_TAB), club_door + (SHOP_GOLF,))                # shop 36: the golf clubhouse
     print('shops', len(shops))
+    segx, zvar = street_details(segs, sid, inside_n, blds)
     blds = blds + rails
-    write_blob(os.path.join(out, 'newmap.bin'), sys.argv[2] if len(sys.argv) > 2 else os.path.join(out, 'newmap_gen.h'), chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs, navcounts, shops, district_chunks(M))
+    write_blob(os.path.join(out, 'newmap.bin'), sys.argv[2] if len(sys.argv) > 2 else os.path.join(out, 'newmap_gen.h'), chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs, navcounts, shops, district_chunks(M), segx, zvar)
     Image.fromarray((HC.astype(np.float32) * 2).clip(0, 255).astype(np.uint8)).save(os.path.join(out, 'heights.png'))
     for name, (x0, y0) in (('oldtown', (1000, 1950)), ('downtown', (1050, 1150)), ('brook', (1900, 1500)), ('hills', (1150, 380)), ('shore', (850, 1300))):
         decode_preview(chunks, table, segs, side, x0 + OFS - 64, y0 + OFS - 64, 128, 4).save(os.path.join(out, 'dec_%s.png' % name))

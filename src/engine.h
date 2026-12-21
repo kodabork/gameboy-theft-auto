@@ -21,6 +21,13 @@
 #define EWRAM_BSS __attribute__((section(".ewram")))
 #endif
 
+/* Thumb instruction fetches fit the 16-bit video bus. See gba.ld. */
+#if defined(NEWMAP) && !defined(HOST) && !defined(NO_VRAM_CODE)
+#define FAST_CODE(n) __attribute__((section(".fast" #n), noinline))
+#else
+#define FAST_CODE(n)
+#endif
+
 typedef unsigned char  u8;  typedef signed char  s8;
 typedef unsigned short u16; typedef signed short s16;
 typedef unsigned int   u32; typedef signed int   s32;
@@ -49,10 +56,15 @@ enum { MAT_ASPHALT, MAT_SIDEWALK, MAT_YELLOW, MAT_GRASS, MAT_BRICK, MAT_BROWN,
 
 typedef struct { s16 x0, y0, x1, y1; u16 h; s16 base; u8 mat, wmat; } Building;   /* base: ground level of the pad */
 
-typedef struct { int x, y, h, c, s, gh; } Camera;   /* h: eye height (absolute), gh: ground under it; c,s Q14 */
+typedef struct {
+    int x, y, h, c, s, gh;
+    int focus, focus_z;  /* subject index and exact boom length, zero depth for a free camera */
+} Camera;   /* h: eye height (absolute), gh: ground under it; c,s Q14 */
 
 /* A sprite to draw: world ground position + frame index into spr_frames */
-typedef struct { int x, y; u16 frame; s16 h; } Sprite;   /* h: absolute height of the sprite's base (units) */
+typedef struct { int x, y; u16 frame; s16 h; u16 mods; } Sprite;   /* h: absolute height of the sprite's base (units) */
+const u8 *custom_pixels(int id, unsigned mods, const u8 *src);
+void draw_body(u16 *fb, int frame, unsigned mods, int x, int y, int z);
 #define SPR_OUTLINE 0x4000   /* frame flag: draw a red outline round the sprite (street criminals) */
 #define SPR_LIGHT 0x7FF0   /* frame codes for lamp dots: +0 headlight, +1 tail light (drawn, not blitted) */
 #define SPR_DECAL (-32768)   /* game side: push_h(..., SPR_DECAL) = flat on the ground */
@@ -68,7 +80,10 @@ typedef struct {
 extern World g_world;
 
 void render_init(void);
-void render_prep(const Camera *cam);   /* call before render_frame, with the same camera */
+#if defined(NEWMAP) && !defined(HOST)
+extern int ground_bottom, backdrop_valid;
+#endif
+void render_prep(const Camera *cam, const Sprite *spr, int nspr);   /* call before render_frame, with the same camera */
 void render_frame(u16 *fb, const Camera *cam, const Sprite *spr, int nspr);
 
 /* People drawn as hardware sprites (full horizontal resolution) */
@@ -77,6 +92,10 @@ typedef struct { int x, y; u16 frame; u8 player, pad; } PersonReq;
 typedef struct { s16 x, y; u16 pa; u16 frame; u8 half, dbl, hidden, player; } ObjPlace;
 int render_people(const PersonReq *req, int n, ObjPlace *out);
 void palette_build(u16 *pal);
+#ifndef PAL_GRADE
+#define PAL_GRADE 1
+#endif
+void palette_grade(u16 *pal);                    /* v2.13 colour grade of the day palette, once at boot */
 void palette_tod(volatile u16 *out, const u16 *day, int minute);   /* time-of-day re-tint of the day palette */
 int tod_daylight(int minute);
 

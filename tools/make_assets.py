@@ -117,35 +117,39 @@ group()
 # (8 directions) and 24 ragdoll tumble frames (3 views: from behind, side, front x 8 pitch angles).
 PED_DIRS, PED_IDLE, PED_CYCLE = 9, 4, 16
 PED_DIR_FRAMES = PED_IDLE + 2 * PED_CYCLE + 1
-def ped_block(outfit, elev, s_, w, up, dn):
+def ped_block(outfit, elev, s_, w, up, dn, samples=PED_SS):
     for d in range(PED_DIRS):
         yaw = d * 2 * np.pi / 16
-        for f in range(PED_IDLE): add(HUMAN(outfit, f * 2 * np.pi / PED_IDLE, mode='idle'), yaw, np.radians(elev), s_, w, up, dn, ss=PED_SS)
-        for f in range(PED_CYCLE): add(HUMAN(outfit, f * 2 * np.pi / PED_CYCLE, mode='walk'), yaw, np.radians(elev), s_, w, up, dn, ss=PED_SS)
-        for f in range(PED_CYCLE): add(HUMAN(outfit, f * 2 * np.pi / PED_CYCLE, mode='run'), yaw, np.radians(elev), s_, w, up, dn, ss=PED_SS)
-        add(HUMAN(outfit, 0, mode='aim'), yaw, np.radians(elev), s_, w, up, dn, ss=PED_SS)
+        for f in range(PED_IDLE): add(HUMAN(outfit, f * 2 * np.pi / PED_IDLE, mode='idle'), yaw, np.radians(elev), s_, w, up, dn, ss=samples)
+        for f in range(PED_CYCLE): add(HUMAN(outfit, f * 2 * np.pi / PED_CYCLE, mode='walk'), yaw, np.radians(elev), s_, w, up, dn, ss=samples)
+        for f in range(PED_CYCLE): add(HUMAN(outfit, f * 2 * np.pi / PED_CYCLE, mode='run'), yaw, np.radians(elev), s_, w, up, dn, ss=samples)
+        add(HUMAN(outfit, 0, mode='aim'), yaw, np.radians(elev), s_, w, up, dn, ss=samples)
     for d in range(8):
-        add(HUMAN(outfit, 0, mode='down', down_seed=d % 3), d * 2 * np.pi / 8, np.radians(elev), s_, int(w * 2), up // 3, dn * 2, ss=PED_SS)
+        add(HUMAN(outfit, 0, mode='down', down_seed=d % 3), d * 2 * np.pi / 8, np.radians(elev), s_, int(w * 2), up // 3, dn * 2, ss=samples)
     for view in (0.0, np.pi / 2, np.pi):
         for k in range(8):
-            add(HUMAN(outfit, mode='tumble', tumble=k * 2 * np.pi / 8), view, np.radians(elev), s_, int(w * 2), int(up * 1.15), dn, shadow=False, ss=PED_SS)
+            add(HUMAN(outfit, mode='tumble', tumble=k * 2 * np.pi / 8), view, np.radians(elev), s_, int(w * 2), int(up * 1.15), dn, shadow=False, ss=samples)
 PED_DOWN = PED_DIRS * PED_DIR_FRAMES
 PED_TUMBLE = PED_DOWN + 8
 PED_BLOCK = PED_TUMBLE + 24
-begin('PED_PLAYER'); ped_block('player', 17, 0.022, 56, 92, 8)
+# The near camera projects the player at about 100 px. Keep a full stride
+# and the grounded shadow inside the source canvas at every heading.
+begin('PED_PLAYER')
+PLAYER_ELEV = 21  # atan(camera height / distance) across all three foot views
+ped_block('player', PLAYER_ELEV, 0.016, 128, 132, 24, samples=2)
 # the player's two-handed weapon stances, stored after the player's (only) block:
 # PED_PLAYER + PED_STANCE + direction * PED_NSTANCE + (SMG, shotgun, rifle, rocket launcher)
 STANCES = ('smg', 'shotgun', 'rifle', 'rocket')
 for d in range(PED_DIRS):
     for wpn in STANCES:
-        add(HUMAN('player', 0, mode='aim', weapon=wpn), d * 2 * np.pi / 16, np.radians(17), 0.022, 100, 96, 8, ss=PED_SS)
+        add(HUMAN('player', 0, mode='aim', weapon=wpn), d * 2 * np.pi / 16, np.radians(PLAYER_ELEV), 0.016, 156, 132, 24, ss=2)
 print('PED_PLAYER', round(time.time() - t0, 1), flush=True)
 for name, outfit in (('PED_GREY', 'grey'), ('PED_RED', 'red'), ('PED_NAVY', 'navy'), ('PED_SUIT', 'suit'),
                      ('PED_GREEN', 'green'), ('PED_WHITE', 'white'), ('PED_COP', 'cop'),
                      ('PED_BOHDAN', 'bohdan'), ('PED_DEE', 'dee'), ('PED_MARTA', 'marta'), ('PED_WOMAN_A', 'woman_a'), ('PED_WOMAN_B', 'woman_b')):
     begin(name)
-    ped_block(outfit, 15, 0.032, 40, 64, 6)          # near
-    ped_block(outfit, 6, 0.060, 22, 34, 4)           # far (index + PED_BLOCK)
+    ped_block(outfit, 15, 0.032, 72, 68, 14, samples=2)          # near
+    ped_block(outfit, 6, 0.060, 40, 38, 8, samples=2)           # far (index + PED_BLOCK)
     print(name, round(time.time() - t0, 1), flush=True)
 begin('BLOOD_POOL')
 for e in (24, 12, 6):
@@ -213,9 +217,70 @@ begin('LAMP')
 for i in range(8): add(Lamp(), i * 2 * np.pi / 8, np.radians(9), 0.05, 96, 145, 8)
 group()
 print('rendering', len(jobs), 'frames', flush=True)
-done = run_all(jobs, os.path.join(os.path.dirname(OUT_BIN), 'cache'))
+# Posed models keep their mesh after rendering. Bound the live meshes
+# by retiring the worker pool between batches, including on a cold build.
+# Consume jobs in order so the palette samples and frame IDs stay stable.
+cache = os.path.join(os.path.dirname(OUT_BIN), 'cache')
+done = []
+while jobs:
+    done.extend(run_all(jobs[:256], cache, procs=min(8, os.cpu_count() or 1)))
+    del jobs[:256]
 frames = [done[f] if isinstance(f, int) else f for f in frames]
 print('rendered', round(time.time() - t0, 1), flush=True)
+
+# ----------------------------------------------------------- player frames at screen size
+# v2.20: the player block is rendered at 0.016 m per pixel (from when the near camera showed the player at
+# about 100 px), but the foot cameras now show the player at about 45 px, so the blitter skipped 2 of every
+# 2.5 source pixels and the jacket, arms and face broke into noise. Average each 2x2 block (weighted by
+# coverage) into a 0.032 m frame, the same scale as the other people's near frames: the drawn size is the
+# same (upx doubles), the picture is properly filtered, and the player frames take a quarter of the ROM.
+# PLAYER_DS=1 keeps the old frames.
+PLAYER_DS = int(os.environ.get('PLAYER_DS', '2'))
+frames_pal = list(frames)          # the palette is built from the frames as rendered, so no colour changes
+def shrink(f, k):
+    rgb, mask, smask, ox, oy, upx = f
+    px, py = ox % k, oy % k                              # pad so the block grid lines up with the anchor
+    h, w = mask.shape
+    H, W = -(-(h + py) // k) * k, -(-(w + px) // k) * k
+    R = np.zeros((H, W, 3), np.float32); M_ = np.zeros((H, W), np.float32); S_ = np.zeros((H, W), np.float32)
+    R[py:py + h, px:px + w] = rgb * mask[..., None]; M_[py:py + h, px:px + w] = mask; S_[py:py + h, px:px + w] = smask
+    blk = lambda a: a.reshape(H // k, k, W // k, k, *a.shape[2:]).sum((1, 3))
+    cov, sh = blk(M_), blk(S_)
+    out = blk(R) / np.maximum(cov, 1e-6)[..., None]
+    m = cov >= k * k / 2
+    s = (sh + cov >= k * k / 2) & ~m
+    return crop(out, m, s, (ox - px) // k, (oy - py) // k, upx * k)
+if PLAYER_DS > 1:
+    a = dict(sets)['PED_PLAYER']; b = min(s for _, s in sets if s > a)
+    for i in range(a, b): frames[i] = shrink(frames[i], PLAYER_DS)
+    print('player frames shrunk', b - a, flush=True)
+
+# ----------------------------------------------------------- outlines
+# A dark line along the inside of each silhouette (the sprite keeps its size, so drawing costs nothing
+# extra): cars and people read better against the busy facades and streets. Applied after the render
+# cache, so changing it never re-renders. SPR_OUTLINE=0 turns it off; OUTLINE_CAR / OUTLINE_PED are the
+# brightness kept on the edge pixels (0 = black, 1 = no outline); OUTLINE_SETS picks the sets by prefix
+# (trees and lamps use OUTLINE_CAR; the street props in append_props.py use OUTLINE_PROP).
+SPR_OUTLINE = os.environ.get('SPR_OUTLINE', '1') != '0'
+def outline_frame(f, k):
+    rgb, mask, smask, ox, oy, upx = f
+    if mask.size < 4 or not mask.any(): return f
+    m = np.pad(mask, 1)
+    inner = m[1:-1, 1:-1] & m[:-2, 1:-1] & m[2:, 1:-1] & m[1:-1, :-2] & m[1:-1, 2:]
+    edge = mask & ~inner
+    rgb = rgb.copy(); rgb[edge] *= k
+    return (rgb, mask, smask, ox, oy, upx)
+if SPR_OUTLINE:
+    k_car = float(os.environ.get('OUTLINE_CAR', '0.15'))
+    k_ped = float(os.environ.get('OUTLINE_PED', '0.18'))
+    pick = tuple(os.environ.get('OUTLINE_SETS', 'CAR_,PED_,TREE,LAMP').split(','))
+    ends = [s for _, s in sets[1:]] + [len(frames)]
+    n_out = 0
+    for (name, a), b in zip(sets, ends):
+        if not name.startswith(pick) or name.startswith('CAR_WRECK'): continue
+        k = k_ped if name.startswith('PED_') else k_car
+        for i in range(a, b): frames[i] = outline_frame(frames[i], k); n_out += 1
+    print('outlined', n_out, 'frames', flush=True)
 
 # ----------------------------------------------------------- palette (k-means)
 rng = np.random.default_rng(1)
@@ -228,7 +293,7 @@ PAL_LAB = os.environ.get('PAL_LAB', '1') != '0'
 NSETF = sum(n // 2 + 1 for n in CAR_ANGLES)
 samp = []
 for gi in range(len(group_of)):
-    fr_g = frames[bounds[gi]:bounds[gi + 1]]
+    fr_g = frames_pal[bounds[gi]:bounds[gi + 1]]
     if PAL_LAB and gi == 0 and len(fr_g) % NSETF == 0:
         nset = len(fr_g) // NSETF
         for k in range(nset):

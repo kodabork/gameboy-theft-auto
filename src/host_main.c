@@ -32,11 +32,13 @@ void game_debug_knock(int ahead_m, int age);
 void game_debug_set(int w, int guns);
 int main(int argc, char **argv)
 {
+    { extern unsigned char mod_data[]; FILE *mf = fopen("../build/mods.bin", "rb");
+      if (mf) { fread(mod_data, 1, 4 << 20, mf); fclose(mf); } }
     { extern unsigned char spr_pack[]; FILE *sf = fopen("../build/sprpack.bin", "rb"); fread(spr_pack, 1, 1 << 25, sf); fclose(sf); }
     { FILE *xf = fopen("../build/textures.bin", "rb"); fread(tex_pixels, 1, sizeof tex_pixels, xf); fclose(xf); }
     FILE *tf = fopen("../build/terrain.bin", "rb"); fread(terrain_m, 1, sizeof terrain_m, tf); fread(terrain_r, 1, sizeof terrain_r, tf); fread(radar_map, 1, sizeof radar_map, tf); fclose(tf);
     palette_build(pal);
-    static u16 day_pal[256]; for (int i = 0; i < 256; i++) day_pal[i] = pal[i];
+    static u16 day_pal[256]; for (int i = 0; i < 256; i++) day_pal[i] = pal[i]; palette_grade(day_pal);
     render_init();
     game_init();
     /* script: "frames:keys,frames:keys,...@dumpframe,..." keys hex */
@@ -74,7 +76,7 @@ int main(int argc, char **argv)
             game_build_scene(&cam, objs, &no);   /* every frame, as on the GBA (camera smoothing) */
             for (int k = 0; k < nd; k++) if (dumpat[k] == frame) {
                 memset(fb, 0xEE, sizeof fb);   /* garbage colour to catch unfilled pixels */
-                render_prep(&cam); render_frame(fb, &cam, objs, no);
+                render_prep(&cam, objs, no); render_frame(fb, &cam, objs, no);
                 memset(beam_tab, 0, sizeof beam_tab); memset(beam_lv, 0, sizeof beam_lv);
 #if GROUND_LIGHTS
                 beam_lvl = game_beam(beam_tab, beam_lv, &cam);

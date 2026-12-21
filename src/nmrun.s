@@ -1,111 +1,117 @@
 @ New map ground (NEWMAP builds): one row of pixels, the same picture as nm_run in render.c.
 @ void nm_run_a(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, u32 lanes)
-@ Map point (u, v): 1 m = 1 << 20; a 2 m cell is u >> 21. Each pixel is one halfword: palette base * 0x0101
-@ plus the fog/dither pair pp (low half for even pixels from p, high half for odd: ror #16).
+@ Map point (u, v): 1 m = 1 << 20; a 2 m cell is u >> 21. Mode 4 VRAM duplicates byte stores
+@ across a halfword. Add fog/dither pp before storing (low half for even pixels, high for odd).
 @
 @ Registers in the pixel loops:
 @   r0 p, r1 e, r2 du = u - cell floor, r3 dv, r4 su, r5 sv, r6 pp (low half = the pixel at cell entry),
-@   r7 colour pair (background) or lat (segment), r8 dlat, r9 zone table (middle), r10/r11 cell floors.
+@   r7 colour (background) or lat (segment), r8 dlat, r9 zone table (middle), r10/r11 cell floors.
 @ A pixel leaves its cell when du or dv (unsigned) reaches 2 m: both are tested with one cmp/cmpcc pair.
 @ In a segment's cells lat steps by dlat per pixel; it is recomputed at each cell entry from the value
 @ at the pixel where the segment was set up (lat0 + pixels * dlat: the same sum, so the same result).
-@ State (NmRS in render.c) lives in this function's stack frame; nm_chunk_ld and nm_seg_ld (C) fill it.
+@ State (NmRS in render.c) lives in this function's stack frame; See nm_seg_setup for the reference math.
     .syntax unified
     .section .iwram, "ax", %progbits
     .arm
     .align 2
     .global nm_run_a
+    .global nm_run_wide, nm_run_chk, nm_run_special
 
-    .equ RS_SU, 0
-    .equ RS_SV, 4
-    .equ RS_KEY, 8
-    .equ RS_CELLS, 12
-    .equ RS_LIST, 16
-    .equ RS_SEG, 20
-    .equ RS_LAT0, 24
-    .equ RS_DLAT, 28
-    .equ RS_P0, 32
-    .equ RS_LON0, 36
-    .equ RS_DLON, 40
-    .equ RS_ZT, 44
-    .equ RS_SB, 48
-    .equ RS_LANES, 53
-    .equ RS_SEGS, 56
-    .equ RS_U, 60
-    .equ RS_SIDX, 68                    @ the segment index of the last segment cell; + 0x10000 once a
-                                        @ background cell has reused r7-r9 since (then reload them)
-    .equ FR, 76                         @ 9 pushed registers + 76 = 112 bytes: the stack stays 8-byte aligned
+    .equ RS_SEG, 0
+    .equ RS_LAT0, 4
+    .equ RS_DLAT, 8
+    .equ RS_P0, 12
+    .equ RS_LON0, 16
+    .equ RS_DLON, 20
+    .equ RS_ZT, 24
+    .equ RS_SB, 28
+    .equ RS_XW, 30                      @ crosswalk piece: bit 0 end a, bit 1 end b, bit 2 far rows (dither), bit 7 set up
+    .equ RS_LANES, 31
+    .equ RS_LA, 32                      @ lon where end a's crosswalk band starts
+    .equ RS_LB, 36                      @ ... end b's (counted backwards)
+    .equ RS_AW, 40                      @ |lat| below this is asphalt
+    .equ RS_SHLO, 44                    @ shaded lat lo..hi (white paint there takes the shade colour)
+    .equ RS_SHHI, 48
+    .equ RS_E, 52                       @ the row's real end (r1 can stop short at a crosswalk band edge)
+    .equ RS_A, 76                       @ near pair rows: lat of the row below minus this row's, at RS_P0, less (RS_P0 >> 1) * RS_B
+    .equ RS_B, 80                       @ ... and its change per column
+    .equ FR, 84                         @ 9 pushed registers + 84 = 120 bytes, 8-byte aligned (nmxw.s uses 56..75)
     .equ CELL, 0x200000
 
 nm_run_a:
     push    {r4-r11, lr}
-    ldr     r4, [sp, #36]
-    ldr     r5, [sp, #40]
-    ldr     r6, [sp, #44]
-    ldr     r12, [sp, #48]
+    add     lr, sp, #36
+    ldmia   lr, {r4-r6, r12}
     sub     sp, sp, #FR
+    str     r1, [sp, #RS_E]
     cmp     r0, r1
     bhs     .Ldone
-    str     r4, [sp, #RS_SU]
-    str     r5, [sp, #RS_SV]
     strb    r12, [sp, #RS_LANES]
-    mvn     r12, #0
-    str     r12, [sp, #RS_KEY]
-    str     r12, [sp, #RS_SIDX]             @ -1: no segment yet
+    @ For two-row spans preserve the flag across halfword rotations.
+    tst     r6, #0x80000000
+    movne   r6, #0x80000000
+    orrne   r6, r6, #0x8000
     mov     r12, #0
     str     r12, [sp, #RS_SEG]
-    ldr     r12, =nm_segs_p
-    ldr     r12, [r12]
-    str     r12, [sp, #RS_SEGS]
-    mov     r10, #0                     @ floors 0: du, dv hold the whole u, v until the first cell entry
-    mov     r11, #0
-    b       .Lcell
+    b       .Llookup
 
-.Lodd:                                  @ the next pixel takes the high half of pp
+.Lodd:
     mov     r6, r6, ror #16
-.Lchk:                                  @ left the cell or reached the end of the row
+nm_run_chk:
+.Lchk:
     cmp     r0, r1
     bhs     .Ldone
-
-@ ---- a new cell at pixel r0 (r6 low half belongs to it)
-.Lcell:
+.Lchk2:
+    bic     r10, r10, #7
     add     r2, r2, r10
     add     r3, r3, r11
-    mov     r10, r2, lsr #21
-    mov     r10, r10, lsl #21
-    sub     r2, r2, r10
-    mov     r11, r3, lsr #21
-    mov     r11, r11, lsl #21
-    sub     r3, r3, r11
-    cmp     r10, #0xC0000000            @ NM_UNITS << 16: off the map is water
-    cmpcc   r11, #0xC0000000
-    movcs   r12, #0x81
-    bcs     .Lbg
-    mov     lr, r11, lsr #26
+.Llookup:
+    @ Keep absolute coordinates until we know the cell size.
+    cmp     r2, #0xC0000000
+    cmpcc   r3, #0xC0000000
+    bcs     .Lwater
+    @ Shared 4x4 tiles. Byte offset of the tile ID is ty*768 + tx*2.
+    mov     lr, r3, lsr #23
     add     lr, lr, lr, lsl #1
-    mov     r12, r10, lsr #26
-    add     r12, r12, lr, lsl #4        @ chunk key = cy * 48 + cx
-    ldr     lr, [sp, #RS_KEY]
+    ldr     r12, =nm_blob+NM_OFF_GROUND_INDEX
+    add     lr, r12, lr, lsl #8
+    add     lr, lr, r2, lsr #23
+    add     lr, lr, r2, lsr #23
+    ldrh    lr, [lr]
+    add     r12, r12, #0x48000
+    tst     lr, #0x8000
+    bne     .Lwhole
+    add     r12, r12, lr, lsl #5
+    and     lr, r3, #0x00600000
+    add     r12, r12, lr, lsr #18
+    and     lr, r2, #0x00600000
+    add     r12, r12, lr, lsr #20
+    ldrh    r12, [r12]
+    tst     r12, #0x8000
+    bne     .Lbg
+    tst     r12, #0x4000
+    bne     .Lquadrant
+    .macro local_xy shift, width
+    mov     r10, r2, lsr #\shift
+    mov     r11, r3, lsr #\shift
+    sub     r2, r2, r10, lsl #\shift
+    sub     r3, r3, r11, lsl #\shift
+    mov     r10, r10, lsl #\shift
+    mov     r11, r11, lsl #\shift
+    orr     r10, r10, #\width
+    .endm
+    local_xy 21,1
+.Lroad:
+    ldr     lr, =nm_blob+NM_OFF_SEGS
+    add     r12, lr, r12, lsl #4        @ the segment
+    ldr     lr, [sp, #RS_SEG]
     cmp     r12, lr
-    blne    .Lchunk
-    ldr     r12, [sp, #RS_CELLS]
-    and     lr, r11, #0x03E00000
-    add     r12, r12, lr, lsr #16       @ + ((v >> 21) & 31) << 5
-    and     lr, r10, #0x03E00000
-    ldrb    r12, [r12, lr, lsr #21]     @ + ((u >> 21) & 31)
-    cmp     r12, #127
-    bhs     .Lbg
-    ldr     lr, [sp, #RS_LIST]
-    add     r12, lr, r12, lsl #1
-    ldrh    r12, [r12]                  @ the segment's index
-    ldr     lr, [sp, #RS_SIDX]
-    cmp     r12, lr                     @ same segment as the last cell, and no background cell since:
-    beq     .Lseg0                      @ r7 (stepped every pixel), r8 and r9 still hold its values
-    eor     lr, lr, r12
-    cmp     lr, #0x10000
-    str     r12, [sp, #RS_SIDX]
-    bne     .Lsegnew                    @ another segment; else the same one after a background cell
+    beq     .Lwide                      @ same segment, registers still live
+    bic     lr, lr, #3                  @ background (bit 0) or crosswalk (bit 1) tag: reload saved state
+    cmp     r12, lr
+    bne     .Lsegnew
 .Lsegload:
+    str     r12, [sp, #RS_SEG]
     ldr     r8, [sp, #RS_DLAT]
     ldr     r9, [sp, #RS_ZT]
     ldr     r12, [sp, #RS_P0]
@@ -113,80 +119,359 @@ nm_run_a:
     mov     r12, r12, asr #1
     ldr     lr, [sp, #RS_LAT0]
     mla     r7, r12, r8, lr             @ lat at this pixel
+#if NM_XWALK
+    ldrb    lr, [sp, #RS_XW]
+    cmp     lr, #0
+    ldrne   pc, =nm_xwgo                @ a crosswalk piece (nmxw.s, in VRAM)
+#endif
 
 @ ---- segment pixels, unrolled by two for the fog phase. Zone codes < 0x80 are palette bases, codes
-@ 0xF0.. (negative as signed bytes) are resolved by .Lspecial. The cell test and the end of the row
+@ 0xF0.. are resolved by .Lspecial. Bitmap VRAM replicates each byte store
+@ to both pixels of the aligned halfword, just like the wall renderer. The cell test and the end of the row
 @ share one flag test (carry: left the cell, or reached e).
-.Lseg0:
-    mov     r12, r7, asr #17
-    ldrsb   r12, [r9, r12]
-    orrs    r12, r12, r12, lsl #8
-    blmi    .Lspecial
+nm_run_wide:
+.Lwide:
+    cmp     r6, #0
+    bmi     .Lpairwide
+.Lsingle:
+    @ Check the next group's first pixel. Monotone coordinates mean
+    @ that all four samples fit and we can advance without a second test.
+    add     r12, r2, r4, lsl #2
+    add     lr, r3, r5, lsl #2
+    cmp     r12, r10, lsl #21
+    cmpcc   lr, r10, lsl #21
+    add     r12, r0, #8
+    cmpcc   r12, r1
+    bcs     .Lseg0
+    .rept 2
+    ldrb    r12, [r9, r7, asr #17]
+    cmp     r12, #0x80
+    blhs    .Ldet1e
     add     r12, r12, r6
-    strh    r12, [r0], #2
+    strb    r12, [r0], #2
+    add     r7, r7, r8
+    ldrb    r12, [r9, r7, asr #17]
+    cmp     r12, #0x80
+    blhs    .Ldet1o
+    add     r12, r12, r6, ror #16
+    strb    r12, [r0], #2
+    add     r7, r7, r8
+    .endr
+    add     r2, r2, r4, lsl #2
+    add     r3, r3, r5, lsl #2
+    b       .Lsingle
+.Lseg0:
+    ldrb    r12, [r9, r7, asr #17]
+    cmp     r12, #0x80
+    blhs    .Ldet1e
+    add     r12, r12, r6
+    strb    r12, [r0], #2
     add     r7, r7, r8
     add     r2, r2, r4
     add     r3, r3, r5
-    cmp     r2, #CELL
-    cmpcc   r3, #CELL
+    cmp     r2, r10, lsl #21
+    cmpcc   r3, r10, lsl #21
     cmpcc   r0, r1
     bcs     .Lodd
-    mov     r12, r7, asr #17
-    ldrsb   r12, [r9, r12]
-    orrs    r12, r12, r12, lsl #8
-    blmi    .Lspecial
+    ldrb    r12, [r9, r7, asr #17]
+    cmp     r12, #0x80
+    blhs    .Ldet1o
     add     r12, r12, r6, ror #16
-    strh    r12, [r0], #2
+    strb    r12, [r0], #2
     add     r7, r7, r8
     add     r2, r2, r4
     add     r3, r3, r5
-    cmp     r2, #CELL
-    cmpcc   r3, #CELL
+    cmp     r2, r10, lsl #21
+    cmpcc   r3, r10, lsl #21
     cmpcc   r0, r1
     bcc     .Lseg0
     b       .Lchk
 
-@ ---- background or junction cell: code in r12
-.Lsegnew:
-    ldr     lr, [sp, #RS_SEGS]
-    add     r12, lr, r12, lsl #4        @ the segment
-    bl      .Lsegld
-    b       .Lsegload
+.Lpairwide:
+    @ Check the next group's first pixel. Monotone coordinates mean
+    @ that all eight samples fit and we can advance without a second test.
+    add     r12, r2, r4, lsl #3
+    add     lr, r3, r5, lsl #3
+    cmp     r12, r10, lsl #21
+    cmpcc   lr, r10, lsl #21
+    add     r12, r0, #16
+    cmpcc   r12, r1
+    bcs     .Lpair0
+    .rept 4
+    ldrb    r12, [r9, r7, asr #15]
+    cmp     r12, #0x80
+    blhs    .Ldetail
+    strb    r12, [r0, #240]
+    strb    r12, [r0], #2
+    add     r7, r7, r8
+    ldrb    r12, [r9, r7, asr #15]
+    cmp     r12, #0x80
+    blhs    .Ldetail
+    strb    r12, [r0, #240]
+    strb    r12, [r0], #2
+    add     r7, r7, r8
+    .endr
+    add     r2, r2, r4, lsl #3
+    add     r3, r3, r5, lsl #3
+    b       .Lpairwide
+.Lpair0:
+    ldrb    r12, [r9, r7, asr #15]
+    cmp     r12, #0x80
+    blhs    .Ldetail
+    strb    r12, [r0, #240]
+    strb    r12, [r0], #2
+    add     r7, r7, r8
+    add     r2, r2, r4
+    add     r3, r3, r5
+    cmp     r2, r10, lsl #21
+    cmpcc   r3, r10, lsl #21
+    cmpcc   r0, r1
+    bcc     .Lpair0
+    b       .Lchk
 
-.Lbg:
-    ldr     r8, [sp, #RS_SIDX]          @ r7-r9 are reused here: the next segment cell reloads them
-    orr     r8, r8, #0x10000
-    str     r8, [sp, #RS_SIDX]
+@ Mid rows: a column at an edge (bit 7, nm_zs level 1) takes two samples, one per physical pixel, at
+@ lat -+ dlat / 4; a sample on a special code takes the centre colour. The fog (r6's half for this
+@ column: e even, o odd) goes on both bytes and the halfword replaces the caller's add and byte store.
+.Ldet1o:
+    cmp     r12, #0xF0
+    bhs     .Lspecial
+    push    {r2, r3}
+    mov     r2, r6, lsr #16
+    b       1f
+.Ldet1e:
+    cmp     r12, #0xF0
+    bhs     .Lspecial
+    push    {r2, r3}
+    mov     r2, r6, lsl #16
+    mov     r2, r2, lsr #16
+1:  and     r12, r12, #0x7F
+    sub     r3, r7, r8, asr #2
+    ldrb    r3, [r9, r3, asr #17]
+    cmp     r3, #0xF0
+    movhs   r3, r12
+    add     r2, r2, r3                  @ left pixel (+ its fog in both bytes)
+    add     r3, r7, r8, asr #2
+    ldrb    r3, [r9, r3, asr #17]
+    cmp     r3, #0xF0
+    movhs   r3, r12
+    bic     r3, r3, #0x80
+    add     r2, r2, r3, lsl #8
+    bic     r2, r2, #0x80               @ the left sample's bit 7 (the fog never carries into it)
+    strh    r2, [r0], #2
+    pop     {r2, r3}
+    add     pc, lr, #8
+
+@ High contrast edges (paint and kerb, road_detail bit 7) take two samples, the two physical pixels,
+@ for this row and, with the lat of the row below (RS_A, RS_B), two more for it. A sample that lands on
+@ a code needing .Lspecial takes the centre colour (row below: this row's pixel above it).
+.Ldetail:
+    cmp     r12, #0xF0
+    bhs     .Lspecial
+    push    {r2, r3}
+    and     r2, r12, #0x7F
+    sub     r12, r7, r8, asr #2
+    ldrb    r12, [r9, r12, asr #15]
+    add     r6, r7, r8, asr #2
+    ldrb    r6, [r9, r6, asr #15]
+    cmp     r12, #0xF0
+    movhs   r12, r2
+    cmp     r6, #0xF0
+    movhs   r6, r2
+    orr     r12, r12, r6, lsl #8
+    bic     r12, r12, #0x8000
+    bic     r12, r12, #0x80
+    mov     r2, r0, lsr #1
+    ldr     r3, [sp, #8+RS_B]
+    ldr     r6, [sp, #8+RS_A]
+    mla     r6, r3, r2, r6
+    add     r6, r6, r7                  @ lat of the row below
+    sub     r3, r6, r8, asr #2
+    ldrb    r3, [r9, r3, asr #15]
+    add     r6, r6, r8, asr #2
+    ldrb    r6, [r9, r6, asr #15]
+    cmp     r3, #0xF0
+    andhs   r3, r12, #0xFF
+    cmp     r6, #0xF0
+    movhs   r6, r12, lsr #8
+    orr     r3, r3, r6, lsl #8
+    bic     r3, r3, #0x8000
+    bic     r3, r3, #0x80
+    strh    r3, [r0, #240]
+    strh    r12, [r0], #2
+    pop     {r2, r3}
+    mov     r6, #0x80000000
+    orr     r6, r6, #0x8000
+    add     pc, lr, #8                  @ replace both replicated byte stores
+
+@ r10 bits 0..2 hold the span width in cells. Shifting by 21
+@ drops the aligned origin and folds the width into each limit test.
+.Lquadrant:
+    bic     r12, r12, #0x4000
+    local_xy 22,2
+    b       .Lroad
+.Lwhole:
+    bic     r12, lr, #0x8000
+    local_xy 23,4
+    b       .Lroad
+
+@ ---- First sample of a new segment. Keep the Q14 dot products in 64 bits.
+.Lsegnew:
+    str     r12, [sp, #RS_SEG]
+    str     r0, [sp, #RS_P0]
+    bic     lr, r10, #7
+    add     r7, r2, lr
+    add     r8, r3, r11
+    push    {r0-r3,r6,lr}
+    ldmia   r12, {r0-r2,r6}             @ midpoint, direction, class, sides and chainage
+    @ The two verges share a shade, except on the golf course.
+    mov     r12, r7, lsr #21
+    ldr     lr, =0x9E3779B1
+    mul     r3, lr, r12
+    mov     r12, r8, lsr #21
+    ldr     lr, =0x85EBCA77
+    mul     r12, lr, r12
+    eor     r3, r3, r12
+    mov     r3, r3, lsr #31
     ldr     lr, =nm_pal8
-    cmp     r12, #127
-    ldrbeq  r7, [lr, #7]                @ junction asphalt: no shading
-    beq     .Lbgc
+    and     r12, r6, #7
+    ldrb    r12, [lr, r12]
+    add     r12, r12, r3
+    strb    r12, [sp, #24+RS_SB+1]
+    mov     r12, r6, lsr #8
     and     r12, r12, #7
-    ldrb    r7, [lr, r12]
-    cmp     r12, #4                     @ golf fairway: diagonal mowing stripes 4 m wide
-    beq     .Lstripe
-    cmp     r12, #6                     @ golf green and tee: even, no shading
-    beq     .Lbgc
+    cmp     r12, #4
+    addeq   r3, r7, r8
+    moveq   r3, r3, lsr #22
+    andeq   r3, r3, #1
+    ldrb    r12, [lr, r12]
+    add     r12, r12, r3
+    strb    r12, [sp, #24+RS_SB]
+    sub     r7, r7, r0, lsl #16
+    mov     r0, r0, lsr #16
+    sub     r8, r8, r0, lsl #16
+    mov     r0, r1, lsl #16
+    mov     r0, r0, asr #16             @ tx
+    mov     r1, r1, asr #16
+    smull   r3, lr, r7, r0
+    smlal   r3, lr, r8, r1
+    mov     r3, r3, lsr #14
+    orr     r3, r3, lr, lsl #18
+    mov     r6, r6, lsr #16
+    add     r3, r3, r6, lsl #16
+    str     r3, [sp, #24+RS_LON0]
+    smull   r3, lr, r4, r0
+    smlal   r3, lr, r5, r1
+    mov     r3, r3, lsr #14
+    orr     r3, r3, lr, lsl #18
+    str     r3, [sp, #24+RS_DLON]
+    rsb     r1, r1, #0                  @ -ty
+    smull   r3, lr, r7, r1
+    smlal   r3, lr, r8, r0
+    mov     r7, r3, lsr #14
+    orr     r7, r7, lr, lsl #18
+    smull   r3, lr, r4, r1
+    smlal   r3, lr, r5, r0
+    mov     r8, r3, lsr #14
+    orr     r8, r8, lr, lsl #18
+    @ near pair rows: how the row below's lat differs (nm_d1, set by draw_ground; render.c nm_run is the
+    @ reference): A at this pixel, B per column. Only .Ldetail (edge pairs) uses it.
+    ldrb    r3, [sp, #24+RS_LANES]
+    cmp     r3, #2
+    bne     2f
+    str     r2, [sp, #24+RS_A]          @ park the class
+    add     lr, sp, #24+RS_LAT0
+    stmia   lr, {r7, r8}                @ park lat0, dlat
+    ldr     lr, =nm_d1
+    ldmia   lr, {r2, r3, r7, r8}        @ DuK, DvK, Dsu, Dsv
+    ldr     lr, [sp, #24+RS_P0]
+    mov     lr, lr, lsr #1
+    mla     r2, lr, r7, r2              @ Du here
+    mla     r3, lr, r8, r3              @ Dv here
+    mov     r2, r2, asr #6
+    mov     r3, r3, asr #6
+    mul     r6, r2, r1                  @ (Du >> 6) * -ty
+    mla     r6, r3, r0, r6
+    mov     r6, r6, asr #8              @ A
+    mov     r7, r7, asr #6
+    mov     r8, r8, asr #6
+    mul     lr, r7, r1
+    mla     lr, r8, r0, lr
+    mov     lr, lr, asr #8              @ B
+    ldr     r7, [sp, #24+RS_P0]
+    mov     r7, r7, lsr #1
+    mul     r7, lr, r7
+    sub     r6, r6, r7                  @ stored as A - (P0 >> 1) * B: .Ldetail adds (p >> 1) * B
+    ldr     r2, [sp, #24+RS_A]
+    str     r6, [sp, #24+RS_A]
+    str     lr, [sp, #24+RS_B]
+    add     lr, sp, #24+RS_LAT0
+    ldmia   lr, {r7, r8}
+2:
+    ldrb    r0, [sp, #24+RS_LANES]
+    mov     r2, r2, lsr #24
+    cmp     r0, #2
+    ldreq   r9, =road_detail+1024
+    addeq   r9, r9, r2, lsl #11
+    ldrne   r9, =nm_zs+256
+    addne   r2, r2, r0
+    addne   r2, r2, r0, lsl #2
+    addne   r9, r9, r2, lsl #9
+    @ street details (gen_map.py street_details): a street in a building's shadow reads a shaded copy of
+    @ its zone table (zones.bin); a crosswalk piece goes on to nm_xwgo (nmxw.s), which sets up its bands
+    ldr     r12, [sp, #24+RS_SEG]
+    ldr     lr, =nm_blob+NM_OFF_SEGS
+    sub     r3, r12, lr
+    ldr     lr, =nm_blob+NM_OFF_SEG_X
+    ldr     r3, [lr, r3, lsr #2]        @ variant | xwa << 16 | xwb << 24
+    movs    lr, r3, lsl #16
+    beq     1f
+    mov     lr, lr, lsr #16             @ variant
+    add     lr, lr, lr, lsl #1
+    ldr     r12, =nm_zones
+    add     lr, r12, lr, lsl #2
+    ldr     r9, [lr, r0, lsl #2]        @ middle of the table for this row's detail level
+    add     r9, r9, r12
+1:  mov     r1, #0
+    tst     r3, #0x00FF0000
+    orrne   r1, r1, #1
+    tst     r3, #0xFF000000
+    orrne   r1, r1, #2
+    strb    r1, [sp, #24+RS_XW]
+    pop     {r0-r3,r6,lr}
+    add     lr, sp, #RS_LAT0
+    stmia   lr, {r7,r8}
+    str     r9, [sp, #RS_ZT]
+#if NM_XWALK
+    ldrb    lr, [sp, #RS_XW]
+    cmp     lr, #0
+    ldrne   pc, =nm_xwgo
+#endif
+    b       .Lwide
+
+.Lwater:
+    ldr     lr, =nm_pal8
+    ldrb    r7, [lr, #1]
     ldr     lr, =0x9E3779B1             @ per-cell shade: ((u >> 21) * K1 ^ (v >> 21) * K2) >> 31
-    mov     r12, r10, lsr #21
+    mov     r12, r2, lsr #21
     mul     r8, lr, r12
     ldr     lr, =0x85EBCA77
-    mov     r12, r11, lsr #21
+    mov     r12, r3, lsr #21
     mul     r9, lr, r12
     eor     r8, r8, r9
     add     r7, r7, r8, lsr #31
+    b       .Lbgc
+.Lbg:
+    and     r7, r12, #255
 .Lbgc:
-    orr     r7, r7, r7, lsl #8
-    b       .Lbg0
-.Lstripe:
-    add     r12, r10, r11
-    mov     r12, r12, lsr #22
-    and     r12, r12, #1
-    add     r7, r7, r12
-    orr     r7, r7, r7, lsl #8
+    local_xy 21,1
+    ldr     r8, [sp, #RS_SEG]
+    orr     r8, r8, #1
+    str     r8, [sp, #RS_SEG]
+    cmp     r6, #0
+    bmi     .Lpairbg
 .Lbg0:
     add     r12, r7, r6
-    strh    r12, [r0], #2
+    strb    r12, [r0], #2
     add     r2, r2, r4
     add     r3, r3, r5
     cmp     r2, #CELL
@@ -194,7 +479,7 @@ nm_run_a:
     cmpcc   r0, r1
     bcs     .Lodd
     add     r12, r7, r6, ror #16
-    strh    r12, [r0], #2
+    strb    r12, [r0], #2
     add     r2, r2, r4
     add     r3, r3, r5
     cmp     r2, #CELL
@@ -203,32 +488,31 @@ nm_run_a:
     bcc     .Lbg0
     b       .Lchk
 
+.Lpairbg:
+    strb    r7, [r0, #240]
+    strb    r7, [r0], #2
+    add     r2, r2, r4
+    add     r3, r3, r5
+    cmp     r2, #CELL
+    cmpcc   r3, #CELL
+    cmpcc   r0, r1
+    bcc     .Lpairbg
+    b       .Lchk
 .Ldone:
+    ldr     r12, [sp, #RS_E]
+    cmp     r0, r12
+    movlo   r1, r12                     @ stopped at a crosswalk band edge (nmxw.s): go on
+    blo     .Lchk2
     add     sp, sp, #FR
-    pop     {r4-r11, lr}
-    bx      lr
+    pop     {r4-r11, pc}
 
-@ ---- zone codes 0xF0.. : side surfaces and dashes (r12 in: code in the low byte, out: palette base * 0x0101)
-@ The side colours are worked out on first use (0 = not yet; nm_sb_get in render.c): the side is the sign of
-@ lat (r7), as in the zone table (0xF0: lat >= 0).
+@ ---- zone codes 0xF0.. : side surfaces and dashes (r12 in: code in the low byte, out: palette index)
+nm_run_special:
 .Lspecial:
-    and     r12, r12, #0xFF
     cmp     r12, #0xF2
-    bhs     .Ldash
-    add     r12, r12, sp
-    ldrb    r12, [r12, #RS_SB - 0xF0]
-    cmp     r12, #0
-    orrne   r12, r12, r12, lsl #8
-    bxne    lr
-    push    {r0-r3, r12, lr}
-    add     r0, sp, #24
-    mov     r1, r7, lsr #31
-    bl      nm_sb_get
-    orr     r0, r0, r0, lsl #8
-    str     r0, [sp, #16]               @ comes back as r12
-    pop     {r0-r3, r12, lr}
-    bx      lr
-.Ldash:
+    addlo   r12, r12, sp
+    ldrblo  r12, [r12, #RS_SB - 0xF0]
+    bxlo    lr
     push    {r8, r9}
     ldr     r8, [sp, #8 + RS_P0]
     sub     r8, r0, r8
@@ -238,63 +522,11 @@ nm_run_a:
     ldr     r9, [sp, #8 + RS_LON0]
     add     r8, r8, r9                  @ lon at this pixel
     ldr     r9, =nm_pal8
-    tst     r8, #0x400000               @ 4 m on, 4 m off
-    ldrbne  r12, [r9, #7]
-    addeq   r12, r12, r9
-    ldrbeq  r12, [r12, #8 - 0xF2]
-    orr     r12, r12, r12, lsl #8
+    tst     r8, #0x400000               @ 4 m on, 4 m off: on colours at nm_pal8[8..11], off at [12..15]
+    addne   r12, r12, #4
+    add     r12, r12, r9
+    ldrb    r12, [r12, #8 - 0xF2]
     pop     {r8, r9}
     bx      lr
 
-@ ---- the chunk changed: key in r12
-.Lchunk:
-    push    {r0-r3, r12, lr}
-    add     r0, sp, #24
-    mov     r1, r12
-    bl      nm_chunk_ld
-    pop     {r0-r3, r12, lr}
-    bx      lr
-
-@ ---- the segment changed: segment in r12
-.Lsegld:
-    push    {r0-r3, r12, lr}
-    str     r0, [sp, #24 + RS_P0]
-    mov     r1, r12
-    add     r2, r2, r10
-    add     r3, r3, r11
-    add     r0, sp, #24
-    bl      nm_seg_ld
-    pop     {r0-r3, r12, lr}
-    bx      lr
     .ltorg
-
-@ void nm_copy2(u32 *d, int n, u32 k): the row below gets the same colours with its own fog offsets,
-@ d[i + 60] = d[i] + k for i < n (n >= 1; whole words, so no byte carries: see gen_span2)
-    .global nm_copy2
-nm_copy2:
-    push    {r4-r10}
-    subs    r1, r1, #8
-    blt     2f
-1:  ldmia   r0, {r3-r10}
-    add     r3, r3, r2
-    add     r4, r4, r2
-    add     r5, r5, r2
-    add     r6, r6, r2
-    add     r7, r7, r2
-    add     r8, r8, r2
-    add     r9, r9, r2
-    add     r10, r10, r2
-    add     r12, r0, #240
-    stmia   r12, {r3-r10}
-    add     r0, r0, #32
-    subs    r1, r1, #8
-    bge     1b
-2:  adds    r1, r1, #8
-    beq     3f
-4:  ldr     r3, [r0], #4
-    add     r3, r3, r2
-    str     r3, [r0, #236]
-    subs    r1, r1, #1
-    bne     4b
-3:  pop     {r4-r10}
-    bx      lr

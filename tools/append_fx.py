@@ -119,19 +119,26 @@ for k in range(4):
     v = 0.25 + 0.35 * n + 0.15 * (1 - yy / S)
     col = np.stack([v, v, v * 1.04], -1).astype(np.float32)
     add_image(col, mask, -S // 2, -S, int(0.03 * 16 * 256))
+# v2.11 flame ramp: exact palette colours (a plain nearest match turned the white-hot base into skin-tone peach)
+RAMP = np.array([(156, 41, 41), (206, 33, 41), (247, 41, 33), (255, 107, 58), (255, 214, 58), (247, 247, 247)], np.float32) / 255
+RAMP = np.array([pal[((tolab(c) - pal_lab[:NCOL - 1]) ** 2).sum(-1).argmin()] for c in RAMP], np.float32)
+def flame(heat, yy, xx):
+    """heat 0..1 -> ramp colour, ordered dither between neighbouring steps"""
+    v = np.clip(heat, 0, 1) * (len(RAMP) - 1) + (BAY[(yy.astype(int) & 3), (xx.astype(int) & 3)] - 0.5) * 0.9
+    return RAMP[np.clip(np.round(v).astype(int), 0, len(RAMP) - 1)]
 begin('FX_FIRE')                          # 4 flicker frames
 for k in range(4):
-    W_, H_ = 22, 30
+    W_, H_ = 24, 36
     yy, xx = np.mgrid[0:H_, 0:W_].astype(np.float32)
     n = noise2(H_, W_, 3)
     t = yy / H_                                   # 0 top .. 1 bottom
     half = (0.15 + 0.85 * t ** 0.6) * W_ / 2 * (0.75 + 0.35 * n)
     shape = np.abs(xx - W_ / 2 + 0.5) < half
     shape &= (n * 0.5 + t) > 0.35 + 0.05 * k
-    heat = np.clip(t * 1.1 + (1 - np.abs(xx - W_ / 2) / (W_ / 2)) * 0.5 - 0.3 + (n - 0.5) * 0.3, 0, 1)
-    col = np.stack([0.85 + 0.15 * heat, 0.12 + 0.8 * heat ** 1.6, 0.02 + 0.7 * np.clip(heat - 0.7, 0, 1) * 3], -1).astype(np.float32)
+    heat = np.clip(t * 1.15 + (1 - np.abs(xx - W_ / 2) / (W_ / 2)) * 0.55 - 0.32 + (n - 0.5) * 0.3, 0, 1)
+    col = flame(heat * 0.88, yy, xx)               # white only in the hottest core
     rng.random(7)
-    add_image(col, shape, -W_ // 2, -H_, int(0.035 * 16 * 256))
+    add_image(col, shape, -W_ // 2, -H_, int(0.05 * 16 * 256))   # 1.2 x 1.8 m (was 0.8 x 1.05 m)
 begin('FX_EXPL')                          # 6 frames: flash, fireball, rolling smoke
 for k in range(6):
     S = 24 + k * 10
@@ -141,11 +148,53 @@ for k in range(6):
     edge = 1 - r + (n - 0.5) * 0.5
     mask = edge > 0.02 + (0.25 * BAY[(yy.astype(int) & 3), (xx.astype(int) & 3)] if k >= 4 else 0)
     hot = np.clip(edge * (2.2 - k * 0.38), 0, 1)
-    fire = np.stack([np.ones_like(hot), 0.3 + 0.7 * hot, 0.1 + 0.85 * np.clip(hot - 0.5, 0, 1) * 2], -1)
+    fire = flame(0.25 + 0.75 * hot, yy, xx)
     smoke = np.stack([0.18 + 0.2 * n] * 3, -1)
-    mixw = np.clip((k - 1.5) / 3.5 + (1 - hot) * 0.6, 0, 1)[..., None] if k > 1 else np.zeros_like(hot)[..., None]
-    col = (fire * (1 - mixw) + smoke * mixw).astype(np.float32)
+    mixw = np.clip((k - 1.5) / 3.5 + (1 - hot) * 0.6, 0, 1) if k > 1 else np.zeros_like(hot)
+    smoky = mixw + (BAY[(yy.astype(int) & 3), (xx.astype(int) & 3)] - 0.5) * 0.5 > 0.5    # fire or smoke per pixel, no muddy blend
+    col = np.where(smoky[..., None], smoke, fire).astype(np.float32)
     add_image(col, mask, -S // 2, -S * 3 // 4, int(0.05 * 16 * 256))
+def beam(c, W_=24, H_=120, RH=7, core=None, rimc=None, ringc=None):
+    """a light column: steady checkerboard body (no noisy dither), solid rims, a glowing ring on the ground"""
+    c = np.array(c, np.float32)
+    H = H_ + RH // 2 + 1
+    j, i = np.mgrid[0:H, 0:W_]
+    xr = np.abs(i - W_ / 2 + 0.5) / (W_ / 2)
+    t = j / H_                                           # 0 top .. 1 ground
+    body = (j < H_) & (xr <= 1.0)
+    chk = ((i + j) & 1) == 0
+    sparse = ((i & 1) == 0) & ((j & 1) == 0)
+    m = body & np.where(t > 0.45, chk, np.where(t > 0.15, sparse, sparse & (((i + j) >> 1) & 1 == 0)))
+    rim = body & (xr > 0.80) & (t > 0.25) & (chk | (t > 0.6))
+    m |= rim
+    col = np.zeros((H, W_, 3), np.float32); col[:] = c * 0.85
+    col[xr < 0.45] = np.minimum(c * 1.15 + 0.15, 1) if core is None else core   # bright core
+    col[rim] = c * 0.65 if rimc is None else rimc
+    # the ring where it meets the ground
+    cy = H_ - 1
+    ex = (i - W_ / 2 + 0.5) / (W_ / 2); ey = (j - cy) / (RH / 2)
+    rr = np.sqrt(ex ** 2 + ey ** 2)
+    ring = (rr <= 1.0) & (rr > 0.62)
+    m |= ring
+    col[ring] = np.minimum(c * 1.2 + 0.25, 1) if ringc is None else ringc
+    col[ring & (j > cy)] = c * 0.9 if rimc is None else rimc                         # front of the ring a little darker
+    return col, m, -W_ // 2, -cy - 1
+begin('FX_BEAM')                          # v2.9 job and door markers: 0 yellow, 1 green (FX_MARKER's speckled beams stay unused)
+G = np.array((66, 156, 74), np.float32) / 255           # the sprite palette's brightest green: paler greens map to grey
+for c, kw in (((1.0, 0.82, 0.10), {}), (tuple(G * 0.92), dict(core=G, rimc=np.array((41, 82, 41), np.float32) / 255, ringc=G))):
+    col, m, ox, oy = beam(c, **kw)
+    add_image(col, m, ox, oy, int(0.035 * 16 * 256))
+begin('FX_TSMOKE')                        # v2.18 tyre smoke: 4 frames, low wide light puffs that grow and thin
+for k in range(4):
+    W_ = 26 + k * 8; H_ = int(W_ * 0.62)
+    yy, xx = np.mgrid[0:H_, 0:W_].astype(np.float32)
+    r = np.hypot((xx - W_ / 2 + 0.5) / (W_ / 2), (yy - H_ * 0.55) / (H_ * 0.55))
+    n = noise2(H_, W_, 4)
+    dens = np.clip((1 - r) * 1.7 + (n - 0.5) * 0.8, 0, 1) * (1.0 - k * 0.2)
+    mask = dens > BAY[(yy.astype(int) & 3), (xx.astype(int) & 3)] * 0.95 + 0.06
+    v = 0.74 + 0.16 * n + 0.08 * (1 - yy / H_)
+    col = np.stack([v, v * 0.99, v * 0.97], -1).astype(np.float32)
+    add_image(col, mask, -W_ // 2, -H_, int(0.03 * 16 * 256))
 print('rendered', len(table), flush=True)
 open(bfile, 'wb').write(blob)
 head, rest = csrc.split('const SprFrame spr_frames', 1)

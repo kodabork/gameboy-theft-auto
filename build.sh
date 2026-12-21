@@ -5,54 +5,83 @@
 set -e
 cd "$(dirname "$0")"
 mkdir -p build
-python3 tools/gen_tables.py src/tables.c
+python3 tools/gen_tables.py src/tables.c build/skyturn.bin
 [ -f build/terrain.bin ] && [ build/terrain.bin -nt tools/gen_terrain.py ] || python3 tools/gen_terrain.py build/terrain.bin src/terrain.c src/terrain.h
-[ -f build/tring.bin ] && [ build/tring.bin -nt build/terrain.bin ] && [ build/tring.bin -nt tools/pack_terrain.py ] || python3 tools/pack_terrain.py build/terrain.bin build/tring.bin
-[ -f build/laneside.bin ] && [ build/laneside.bin -nt build/terrain.bin ] && [ build/laneside.bin -nt tools/gen_lanez.py ] || python3 tools/gen_lanez.py build/terrain.bin build/lanering.bin build/laneside.bin
+# The new map is the default since v1.4; NEWMAP=0 ./build.sh builds the old grid map. gen_map.py writes the data and src/newmap_gen.h.
+NEWMAP=${NEWMAP:-1}; [ "$NEWMAP" = 0 ] && NEWMAP=
+# Only the grid map reads the coast ring, lane tables and old radar.
+GRID_O=
+if [ -z "$NEWMAP" ]; then
+    [ -f build/tring.bin ] && [ build/tring.bin -nt build/terrain.bin ] && [ build/tring.bin -nt tools/pack_terrain.py ] || python3 tools/pack_terrain.py build/terrain.bin build/tring.bin
+    [ -f build/laneside.bin ] && [ build/laneside.bin -nt build/terrain.bin ] && [ build/laneside.bin -nt tools/gen_lanez.py ] || python3 tools/gen_lanez.py build/terrain.bin build/lanering.bin build/laneside.bin
+    GRID_O="build/terrain_bin.o build/lanez_bin.o build/tring_bin.o"
+fi
 # next version: photoreal mesh cars and people, lit by a free CC0 street HDRI (art/hdri)
 export NEXT_ASSETS=1 CAR_PR=1 PEOPLE_PR=1 CAR_HDRI="${CAR_HDRI:-$PWD/art/hdri/wide_street_01_1k.hdr}"
 [ -x tools/raster ] && [ tools/raster -nt tools/raster.c ] || cc -O2 -o tools/raster tools/raster.c -lm
-[ -f build/textures.bin ] && [ build/textures.bin -nt tools/make_photo_textures.py ] && [ build/textures.bin -nt tools/signs.py ] || \
+[ -f build/textures.bin ] && [ build/textures.bin -nt tools/make_photo_textures.py ] && [ build/textures.bin -nt tools/signs.py ] && [ build/textures.bin -nt tools/sky_palette.py ] || \
     python3 tools/make_photo_textures.py art/cc0 src/textures.c src/textures.h build/textures_prev.png > /dev/null
-if [ -n "$REGEN_ASSETS" ] || [ ! -f build/assets.bin ]; then
+if [ -n "$REGEN_ASSETS" ] || [ ! -f build/assets.bin ] || [ tools/fleet.py -nt build/assets.bin ] || [ tools/mh_street.py -nt build/assets.bin ] || [ tools/make_assets.py -nt build/assets.bin ] || [ tools/tree_light.py -nt build/assets.bin ]; then
     python3 tools/make_assets.py src/assets.c build/assets.bin
     python3 tools/append_props.py src/assets.c src/assets.h build/assets.bin
     python3 tools/append_fx.py src/assets.c src/assets.h build/assets.bin
+    python3 tools/tree_light.py src/assets.c src/assets.h build/assets.bin
 fi
-[ -f build/sprpack.bin ] && [ build/sprpack.bin -nt build/assets.bin ] && [ build/sprpack.bin -nt tools/make_pack.py ] || python3 tools/make_pack.py src/assets.c build/assets.bin build/sprpack.bin > /dev/null
-# The new map is the default since v1.4; NEWMAP=0 ./build.sh builds the old grid map. gen_map.py writes the data and src/newmap_gen.h.
-NEWMAP=${NEWMAP:-1}; [ "$NEWMAP" = 0 ] && NEWMAP=
+# Keep scratch files separate: material masks refer to unshared columns.
+if [ ! -f build/finished.raw ] || [ ! -f build/sprpack.bin ] || [ ! -f build/mods.bin ] || [ ! -f build/packed.stamp ] ||
+   [ build/assets.bin -nt build/packed.stamp ] || [ tools/make_pack.py -nt build/packed.stamp ] ||
+   [ tools/car_finish.py -nt build/packed.stamp ] || [ tools/make_mods.py -nt build/packed.stamp ] || [ tools/share_columns.py -nt build/packed.stamp ] ||
+   [ tools/pack_masks.py -nt build/packed.stamp ]; then
+    python3 tools/make_pack.py src/assets.c build/assets.bin build/columns.raw
+    python3 tools/make_mods.py src/assets.c build/columns.raw build/masks.raw build/finished.raw
+    python3 tools/share_columns.py src/assets.h build/finished.raw build/masks.raw build/sprpack.bin build/masks.shared
+    python3 tools/pack_masks.py build/masks.shared build/mods.bin
+    touch build/packed.stamp
+fi
+if [ ! -f build/chase.bin ] || [ build/finished.raw -nt build/chase.bin ] || [ tools/chase_views.py -nt build/chase.bin ]; then
+    python3 tools/chase_views.py src/assets.c build/finished.raw build/chase.bin
+fi
 NM_O=
 if [ -n "$NEWMAP" ]; then
     EXTRA_CF="$EXTRA_CF -DNEWMAP"
     HILLS_AS="-Wa,-defsym,NEWMAP=1"
     mkdir -p build/newmap
     [ -f build/newmap/newmap.bin ] && [ build/newmap/newmap.bin -nt tools/gen_map.py ] && [ build/newmap/newmap.bin -nt tools/make_golf.py ] || python3 tools/gen_map.py build/newmap src/newmap_gen.h > build/newmap/gen.log
+    # shaded zone tables for streets in a building's shadow (read by nmrun.s from ROM)
+    if [ ! -f build/newmap/zones.bin ] || [ build/newmap/newmap.bin -nt build/newmap/zones.bin ] || [ tools/make_zones.c -nt build/newmap/zones.bin ] || [ src/nmzones.h -nt build/newmap/zones.bin ] || [ src/engine.h -nt build/newmap/zones.bin ]; then
+        cc -DHOST -DNEWMAP -Isrc -O1 -w -o build/make_zones tools/make_zones.c && build/make_zones build/newmap/newmap.bin build/newmap/zones.bin
+    fi
     # the golf minigame's course (Gull Island; gen_map paints the same course into the map)
     [ src/golf_course.h -nt tools/make_golf.py ] || python3 tools/make_golf.py build/golf src/golf_course.h > /dev/null
-    NM_O="build/newmap.o build/newmap_bin.o build/nmrun.o"
+    NM_O="build/newmap.o build/newmap_bin.o build/nmrun.o build/nmxw.o"
 fi
-CF="$EXTRA_CF -g --target=arm-none-eabi -mcpu=arm7tdmi -mfloat-abi=soft -O2 -ffreestanding -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-stack-protector -Wall -Wno-unused-function"
+CF="$EXTRA_CF -g --target=arm-none-eabi -mcpu=arm7tdmi -mfloat-abi=soft -O2 -fomit-frame-pointer -ffreestanding -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-stack-protector -Wall -Wno-unused-function"
 python3 tools/make_logo.py src/assets.c src/logo.c build/logo_preview.png > /dev/null
 python3 tools/make_portraits.py src/assets.c src/portraits.c > /dev/null
-[ src/interiors.c -nt tools/make_interiors.py ] && [ src/interiors.c -nt src/assets.c ] || python3 tools/make_interiors.py src/assets.c src/interiors.c build/interiors_preview.png > /dev/null
+[ src/interiors.c -nt tools/golf_sprite.py ] && [ src/interiors.c -nt tools/make_interiors.py ] && [ src/interiors.c -nt src/assets.c ] || python3 tools/make_interiors.py src/assets.c src/interiors.c build/interiors_preview.png > /dev/null
 [ src/hudart.c -nt tools/make_hudart.py ] || python3 tools/make_hudart.py src/hudart.c src/hudart.h build/hudart_prev.png > /dev/null
 for f in game world tables gba_main libc assets hud terrain logo portraits interiors minigames minigame_art club_art textures hudart; do clang $CF $ROMOPT -mthumb -c src/$f.c -o build/$f.o; done
-[ -n "$NEWMAP" ] && clang $CF $ROMOPT -mthumb -c src/newmap.c -o build/newmap.o && clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/newmap.s -o build/newmap_bin.o && clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/nmrun.s -o build/nmrun.o
+[ -n "$NEWMAP" ] && clang $CF $ROMOPT -mthumb -c src/newmap.c -o build/newmap.o && clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/newmap.s -o build/newmap_bin.o && clang --target=arm-none-eabi -mcpu=arm7tdmi -x assembler-with-cpp -include src/newmap_gen.h -c src/nmrun.s -o build/nmrun.o && clang --target=arm-none-eabi -mcpu=arm7tdmi -x assembler-with-cpp -include src/newmap_gen.h -c src/nmxw.s -o build/nmxw.o
 for f in render collide sound; do clang $CF -marm -c src/$f.c -o build/$f.o; done
 for f in crt0 divmod assets_bin; do :; done
 clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/crt0.s -o build/crt0.o
 clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/divmod.s -o build/divmod.o
-clang --target=arm-none-eabi -mcpu=arm7tdmi $HILLS_AS -c src/vfill.s -o build/vfill.o && clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/wallcol.s -o build/wallcol.o
+clang --target=arm-none-eabi -mcpu=arm7tdmi $HILLS_AS -c src/vfill.s -o build/vfill.o && clang --target=arm-none-eabi -mcpu=arm7tdmi $HILLS_AS -c src/wallcol.s -o build/wallcol.o
 HILLS_O=build/hills.o                                   # hills are on unless EXTRA_CF has -DNO_HILLS
 case "$EXTRA_CF" in *NO_HILLS*) HILLS_O= ;; *) clang --target=arm-none-eabi -mcpu=arm7tdmi $HILLS_AS -c src/hills.s -o build/hills.o ;; esac
-clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/terrain.s -o build/terrain_bin.o
-clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/lanez.s -o build/lanez_bin.o
-clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/tring.s -o build/tring_bin.o
+if [ -n "$GRID_O" ]; then
+    for f in terrain lanez tring; do
+        clang --target=arm-none-eabi -mcpu=arm7tdmi -c "src/$f.s" -o "build/${f}_bin.o"
+    done
+fi
 clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/textures.s -o build/textures_bin.o
 clang --target=arm-none-eabi -mcpu=arm7tdmi -c src/sprpack.s -o build/sprpack_bin.o
 ld.lld -T src/gba.ld -o build/steelharbor.elf build/crt0.o build/vfill.o build/wallcol.o $HILLS_O build/gba_main.o build/game.o build/world.o \
-    build/render.o build/tables.o build/divmod.o build/libc.o build/assets.o build/sound.o build/hud.o build/collide.o build/terrain.o build/terrain_bin.o build/lanez_bin.o build/tring_bin.o build/logo.o build/portraits.o build/interiors.o build/minigames.o build/minigame_art.o build/club_art.o build/textures.o build/textures_bin.o build/hudart.o build/sprpack_bin.o $NM_O
+    build/render.o build/tables.o build/divmod.o build/libc.o build/assets.o build/sound.o build/hud.o build/collide.o build/terrain.o $GRID_O build/logo.o build/portraits.o build/interiors.o build/minigames.o build/minigame_art.o build/club_art.o build/textures.o build/textures_bin.o build/hudart.o build/sprpack_bin.o $NM_O
+if command -v llvm-objdump >/dev/null 2>&1; then python3 tools/check_vram.py build/steelharbor.elf; fi
 llvm-objcopy -O binary build/steelharbor.elf build/steelharbor.gba
 python3 tools/fixrom.py build/steelharbor.gba "$LOGO_ROM"
+# crash guard: no write to the EWRAM timing register (0x04000800) unless a test build asked for it
+case "$EXTRA_CF" in *ALLOW_FAST_MEMORY*) ;; *)
+    python3 -c "import struct,sys; d=open('build/steelharbor.gba','rb').read(); sys.exit('crash guard: ROM references the EWRAM timing register' if struct.pack('<I',0x04000800) in d else 0)" || exit 1 ;; esac
 echo "built build/steelharbor.gba"

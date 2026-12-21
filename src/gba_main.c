@@ -25,43 +25,132 @@ extern void irq_handler(void);
 #define PAGE1    ((u16 *)0x0600A000)
 
 EWRAM_BSS static Sprite sprs[MAX_SPRITES];
+/* Four tiles per iteration, leaving both HBlank DMA channels available. */
+static __attribute__((noinline)) void copy_radar(const u32 *src)
+{
+    volatile u32 *dst = OBJ_TILES + 16*8;
+    for (int i = 0; i < 512; i += 32) {
+        __asm__ volatile(
+            ".rept 8\n"
+            "ldmia %0!, {r2-r5}\n"
+            "stmia %1!, {r2-r5}\n"
+            ".endr\n"
+            : "+l"(src), "+l"(dst) : : "r2","r3","r4","r5","memory");
+    }
+}
+
 volatile u8 flip_req;
+/* Frame pacing (v2.14, owner: "super choppy even though we hit 30fps"): frames used to show after 1, 2 or
+   3 VBlanks (60/30/20 fps mixed). The VBlank IRQ now shows a queued frame only when at least flip_min
+   VBlanks have passed since the last one (2 in 3D play, 1 on the 2D screens). */
+volatile u32 vbl_n, flip_vbl;
+volatile u8 flip_min = 2, flip_now;
+int vbl_decide(void)
+{
+    vbl_n++;
+    if (flip_req && vbl_n - flip_vbl >= flip_min) { flip_vbl = vbl_n; return 1; }
+    return 0;
+}
+/* v2.14 pacing, part 2: each frame picks how many VBlanks it will be shown after the last one (n) before
+   its game step runs, and the game moves by exactly n VBlanks of time. Before, the step was the time since
+   the last loop, which lagged the screen by a frame, so a 30-30-20 rhythm moved the world unevenly.
+   n is predicted from the last two frames' measured work (in scanlines, from vbl_n and VCOUNT). */
+static u32 now_lines(void)
+{
+    u32 v, l;
+    do { v = vbl_n; l = REG_VCOUNT; } while (v != vbl_n);
+    return v * 228 + (l >= 160 ? l - 160 : l + 68);
+}
+volatile u32 pace_work;
+#ifndef PACE_WIN
+#define PACE_WIN 20      /* frames looked back over */
+#endif
+#ifndef PACE_LOCK
+#define PACE_LOCK 6      /* this many 20 fps frames among them: switch to the 2-3 rhythm (v2.17: 6, was 4) */
+#endif
+#ifndef PACE_CALM
+#define PACE_CALM 15     /* frames that fit 30 fps with room to spare before going back (v2.17: 15, was 30) */
+#endif
+#ifndef PACE_ROOM
+#define PACE_ROOM 12     /* scanlines of room */
+#endif
+static u32 slow_hist; static int lock3, calm, alt;   /* last frame's measured work in scanlines (read by gbaprof WORKADDR) */
+static volatile u8 flipped_this_blank;
 /* buttons are latched at every VBlank, so a quick tap is never lost between game frames */
 volatile u16 key_seen;
 void key_latch(void) { key_seen |= (u16)(~REG_KEYINPUT & 0x03FF); }
 /* tells emulators and flash carts that this cartridge has 32 KB of battery SRAM */
 __attribute__((used, aligned(4))) const char sram_tag[] = "SRAM_V113";
 
-/* 3x5 glyphs: digits 0-9, then 'R', 'F' */
-static const u16 glyph[14] = {
-    075557, 022232, 071747, 071717, 055711, 074717, 074757, 071111, 075757, 075717,
-    075655, 074644, 077777, 070007,
+/* Six rows with single-pixel counters. These share the same 8x8
+   hardware tiles for the speedometer, FPS display and enter prompt. */
+static const u8 glyph[12][6] = {
+    {14,27,27,27,27,14}, {4,12,4,4,4,14}, {30,3,6,12,24,31},
+    {30,3,14,3,3,30}, {6,14,22,31,6,6}, {31,24,30,3,3,30},
+    {14,24,30,27,27,14}, {31,3,6,12,12,12}, {14,27,14,27,27,14},
+    {14,27,27,15,3,14}, {30,27,30,28,30,27}, {31,24,30,24,24,24}
 };
 
 static void make_tiles(void)
 {
-    for (int g = 0; g < 14; g++) {
+    for (int g = 0; g < 12; g++) {
         u8 px[8][8] = {{0}};
-        for (int y = 0; y < 5; y++)
-        for (int x = 0; x < 3; x++)
-            if ((glyph[g] >> ((4 - y) * 3 + (2 - x))) & 1) {
-                for (int oy = -1; oy <= 1; oy++)          /* dark outline */
-                for (int ox = -1; ox <= 1; ox++)
-                    if (!px[y + 2 + oy][x * 2 + 1 + ox]) px[y + 2 + oy][x * 2 + 1 + ox] = 2;
+        for (int y = 0; y < 6; y++)
+        for (int x = 0; x < 5; x++)
+            if (glyph[g][y] & (16 >> x)) {
+                for (int oy = 0; oy < 3; oy++)
+                for (int ox = 0; ox < 3; ox++)
+                    if (!px[y + oy][x + ox]) px[y + oy][x + ox] = 2;
+                px[y+1][x+1] = 1;
             }
-        for (int y = 0; y < 5; y++)
-        for (int x = 0; x < 3; x++)
-            if ((glyph[g] >> ((4 - y) * 3 + (2 - x))) & 1) { px[y + 2][x * 2 + 1] = 1; px[y + 2][x * 2 + 2] = 1; }
         for (int y = 0; y < 8; y++) {
             u32 row = 0;
             for (int x = 0; x < 8; x++) row |= (u32)px[y][x] << (x * 4);
             OBJ_TILES[g * 8 + y] = row;
         }
     }
-    PAL_OBJ[1] = 0x7FFF; PAL_OBJ[2] = 0x0842;
-    /* nitro bar tiles: 12 = full (cyan), 13 = empty frame */
-    for (int y = 0; y < 8; y++) { OBJ_TILES[12 * 8 + y] = (y >= 2 && y <= 5) ? 0x33333333 : 0x22222222; OBJ_TILES[13 * 8 + y] = (y >= 2 && y <= 5) ? 0x20000002 : 0x22222222; }
-    PAL_OBJ[3] = 0x7FE0 | 0x0000; PAL_OBJ[3] = (31 << 10) | (28 << 5) | 6;
+    PAL_OBJ[1] = 0x7FFF; PAL_OBJ[2] = 0x1461;
+    /* Speed units in the two free tiles just before the radar. */
+    static const char mph[5][16] = {
+        "#...# ###  #.#", "##.## #..# #.#", "#.#.# ###  ###",
+        "#...# #    #.#", "#...# #    #.#"
+    };
+    for (int y = 0; y < 8; y++) for (int half = 0; half < 2; half++) {
+        u32 bits = 0;
+        for (int x = 0; x < 8; x++) {
+            int i = x + 8*half;
+            int ink = y >= 1 && y <= 5 && i && mph[y-1][i-1] == '#';
+            bits |= (u32)(ink ? 4 : y == 7 ? 5 : 2) << (4*x);
+        }
+        OBJ_TILES[(14+half)*8+y] = bits;
+    }
+    /* Eight individually shaded boost cells. The dark inset stays visible
+       over pale road surfaces even with an empty tank. */
+    for (int y = 0; y < 8; y++) {
+        u32 fill = y == 2 ? 0x24444422 : y == 5 ? 0x22555552 : y == 3 ? 0x23333322 : 0x22333332;
+        OBJ_TILES[12 * 8 + y] = y >= 2 && y <= 5 ? fill : 0x22222222;
+        OBJ_TILES[13 * 8 + y] = y >= 2 && y <= 5 ? 0x26666662 : 0x22222222;
+    }
+    PAL_OBJ[3] = (31 << 10) | (28 << 5) | 6;
+    PAL_OBJ[4] = (31 << 10) | (31 << 5) | 20;
+    PAL_OBJ[5] = (22 << 10) | (15 << 5) | 2;
+    PAL_OBJ[6] = (10 << 10) | (6 << 5) | 4;
+    /* The final nine colours of bank zero are reserved for the gauges. */
+    static const u16 gauge_pal[] = {
+        0x39ff, 0x14fe, 0x0c74, 0x6ef2, 0x1bff, 0x08fb, 0x4dc9, 0x4e18, 0x34c4
+    };
+    for (int i = 0; i < 9; i++) PAL_OBJ[7+i] = gauge_pal[i];
+    static const u32 rear_view[] = {
+        0x00222200, 0x02111120, 0x21dddd12, 0x21111112,
+        0x288ee882, 0x22222222, 0x02000020, 0
+    };
+    for (int y = 0; y < 8; y++) OBJ_TILES[152*8+y] = rear_view[y];
+    {   /* v2.19 sun glints on the water (tiles 153, 154; OBJ palette 0: 1 white, 4 pale yellow) */
+        static const u32 glint[2][8] = {
+            { 0, 0, 0x00004000, 0x00041400, 0x00004000, 0, 0, 0 },                       /* small */
+            { 0x00004000, 0x00004000, 0x00041400, 0x04411144, 0x00041400, 0x00004000, 0x00004000, 0 } };   /* star */
+        for (int f = 0; f < 2; f++) for (int y = 0; y < 8; y++) OBJ_TILES[(153 + f) * 8 + y] = glint[f][y];
+    }
     /* HUD text glyphs (tiles 592..), palette banks 2 white, 3 yellow, 4 red, 5 black */
     for (int g = 0; g < hud_nglyphs(); g++) { u32 t[8]; hud_glyph_tile(g, t); for (int y = 0; y < 8; y++) OBJ_TILES[(80 + g) * 8 + y] = t[y]; }
     static const u16 tcol[4] = { 0x7FFF, 0x03FF, 0x10DF, 0x0000 };
@@ -74,8 +163,11 @@ static void make_tiles(void)
 
 static void text_objs(void)
 {
-    int n = g_ntxt;
-    for (int i = 0; i < MAX_TXT; i++) {
+    /* All unused objects start hidden. Retire only last frame's surplus. */
+    static int last_count;
+    int n = g_ntxt, limit = n > last_count ? n : last_count;
+    last_count = n;
+    for (int i = 0; i < limit; i++) {
         volatile u16 *o = OAM + (24 + i) * 4;
         if (i >= n) { o[0] = 0x0200; continue; }
         const TxtObj *t = &g_txt[i];
@@ -86,6 +178,36 @@ static void text_objs(void)
     }
 }
 
+/* v2.19 sun glints: a few hardware objects (OAM 120..125) twinkle on visible water. Each frame a handful of
+   random screen points are read back from the page just drawn; one that shows near water starts a glint
+   there (small, star, small: 6 frames). No drawing cost, a few VRAM reads. */
+#define NGLINT 6
+int render_shows_ground(int px, int y);   /* render.c */
+static void water_glints(const u8 *page, int on)
+{
+    static struct { u8 x, y, t; } g[NGLINT];
+    static u32 seed = 12345;
+    enum { W0 = 8 + MAT_WATER * 8 };
+    for (int i = 0; i < NGLINT; i++) {
+        volatile u16 *o = OAM + (120 + i) * 4;
+        if (!on) g[i].t = 0;
+        if (g[i].t == 0 && on) {
+            for (int k = 0; k < 4; k++) {                   /* four tries per free slot */
+                seed = seed * 1664525u + 1013904223u;
+                int x = 8 + (int)((((seed >> 8) & 0xFFF) * 224u) >> 12), y = 24 + (int)(((seed >> 20) * 126u) >> 12);   /* no division */
+                if (x < 74 && y > 88) continue;             /* not under the radar */
+                unsigned c = page[y * 240 + x] - W0;
+                if (c < 8 && render_shows_ground(x, y)) { g[i].x = (u8)x; g[i].y = (u8)y; g[i].t = 6 + (seed >> 29); break; }   /* water (any of the 4 fog levels) */
+            }
+        }
+        if (g[i].t == 0 || g[i].t > 6) { if (g[i].t > 6) g[i].t--; o[0] = 0x0200; continue; }   /* a random short delay first */
+        o[0] = (u16)((g[i].y - 3) & 255);
+        o[1] = (u16)((g[i].x - 3) & 511);
+        o[2] = (u16)(512 + (g[i].t == 3 || g[i].t == 4 ? 154 : 153));
+        g[i].t--;
+    }
+}
+
 static void set_sprite(int i, int x, int y, int glyph_id)
 {
     volatile u16 *o = OAM + i * 4;
@@ -93,6 +215,45 @@ static void set_sprite(int i, int x, int y, int glyph_id)
     o[0] = (u16)(y & 255);
     o[1] = (u16)(x & 511);
     o[2] = (u16)(512 + glyph_id);
+}
+
+/* Two 32x8 objects per gauge. Local tiles 136..151 sit between
+   the font and HUD art. Only rewrite their pixels when the value changes. */
+static void gauge(int car, int value, int flash)
+{
+    static int previous[2];
+    int state = value < 0 ? 0 : 1 + value + (flash << 8);
+    if (state == previous[car]) return;
+    previous[car] = state;
+    int tile = 136 + car*8;
+    int first = car ? 21 : 17;
+    if (car) set_sprite(19, 164, 38, state ? 152 : -1);
+    for (int half = 0; half < 2; half++) {
+        volatile u16 *o = OAM + (first + half)*4;
+        o[0] = state ? 0x4000 | (car ? 39 : 32) : 0x0200;
+        o[1] = 0x4000 | (173 + half*32);
+        o[2] = 512 + tile + half*4;
+    }
+    if (!state) return;
+    int end = 1 + (value*62 + 50)/100;
+    int red = car ? value < 12 : !flash;
+    int amber = car && !red && value < 35;
+    u32 top = red ? 7 : amber ? 11 : 1;
+    u32 body = red ? 8 : amber ? 11 : 10;
+    u32 bottom = red ? 9 : amber ? 12 : 13;
+    for (int i = 0; i < 8; i++) {
+        volatile u32 *p = OBJ_TILES + (tile+i)*8;
+        int n = end - 8*i;
+        u32 mask = n >= 8 ? ~0u : n <= 0 ? 0 : (1u << (4*n))-1;
+        u32 edge = i == 0 ? 15 : i == 7 ? 0xf0000000 : 0;
+        u32 fill = mask & ~edge & 0x11111111;
+        u32 back = (0x66666666 & ~(mask | edge)) | (0x22222222 & edge);
+        p[0] = p[4] = 0x22222222;
+        p[1] = back | fill*top;
+        p[2] = back | fill*body;
+        p[3] = back | fill*bottom;
+        p[5] = p[6] = p[7] = 0;
+    }
 }
 
 static void draw_number(int first, int x, int y, int v, int digits)
@@ -107,13 +268,27 @@ static void draw_number(int first, int x, int y, int v, int digits)
    brightness levels (fed to BLDY by HBlank DMA 3, which is free during 3D play) */
 EWRAM_BSS static u32 beam_tab[2][SCR_H];
 EWRAM_BSS static u16 beam_lv[2][SCR_H];
-static u8 beam_on[2];
-/* called from the VBlank IRQ before any page flip; page = frame-select bit of the page shown from now */
+static u8 beam_on[2], foot_view[2];
+/* A single 8.8 affine step on both axes keeps straight lines straight.
+   Centre horizontally and anchor the crop to the bottom edge. The
+   horizon stays at screen row 70, as in the original walking view. */
+enum {
+    FOOT_STEP = 228,
+    FOOT_X = SCR_W * (256 - FOOT_STEP),
+    FOOT_Y = SCR_H * (256 - FOOT_STEP)
+};
+/* The IRQ calls this at the start of every VBlank. A late page
+   change also needs the new page's effects before scanout. */
 void beam_vblank(int page)
 {
+    flipped_this_blank = flip_req;
     REG16(0x040000BA) = 0;                                   /* stop DMA 0 */
+    int walking = foot_view[page];
+    REG_BG2PA = REG_BG2PD = walking ? FOOT_STEP : 256;
+    *(volatile u32 *)0x04000028 = walking ? FOOT_X : 0;
+    *(volatile u32 *)0x0400002C = walking ? FOOT_Y : 0;
     if (!beam_on[page]) {
-        if (REG_DISPCNT & 0x6000) { REG16(0x040000DE) = 0; REG_DISPCNT &= (u16)~0x6000; REG16(0x04000050) = 0; }
+        if (REG_DISPCNT & 0x6000) { REG16(0x040000DE) = 0; REG_DISPCNT &= (u16)~0x6000; REG16(0x04000050) = 0x0400; }   /* back to the radar blend */
         return;
     }
     REG16(0x040000DE) = 0;                                   /* stop DMA 3 */
@@ -151,11 +326,20 @@ static void div_test(void)
 {
     volatile unsigned char *sr = (volatile unsigned char *)0x0E000000;
     unsigned fails = 0, x = 12345;
-    for (unsigned i = 0; i < 60000; i++) {
+    /* Cover both reciprocal cutovers and the first truncated divisor
+       bucket with large numerators and exact multiples +/- one. */
+    static const unsigned edges[] = {32767, 32768, 32769, 32830, 32831, 32832,
+                                     65535, 65536, 2097151, 2097152};
+    for (unsigned i = 0; i < 60000 + 128 * (sizeof edges / sizeof edges[0]); i++) {
         x = x * 1664525u + 1013904223u; unsigned n = x;
         x = x * 1664525u + 1013904223u; unsigned d = x >> (x & 31);
         if (i % 7 == 0) d = (x >> 8) & 0xFF; else if (i % 7 == 1) n >>= (x & 31); else if (i % 7 == 2) d = n - (x & 3); else if (i % 7 == 3) d = 1u << (x & 31); else if (i % 7 == 4) d = 0xFFFFFFFFu >> ((x >> 5) & 31);
         if (i < 64) { n = 0xFFFFFFFFu - i; d = i + 1; }
+        if (i >= 60000) {
+            unsigned k = (i - 60000) & 127;
+            d = edges[(i - 60000) >> 7];
+            n = k < 64 ? 0xffffffffu - k : d * (1 + (k >> 2)) + (k & 3) - 1;
+        }
         if (d == 0) d = 1;
         UQR rf = ref_udiv(n, d);
         unsigned long long qr = udm(n, d);
@@ -173,6 +357,12 @@ static void div_test(void)
     for (;;) ;
 }
 #endif
+/* Crash guard (owner's request): the long-play crash on real hardware came from fast (1 wait state)
+   EWRAM. Release builds keep Nintendo's standard memory timing; only an explicit test build may opt in. */
+#if defined(EWRAM_FAST) && !defined(ALLOW_FAST_MEMORY)
+#error "EWRAM_FAST caused crashes on real GBAs; build with -DALLOW_FAST_MEMORY only for tests"
+#endif
+#if defined(EWRAM_FAST) && !defined(EWRAM_SLOW)
 /* EWRAM with 1 wait state instead of 2 (about 2% faster). The original GBA and the GBA SP run it; a
    GBA Micro does not. Switch it on, then write and read back patterns in a test buffer; on any mismatch
    go back to the standard setting (0x0D000020). */
@@ -189,25 +379,51 @@ __attribute__((section(".romcode"), noinline)) static void ewram_fast(void)
     }
     if (!ok) *mc = 0x0D000020;
 }
+#endif
+/* Copy executable Thumb code only during forced blank. No byte writes to
+   video memory. The linker bounds each section to its unused interval. */
+_Static_assert(SCR_W * SCR_H * sizeof(u16) == 0x9600, "Mode 4 page size");
+_Static_assert(160 + HUD_ART_NTILES <= 260, "HUD overlaps fast code");
+#define PORTRAIT_TILES 0
+static void load_fast_code(void)
+{
+    extern u32 __fast0_start[], __fast0_end[], __fast0_lma[];
+    for (unsigned i = 0; __fast0_start + i < __fast0_end; i++)
+        ((volatile u32 *)__fast0_start)[i] = __fast0_lma[i];
+    extern u32 __fast1_start[], __fast1_end[], __fast1_lma[];
+    for (unsigned i = 0; __fast1_start + i < __fast1_end; i++)
+        ((volatile u32 *)__fast1_start)[i] = __fast1_lma[i];
+    extern u32 __fast2_start[], __fast2_end[], __fast2_lma[];
+    for (unsigned i = 0; __fast2_start + i < __fast2_end; i++)
+        ((volatile u32 *)__fast2_start)[i] = __fast2_lma[i];
+    extern u32 __fast3_start[], __fast3_end[], __fast3_lma[];
+    for (unsigned i = 0; __fast3_start + i < __fast3_end; i++)
+        ((volatile u32 *)__fast3_start)[i] = __fast3_lma[i];
+}
+
 int main(void)
 {
 #ifdef DIV_TEST
     div_test();
 #endif
 #ifndef WAITCNT_VAL
-#define WAITCNT_VAL 0x431B                    /* ROM wait states 2/1 (first/sequential access), prefetch on; the owner's EZ-Flash Omega handles it */
+#define WAITCNT_VAL 0x4317  /* Standard 3/1 Game Pak timing with prefetch. */
+#endif
+#if WAITCNT_VAL != 0x4317 && !defined(ALLOW_FAST_MEMORY)
+#error "Game Pak timing must stay at the stock 3/1 (0x4317): see the crash guard above"
 #endif
     REG_WAITCNT = WAITCNT_VAL;
-#ifndef EWRAM_SLOW
+#if defined(EWRAM_FAST) && !defined(EWRAM_SLOW)
     ewram_fast();                             /* EWRAM 1 wait state where the hardware takes it */
 #endif
     REG_DISPCNT = 0x0080;                     /* forced blank during setup */
+    load_fast_code();
     EWRAM_BSS static u16 pal[256];   /* the working palette (static: off the stack) */
     palette_build(pal);
     render_init();
     for (int i = 0; i < 256; i++) PAL_BG[i] = pal[i];
     EWRAM_BSS static u16 day_pal[256];
-    for (int i = 0; i < 256; i++) day_pal[i] = pal[i];
+    for (int i = 0; i < 256; i++) day_pal[i] = pal[i]; palette_grade(day_pal);
     int tod_shown = -1;
     for (int i = 0; i < 128; i++) set_sprite(i, 0, 0, -1);
     make_tiles();
@@ -220,14 +436,22 @@ int main(void)
     REG16(0x04000208) = 1;                /* IME */
     REG_TM2D = 0; REG_TM2CNT = 0x0083;          /* 16384 Hz free-running timer */
     u16 last = REG_TM2D;
-    int fps_acc = 0, fps_frames = 0, fps = 0, show_fps = 1;
+    /* gbaprof's FIXDT advances the timer on every read; two reads in a row then differ. On a GBA they
+       don't, so this only selects the old fixed clock inside the profiler (identical runs for benchmarks). */
+    u16 tm_a = REG_TM2D, tm_b = REG_TM2D;
+    int fixed_clock = (u16)(tm_b - tm_a) > 100;   /* a real timer moves at most 1 tick here */
+    last = REG_TM2D;
+    u32 g_ln[2] = { 0, 0 }, r_ln[2] = { 0, 0 }, t_wait = 0;
+    int pace_n = 2, city_prev = 0;
+    int fps_acc = 0, fps_frames = 0, fps = 0, show_fps = 0;
     u16 prev = 0;
     EWRAM_BSS static u32 radar_buf[64 * 8];
     u32 frame_n = 0;
     /* 13 gun pickup (cyan), 14 health cross (red), 15 gun outline (white) */
-    static const u16 radar_pal[16] = { 0, 0x1484, 0x318C, 0x5145, 0x7FFF, 0x7EBA, 0x13FF, 0x13E4, 0x033F, 0x7D08, 0x2529, 0x1A46, 0x3ED8, 0x7FE4, 0x0C7F, 0x7C1F };
+    static const u16 radar_pal[16] = { 0, 0x2082, 0x7399, 0x55C1, 0x7FFC, 0x7EBA, 0x13FF, 0x13E4, 0x033F, 0x7D08, 0x4569, 0x3644, 0x3ED8, 0x7FE4, 0x0C7F, 0x7C1F };
     for (int i = 0; i < 16; i++) PAL_OBJ[16 + i] = radar_pal[i];
     REG_DISPCNT = 0x0004 | 0x0400 | 0x1000 | 0x0040;   /* mode 4, BG2, OBJ, 1D */
+    REG16(0x04000050) = 0x0400; REG16(0x04000052) = 13 | (4 << 8);   /* radar blend (BLD_BASE, BLD_ALPHA) */
 #if defined(BENCH) || defined(DEBUG_SWEEP)
     /* benchmark build: drives a fixed route with a fixed game clock (the same game on any hardware),
        times displayed frames BENCH_F0..BENCH_F1 with the real timer, then shows fps x 10 top left */
@@ -248,6 +472,41 @@ int main(void)
         u16 now = REG_TM2D;
         int dt = (u16)(now - last);
         last = now;
+        u32 t_top = now_lines();
+        {   /* game time in whole VBlanks (273 ticks of 1/16384 s; the real rate 59.73 Hz is 274.3) */
+            /* when the pending frame shows: on schedule, at the next VBlank if late, or already shown */
+            u32 tk = !flip_req ? flip_vbl * 228 :
+                     vbl_n - flip_vbl >= flip_min ? (vbl_n + 1) * 228 : (flip_vbl + flip_min) * 228;
+            u32 g = (g_ln[0] + g_ln[1]) >> 1;
+            u32 rr = r_ln[0] > r_ln[1] ? r_ln[0] : r_ln[1];
+            u32 start = t_top + g > tk ? t_top + g : tk;
+            u32 fin = start + rr + (rr >> 6) + 2;      /* 1.5% and 2 lines of margin */
+            int n = fin <= tk ? 1 : (int)((fin - tk + 227) / 228);
+            int lo = city_prev ? 2 : 1;
+            if (n < lo) n = lo;
+            if (n > 4) n = 4;
+            /* Steady rhythm (v2.16, owner: consistent timing matters as much as 30 fps). Single 20 fps frames
+               among 30 fps ones are fine, but a scene that keeps needing them breaks the rhythm several times a
+               second. Then frames alternate 2 and 3 VBlanks (an even 24 fps, like film on a 60 Hz screen)
+               until the work has fitted 30 fps with room to spare for PACE_CALM frames in a row. */
+            if (city_prev) {
+                slow_hist = (slow_hist << 1 | (n >= 3)) & ((1u << PACE_WIN) - 1);
+                int k = 0; for (u32 h = slow_hist; h; h &= h - 1) k++;
+                if (!lock3 && k >= PACE_LOCK) { lock3 = 1; calm = 0; alt = n >= 3; }
+                if (lock3) {
+                    if (n == 2 && fin + PACE_ROOM <= tk + 2 * 228) calm++; else calm = 0;
+                    if (calm >= PACE_CALM) { lock3 = 0; slow_hist = 0; }
+                    else {
+                        alt ^= 1;                      /* 2, 3, 2, 3 ... */
+                        if (n < 2 + alt) n = 2 + alt;
+                        else if (n > 2 + alt) alt = 1; /* a late one counts as the long slot */
+                    }
+                }
+            } else { lock3 = 0; slow_hist = 0; }
+            pace_n = n;
+            if (!fixed_clock) dt = n * 273;
+            else { n = (dt + 136) / 273; if (n < 1) n = 1; dt = n * 273; }
+        }
         fps_acc += dt; fps_frames++;
         if (fps_acc >= 16384) { fps = fps_frames * 16384 / fps_acc; fps_acc = 0; fps_frames = 0; }
 
@@ -283,6 +542,9 @@ int main(void)
         game_update(keys, dt);
         {   /* day and night: re-tint the palette whenever the minute changes (daylight on the 2D screens) */
             int m = game_daylight_screen() ? 12 * 60 : game_tod();
+            /* Full daylight and deep night have constant palettes. */
+            if (m >= 450 && m <= 1050) m = 720;
+            else if (m < 270 || m >= 1260) m = 0;
             if (m != tod_shown) { tod_shown = m; palette_tod(PAL_BG, day_pal, m); }
             static int map_pal;                  /* the city map borrows sky entries 1..6 for its markers */
             if (g_hud.map) { for (int i = 0; i < 7; i++) PAL_BG[1 + i] = map_marker_rgb[i]; map_pal = 1; }
@@ -292,60 +554,147 @@ int main(void)
             else if (mpal) { mpal = 0; palette_tod(PAL_BG, day_pal, m); }
         }
         Camera cam; int nobj;
-        if (!g_hud.shop && !g_hud.mini && !g_hud.map) game_build_scene(&cam, sprs, &nobj); else nobj = 0;
+        int city = !g_hud.shop && !g_hud.mini && !g_hud.map && !g_hud.garage_open;
+#ifdef NEWMAP
+        if (!city) backdrop_valid = 0;   /* golf shares the backing store */
+        ground_bottom = g_hud.dlg_l1 && g_hud.cutscene ? 107 : SCR_H;
+#endif
+        if (city) game_build_scene(&cam, sprs, &nobj); else nobj = 0;
         /* the radar picture goes to its own buffer, so it is built while the last frame may still be
            waiting for its flip (time that would otherwise be spent idle) */
-        int part = frame_n++ & 3, radar_new = part == 3;
-        if (!g_hud.shop && !g_hud.mini && !g_hud.map) { radar_build(radar_buf, part); render_prep(&cam); }   /* hidden on the 2D screens */
+        int part = frame_n++ & 7, radar_new = part == 7;   /* the radar in eighths (v2.16, owner's choice for speed) */
+        if (city) { radar_build(radar_buf, part); render_prep(&cam, sprs, nobj); }   /* hidden on the 2D screens */
+        t_wait = now_lines();
         while (flip_req) ;
+        u32 t_go = now_lines();
+        g_ln[1] = g_ln[0]; g_ln[0] = t_wait - t_top;
+        /* semi-transparent OBJs (the radar) blend over BG2: BLDCNT 2nd target BG2, no other effect */
+        enum { BLD_BASE = 0x0400, BLD_ALPHA = 13 | (4 << 8) };
+        {   /* retail-style screen changes: the shown frame fades to black, the new one fades in
+               (hardware brightness, no drawing cost; only when the headlight windows are off) */
+            static int scene_last = -1, fade_lv;
+            int sk = g_hud.title ? 1 : g_hud.shop ? 2 : g_hud.mini ? 3 : g_hud.garage_open ? 4 :
+                     (g_hud.cutscene && g_hud.dlg_l1) ? 5 : 0;
+            if ((g_hud.map || g_hud.stats_n || g_hud.menu_n) && scene_last >= 0) sk = scene_last >> 8;   /* menus cut, as before */
+            sk = sk << 8 | (g_hud.scene & 0xFF);
+            if (scene_last >= 0 && sk != scene_last && !(REG_DISPCNT & 0x6000)) {
+                REG16(0x04000050) = 0x00F4;                  /* darken BG2, OBJ, backdrop */
+                for (int y = 2; y <= 16; y += 2) {           /* 8 VBlanks */
+                    while (REG_VCOUNT >= 160) ;
+                    while (REG_VCOUNT < 160) ;
+                    REG16(0x04000054) = (u16)y;
+                }
+                t_go = now_lines();                          /* the fade is not drawing work */
+                fade_lv = 16;
+            } else if (fade_lv > 0 && !(REG_DISPCNT & 0x6000)) {
+                if (fade_lv == 16 && city) {                 /* first frame of the new scene: the whole radar, not a quarter */
+                    for (int q = 0; q < 8; q++) radar_build(radar_buf, q);
+                    copy_radar(radar_buf);
+                }
+                fade_lv -= 3;
+                if (fade_lv <= 0) { fade_lv = 0; REG16(0x04000050) = BLD_BASE; REG16(0x04000054) = 0; }
+                else REG16(0x04000054) = (u16)fade_lv;
+            }
+            scene_last = sk;
+        }
         u16 *back = (REG_DISPCNT & 0x0010) ? PAGE0 : PAGE1;
+        int hide = g_hud.title || g_hud.dlg_l1 || g_hud.menu_n || g_hud.shop || g_hud.mini || g_hud.stats_n || g_hud.map || g_hud.garage_open;
+        int pitch = !hide && !g_hud.in_car;
         {   int pg = back == PAGE0 ? 0 : 1;              /* this page shows with frame-select = pg */
 #if GROUND_LIGHTS
-            beam_on[pg] = (!g_hud.shop && !g_hud.mini && !g_hud.map) ? (u8)game_beam(beam_tab[pg], beam_lv[pg], &cam) : 0;
+            beam_on[pg] = (city) ? (u8)game_beam(beam_tab[pg], beam_lv[pg], &cam) : 0;
 #else
             beam_on[pg] = 0; (void)pg;
 #endif
-            if (!g_hud.shop && !g_hud.mini && !g_hud.map) {
+            if (city) {
                 render_frame(back, &cam, sprs, nobj);   /* full-screen 2D screens skip the 3D view */
 #if GROUND_LIGHTS
                 if (game_lights(beam_tab[pg], beam_lv[pg], beam_on[pg], &cam)) beam_on[pg] = 1;   /* after the walls are known */
 #endif
             }
+            pitch = pitch && !beam_on[pg];
+            foot_view[pg] = (u8)pitch;
         }
-        hud_draw(back);
+        /* Only gameplay can use the offset. Menus and dialogue use every row. */
+        /* Plain driving uses only hardware objects for the clock,
+           money and heart. Gauges and the speedometer update below. */
+        static int plain_last, last_minute, last_money;
+        int plain = !hide && g_hud.in_car && g_hud.car_hp >= 0 &&
+            !g_hud.wanted && g_hud.radio_t <= 0 && g_hud.countdown <= 0 &&
+            !g_hud.race_total && g_hud.timer_s < 0 && g_hud.pressure < 0 &&
+            g_hud.msg_t <= 0 && g_hud.big_t <= 0;
+        int reuse_text = plain && plain_last && last_minute == g_hud.clock_min &&
+            last_money == g_hud.money;
+        if (!reuse_text) {
+            hud_draw(back + (pitch ? (FOOT_Y >> 8) * SCR_W : 0));
+            plain_last = plain;
+            last_minute = g_hud.clock_min;
+            last_money = g_hud.money;
+        }
 
-        flip_req = 1;                             /* the VBlank interrupt flips the page */
+        extern int sky_heading[2];
+        if (hide || g_hud.countdown > 0 || g_hud.pressure >= 0 || g_ntxt >= MAX_TXT)
+            sky_heading[back != PAGE0] = 0;
+        if (radar_new) copy_radar(radar_buf);
+        { int tod = game_tod(); water_glints((const u8 *)back, city && !hide && !pitch && tod >= 7 * 60 && tod < 18 * 60 + 30); }
+        /* A frame finished during blanking can still make this scanout.
+           Queue first so the line-160 IRQ cannot miss a pending page.
+           If it ran already, re-arm the per-page effects here. Leave
+           at least three full scanlines for the display to restart safely. */
+        flip_min = (u8)(city && pace_n < 2 ? 2 : pace_n);   /* 3D play at most 30 fps; 2D screens up to 60 */
+        city_prev = city;
+        r_ln[1] = r_ln[0]; r_ln[0] = now_lines() - t_go; pace_work = g_ln[0] + r_ln[0];
+        flip_req = 1;
+        unsigned line = REG_VCOUNT;
+        if (line >= 161 && line <= 224 && flip_req && !flipped_this_blank && vbl_n - flip_vbl >= flip_min) {
+            flip_vbl = vbl_n;
+            beam_vblank(back == PAGE1);
+            REG_DISPCNT ^= 0x0010;
+            flip_req = 0;
+        }
         /* HUD */
 #ifdef BENCH
         if (bench_res >= 0) { set_sprite(0, 4, 4, 11); draw_number(1, 12, 4, bench_res, 3); } else
 #endif
-        if (show_fps && !g_hud.title && !g_hud.mini && !g_hud.map) { set_sprite(0, 4, 4, 11); draw_number(1, 12, 4, fps, 2); }
+        if (show_fps && !g_hud.title && !g_hud.mini && !g_hud.map && !g_hud.garage_open) { set_sprite(0, 4, 4, 11); draw_number(1, 12, 4, fps, 2); }
         else for (int i = 0; i < 3; i++) set_sprite(i, 0, 0, -1);
-        int hide = g_hud.title || g_hud.dlg_l1 || g_hud.menu_n || g_hud.shop || g_hud.mini || g_hud.stats_n || g_hud.map;
-        if (g_hud.in_car && !hide) draw_number(4, 212, 148, g_hud.speed_mph, 3);
-        else for (int i = 4; i < 7; i++) set_sprite(i, 0, 0, -1);
-        set_sprite(7, 116, 120, g_hud.near_car && !hide ? 10 : -1);
-        if (radar_new) {                                                   /* radar tiles 528.. */
-            if (!(REG16(0x040000DE) & 0x8000)) {     /* DMA 3 idle (the beam's HBlank DMA is off): one block copy */
-                *(volatile u32 *)0x040000D4 = (u32)radar_buf; *(volatile u32 *)0x040000D8 = (u32)&OBJ_TILES[16 * 8];
-                *(volatile u32 *)0x040000DC = (64 * 8) | 0x84000000u;
-            } else for (int i = 0; i < 64 * 8; i++) OBJ_TILES[16 * 8 + i] = radar_buf[i];
+        gauge(0, hide ? -1 : g_hud.hp < 0 ? 0 : g_hud.hp, g_hud.hurt_t > 0);
+        gauge(1, hide ? -1 : g_hud.car_hp, 0);
+        if (g_hud.in_car && !hide) {
+            draw_number(4, 198, 150, g_hud.speed_mph, 3);
+            OAM[16*4] = 0x4000 | 150;  /* horizontal 16x8 */
+            OAM[16*4+1] = 219;
+            OAM[16*4+2] = 512 + 14;
+        } else {
+            for (int i = 4; i < 7; i++) set_sprite(i, 0, 0, -1);
+            OAM[16*4] = 0x0200;
         }
-        text_objs();
+        set_sprite(7, 116, 150, g_hud.near_car && !hide ? 10 : -1);
+        if (!reuse_text) text_objs();
         {   /* cutscene portrait: a 64x64 8bpp sprite at tiles 896.., colours in OBJ palette 96..255 */
             static int face_loaded = -1;
             volatile u16 *o = OAM + 127 * 4;
-            if (g_face >= 0) {
+            /* The portrait's tiles (384..511) hold code (gba.ld GAP3) while portraits are off. */
+            if (PORTRAIT_TILES && g_face >= 0) {
+#if PORTRAIT_TILES                               /* the face data is built only with -DPORTRAIT_HW */
                 if (g_face != face_loaded) {
                     for (int i = 0; i < 64 * 16; i++) OBJ_TILES[384 * 8 + i] = face_tiles[g_face][i];
                     for (int i = 0; i < 160; i++) PAL_OBJ[96 + i] = face_pal[g_face][i];
                     face_loaded = g_face;
                 }
+#endif
                 o[0] = (u16)((g_face_y & 255) | 0x2000); o[1] = (u16)((g_face_x & 511) | 0xC000); o[2] = (u16)896;
             } else o[0] = 0x0200;
         }
-        { volatile u16 *o = OAM + 20 * 4; o[0] = hide ? 0x0200 : (u16)(94 & 255); o[1] = (u16)(2 | 0xC000); o[2] = (u16)((512 + 16) | (1 << 12)); }
-        for (int i = 0; i < 8; i++)            /* nitro bar, bottom left */
-            set_sprite(8 + i, 88 + i * 8, 150, g_hud.in_car && !hide ? (g_hud.nitro > i * 125 + 62 ? 12 : 13) : -1);
+        { volatile u16 *o = OAM + 20 * 4; o[0] = hide ? 0x0200 : (u16)((94 & 255) | 0x0400);   /* radar: semi-transparent (v2.12), the street shows through */
+          o[1] = (u16)(2 | 0xC000); o[2] = (u16)((512 + 16) | (1 << 12)); }
+        /* OAM retains the nitro bar until the fill level changes. */
+        static int last_nitro = -2;
+        int level = g_hud.in_car && !hide ? (g_hud.nitro + 62) / 125 : -1;
+        if (last_nitro != level) {
+            for (int i = 0; i < 8; i++)
+                set_sprite(8+i, 88+i*8, 150, level < 0 ? -1 : i < level ? 12 : 13);
+            last_nitro = level;
+        }
     }
 }

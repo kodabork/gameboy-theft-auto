@@ -2,6 +2,7 @@
    at full 240-pixel resolution, health bar, wanted stars, and a rotating radar. */
 #include "engine.h"
 #include "game.h"
+#include "assets.h"
 #include "logo.h"
 #include "portraits.h"
 #include "interiors.h"
@@ -40,6 +41,7 @@ static const u8 font[][7] = {
     {17,17,10,4,4,4,4}, {31,1,2,4,8,16,31},
     /* '(' */ {2,4,8,8,8,4,2}, /* ')' */ {8,4,2,2,2,4,8}, /* ',' */ {0,0,0,0,12,4,8},
     /* ''' */ {4,4,8,0,0,0,0}, /* '>' */ {8,4,2,1,2,4,8},
+    /* '%' */ {17,17,2,4,8,17,17}, /* '<' */ {2,4,8,16,8,4,2},
 };
 
 static int glyph_index(char ch)
@@ -49,6 +51,7 @@ static int glyph_index(char ch)
     case '!': return 1; case '$': return 2; case '*': return 3; case '+': return 4;
     case '-': return 5; case '.': return 6; case '/': return 7; case ':': return 18; case '?': return 19;
     case '(': return 46; case ')': return 47; case ',': return 48; case '\'': return 49; case '>': return 50;
+    case '%': return 51; case '<': return 52;
     }
     if (ch >= '0' && ch <= '9') return 8 + ch - '0';
     if (ch >= 'A' && ch <= 'Z') return 20 + ch - 'A';
@@ -113,12 +116,20 @@ static void text(int x, int y, const char *s, int col, int scale)
 void hud_glyph_tile(int g, u32 *tile)       /* 4bpp: 1 = colour, 2 = shadow */
 {
     u8 px[8][8] = {{0}};
+    /* v2.8: a dark outline round each letter (sides, bottom, corners; the tile has no row above the
+       glyph), plus the old drop shadow below and right, so text reads over bright streets */
     for (int r = 0; r < 7; r++) for (int b = 0; b < 5; b++)
-        if (font[g][r] & (16 >> b)) px[r + 1][b + 1] = 2;
+        if (font[g][r] & (16 >> b))
+            for (int dy = -1; dy <= 2; dy++) for (int dx = -1; dx <= 1; dx++) {
+                if (dy == 2 && dx < 0) continue;     /* outline 1 px, shadow 1 more below (columns stay within the 6 px pitch + 1) */
+                int y = r + dy, x = b + 1 + dx;
+                if (y >= 0 && y < 8 && x >= 0 && x < 8) px[y][x] = 2;
+            }
     for (int r = 0; r < 7; r++) for (int b = 0; b < 5; b++)
-        if (font[g][r] & (16 >> b)) px[r][b] = 1;
+        if (font[g][r] & (16 >> b)) px[r][b + 1] = 1;
     for (int y = 0; y < 8; y++) { u32 row = 0; for (int x = 0; x < 8; x++) row |= (u32)px[y][x] << (x * 4); tile[y] = row; }
 }
+_Static_assert(80 + sizeof font / sizeof font[0] <= 136, "font overlaps gauge tiles");
 int hud_nglyphs(void) { return (int)(sizeof font / sizeof font[0]); }
 #define text text_fb
 #endif
@@ -213,6 +224,17 @@ static void blit_img(const Img *im, int x0, int y0)     /* palette-index image, 
         if (sx < xe) { int v = src[sx]; if (v) { volatile u16 *q = row + (sx >> 1); *q = (u16)((*q & 0xFF00) | v); } }
     }
 }
+extern u16 ol_buf[];                            /* render.c: a whole-screen buffer, free on the 2D screens */
+static int shop_key = -1;                       /* what ol_buf holds for the shop screen (-1: nothing) */
+static void copy_screen(const u16 *src, u16 *dst)
+{
+#ifdef HOST
+    for (int i = 0; i < 120 * 160; i++) dst[i] = src[i];
+#else
+    *(volatile u32 *)0x040000D4 = (u32)src; *(volatile u32 *)0x040000D8 = (u32)dst;
+    *(volatile u32 *)0x040000DC = (240 * 160 / 4) | 0x84000000u;      /* DMA3, 32-bit words, start now */
+#endif
+}
 static void shade_band(int y0, int y1)          /* darken a strip of the frame (checker of black) */
 {
     for (int y = y0; y < y1; y++) {
@@ -286,7 +308,7 @@ void hud_px(int x, int y, int c) { put_px(x, y, c); }
 #define MM_ORIGIN TMAP_ORIGIN
 #endif
 #define MAP_PX 160
-static const u16 radar_rgb[16] = { 0, 0x1484, 0x318C, 0x5145, 0x7FFF, 0x7EBA, 0x13FF, 0x13E4, 0x033F, 0x7D08, 0x2529, 0x1A46, 0x3ED8, 0x7FE4, 0x0C7F, 0x7C1F };
+static const u16 radar_rgb[16] = { 0, 0x2082, 0x7399, 0x55C1, 0x7FFF, 0x7EBA, 0x13FF, 0x13E4, 0x033F, 0x7D08, 0x4569, 0x3644, 0x3ED8, 0x7FE4, 0x0C7F, 0x7C1F };
 static int pal_near(const u16 *pal, int r, int g, int b)    /* closest day-palette entry, 5-bit channels */
 {
     int best = 255, bd = 1 << 30;
@@ -302,6 +324,9 @@ static int pal_near(const u16 *pal, int r, int g, int b)    /* closest day-palet
 const u16 map_marker_rgb[7] = { 0x033F, 0x7D08, 0x0C7F, 0x13E4, 0x13FF, 0x7EBA, 0x7C1F };
 static u8 map_icol[10];         /* you, job, bowling, pool, guns, store, pawn, cars, clubs, golf */
 static u8 map_lut[16];          /* radar colour -> day palette entry */
+#ifdef NEWMAP
+EWRAM_BSS static u16 map_lutw[256];   /* a radar byte (two texels) -> both palette entries */
+#endif
 static int map_ready;
 int hud_map_span(void) { return MM_W * 32; }
 int hud_map_origin(void) { return MM_ORIGIN; }
@@ -310,6 +335,9 @@ static void map_build(void)
     u16 pal[256]; palette_build(pal);
     for (int i = 0; i < 16; i++) { int c = radar_rgb[i]; map_lut[i] = (u8)pal_near(pal, c & 31, (c >> 5) & 31, (c >> 10) & 31); }
     map_lut[0] = map_lut[3];                                /* outside the map: sea */
+#ifdef NEWMAP
+    for (int b = 0; b < 256; b++) map_lutw[b] = (u16)(map_lut[b & 15] | (map_lut[b >> 4] << 8));
+#endif
     /* marker colours: you white, job yellow (HUD colours), the shops in sky entries 1..7, which the map
        screen does not use and gba_main loads with map_marker_rgb while the map is up */
     static const u8 icol[10] = { COL_WHITE, COL_YELLOW, 1, 2, 3, 4, 5, 6, 7, COL_WHITE };   /* golf: white, as on the radar */
@@ -325,8 +353,12 @@ static int map_px(int tx, int ty)                          /* radar colour at a 
    both have the right of heading (c, s) at (s, -c), so with +x to the right, +y must point up) */
 static void map_to_screen(int wx, int wy, int *sx, int *sy)
 {
-    *sx = MAP_X0 + MAP_PX / 2 + (wx - g_hud.map_cx) / g_hud.map_upp;
-    *sy = MAP_PX / 2 - (wy - g_hud.map_cy) / g_hud.map_upp;
+    /* floor division (v2.22): rounding toward zero put icons left of or above the centre one pixel off,
+       so they did not move in step with the picture when the view slides */
+    int u = g_hud.map_upp, dx = wx - g_hud.map_cx, dy = wy - g_hud.map_cy;
+    int fx = dx >= 0 ? dx / u : -((-dx + u - 1) / u), fy = dy >= 0 ? dy / u : -((-dy + u - 1) / u);
+    *sx = MAP_X0 + MAP_PX / 2 + fx;
+    *sy = MAP_PX / 2 - fy;
 }
 static void map_put(int x, int y, int col)
 {
@@ -375,6 +407,75 @@ static void map_arrow(int x, int y, int ang)               /* you: an arrow poin
         else if (near) map_put(x + i - 8, y + j - 8, COL_BLACK);
     }
 }
+/* v2.22: the map used to resample all 25,600 texels, the shop icons and the arrow every frame (6-7 fps,
+   so panning and zooming felt sluggish). Each video page remembers the view it last drew; an unchanged
+   view skips straight to the blinking job markers and the OBJ text. map_forget() runs while the map is shut
+   (the 3D view overwrites both pages). The fill uses a per-column table of texel offsets. */
+typedef struct { const u16 *fb; int cx, cy, upp, px, py, pang, ax, ay; } MapSig;
+EWRAM_BSS static MapSig map_sig[2];
+static void map_forget(void) { map_sig[0].fb = map_sig[1].fb = 0; }
+/* fill screen rows ya..yb-1, pixel pairs qa..qb-1 of the map view (pair 0 = screen x MAP_X0) */
+static void map_fill(int step, int tx0, int ya, int yb, int qa, int qb)
+{
+    if (ya < 0) ya = 0; if (yb > 160) yb = 160; if (qa < 0) qa = 0; if (qb > MAP_PX / 2) qb = MAP_PX / 2;
+    if (ya >= yb || qa >= qb) return;
+#ifdef NEWMAP
+    /* per screen column: the texel's byte offset in a radar row and which nibble (0 or 8 = shift into
+       map_lutw); the columns on the map form one run xa..xb-1, the rest are sea */
+    EWRAM_BSS static u16 coff[MAP_PX]; EWRAM_BSS static u8 csh[MAP_PX];
+    int xa = MAP_PX, xb = 0;
+    for (int x = 2 * qa, tx = tx0 + 2 * qa * step; x < 2 * qb; x++, tx += step) {
+        int u = tx >> 16;
+        if ((unsigned)u < NM_RADAR_W) { coff[x] = (u16)(u >> 1); csh[x] = (u8)((u & 1) << 3); if (x < xa) xa = x; xb = x + 1; }
+    }
+    const int sea = map_lut[3];
+    const u16 seaw = (u16)(sea * 0x0101);
+    int pa = (xa + 1) >> 1, pb = xb >> 1;                    /* pairs with both columns on the map */
+    if (pa < qa) pa = qa; if (pb > qb) pb = qb;
+#endif
+    for (int y = ya; y < yb; y++) {
+        u16 *d = FBH + y * 120 + MAP_X0 / 2;
+        int ty = (((g_hud.map_cy - MM_ORIGIN) << 11) + (MAP_PX / 2 - y) * step) >> 16;
+#ifdef NEWMAP
+        if ((unsigned)ty >= NM_RADAR_W || xa >= xb) {
+            for (int x = qa; x < qb; x++) d[x] = seaw;
+            continue;
+        }
+        const u8 *row = nm_radar_pixels + ty * (NM_RADAR_W / 2);
+        const u16 *lw = map_lutw;
+#define MAPC(c) ((c) >= xa && (c) < xb ? (lw[row[coff[c]]] >> csh[c]) & 255 : sea)
+        for (int x = qa; x < pa; x++) d[x] = (u16)(MAPC(2 * x) | (MAPC(2 * x + 1) << 8));   /* west edge */
+        {   const u16 *co = coff + 2 * pa; const u8 *cs = csh + 2 * pa;
+            u16 *dd = d + pa, *de = d + pb;
+            while (dd < de) {
+                unsigned c0 = (lw[row[co[0]]] >> cs[0]) & 255, c1 = (lw[row[co[1]]] >> cs[1]) & 255;
+                *dd++ = (u16)(c0 | (c1 << 8));
+                co += 2; cs += 2;
+            }
+        }
+        for (int x = pb > pa ? pb : pa; x < qb; x++) d[x] = (u16)(MAPC(2 * x) | (MAPC(2 * x + 1) << 8));   /* east edge */
+#undef MAPC
+#else
+        int tx = tx0 + 2 * qa * step;
+        for (int x = qa; x < qb; x++, tx += 2 * step)
+            d[x] = (u16)(map_lut[map_px(tx >> 16, ty)] | (map_lut[map_px((tx + step) >> 16, ty)] << 8));
+#endif
+    }
+}
+/* move the map view's pixels on this page: content moves left by k pixels (k even) and down by m rows */
+static void map_shift(int k, int m)
+{
+    int q = k / 2;                                           /* pairs */
+    int ya = m > 0 ? 159 : 0, yb = m > 0 ? -1 : 160, dy = m > 0 ? -1 : 1;
+    for (int y = ya; y != yb; y += dy) {
+        int sy = y - m;
+        if (sy < 0 || sy >= 160) continue;
+        u16 *d = FBH + y * 120 + MAP_X0 / 2;
+        const u16 *s_ = FBH + sy * 120 + MAP_X0 / 2;
+        if (q >= 0) for (int x = 0; x + q < MAP_PX / 2; x++) d[x] = s_[x + q];
+        else for (int x = MAP_PX / 2 - 1; x + q >= 0; x--) d[x] = s_[x + q];
+    }
+}
 static void map_draw(void)
 {
     if (!map_ready) map_build();
@@ -382,19 +483,49 @@ static void map_draw(void)
     /* texel steps in 16.16: one texel is 32 units */
     const int step = upp << 11;
     const int tx0 = ((g_hud.map_cx - MM_ORIGIN) << 11) - (MAP_PX / 2) * step;
-    for (int y = 0; y < 160; y++) {
-        u16 *r = FBH + y * 120;
-        for (int x = 0; x < MAP_X0 / 2; x++) { r[x] = (u16)(COL_BLACK * 0x0101); r[x + (MAP_X0 + MAP_PX) / 2] = (u16)(COL_BLACK * 0x0101); }
-        int ty = (((g_hud.map_cy - MM_ORIGIN) << 11) + (MAP_PX / 2 - y) * step) >> 16;
-        int tx = tx0;
-        u16 *d = r + MAP_X0 / 2;
-        for (int x = 0; x < MAP_PX / 2; x++, tx += 2 * step)
-            d[x] = (u16)(map_lut[map_px(tx >> 16, ty)] | (map_lut[map_px((tx + step) >> 16, ty)] << 8));
+    /* where the arrow goes (clamped to the view's edge when you are off it) */
+    int ax, ay, aclamp = 0;
+    map_to_screen(g_hud.px, g_hud.py, &ax, &ay);
+    if (ax < MAP_X0 + 4) { ax = MAP_X0 + 4; aclamp = 1; } if (ax > MAP_X0 + MAP_PX - 5) { ax = MAP_X0 + MAP_PX - 5; aclamp = 1; }
+    if (ay < 4) { ay = 4; aclamp = 1; } if (ay > MAP_PX - 5) { ay = MAP_PX - 5; aclamp = 1; }
+    MapSig now = { FBH, g_hud.map_cx, g_hud.map_cy, upp, g_hud.px, g_hud.py, g_hud.pang, ax, ay };
+    MapSig *slot = map_sig[0].fb == FBH ? &map_sig[0] : map_sig[1].fb == FBH ? &map_sig[1] : !map_sig[0].fb ? &map_sig[0] : &map_sig[1];
+    MapSig old = *slot;
+    *slot = now;
+    int same = old.fb == FBH && old.cx == now.cx && old.cy == now.cy && old.upp == now.upp &&
+               old.px == now.px && old.py == now.py && old.pang == now.pang;
+    /* v2.22: panning moves the view by whole pixels; slide the picture already on this page and draw
+       only the strips it uncovers (same sampling grid, so the result is identical to a full redraw) */
+    int k = 0, m = 0, slid = 0;
+    if (!same && old.fb == FBH && old.upp == upp && old.px == now.px && old.py == now.py && old.pang == now.pang &&
+        (now.cx - old.cx) % upp == 0 && (now.cy - old.cy) % upp == 0) {
+        k = (now.cx - old.cx) / upp; m = (now.cy - old.cy) / upp;
+        slid = !(k & 1) && k > -MAP_PX / 2 && k < MAP_PX / 2 && m > -80 && m < 80;
+    }
+    if (slid) {
+        map_shift(k, m);
+        if (k > 0) map_fill(step, tx0, 0, 160, MAP_PX / 2 - k / 2, MAP_PX / 2);
+        if (k < 0) map_fill(step, tx0, 0, 160, 0, -k / 2);
+        if (m > 0) map_fill(step, tx0, 0, m, 0, MAP_PX / 2);
+        if (m < 0) map_fill(step, tx0, 160 + m, 160, 0, MAP_PX / 2);
+        /* the fixed overlays moved with the picture: repaint under them (north marker, an arrow held
+           at the edge, the shop icons near the edges are redrawn below in any case) */
+        int ak = k < 0 ? -k : k, am = m < 0 ? -m : m;
+        map_fill(step, tx0, 0, 16 + am, (MAP_PX - 14 - ak) / 2, MAP_PX / 2);
+        int ox = old.ax - k - MAP_X0, oy = old.ay + m;            /* where the old arrow now sits */
+        map_fill(step, tx0, oy - 10, oy + 11, (ox - 10) / 2, (ox + 12) / 2);
+        (void)aclamp;
+    } else if (!same) {
+        for (int y = 0; y < 160; y++) {
+            u16 *r = FBH + y * 120;
+            for (int x = 0; x < MAP_X0 / 2; x++) { r[x] = (u16)(COL_BLACK * 0x0101); r[x + (MAP_X0 + MAP_PX) / 2] = (u16)(COL_BLACK * 0x0101); }
+        }
+        map_fill(step, tx0, 0, 160, 0, MAP_PX / 2);
     }
     static const u8 shop_icon[8] = { 4, 5, 6, 7, 2, 3, 8, 9 };   /* SHOP_GUN, STORE, PAWN, CARS, BOWL, POOL, CLUB, GOLF -> colour slot */
     static int tick; tick++;
     int blink = (tick >> 3) & 1;
-    for (int i = 0; i < g_hud.map_n; i++) {
+    if (!same) for (int i = 0; i < g_hud.map_n; i++) {
         int x, y; map_to_screen(g_hud.map_x[i], g_hud.map_y[i], &x, &y);
         int t = g_hud.map_t[i];
         if (t >= 10) map_store(x, y, map_icol[shop_icon[(t - 10) & 7]]);
@@ -404,37 +535,217 @@ static void map_draw(void)
         int t = g_hud.map_t[i];
         if (t == 1 || t == 2) map_mark(x, y, 2, blink ? map_icol[1] : COL_RED);
     }
-    {   int x, y; map_to_screen(g_hud.px, g_hud.py, &x, &y);
-        if (x < MAP_X0 + 4) x = MAP_X0 + 4; if (x > MAP_X0 + MAP_PX - 5) x = MAP_X0 + MAP_PX - 5;   /* off the view: at its edge */
-        if (y < 4) y = 4; if (y > MAP_PX - 5) y = MAP_PX - 5;
-        map_arrow(x, y, g_hud.pang);
+    if (!same) {
+        map_arrow(ax, ay, g_hud.pang);
     }
     /* north marker in the view's top right corner */
-    for (int j = 0; j < 13; j++) for (int i = 0; i < 9; i++) put_px(MAP_X0 + MAP_PX - 12 + i, 2 + j, COL_BLACK);
-    for (int j = 0; j < 3; j++) for (int i = -j; i <= j; i++) put_px(MAP_X0 + MAP_PX - 8 + i, 3 + j, COL_RED);
+    if (!same) {
+        for (int j = 0; j < 13; j++) for (int i = 0; i < 9; i++) put_px(MAP_X0 + MAP_PX - 12 + i, 2 + j, COL_BLACK);
+        for (int j = 0; j < 3; j++) for (int i = -j; i <= j; i++) put_px(MAP_X0 + MAP_PX - 8 + i, 3 + j, COL_RED);
+    }
     text(MAP_X0 + MAP_PX - 10, 7, "N", COL_RED, 1);
     /* legend down the two side panels, controls at the bottom */
     static const char *names[10] = { "YOU", "JOB", "BOWL", "POOL", "GUNS", "STORE", "PAWN", "CARS", "CLUBS", "GOLF" };
+    if (!same) {
+        rect(2, 15, 36, 1, COL_YELLOW);
+        rect(202, 15, 36, 1, COL_YELLOW);
+        rect(2, 114, 36, 1, WPAL(MAT_GLASS, 0, 0));
+        rect(202, 114, 36, 1, WPAL(MAT_GLASS, 0, 0));
+    }
     text(4, 4, "MAP", COL_YELLOW, 1);
+    text(202, 4, "SHOPS", COL_YELLOW, 1);
     for (int i = 0; i < 10; i++) {
         int px = i < 4 ? 2 : MAP_X0 + MAP_PX + 2, py = 22 + (i < 4 ? i : i - 4) * 14;
-        rect(px, py, 5, 5, i == 0 ? COL_WHITE : map_icol[i]);
+        if (!same) rect(px, py, 5, 5, i == 0 ? COL_WHITE : map_icol[i]);
         text(px + 7, py, names[i], COL_WHITE, 1);
     }
-    text(2, 120, "PAD", COL_WHITE, 1); text(2, 130, "MOVE", COL_WHITE, 1);
-    text(MAP_X0 + MAP_PX + 2, 120, "L/R", COL_WHITE, 1); text(MAP_X0 + MAP_PX + 2, 130, "ZOOM", COL_WHITE, 1);
-    text(MAP_X0 + MAP_PX + 2, 142, "SEL", COL_WHITE, 1); text(MAP_X0 + MAP_PX + 2, 151, "YOU", COL_WHITE, 1);
+    text(2, 120, "PAD", COL_YELLOW, 1); text(2, 130, "MOVE", COL_WHITE, 1);
+    text(MAP_X0 + MAP_PX + 2, 120, "L/R", COL_YELLOW, 1); text(MAP_X0 + MAP_PX + 2, 130, "ZOOM", COL_WHITE, 1);
+    text(MAP_X0 + MAP_PX + 2, 142, "SEL", COL_YELLOW, 1); text(MAP_X0 + MAP_PX + 2, 151, "YOU", COL_WHITE, 1);
     text(2, 151, "B:BACK", COL_WHITE, 1);
+}
+
+static void floor_draw(void)
+{
+    static const char *const dirs[] = {"LEFT", "UP", "RIGHT", "DOWN"};
+    static const char *const feedback[] = {"", "NICE", "WRONG", "EARLY", "LATE"};
+    GameHud *h = &g_hud;
+    char buf[12];
+    rect(0, 98, 240, 62, COL_BLACK);
+    rect(0, 98, 240, 1, COL_YELLOW);
+    if (h->floor_mode == 1) {
+        text_center(104, h->dj, COL_YELLOW, 2);
+        text_center(123, "LEFT/RIGHT CHANGE MUSIC", COL_WHITE, 1);
+        text_center(135, "TAP THE D-PAD IN THE GOLD ZONE", COL_YELLOW, 1);
+        text_center(148, "A DANCE    B BACK", COL_WHITE, 1);
+        return;
+    }
+    text(6, 103, "HITS", COL_WHITE, 1);
+    fmt_int(buf, h->hits); text(36, 103, buf, COL_YELLOW, 1);
+    text(49, 103, "/12", COL_WHITE, 1);
+    text(170, 103, h->floor_mode == 3 ? "BEST" : "STREAK", COL_WHITE, 1);
+    fmt_int(buf, h->streak); text(215, 103, buf, COL_YELLOW, 1);
+    if (h->floor_mode == 3) {
+        text_center(116, h->hits >= 9 ? "CROWD LOVES IT!" : "KEEP PRACTICING", COL_YELLOW, 2);
+        text_center(134, h->hits >= 9 ? "ENERGY BOOST  +25 HP" : "9 HITS FOR +25 HP", COL_WHITE, 1);
+        text_center(148, "LEFT/RIGHT MUSIC   A RETRY   B BACK", COL_WHITE, 1);
+        text_center(103, h->dj, COL_YELLOW, 1);
+        return;
+    }
+    text_center(102, h->cue < 0 ? "READY" : dirs[h->cue], COL_YELLOW, 2);
+    rect(24, 126, 192, 2, COL_WHITE);
+    rect(90, 123, 61, 8, COL_YELLOW);
+    int x = 24 + h->timing * 3 / 4;
+    rect(x-2, 120, 5, 14, COL_BLACK);
+    rect(x-1, 121, 3, 12, COL_WHITE);
+    text_center(138, h->cue < 0 ? "WATCH FOR THE DIRECTION" : h->verdict ? feedback[h->verdict] : h->timing > 168 ? "MISS" : "TAP ON GOLD",
+                h->verdict > 1 ? COL_RED : COL_WHITE, 1);
+    text(193, 149, "B BACK", COL_WHITE, 1);
+}
+
+static const char *const garage_names[CAR_NSETS] = {
+    "AE86", "MUSCLE COUPE", "LONGNOSE COUPE", "FASTBACK", "HOT HATCH", "CITY CAR",
+    "AERO HYPERCAR", "ENDURANCE GT", "FAMILY SEDAN", "COMMUTER WAGON", "TAXI", "OFF-ROADER",
+    "EXPEDITION SUV", "PATROL SEDAN", "MID-ENGINE GT", "SPORT COMPACT", "CREW PICKUP",
+    "PONY COUPE", "MINIVAN", "TWO-TONE GT", "WIDEBODY COUPE", "CLASSIC COUPE", "DELIVERY VAN",
+    "TACTICAL VAN", "CLASSIC MUSCLE", "AMBULANCE", "SPORT HARDTOP", "TOURING COUPE",
+    "MID-ENGINE SPORT", "CLASSIC WEDGE", "PANEL VAN", "TRACK SUPERCAR", "ROADSTER",
+    "HYBRID HATCH", "REAR-ENGINE GT", "BOX AMBULANCE", "TOURING GT", "RETRO PATROL", "HIGHWAY PATROL"
+};
+
+/* The garage uses the fleet's full-resolution column data, including the
+   mirrored views. Centre the whole sprite and leave room for the shadow. */
+static void garage_car(int frame)
+{
+#ifdef HOST
+    extern u8 spr_pack[];
+#else
+    extern const u8 spr_pack[];
+#endif
+    int id = frame & 0x7fff;
+    const SprFrame *f = &spr_frames[id];
+    const u32 *cols = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[id]);
+    const u8 *pix = custom_pixels(id, g_hud.tune, spr_pack + cols[0]);
+    for (int x = 0; x < f->w; x++) {
+        u32 span = cols[x+1];
+        int top = (span >> 16) & 255, end = span >> 24;
+        int sx = (240-f->w)/2 + (frame & 0x8000 ? f->w-1-x : x);
+        for (int y = top; y < end; y++) {
+            int c = pix[(span & 65535) + y-top];
+            int sy = 99-f->h+y;
+            if (c && sy >= 20) put_px(sx, sy, c == SPR_PAL_BASE + SPR_NCOL ? COL_BLACK : c);
+        }
+    }
+    int origin = frame & 0x8000 ? f->w + f->ox : -f->ox;
+    draw_body(FBH, frame, g_hud.tune, (240-f->w)/2 + origin, 99-f->h-f->oy, 0);
+}
+static void garage_draw(void)
+{
+    const GameHud *h = &g_hud;
+    int bay = h->bay, set = (h->bays[bay] >> 10) - 1;
+    int preview = set < 0 ? h->current_set : set;
+    char label[] = "BAY 01 / 06";
+    label[5] += bay;
+    rect(0, 0, 240, 160, COL_BLACK);
+    text(7, 3, h->tuning ? "CUSTOMS" : "GARAGE", COL_WHITE, 2);
+    text(166, 7, label, COL_YELLOW, 1);
+    /* Roller shutter, strip lights, steel posts and painted parking lines. */
+    rect(0, 20, 240, 60, 72);
+    for (int y = 24; y < 80; y += 5) rect(0, y, 240, 1, 73);
+    rect(0, 80, 240, 26, 8);
+    for (int i = 0; i < 2; i++) {
+        int x = i ? 213 : 14;
+        rect(x, 20, 13, 63, COL_BLACK);
+        rect(x+2, 20, 9, 62, 9);
+        for (int k = 0; k < 21; k++) if ((k & 7) < 4) rect(x+2, 59+k, 9, 1, COL_YELLOW);
+        rect(i ? 139 : 43, 22, 58, 5, 77);
+        rect(i ? 141 : 45, 23, 54, 2, COL_WHITE);
+        for (int y = 0; y < 23; y++) rect(i ? 191+y : 45-y, 83+y, 4, 1, 89);
+    }
+    if (preview >= 0) garage_car(h->preview);
+    if (h->tuning) {
+        rect(0, 106, 240, 54, COL_BLACK);
+        rect(0, 106, 240, 1, COL_YELLOW);
+        for (int i = 0; i < 6; i++) rect(7+13*i,111,11,2,i == h->category ? COL_YELLOW : 73);
+        text(7,118,h->part,COL_WHITE,1);
+        text(99,114,"<",COL_YELLOW,2);
+        text(124,118,h->option,COL_YELLOW,1);
+        text(221,114,">",COL_YELLOW,2);
+        text_center(132,h->effect,COL_WHITE,1);
+        text_center(147,"UP/DOWN PART    A FIT    B CANCEL",COL_YELLOW,1);
+        return;
+    }
+    if (preview >= 0) {
+        text(8, 110, garage_names[preview], COL_WHITE, 1);
+        text(125, 110, "BODY", COL_WHITE, 1);
+        rect(154, 111, 77, 5, 9);
+        rect(154, 111, 77*h->condition/100, 5, h->condition < 35 ? COL_RED : COL_YELLOW);
+    } else text_center(53, "EMPTY BAY", COL_WHITE, 2);
+    for (int i = 0; i < GARAGE_BAYS; i++) {
+        int x = 6+38*i;
+        rect(x, 122, 35, 11, i == bay ? COL_YELLOW : 9);
+        char digit[2] = { '1'+i, 0 };
+        text(x+4, 124, digit, i == bay ? COL_BLACK : COL_WHITE, 1);
+        if (h->bays[i]) {
+            int ink = i == bay ? COL_BLACK : COL_WHITE;
+            rect(x+18, 125, 7, 2, ink); rect(x+15, 127, 13, 3, ink);
+            rect(x+16, 130, 2, 1, ink); rect(x+25, 130, 2, 1, ink);
+        }
+    }
+    const char *action = set < 0 ? (h->current_set < 0 ? "NO CAR" : "STORE") :
+                         (h->current_set < 0 ? "DRIVE" : "SWAP");
+    text(6, 138, "< > BAY   L/R VIEW", COL_WHITE, 1);
+    text(138, 138, "A", COL_YELLOW, 1); text(150, 138, action, COL_WHITE, 1);
+    text(198, 138, "B BACK", COL_WHITE, 1);
+    text_center(150, h->menu_note ? h->menu_note : preview >= 0 ? "SELECT CUSTOMIZE    SAVE GAME TO KEEP" : "USE SAVE GAME TO KEEP CHANGES", COL_YELLOW, 1);
+}
+
+/* The pause panel leaves the edges of the live view uncovered. Its
+   header uses the same stepped skyline and amber accents as the city. */
+static void city_pause(void)
+{
+    static const u8 towers[] = { 4, 7, 5, 11, 8, 15, 10, 7, 12, 5, 8, 4 };
+    const int slate = WPAL(MAT_ASPHALT, 0, 0);
+    const int ink = WPAL(MAT_GLASS, 0, 0);
+    rect(30, 10, 180, 140, COL_BLACK);
+    rect(32, 12, 176, 24, slate);
+    for (int i = 0; i < 12; i++) {
+        int x = 148 + 5*i, h = towers[i];
+        rect(x, 35-h, 5, h, COL_BLACK);
+        rect(x, 35-h, 1, h, ink);
+        if (h >= 10) rect(x+2, 32-h, 1, 3, COL_BLACK);
+    }
+    rect(32, 35, 176, 1, COL_YELLOW);
+    rect(42, 17, 3, 13, COL_YELLOW);
+    rect(48, 17, 3, 13, COL_YELLOW);
+    text(59, 17, g_hud.menu_title, COL_WHITE, 2);
+    for (int i = 0; i < g_hud.menu_n; i++) {
+        int selected = i == g_hud.menu_sel;
+        int y = 40 + 11*i;
+        if (selected) {
+            rect(32, y-2, 176, 11, ink);
+            rect(32, y-2, 4, 11, COL_YELLOW);
+            text(43, y, ">", COL_YELLOW, 1);
+        }
+        text(56, y, g_hud.menu_item[i], selected ? COL_YELLOW : COL_WHITE, 1);
+    }
+    rect(32, 129, 176, 1, ink);
+    const char *note = g_hud.menu_note;
+    if (note && text_width(note, 1) > 174) rect(16, 132, 208, 15, COL_BLACK);
+    text_center(136, note ? note : "A SELECT     B BACK", note ? COL_YELLOW : COL_WHITE, 1);
 }
 
 void hud_draw(u16 *fb)
 {
     FBH = fb;
+    if (!g_hud.map) map_forget();                /* other screens draw over both pages */
+    if (!g_hud.shop || g_hud.club_booth || g_hud.mini) shop_key = -1;   /* golf and the city reuse ol_buf */
     g_face = -1;
 #ifndef HOST
     g_ntxt = 0;
 #endif
     char buf[32], *p;
+    if (g_hud.garage_open) { garage_draw(); return; }
     if (g_hud.title) {                           /* title screen: pre-drawn artwork */
         static const Img *const lab[7][2] = { { &img_new, &img_new_s }, { &img_cont, &img_cont_s }, { &img_mini, &img_mini_s },
             { &img_bowl, &img_bowl_s }, { &img_pool, &img_pool_s }, { &img_golf, &img_golf_s }, { &img_back, &img_back_s } };
@@ -451,7 +762,20 @@ void hud_draw(u16 *fb)
         int step = g_hud.menu_n > 2 ? 17 : 19;
         for (int i = 0; i < g_hud.menu_n; i++) {
             const Img *im = lab[g_hud.title_id[i]][i == g_hud.menu_sel];
-            blit_img(im, (240 - im->w) / 2, img_logo.h + 3 + i * step);   /* just under the logo */
+            int y = img_logo.h + 3 + i * step;
+            int left = (240 - im->w) / 2;
+            if (i == g_hud.menu_sel) {
+                /* Mirrored chevrons stay clear of the logo and labels. */
+                int cy = y + im->h / 2;
+                for (int j = -4; j <= 4; j++) {
+                    int dx = (j < 0 ? -j : j) + 5;
+                    rect(left-dx-2, cy+j, 4, 2, COL_BLACK);
+                    rect(238-left+dx, cy+j, 4, 2, COL_BLACK);
+                    rect(left-dx-1, cy+j, 2, 1, COL_YELLOW);
+                    rect(239-left+dx, cy+j, 2, 1, COL_YELLOW);
+                }
+            }
+            blit_img(im, left, y);   /* just under the logo */
         }
         if (g_hud.menu_n > 2) return;            /* three items fill the space of the hint */
         blit_img(&img_press, (240 - img_press.w) / 2, 143);
@@ -460,8 +784,10 @@ void hud_draw(u16 *fb)
     if (g_hud.dlg_l1) {                          /* story dialogue: RPG-style box with the speaker's portrait */
         /* portraits are switched off until there is art the owner likes (SHOW_PORTRAITS) */
         int face = SHOW_PORTRAITS ? face_of(g_hud.dlg_who) : -1;
-        if (g_hud.cutscene) { rect(0, 0, 240, 12, COL_BLACK); rect(0, 107, 240, 53, COL_BLACK); }
-        else shade_band(107, 160);
+        if (g_hud.cutscene) { rect(0, 0, 240, 12, COL_BLACK); rect(0, 12, 240, 1, WPAL(MAT_ASPHALT, 0, 0)); }
+        rect(0, 107, 240, 53, COL_BLACK);
+        rect(0, 107, 240, 1, WPAL(MAT_GLASS, 0, 0));
+        rect(0, 158, 240, 1, WPAL(MAT_ASPHALT, 0, 0));
         int tx = 8, width = 37;
         if (face >= 0) {
             /* 64x64 portrait in a white frame, standing a little above the box like an RPG */
@@ -474,11 +800,18 @@ void hud_draw(u16 *fb)
 #endif
             tx = 74; width = 27;
         }
-        if (g_hud.dlg_who && g_hud.dlg_who[0]) text(tx, 112, g_hud.dlg_who, COL_YELLOW, 1);
+        if (g_hud.dlg_who && g_hud.dlg_who[0]) {     /* the speaker, with the pause menu's yellow accents */
+            int w = text_width(g_hud.dlg_who, 1) + 12;
+            rect(tx - 8, 108, 3, 11, COL_YELLOW);
+            rect(tx - 8, 107, w, 1, COL_YELLOW);
+            rect(tx - 5, 119, w - 3, 1, WPAL(MAT_ASPHALT, 0, 0));
+            text(tx, 110, g_hud.dlg_who, COL_YELLOW, 1);
+        }
         EWRAM_BSS static char lines[3][40];
         int n = wrap_lines(g_hud.dlg_l1, g_hud.dlg_l2, width, lines);
         for (int i = 0; i < n; i++) text(tx, 123 + i * 10, lines[i], COL_WHITE, 1);
-        text(228, 150, ">", COL_YELLOW, 1);
+        static u8 bob;                           /* the "next page" arrow bobs */
+        text(228, 148 + ((++bob >> 4) & 1), ">", COL_YELLOW, 1);
         return;
     }
     if (g_hud.mini) {                            /* bowling / pool, and its pause menu on top */
@@ -501,17 +834,36 @@ void hud_draw(u16 *fb)
             if (g_hud.shop_line) text_f(120 - text_width(g_hud.shop_line, 1) / 2, 151, g_hud.shop_line, COL_WHITE, 1);
             return;
         }
-        blit_img(room_img[t], 0, 0);
-        if (t == 6) {                            /* the club: dancers on the stage (out of step) and the bouncer */
-            int f = g_hud.club_fr;
-            blit_img(stage_img[0][f], stage_pos[0][f][0], stage_pos[0][f][1]);
-            int g = (f + 3) & (NCLUB_FR - 1);
-            blit_img(stage_img[1][g], stage_pos[1][g][0], stage_pos[1][g][1]);
-            blit_img(&bouncer_img, bouncer_pos[0], bouncer_pos[1]);
+        /* v2.23: the room, dancers, bouncer, clerk and counter are put together once in render.c's
+           whole-screen buffer (free on the 2D screens) whenever the shop, pose or dance frame changes, then
+           copied in one DMA each frame. The clerk and counter layers used to be pasted pixel by pixel every
+           frame, which held the shops at 20 fps. */
+        int key = t | pose << 4 | (t == 6 ? g_hud.club_fr : 0) << 8;
+        if (key != shop_key) {
+            u16 *keep = FBH; FBH = ol_buf;
+            blit_img(room_img[t], 0, 0);
+            if (t == 6) {                        /* the club: dancers on the stage (out of step) and the bouncer */
+                int f = g_hud.club_fr;
+                blit_img(stage_img[0][f], stage_pos[0][f][0], stage_pos[0][f][1]);
+                int g = (f + 3) & (NCLUB_FR - 1);
+                blit_img(stage_img[1][g], stage_pos[1][g][0], stage_pos[1][g][1]);
+                blit_img(&bouncer_img, bouncer_pos[0], bouncer_pos[1]);
+            }
+            blit_img(clerk_img[t][pose], clerk_pos[t][pose][0], clerk_pos[t][pose][1]);
+            blit_img(front_img[t], 0, front_y[t]);
+            FBH = keep; shop_key = key;
         }
-        blit_img(clerk_img[t][pose], clerk_pos[t][pose][0], clerk_pos[t][pose][1]);
-        blit_img(front_img[t], 0, front_y[t]);
-        shade_band(98, 160);
+        copy_screen(ol_buf, FBH);
+        if (t == 6 && g_hud.floor_mode) { floor_draw(); return; }
+        {   /* the counter menu: a solid panel with the pause menu's accents */
+            const int ink = WPAL(MAT_GLASS, 0, 0);
+            rect(0, 98, 240, 62, COL_BLACK);
+            rect(0, 98, 240, 1, ink);
+            rect(0, 98, text_width(g_hud.shop_name, 1) + 12, 1, COL_YELLOW);
+            rect(0, 99, 3, 10, COL_YELLOW);
+            rect(0, 148, 240, 1, WPAL(MAT_ASPHALT, 0, 0));
+            if (g_hud.menu_n) rect(4, 110 + g_hud.menu_sel * 8, 232, 9, ink);
+        }
         text_f(6, 101, g_hud.shop_name, COL_YELLOW, 1);
         buf[0] = '$'; fmt_int(buf + 1, g_hud.money);
         text_f(234 - text_width(buf, 1), 101, buf, COL_WHITE, 1);
@@ -532,19 +884,27 @@ void hud_draw(u16 *fb)
     }
     if (g_hud.map) { map_draw(); return; }
     if (g_hud.stats_n) {                         /* pause menu > STATS */
-        shade_band(0, 160);
-        text_center(4, "STATS", COL_YELLOW, 2);
-        for (int i = 0; i < g_hud.stats_n; i++) text(20, 22 + i * 9, g_hud.stats_line[i], i & 1 ? COL_WHITE : COL_YELLOW, 1);
+        rect(12, 0, 216, 160, COL_BLACK);
+        text_center(3, "STATS", COL_YELLOW, 2);
+        rect(14, 19, 212, 1, COL_YELLOW);
+        for (int i = 0; i < g_hud.stats_n; i++) {
+            int y = 23 + i*9;
+            if (!(i & 1)) rect(14, y-1, 212, 9, WPAL(MAT_ASPHALT, 0, 0));
+            text(20, y, g_hud.stats_line[i], COL_WHITE, 1);
+        }
         return;
     }
     if (g_hud.menu_n) {                          /* pause menu */
-        shade_band(32, 142);
-        text_center(36, g_hud.menu_title, COL_YELLOW, 2);
-        draw_menu(56);
-        if (g_hud.menu_note) text_center(128, g_hud.menu_note, COL_WHITE, 1);
+        city_pause();
         return;
     }
-    if (g_hud.radio_t > 0 && g_hud.radio_name) text_center(4, g_hud.radio_name, COL_YELLOW, 1);   /* radio station */
+    if (g_hud.radio_t > 0 && g_hud.radio_name) {   /* radio station: centred, but clear of the clock and the weapon icon */
+        int w = text_width(g_hud.radio_name, 1), x = 120 - w / 2;
+        int lim = (g_hud.weapon >= 0 && g_hud.car_hp < 0) ? 237 - 7 * 5 - 4 - 32 - 4 : 196;
+        if (x + w > lim) x = lim - w;
+        if (x < 2) x = 2;
+        text(x, 4, g_hud.radio_name, COL_YELLOW, 1);
+    }
     /* GTA-style cluster, flush with the right edge: clock, money, health (and the car), stars stacked in
        one column the width of the money; the weapon icon and ammo sit to its left while on foot */
     {
@@ -553,19 +913,28 @@ void hud_draw(u16 *fb)
         buf[0] = (char)('0' + m / 600); buf[1] = (char)('0' + m / 60 % 10); buf[2] = ':'; buf[3] = (char)('0' + m % 60 / 10); buf[4] = (char)('0' + m % 10); buf[5] = 0;
         big_num(XR, 1, buf, 0);
         int v = g_hud.money < 0 ? 0 : g_hud.money; if (v > 99999999) v = 99999999;
-        buf[0] = '$'; for (int i = 8; i >= 1; i--) { buf[i] = (char)('0' + v % 10); v /= 10; } buf[9] = 0;
+        buf[0] = '$'; fmt_int(buf + 1, v);
         big_num(XR, 16, buf, 1);
         int y = 33;
         spr(XL - 9, y - 1, HA_HEART, 0);                 /* health bar, as wide as the money */
+#ifdef HOST
         rect(XL, y, W, 5, COL_BLACK);
         rect(XL + 1, y + 1, g_hud.hp * (W - 2) / 100, 3, g_hud.hurt_t > 0 ? COL_WHITE : COL_RED);
         y += 7;
         if (g_hud.car_hp >= 0) {                         /* the car's condition while driving */
             int ch = g_hud.car_hp < 0 ? 0 : g_hud.car_hp;
+            /* Tiny rear-view silhouette beside the condition bar. */
+            rect(XL - 10, y, 9, 4, COL_BLACK);
+            rect(XL - 9, y + 1, 7, 2, COL_WHITE);
+            rect(XL - 8, y - 1, 5, 2, COL_WHITE);
+            rect(XL - 7, y, 3, 1, COL_BLACK);
             rect(XL, y, W, 4, COL_BLACK);
             rect(XL + 1, y + 1, ch * (W - 2) / 100, 2, ch < 12 ? COL_RED : ch < 35 ? COL_YELLOW : COL_WHITE);
             y += 6;
         }
+#else
+        y += g_hud.car_hp >= 0 ? 13 : 7;
+#endif
         if (g_hud.wanted > 0)                            /* stars spread across the column, right-aligned */
             for (int i = 0; i < 5; i++) spr(XR - 8 - (4 - i) * 11, y + 1, i < g_hud.wanted ? HA_STAR_ON : HA_STAR_OFF, 0);
         if (g_hud.weapon >= 0 && g_hud.car_hp < 0) {    /* on foot: the weapon, left of the clock; its ammo left of the money */
@@ -574,6 +943,7 @@ void hud_draw(u16 *fb)
             if (g_hud.weapon > 0) { fmt_int(buf, g_hud.ammo); text(XL - 3 - text_width(buf, 1), 20, buf, COL_WHITE, 1); }   /* left of the money */
         }
     }
+    if (g_hud.in_car && g_hud.car_hp >= 0) text(68, 150, "NOS", COL_WHITE, 1);   /* label for the nitro bar (OBJs from x 88) */
     /* race progress / countdown */
     if (g_hud.countdown > 0) { buf[0] = (char)('0' + g_hud.countdown); buf[1] = 0; text_center(50, buf, COL_YELLOW, 4); }
     if (g_hud.race_total) {
@@ -597,15 +967,46 @@ void hud_draw(u16 *fb)
         if (g_hud.msg1) text_center(42, g_hud.msg1, COL_WHITE, 1);       /* up in the sky, off the road */
         if (g_hud.msg2) text_center(51, g_hud.msg2, COL_WHITE, 1);
     }
-    if (g_hud.big_t > 0 && g_hud.big) text_center(64, g_hud.big, g_hud.big_color ? COL_YELLOW : COL_RED, 2);
+    if (g_hud.big_t > 0 && g_hud.big_img) {         /* pre-drawn banner (WASTED, BUSTED, MISSION PASSED) */
+        static const Img *const ban[4] = { &img_wasted, &img_busted, &img_passed, &img_failed };
+        const Img *im = ban[(g_hud.big_img - 1) & 3];
+        blit_img(im, (240 - im->w) / 2, 56);
+        if (g_hud.big_img >= 3 && g_hud.big) text_center(56 + im->h + 3, g_hud.big, COL_WHITE, 1);   /* the job and its pay, or why it failed */
+    } else if (g_hud.big_t > 0 && g_hud.big) text_center(64, g_hud.big, g_hud.big_color ? COL_YELLOW : COL_RED, 2);
 }
 
 /* ------------------------------------------------------------- radar */
 /* palette bank 1: 1 block, 2 road, 3 water, 4 rim, 5 player, 6 job, 7 goal, 8 target, 9 police, 10 sidewalk */
-#define rpx(t, x, y, c) do { int x_ = (x), y_ = (y); u32 *w_ = &(t)[(((y_) >> 3) * 8 + ((x_) >> 3)) * 8 + ((y_) & 7)]; \
-    int sh_ = ((x_) & 7) * 4; *w_ = (*w_ & ~(15u << sh_)) | ((u32)(c) << sh_); } while (0)
+/* Up to seven pixels in OBJ tile order, one nibble per pixel. */
+static inline void radar_strip(u32 *t, int x, int y, u32 mask, u32 bits)
+{
+    int shift = (x & 7)*4;
+    u32 *word = t + (y >> 3)*64 + (x >> 3)*8 + (y & 7);
+    *word = (*word & ~(mask << shift)) | (bits << shift);
+    if (shift >= 8) {
+        int right = 32-shift;
+        word[8] = (word[8] & ~(mask >> right)) | (bits >> right);
+    }
+}
 
-void radar_init(void) {}
+    /* disc spans per row: outer half-width and inner (non-rim) half-width; 8 pixels packed per word write */
+    /* Dark outer bezel and bright inner keyline, radii in screen pixels. */
+    static const u8 span_o[30] = { 29,29,29,29,29,29,28,28,28,28,27,27,26,26,25,25,24,24,23,22,21,20,19,18,17,15,13,11,9,5 };
+    static const s8 span_r[30] = { 28,28,28,28,28,28,27,27,27,26,26,26,25,25,24,24,23,22,22,21,20,19,18,16,15,13,11,8,5,-1 };
+    static const s8 span_i[30] = { 27,27,27,27,27,26,26,26,26,25,25,25,24,24,23,22,22,21,20,19,18,17,16,14,13,11,8,4,-1,-1 };
+
+/* Each row starts with the bezel in tile order. The map fills the
+   zero nibbles inside it. The outer words also clear stale icons. */
+EWRAM_BSS static u32 radar_rim[30][8];
+void radar_init(void)
+{
+    for (int y = 0; y < 30; y++)
+        for (int x = -span_o[y]; x <= span_o[y]; x++) {
+            int d = x < 0 ? -x : x;
+            if (d > span_i[y])
+                radar_rim[y][(32+x)>>3] |= (d > span_r[y] ? 1u : 4u) << (((32+x)&7)*4);
+        }
+}
 
 #ifdef HOST
 #define IWRAM_ARM
@@ -620,8 +1021,29 @@ static void radar_icons(u32 *t, int c, int s, int px0, int py0)
        health; only inside the disc, never clamped to the rim */
     {
         /* 7x5 icons: '#' body, 'o' outline/background */
-        static const char gun[5][8] = { "ooooooo", "o#####o", "o######", "ooo#o##", "  ooo##" };
-        static const char aid[5][8] = { " ooooo ", " oo#oo ", " o###o ", " oo#oo ", " ooooo " };
+        /* Multiply each plane by its palette index to colour a row. */
+        typedef struct { u32 bg, fg; } IconRow;
+        static const IconRow gun[] = {
+            {0x1111111, 0x0000000}, /* ooooooo */
+            {0x1000001, 0x0111110}, /* o#####o */
+            {0x0000001, 0x1111110}, /* o###### */
+            {0x0010111, 0x1101000}, /* ooo#o## */
+            {0x0011100, 0x1100000}, /*   ooo## */
+        };
+        static const IconRow aid[] = {
+            {0x0111110, 0x0000000}, /*  ooooo  */
+            {0x0110110, 0x0001000}, /*  oo#oo  */
+            {0x0100010, 0x0011100}, /*  o###o  */
+            {0x0110110, 0x0001000}, /*  oo#oo  */
+            {0x0111110, 0x0000000}, /*  ooooo  */
+        };
+        static const IconRow store[] = {
+            {0x1111111, 0x0000000}, /* ooooooo */
+            {0x1010101, 0x0101010}, /* o#o#o#o */
+            {0x1111111, 0x0000000}, /* ooooooo */
+            {0x1011101, 0x0100010}, /* o#ooo#o */
+            {0x1011101, 0x0100010}, /* o#ooo#o */
+        };
         for (int i = 0; i < g_hud.npk; i++) {
             int dx = g_hud.pk_x[i] - px0, dy = g_hud.pk_y[i] - py0;
             int f = (dx * c + dy * s) >> 14, rr = (dx * s - dy * c) >> 14;
@@ -629,15 +1051,13 @@ static void radar_icons(u32 *t, int c, int s, int px0, int py0)
             if (x * x + y * y > (R - 5) * (R - 5)) continue;
             int health = g_hud.pk_t[i] == 2, shop = g_hud.pk_t[i] >= 10;
             /* shops: a storefront with an awning, coloured by type (gun red, store green, pawn yellow, cars white) */
-            static const char store[5][8] = { "ooooooo", "o#o#o#o", "ooooooo", "o#ooo#o", "o#ooo#o" };
             static const u8 shop_col[8] = { 14, 7, 6, 5, 8, 9, 15, 4 };   /* = the pause map colours */
-            const char (*ic)[8] = shop ? store : health ? aid : gun;
-            for (int j = 0; j < 5; j++) for (int k = 0; k < 7; k++) {
-                char ch = ic[j][k];
-                if (ch == ' ') continue;
-                int col = shop ? (ch == '#' ? 1 : shop_col[(g_hud.pk_t[i] - 10) & 7])
-                        : ch == '#' ? (health ? 14 : g_hud.pk_t[i] == 5 ? 8 : 13) : 4;   /* rockets: orange */
-                rpx(t, 32 + x - 3 + k, 32 + y - 2 + j, col);
+            const IconRow *ic = shop ? store : health ? aid : gun;
+            u32 bg = shop ? shop_col[(g_hud.pk_t[i] - 10) & 7] : 4;
+            u32 fg = shop ? 1 : health ? 14 : g_hud.pk_t[i] == 5 ? 8 : 13;
+            for (int j = 0; j < 5; j++) {
+                u32 mask = (ic[j].bg | ic[j].fg) * 15;
+                radar_strip(t, 29+x, 30+y+j, mask, ic[j].bg*bg | ic[j].fg*fg);
             }
         }
     }
@@ -649,40 +1069,71 @@ static void radar_icons(u32 *t, int c, int s, int px0, int py0)
         int d2 = x * x + y * y, lim = R - 3;
         if (d2 > lim * lim) { int d = isqrt((u32)d2); x = x * lim / d; y = y * lim / d; }
         int col = 5 + g_hud.bc[i];
-        for (int j = -1; j <= 1; j++) for (int k = -1; k <= 1; k++) rpx(t, 32 + x + k, 32 + y + j, col);
+        for (int j = -1; j <= 1; j++) radar_strip(t, 31+x, 32+y+j, 0xfff, 0x111u*col);
+    }
+    /* Outlined player chevron stays legible over roads and blips. */
+    /* Fixed x=28 crosses from tile 3 to tile 4. */
+    static const struct { u32 ml, left, mr, right; } arrow[] = {
+        {0x00000000, 0x00000000, 0x0000f, 0x00001}, /*     #     */
+        {0xf0000000, 0x10000000, 0x000ff, 0x00014}, /*    #w#    */
+        {0xf0000000, 0x10000000, 0x000ff, 0x00014}, /*    #w#    */
+        {0xff000000, 0x41000000, 0x00fff, 0x0014d}, /*   #wcw#   */
+        {0xff000000, 0x41000000, 0x00fff, 0x0014d}, /*   #wcw#   */
+        {0xfff00000, 0xd4100000, 0x0ffff, 0x014dd}, /*  #wcccw#  */
+        {0xfff00000, 0xd4100000, 0x0ffff, 0x014d1}, /*  #wc#cw#  */
+        {0xffff0000, 0x11410000, 0xffff0, 0x14110}, /* #w## ##w# */
+        {0x00ff0000, 0x00110000, 0xff000, 0x11000}, /* ##     ## */
+    };
+    for (int j = 0; j < 9; j++) {
+        int y = 28+j;
+        u32 *w = t + (y >> 3)*64 + 3*8 + (y & 7);
+        w[0] = (w[0] & ~arrow[j].ml) | arrow[j].left;
+        w[8] = (w[8] & ~arrow[j].mr) | arrow[j].right;
     }
 }
 
-/* N (red), E, S, W just inside the rim, turning with the radar (the player always faces up). Each letter,
-   with its dark outline, is a list of pixels worked out once (cheap to draw every 4th frame) */
-static u8 cmp_n[4];                              /* per letter, rows dy = -3..3: nibble masks and colours of the */
-EWRAM_BSS static u32 cmp_m[4][7], cmp_v[4][7];   /* pixels dx = -3..3 (nibble dx + 3), drawn one row at a time */
-static void compass_init(void)
-{
-    static const char let[4][5][6] = {
-        { "#...#", "##..#", "#.#.#", "#..##", "#...#" },    /* N */
-        { "####",  "#...",  "###.",  "#...",  "####"  },    /* E */
-        { ".###",  "#...",  ".##.",  "...#",  "###."  },    /* S */
-        { "#...#", "#...#", "#.#.#", "##.##", "#...#" } };  /* W */
-    for (int k = 0; k < 4; k++) {
-        int w = k == 0 || k == 3 ? 5 : 4, n = 0;
-        for (int r = 0; r < 7; r++) cmp_m[k][r] = cmp_v[k][r] = 0;
-        for (int y = -1; y <= 5; y++) for (int x = -1; x <= w; x++) {
-            int on = y >= 0 && y < 5 && x >= 0 && x < w && let[k][y][x] == '#', near = 0;
-            for (int b = -1; b <= 1; b++) for (int a = -1; a <= 1; a++) {
-                int u = x + a, v = y + b;
-                if (v >= 0 && v < 5 && u >= 0 && u < w && let[k][v][u] == '#') near = 1;
-            }
-            if (!on && !near) continue;
-            int dx = x - w / 2, dy = y - 2, sh = (dx + 3) * 4;
-            cmp_m[k][dy + 3] |= 15u << sh; cmp_v[k][dy + 3] |= (u32)(on ? (k == 0 ? 14 : 4) : 1) << sh; n++;
-        }
-        cmp_n[k] = (u8)n;
+/* Compass letters, including their outline. Each seven-pixel scanline
+   touches at most two OBJ tile words. Zero mask nibbles preserve the map. */
+static const struct { u32 mask, pixels; } compass[4][7] = {
+    { /* N */
+        {0xfff0fff,0x1110111},
+        {0xfffffff,0x1e111e1},
+        {0xfffffff,0x1e11ee1},
+        {0xfffffff,0x1e1e1e1},
+        {0xfffffff,0x1ee11e1},
+        {0xfffffff,0x1e111e1},
+        {0xfff0fff,0x1110111}
+    },
+    { /* E */
+        {0x0ffffff,0x0111111},
+        {0x0ffffff,0x0144441},
+        {0x0ffffff,0x0111141},
+        {0x00fffff,0x0014441},
+        {0x0ffffff,0x0111141},
+        {0x0ffffff,0x0144441},
+        {0x0ffffff,0x0111111}
+    },
+    { /* S */
+        {0x0fffff0,0x0111110},
+        {0x0ffffff,0x0144411},
+        {0x0ffffff,0x0111141},
+        {0x0ffffff,0x0114411},
+        {0x0ffffff,0x0141111},
+        {0x0ffffff,0x0114441},
+        {0x00fffff,0x0011111}
+    },
+    { /* W */
+        {0xfff0fff,0x1110111},
+        {0xfff0fff,0x1410141},
+        {0xfffffff,0x1411141},
+        {0xfffffff,0x1414141},
+        {0xfffffff,0x1441441},
+        {0xfffffff,0x1411141},
+        {0xfff0fff,0x1110111}
     }
-}
-static __attribute__((noinline)) void radar_compass(u32 *t, int c, int s)
+};
+FAST_CODE(0) static void radar_compass(u32 *t, int c, int s)
 {
-    if (!cmp_n[0]) compass_init();
     const int RL = 23;
     for (int k = 0; k < 4; k++) {
         /* world direction k as radar x, y. North is +y: the 3D view and this radar put the right of
@@ -691,38 +1142,17 @@ static __attribute__((noinline)) void radar_compass(u32 *t, int c, int s)
         int ux = k == 0 ? -c : k == 1 ? s : k == 2 ? c : -s;
         int uy = k == 0 ? -s : k == 1 ? -c : k == 2 ? s : c;
         int x0 = 32 + ((ux * RL) >> 14), y0 = 32 + ((uy * RL) >> 14);
-        const int xl = x0 - 3, sh = (xl & 7) * 4;                     /* leftmost pixel of the 7-wide box */
-        for (int r = 0; r < 7; r++) {
-            u32 m = cmp_m[k][r], v = cmp_v[k][r];
-            if (!m) continue;
-            int y = y0 - 3 + r;
-            u32 *w = &t[((y >> 3) * 8 + (xl >> 3)) * 8 + (y & 7)];
-            w[0] = (w[0] & ~(m << sh)) | (v << sh);
-            if (sh) { u32 m1 = m >> (32 - sh); if (m1) w[8] = (w[8] & ~m1) | (v >> (32 - sh)); }
-        }
+        for (int q = 0; q < 7; q++)
+            radar_strip(t, x0-3, y0-3+q, compass[k][q].mask, compass[k][q].pixels);
     }
 }
 
-/* Built a quarter of the disc per frame (part 0..3) from values latched at part 0, so the cost is
+/* Built an eighth of the disc per frame (part 0..7; quarters before v2.16) from values latched at part 0, so the cost is
    spread evenly instead of landing on one frame; the finished picture is shown after part 3. */
 #ifdef NEWMAP
-_Static_assert(NM_RADAR_W / 32 == 48, "radar_px_row (wallcol.s) multiplies by 48");
-#ifdef HOST
-/* n radar pixels of a row that lies inside the map, stepped by (sxx, sxy) in 16.16 texels (wallcol.s on the GBA) */
-static void radar_px_row(u8 *row, int n, u32 u, u32 v, int sxx, int sxy, const u16 *rtab, const u8 *rchunk)
-{
-    u32 cu = ~u, cv = v;
-    const u8 *cp = 0;
-    do {
-        if (((u ^ cu) | (v ^ cv)) >= (1u << 21)) { cu = u; cv = v; cp = rchunk + rtab[(v >> 21) * (NM_RADAR_W / 32) + (u >> 21)] * 512; }
-        u32 b = cp[((v >> 12) & 0x1F0) + ((u >> 17) & 15)];
-        if (u & 0x10000) b >>= 4;
-        *row++ = (u8)(b & 15);
-        u += (u32)sxx; v += (u32)sxy;
-    } while (--n > 0);
-}
-#else
-void radar_px_row(u8 *row, int n, u32 u, u32 v, int sxx, int sxy, const u16 *rtab, const u8 *rchunk);
+_Static_assert(NM_RADAR_W == 1536 && NM_LEN_RADAR_PIXELS == 1536*768, "wallcol.s radar stride");
+#ifndef HOST
+void radar_px_row(u32 *row, int radius, u32 u, u32 v, int sxx, int sxy, const u8 *map);
 #endif
 #endif
 IWRAM_ARM void radar_build(u32 *t, int part)
@@ -730,7 +1160,12 @@ IWRAM_ARM void radar_build(u32 *t, int part)
     static int c, s, ox, oy, px0, py0;
     const int SCALE = M(2.5);                      /* 2.5 m per radar pixel (disc radius 28) */
     if (part == 0) {
-        for (int i = 0; i < 64 * 8; i++) t[i] = 0;
+        /* Every word on rows 3..61 is replaced, including transparent
+           margins. Clear just the five unused tile rows. */
+        for (int x = 0; x < 64; x+=8) {
+            t[x] = t[x+1] = t[x+2] = 0;
+            t[448+x+6] = t[448+x+7] = 0;
+        }
         c = icos(g_hud.pang); s = isin(g_hud.pang);
         px0 = g_hud.px; py0 = g_hud.py;
         /* minimap texel coordinates in 16.16, stepped incrementally */
@@ -738,62 +1173,34 @@ IWRAM_ARM void radar_build(u32 *t, int part)
     }
     const int sxx = (SCALE * s) >> 3, sxy = -(SCALE * c) >> 3;     /* per +x radar px (>>14, <<11) */
     const int syx = -(SCALE * c) >> 3, syy = -(SCALE * s) >> 3;    /* per +y radar px */
-    /* disc spans per row: outer half-width and inner (non-rim) half-width; 8 pixels packed per word write */
-    static const u8 span_o[29] = { 28,27,27,27,27,27,27,27,26,26,26,25,25,24,24,23,22,22,21,20,19,18,17,15,14,12,10,7,0 };
-    static const s8 span_i[29] = { 27,26,26,26,26,26,26,26,25,25,25,24,24,23,23,22,21,20,20,19,18,16,15,14,12,10,7,0,-1 };
-    static const s8 ystart[5] = { -28, -14, 0, 14, 29 };
+    static const s8 ystart[9] = { -29, -22, -14, -7, 0, 7, 14, 22, 30 };   /* eighths (v2.16) */
     for (int y = ystart[part]; y < ystart[part + 1]; y++) {
         int ay = y < 0 ? -y : y;
-        int xo = span_o[ay], xi = span_i[ay];
-        int u = ox + y * syx - xo * sxx, v = oy + y * syy - xo * sxy;
-        int py = 32 + y;
+        int xi = span_i[ay], py = 32 + y;
         u32 *trow = t + (py >> 3) * 64 + (py & 7);
-        /* left rim, interior (map lookups), right rim into a row of nibbles, then 8 pixels per word.
-           Pixels of the edge words outside the disc are 0 (the buffer was cleared at part 0). */
-        int lo = xi < 0 ? xo + 1 : -xi, hi = xi < 0 ? xo : xi;
-        u8 row[64] __attribute__((aligned(4)));
-        int w0 = (32 - xo) >> 3, w1 = (32 + xo) >> 3;
-        u32 *rz = (u32 *)(row + w0 * 8);
-        for (int k = 0; k < (w1 - w0 + 1) * 2; k++) rz[k] = 0;
-        int x = -xo;
-        for (; x < lo; x++) row[32 + x] = 4;
-        u += (x + xo) * sxx; v += (x + xo) * sxy;
-        if (x <= hi) {
-            int ue = u + (hi - x) * sxx, ve = v + (hi - x) * sxy;   /* linear: both ends inside means all inside */
-#ifdef NEWMAP
-            /* new map: radar chunks of 32 x 32 texels, 4 bits each; the chunk pointer is kept while the row stays in it */
-            unsigned ck = ~0u; const u8 *cp = 0;
-#define RADAR_PX(mx, my) ({ unsigned k_ = ((my) >> 5) * (NM_RADAR_W / 32) + ((mx) >> 5); \
-                if (k_ != ck) { ck = k_; cp = nm_rchunk + nm_rtab[k_] * 512; } \
-                (cp[(((my) & 31) << 4) + (((mx) & 31) >> 1)] >> (((mx) & 1) << 2)) & 15; })
-#else
-#define RADAR_PX(mx, my) MM_PX(mx, my)
-#endif
-            if ((unsigned)u >> 16 < MM_W && (unsigned)v >> 16 < MM_W && (unsigned)ue >> 16 < MM_W && (unsigned)ve >> 16 < MM_W) {
-#ifdef NEWMAP
-                radar_px_row(row + 32 + x, hi - x + 1, (u32)u, (u32)v, sxx, sxy, nm_rtab, nm_rchunk);
-                x = hi + 1;
-#else
-                for (; x <= hi; x++, u += sxx, v += sxy) row[32 + x] = RADAR_PX((unsigned)u >> 16, (unsigned)v >> 16);
-#endif
-            } else {
-                for (; x <= hi; x++, u += sxx, v += sxy) {
-                    unsigned mx = (unsigned)u >> 16, my = (unsigned)v >> 16;
-                    row[32 + x] = (mx < MM_W && my < MM_W) ? RADAR_PX(mx, my) : 3;
-                }
-            }
-#undef RADAR_PX
+        for (int w = 0; w < 8; w++) trow[w*8] = radar_rim[ay][w];
+        if (xi < 0) continue;
+        u32 u = ox + y * syx - xi * sxx, v = oy + y * syy - xi * sxy;
+#if defined(NEWMAP) && !defined(HOST)
+        /* Linear span, including both endpoints. */
+        if ((u >> 16) < MM_W && (v >> 16) < MM_W &&
+            ((u + 2*xi*sxx) >> 16) < MM_W && ((v + 2*xi*sxy) >> 16) < MM_W) {
+            radar_px_row(trow, xi, u, v, sxx, sxy, nm_radar_pixels);
+            continue;
         }
-        for (; x <= xo; x++) row[32 + x] = 4;
-        for (int w = w0; w <= w1; w++) {
-            const u8 *q = row + w * 8;
-            trow[w * 8] = q[0] | (q[1] << 4) | (q[2] << 8) | (q[3] << 12) | (q[4] << 16) | (q[5] << 20) | (q[6] << 24) | ((u32)q[7] << 28);
+#endif
+        for (int x = 32-xi; x <= 32+xi; x++, u += sxx, v += sxy) {
+            unsigned mx = u >> 16, my = v >> 16;
+            u32 color = 3;
+#ifdef NEWMAP
+            if (mx < MM_W && my < MM_W) color = nm_radar(mx,my);
+#else
+            if (mx < MM_W && my < MM_W) color = MM_PX(mx,my);
+#endif
+            trow[(x>>3)*8] |= color << ((x&7)*4);
         }
     }
-    if (part != 3) return;
+    if (part != 7) return;
     radar_compass(t, c, s);
     radar_icons(t, c, s, px0, py0);
-    /* player arrow */
-    static const s8 arrow[][2] = { {0,-3},{0,-2},{-1,-1},{0,-1},{1,-1},{-1,0},{0,0},{1,0},{-2,1},{-1,1},{0,1},{1,1},{2,1} };
-    for (unsigned i = 0; i < sizeof arrow / 2; i++) rpx(t, 32 + arrow[i][0], 32 + arrow[i][1], 4);
 }

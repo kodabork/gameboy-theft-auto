@@ -3,6 +3,7 @@
 Original open-city game for the Game Boy Advance in the style of GTA: a pseudo-3D city, cars, peds, police, missions, cutscenes. The owner (GitHub: kodabork) is **not a coder**. Do all git, build and testing work for them, explain results in plain language, and hand them a ROM they can play.
 
 ## Hard rules
+- **Crash guard: keep stock memory timing.** The crash after 15-20 minutes on real GBAs came from fast (1 wait state) EWRAM. Release builds keep EWRAM at Nintendo's 2 wait states (0x04000800 is never written) and the Game Pak at 3/1 (`WAITCNT` 0x4317). gba_main.c refuses to compile `EWRAM_FAST` or another `WAITCNT_VAL`, and build.sh fails if the ROM references 0x04000800, unless `EXTRA_CF` has `-DALLOW_FAST_MEMORY` (hardware tests only, never a ROM for the owner).
 - **Never commit ROMs** (`*.gba`) or any commercial ROM. `.gitignore` already excludes `build/`, `*.gba`, `*.elf`, `*.o`.
 - **Keep the repo private.** It uses GTA and Game Boy trademarks.
 - **Cars:** since v1.6 the game uses the owner's own fleet (`art/fleet`, see "Fleet cars"): 39 debranded vehicles whose body shapes follow real models. The owner chose this knowing the risk (it replaces the old rule "original look-alike archetypes only"). Don't add more real-car shapes on your own; keep `art/fleet/CREDITS.md` (CC BY 4.0 attribution) with the project.
@@ -105,8 +106,8 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
   after frame b; `-DDEBUG_SWEEP` (with BENCH_N/K for the intro) visits every grid crossing in 4
   directions and every 6th coast waypoint, 8 frames each, and stores ticks/4 per sample in SRAM (u16;
   read with `SRAM_FILE`); `-DSWEEP_ONLY=s` parks at sample s (for `PROF`); `-DDIV_TEST` checks the
-  division helpers (result in SRAM); `-DWAITCNT_VAL=..`; `-DEWRAM_SLOW` keeps EWRAM at 2 wait states
-  (since v1.1 the default is 1 wait state: `ewram_fast` in gba_main.c, with a boot pattern test that falls back). `ROMOPT=-O1 ./build.sh` changes the Thumb files' optimisation.
+  division helpers (result in SRAM). Default builds keep stock EWRAM timing and 3/1 ROM waits with prefetch.
+  For hardware comparisons, test `-DWAITCNT_VAL=0x431B` (2/1 ROM) and `-DEWRAM_FAST` (1 wait state after a boot probe) separately, each with `-DALLOW_FAST_MEMORY` (see the crash guard). `ROMOPT=-O1 ./build.sh` changes the Thumb files' optimisation.
 - gbaprof extras: `WAITPC=addr` (busy time per frame), `STACK=1` also prints where the stack was
   deepest and writes `stackdump.bin` (return addresses on the stack at that moment).
 - Assembly in `src/vfill.s` (IWRAM): `vfill`/`vfill2` (wall bands; remainder by computed jump),
@@ -161,7 +162,7 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
 - Texture padding: each texel column of each mip is followed by `TEX_PAD` (6) copies of its last texel, so rows that sample a little past a section (storey-edge rounding, up to 5 texels seen) get the edge colour without a per-section fix-up.
 - Radar: rows are built into a nibble buffer and packed 8 pixels per word, with the map bounds checked once per row (old and new compared on 20,000 random cases).
 - Tried and dropped (slower or IWRAM-hungry): hand-written assembly for the storey loop and for the whole `tex_column` (the compiler's code was faster), carry reload in `sprcol2`, texel-pointer caches across columns, whole-block culling of buildings (+0.05 fps for 544 bytes of IWRAM) and of roof props, an engine-sound clip skip (the compiler duplicated the loop), a shared reciprocal for the two per-wall step divisions.
-- EWRAM 1 wait state (`ewram_fast`, gba_main.c, ROM): the owner plays on GBAs. It writes 0x0E000020 to 0x4000800, checks 512 words of `ewram_probe` with 4 patterns and restores 0x0D000020 on a mismatch (a GBA Micro does not run 1 wait state). Bench 20.61 -> 21.41 fps (v1.0: 21.07).
+- EWRAM 1 wait state (`ewram_fast`, gba_main.c, ROM; **off since the crash fix**, see Hard rules): the owner plays on GBAs. It writes 0x0E000020 to 0x4000800, checks 512 words of `ewram_probe` with 4 patterns and restores 0x0D000020 on a mismatch (a GBA Micro does not run 1 wait state). Bench 20.61 -> 21.41 fps (v1.0: 21.07).
 - IWRAM room: rarely heard sound loops (horn, nitro, door) run from ROM as Thumb (`THUMB_FN`, `.romcode`); crash, body hit and the effect voices stay in IWRAM (moving those to ROM cost frame rate in the bench). `lamp_dot` (night dots) is ROM Thumb.
 - v1.2: the starter car (game_init and the new game in game.c) is `CAR_COUPE_BLUE`, the lime 2000s tuner (model names don't match colours). The muscle fastback was tried: its bigger sprite, always on screen, costs about 3% in the bench. The on-foot ammo count sits left of the money (hud.c); v1.1 drew it under the money digits.
 - Bench v1.2 (lime tuner start): day 21.55 fps, night 20.37 (v1.0 21.07 / 20.34).
@@ -428,6 +429,145 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Tried and dropped: a radix sort for the building list (slower than the insertion sort in ROM, too big for IWRAM), the building list in ROM Thumb (-0.8 fps, frees 1.3 KB of IWRAM), `ROMOPT=-Os` (15.80) and `-O3` (16.10).
 - Profile now (bench drive): ground `nm_run_a` 12%, wall texels `texcol1` 7.5%, `draw_wall` 6%, `tex_column` 5.6%, sprites (`blit`, `sprcol2`) 7%, division 2.7% (about 150 a frame from `draw_wall`'s per-4-column u and texel-step divisions, 50 from `blit`), radar 2.8%, people 2.5%, sound 3.5%. No single hotspot is left: 30 fps needs a structural change, not more trimming.
 - IWRAM `__bss_end` 0x779C, deepest stack on the bench drive 0x79A0 (golf 0x7904).
+
+## Road markings and cameras (v2.3)
+- Owner: the old street detail (worn-lane bands with 1/8 m edge lines, double yellow line, sidewalk joints, thin kerb line) looked low-res and cluttered: thin bands alias into dots at the half-width ground columns. `nm_zone_build` (nmzones.h) now makes plain asphalt, a solid yellow centre line, dashed lane dividers and a gutter, every band at least 2 bins (1/4 m); mid rows (level 1, 28-40 m) get double-width lines; near rows use their own table (`nearz` -> `road_detail`); far rows have no lines. Don't add bands narrower than about one ground column at the distance they show.
+- Cameras (game.c `game_build_scene`): driving Close/Medium/Far 7.5/8.375/9.5 m back, 2.25/2.5/2.81 m up; on foot 5/5.625/6.25 m (height 2/5 of the distance). The owner asked for Medium and Far closer.
+
+## Polish (v2.8)
+- HUD OBJ glyphs (`hud_glyph_tile`): letter at columns 1-5, a 1 px dark outline (colour 2) on the sides, below and at the corners, plus one more row of shadow below; the tile has no row above the glyph. Columns stay within 0..6 so neighbours 6 px apart never shadow each other's letters.
+- Signs at 10 texels/m: `signs.put` draws words of size <= 7 (not script) in the 3x5 pixel font `SMALL_TYPE` (`put_px`, now with K M W Y digits etc.) when they fit `maxw + 4`; the 2x close bank (`S2`) still uses TrueType. Rosa's DINER lost its red glow (it smeared).
+
+## Polish (v2.9, owner: "look like a retail game")
+- Fades (gba_main.c, right after `while (flip_req)`): a scene key (title 1, shop 2, minigame 3, garage 4, letterboxed cutscene 5, else 0; menus/map/stats keep the last key) plus `g_hud.scene` (bumped by `respawn_player`). On a change the shown frame darkens over 8 VBlanks (BLDCNT 0x00F4, BLDY 2..16), then the new one brightens by 3 per frame. Skipped while the headlight windows are on (`GROUND_LIGHTS`). gbaprof dumps apply the darken effect. busy.sh counts the 8-VBlank pause as busy time (frames 60-520 read about 5k higher; 313-520 unchanged).
+- Banners: `g_hud.big_img` (1 WASTED, 2 BUSTED, 3 MISSION PASSED, 4 MISSION FAILED; `big()` resets it) picks `img_wasted/busted/passed/failed` (make_logo.py) drawn at y 56, with `g_hud.big` under 3 and 4. `respawn_player` keeps the mission-fail banner.
+- Dialogue: name with a yellow bar and top line (no grey fill: the glyph outlines make a dark block on it), bobbing arrow. Shop counter: solid black panel, yellow accents, highlighted row. Radio name: right edge kept left of the weapon icon (on foot) or the clock.
+- Half-size sign lettering (`signs.small_sign`, mip 1) is a soft ink bar (`SMALL_SIGN_TEXT=1` brings the 3x5 letters back): 2-pixel wall columns skip every other texel and broke the letters. Oblique walls still alias signs at mip 0 and the close bank: the renderer picks the mip from the vertical step only; adding the horizontal step would blur every street-side wall (owner wants sharp walls).
+- Markers: `FX_BEAM` (append_fx.py, 0 yellow, 1 green; checkerboard body, solid rims, ground ring) replaces `FX_MARKER` in game.c. It is appended after the palette is fixed, so no other sprite changes.
+- ROM: portraits' hardware data (`face_pal`, `face_tiles`) is built only with `-DPORTRAIT_HW` (26 KB); the unused title words `img_sub`/`img_city` are gone. The ROM cap is 30,000,000 bytes.
+
+## Polish (v2.10)
+- `hud_basics()` (game.c, above `meta_update`) fills clock, hp, money, wanted, weapon, timer, pressure and car_hp; called from play and at the start of `meta_update`, so a hand-over frame (dialogue -> play) never draws zeros. The first fade-in frame builds all four radar quarters (gba_main.c).
+- HUD: "NOS" (OBJ text at x 68, y 150) left of the nitro bar while driving.
+- `tools/test_gameplay.sh` passes (street_test accepts shaded junction words `0xff00 + 9 + MAT_TRIM * 8` and the v2.3 on-foot distances).
+
+## Fire (v2.11, owner: "the flame is dim")
+- append_fx.py `RAMP`/`flame()`: FX_FIRE and FX_EXPL take exact palette colours (156,41,41 -> 206,33,41 -> 247,41,33 -> 255,107,58 -> 255,214,58 -> 247,247,247) with an ordered dither between steps. A plain nearest match had turned the white-hot base into skin-tone peach. Fire frames are 24x36 at 0.05 m/px (1.2 x 1.8 m); explosion pixels are fire or smoke, never a blend. game.c adds a second flame half a body length toward the front. The scratchpad `mk/fxprev.py` previews the effect frames with the palette without running the pipeline.
+
+## Radar blend and the field of view (v2.12)
+- The radar OBJ (OAM 20) is semi-transparent (attr0 bit 10). BLDCNT base 0x0400 (2nd target BG2) and BLDALPHA 13 | 4 << 8 are set at boot; the fade restores `BLD_BASE` (gba_main.c), as does the old headlight path. 12/6 was too see-through (the radar's roads mixed with bright shopfronts). gbaprof dumps emulate semi-transparent 4bpp OBJs.
+- Tried: a narrower field of view (FX 100 / FY 200: 62 instead of 70 degrees; everything about 15% bigger, -2% busy cycles). The C path (PC build) worked after regenerating `gen_tables.py` tables and changing the chunk-cull norm (render.c 107 -> 118), `vfill.s` (`mov r8, #86`, `cmp r12, #0x4400` = WALL_FOG_COUNT << 8). On the GBA the walls zoomed but the ground and sprites did not: more assembly (nmrun.s/hills.s or tables they read) still has FY = 172 baked in. Reverted; finding those is the next step if the owner wants it.
+
+## Frame pacing (v2.14, owner: "super choppy even though we hit 30fps")
+- The VBlank IRQ (divmod.s) calls `vbl_decide` (gba_main.c): `vbl_n` counts VBlanks; a queued frame flips only when `vbl_n - flip_vbl >= flip_min` (`flip_now` tells the IRQ which page the beam settings are for). The late flip in main checks the same.
+- Before each `game_update`, main predicts when the frame will be ready (`now_lines()` = vbl_n * 228 + lines since VBlank; `g_ln` = loop top to the flip wait, `r_ln` = wait end to `flip_req`, last two frames, max for r, mean for g, +1.5% + 2 lines) and picks `pace_n` VBlanks (2..4 in 3D, 1..4 on 2D screens). `dt = pace_n * 273` and `flip_min = pace_n`, so motion matches screen time exactly. The fade's 8 VBlank wait is not counted.
+- `fixed_clock`: two back-to-back TM2 reads differ only under gbaprof `FIXDT` (it advances the timer per read); then the old fixed dt is used so benchmark runs stay identical. On a GBA they differ by at most 1.
+- Before: VBlanks per frame 1:145 2:239 3:75 with the step lagging a frame. After: 2:362 3:97, 3 of 460 frames late (`FLIPMIN=<flip_min addr>` in gbaprof counts them). On foot 2:253 3:47, none late.
+- gbaprof: `BUSYLIST=n` lists frames busy >= n/10 VBlanks (with `WAITPC`), `COUNTPC=addr` counts hits per frame, `PROF_MAX_VBLANKS`. Busy over 2 VBlanks on the downtown drive (frames 313-520 mean 611k cycles) is steady work, not spikes: more speed there means fewer 20 fps frames.
+
+## Downtown speed (v2.15)
+- Measured on the downtown part of the drive (frames 313-520, FIXDT 819): work per frame averages 2.16 VBlanks (2.13 at a realistic 546 dt); every frame at 30 fps needs under 2.0. Inclusive per frame: render_frame 426k (buildings 202k, sprites 68k, ground and sky ~156k), game_update 99k (85k at dt 546: fewer car substeps), game_build_scene 33k, render_prep 25k, radar_build 17k, sound 18k (the drive has gunfire).
+- Wall texels: 9.6k wall rows a frame; the row loops are near their minimum (a ROM texel load on most rows). Setup is spread thin. Ground near rows: the zone table lookup is an EWRAM ldrb (5-6 cycles); IWRAM, VRAM and EWRAM are all full (golf's `govh` 38 KB could be shared with city-only tables if ever needed).
+- Done: traffic out of view (`out_of_view`, game.c, from the last camera: behind by 6 m or 10 m beyond the side edges) and over 25 m runs at half rate like traffic over 80 m (-2.3k). Hazy flat walls from fog level 16 (77 m) instead of 24 (-8k, -1.4%). Result: VBlanks per frame 2:168 3:39 downtown (v2.14 2:159 3:48).
+- Measured but not done (the owner asked for these looks): no near-street edge smoothing (`road_detail` bit 7 off) -10k (-1.7%); the close wall bank is about -1%. Walkers out of view at quarter rate saved nothing measurable.
+- gbaprof: `WORKADDR=<pace_work addr>` histograms the game's own per-frame work, `INCL=a,b,..` with `INCLF=f0-f1` gives inclusive cycles per function, `COUNTPC` also lists callers (`caller` lines), `PROFN=1` records instruction counts instead of cycles. Scratchpad `pace.sh rom elf` runs the standard report.
+
+## Steady rhythm and radar eighths (v2.16, owner: "consistent timing is as important as 30 fps")
+- gba_main.c pacing: `slow_hist` remembers which of the last `PACE_WIN` (20) frames were planned at 3 VBlanks. At `PACE_LOCK` (4) or more, `lock3` alternates slots 2, 3, 2, 3 (`alt`; a frame that needs more takes it and counts as the long slot) until `PACE_CALM` (30) frames in a row were planned at 2 with `PACE_ROOM` (12) scanlines to spare. All four are `-D` overridable. Off on 2D screens.
+- gbaprof with `FLIPMIN` prints `rhythm breaks` (an interval unlike the one two frames back; 2,2,2 and 2,3,2,3 count none) and `cadence changes` / runs of 2s. Standard drive 60-520: v2.15 + radar eighths 90 breaks at 27.26 fps; v2.16 37 breaks at 25.44 fps (downtown 43 -> 24, 27.78 -> 26.08 fps). Tried: a plain 20 fps hold (halves breaks but 23.5 fps), looser locks (LOCK 6 / CALM 15: 26.65 fps downtown, 36 breaks).
+- Radar in eighths: `radar_build` parts 0..7 (`ystart[9]`), shown after part 7; the blip lists are still refreshed every 4th frame (`frame_no & 3`, 7 = 3 mod 4). Downtown 30 fps frames 81% -> 85% before the rhythm rule.
+
+## Rhythm tuning (v2.17, owner: "keep working on speed so it stays at 30 more")
+- `PACE_LOCK` 6 (was 4) and `PACE_CALM` 15 (was 30). Standard drive 60-520: 26.67 fps, 66 rhythm breaks; downtown 27.66 fps, 38 breaks.
+- Tried and dropped: repeating patterns 2,2,2,3 / 2,2,3 / 2,3 / 3 chosen from an 8-frame work average (`w_avg`). Frames that overran a short slot reset the pattern, so it gave 25.3 fps overall with more breaks.
+- Speed search after v2.15 (nothing invisible of useful size found): ROM Thumb is 15.6% of the downtown profile (game_build_scene 12k, game_update 7k self) but VRAM and IWRAM are full; sprites run at 1.1-1.25 source px per screen px (`REGHIST`), so no row reuse; car-car collisions, divisions, update_peds, wall setup and street sampling are all already tuned.
+
+## Driving feel (v2.18, owner: "make driving feel better")
+- `drive()` steering ramp: `steer_q` (-256..256) moves toward the d-pad at 2600/s (4300/s back to centre, twice as fast when reversing direction); the turn rate is `omega * steer_q / 256`. Handbrake detection still uses the raw d-pad. Reset on foot.
+- Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
+- Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
+
+## Traffic driving (v2.25, owner: "play great")
+- Measured with temporary host counters over 32 seeded random drives (seeds 500-531, 9000 frames). Traffic-vs-traffic and traffic-vs-parked contacts above 3 m/s: 1445 -> 335. Mean nearby traffic speed 5.19 -> 4.36 m/s, time stopped 23.6% -> 29.5%. v2.24 flowed faster partly because stopped cars drove through whatever blocked them after the 50-frame wait.
+- Causes found:
+  - after the wait (`wait < 0`) `obstacle_ahead` was skipped, so cars rammed queues and parked cars at full speed;
+  - parked cars sit `w - 1.2 m` from the road centre, which overlaps narrow-street lanes and avenue outer lanes;
+  - the obstacle test used centre points in a fixed ±1.5 m band, so angled (turning or crossing) cars were missed;
+  - followers braked at 12 m/s^2 behind leaders braking at 18 for people.
+- `obstacle_ahead(self, c, shift, lead)`: the fast loop (`.fast3`) box-filters cars within 16 m; `obs_one` (ROM) decides for each one:
+  - a parked car (`AI_NONE`, speed 0) on our right, from 18 m ahead until 5 m behind: `*shift` = how far left to go (1 = hold the line) when it is 1.6 m or less;
+  - otherwise only cars 0-11 m ahead count;
+  - crossing cars are predicted 0.75 s ahead;
+  - the band is our half width + the other car's half extent at its angle (+0.2 m), used only when angled over 15 degrees (parallel stays 1.5 m, or parked cars would block);
+  - a car going our way at over 1 m/s sets `*lead` (follow: 0 under a 2 m gap, ramped to 5 m, then its speed + (gap - 5 m)/s) instead of blocking.
+- `update_traffic`: `nav_aim` (steer 6 m ahead along the lane, `shift` left of the car's current line) at up to 5 m/s while passing; a block caps the target at 0, or at 1.5 m/s creep after the wait (never full speed); brakes at 18 m/s^2 while blocked or `pstop`.
+- Tried and dropped:
+  - a junction give-way rule (nearer car first): crashes 248 vs 255 without it, more stopping;
+  - requiring the oncoming side clear before pulling out: more stopping, few fewer crashes;
+  - see-through (checkerboard) scenery over the player: thin trunks looked glitchy, about 1% slower when parked by trees.
+- `.fast3` (GAP3) was full: `radar_compass` moved to `.fast0`.
+
+## Pedestrians and traffic (v2.24, owner: "play great")
+- `ped_nav_target` (game.c): at a bend inside an edge (not its first or last point) the sidewalk point is on the bisector, offset `(n1 + n2) / (1 + u1.u2)` x `PED_SIDE` (at most 2x on the outside of a hairpin). It used the incoming piece's normal only, so on the inside of a sharp bend (edge 1082, 110 degrees) the target lay in the next stretch of road and walkers crossed it diagonally.
+- `ped_ahead`: look `M(6)` + 0.8 s of travel (was 5 m + 0.62 s), walkers predicted 2 s ahead (`M(2.8)`, runners still 1 s); `update_traffic` brakes at 18 m/s^2 while `pstop` (12 otherwise).
+- Measured with host counters (8-16 seeded random drives, 9000 frames; counters were temporary): calm-traffic kills (`ai == AI_TRAFFIC`, not fleeing, not police) 18 -> 7 over 16 drives (seeds 500-515; all kills 57 -> 52); the rest are mostly cars shoved by collisions or walkers turning to cross right in front of a car. Mean nearby traffic speed and the share of cars stopped for people were unchanged within noise. Walkers on mid-block asphalt (a census in `game_debug`, temporary) dropped to the odd one rejoining after fleeing.
+
+## Shop screens and glint fix (v2.23)
+- hud.c shop screen: room, dancers, bouncer, clerk and counter layer are composited into render.c's `ol_buf` (free on 2D screens) when `shop_key` (shop | pose << 4 | club frame << 8) changes, then `copy_screen` (DMA3) copies it each frame; the menu and text go on top. `shop_key` is reset at the top of `hud_draw` whenever the shop is shut, the booth is up or a minigame runs (golf and the city reuse `ol_buf`). Shops 20 -> 60 fps, picture identical.
+- render.c `render_shows_ground(px, y)` (ROM Thumb): the pixel is at or below `ytop` and not covered by the column's nearest wall (`WALL_Z` vs `recip_z[row_z[y]]`, `WALL_TOP`). `water_glints` requires it: building glass and signs share the water palette entries. Note `col_ymax` is not the sky's bottom after rendering (160 in open columns).
+- Other 2D screens measured: pause menu 30, garage 30-60, map 30 (v2.22). Busy streets at about 20 fps remain the slowest gameplay.
+
+## Map speed and soak tests (v2.22, owner: "ready for public consumption")
+- hud.c `map_draw`: `MapSig map_sig[2]` remembers the view each video page last drew (fb, cx, cy, upp, player x, y, heading, arrow position). Unchanged: skip the base map, shop icons, arrow, north marker and legend boxes (job markers blink and OBJ text are redone every frame). Panned by whole pixels at the same zoom (k even): `map_shift` slides the page's map area, `map_fill` (any rectangle of rows and pixel pairs) draws the uncovered strips plus the area under the north marker and an edge-clamped arrow; the overlays are drawn again on top. Same sampling grid, so the result equals a full redraw (checked over 157 frames of panning, zooming and re-centring with `-DMAP_NOSLIDE=1` as the reference, 0 differences). `map_forget` (top of `hud_draw` while the map is shut) invalidates both pages.
+- `map_fill` (NEWMAP): per-column byte offset and nibble shift tables (`coff`, `csh`), `map_lutw[256]` (a radar byte to both palette entries), and the on-map column run found once, so the inner loop has no bounds checks. Map: 6.7 -> 30 fps static, 6.7 -> about 30 panning (full redraws, e.g. a zoom, take 4-5 VBlanks).
+- `map_to_screen` uses floor division (icons left of or above the centre were one pixel off and broke the sliding).
+- Soak test: scratchpad `soakscript.py seed frames` (random play with pause/unpause), run with `STACK=1 CHECK_FLIPS=1 CHECK_GAPS=1 gp rom 2400 script`; read the per-second fps for slow stretches (the map was found this way). Deepest stack seen 0x7888 (`__bss_end` 0x7698).
+
+## Trees and night glow (v2.21)
+- `tools/tree_light.py` (build.sh runs it after append_fx.py, on a fresh `build/assets.bin` only: running it twice would relight twice): relights `TREE` and `PROP_STREETTREE` in place. Canopy = rows wider than max(6, w/6); per pixel it keeps the leaf texture (brightness over a 5x5 mean, ^1.6) and sets a green from dark (0.06, 0.12, 0.05) to lit (0.27, 0.52, 0.22) by height and sun side (right); brighter green on sunlit clumps (yellow-greens matched to orange in this palette); trunks grey-brown, lit on one side; the outline ring kept (trunk rims at 0.6). Matched to the existing sprite palette (sqrt-RGB, 2x2 dither 0.04). `TREE_GAIN` scales the light.
+- world.c `palette_tod`: at night the lowest sky bands (gl = i - 7 for slots 8..13, 4 for the cloud shade, 2 for the lit cloud) get r += 3 gl^2, g += 1.25 gl^2, b -= gl^2 / 2 before the day/dusk blend: a sodium city glow over the skyline and on the cloud bases. Preview: scratchpad `palt minute > pal.bin`, then `skyprev.py`.
+
+## Player sprite, clouds, fuzz (v2.20; owner: "people up close and sky", "retail ready")
+- make_assets.py `shrink` (`PLAYER_DS`, default 2): the player block (rendered at 0.016 m/px, from when the near camera showed the player at ~100 px; the foot cameras now show ~45 px) is averaged 2x2 by coverage into 0.032 m frames (upx doubled) after the render cache and before the outlines. `frames_pal` is taken before the shrink, so the sprite palette and all 2D art stay byte-identical. ROM 29.98 -> 28.85 MB. `PLAYER_DS=1` restores the old frames.
+- Other people's near/far switch stays at 13 m: far frames at 8-13 m were tried and looked blockier than the point-sampled near frames.
+- gen_tables.py `cumulus()`: puffy clouds (rows of overlapping ellipse puffs plus top tufts, lit 6 / shaded 7 by the puff normal, a blue-grey underside, a lighter-sky rim on sunlit tops), same placement RNG ranges as the old ones (`OLD_CLOUDS=1`). Sky cost proxy (scratchpad `skycost.py`: mean `sky_common` prefix and `skyturn` reuse) kept equal: 22.9 / 23.6 vs 23.0 / 23.3. Preview: scratchpad `skyprev.py tables.c pal.bin out.png x0 w`.
+- Fuzz: scratchpad `fuzz.py seed n` runs the ASan/UBSan host build (`hfz`) on random key scripts with mission, shop, gun, fire and clock debug keys. Found: `enter_exit` nearest-car `dx*dx+dy*dy` overflow for cars over 2.9 km away (box test added); `game_debug_mission` accepted m = NMISSIONS (host only, now rejected). 800 runs clean after.
+
+## Sun glints (v2.19)
+- `water_glints` (gba_main.c, ROM): OAM 120..125 (free: text uses 24..119, the portrait 127), tiles 153 (small) and 154 (star), OBJ palette 0 (1 white, 4 pale). Each frame a free slot tries 4 random screen points (not under the radar) on the page just drawn; a water pixel (`8 + MAT_WATER * 8` + 0..7) starts a glint: a random 0-7 frame delay, then small, star, small (6 frames). Only by day (07:00-18:30), in the 3D view, driving or on foot without the foot pitch, and never on hidden-HUD screens. Cost within bench noise.
+
+## Prettier (v2.13; the owner rejected a narrower field of view)
+- `palette_grade` (world.c, ROM, once at boot on `day_pal`, GBA and PC builds): saturation x1.15, contrast x1.06, warm highlights / cool shadows (r +6%, g +2.1%, b -4.8% of luminance - mid); entries 252-255 untouched. `-DPAL_GRADE=0` turns it off. Previews: scratchpad `mk/grade.py` (looks A/B/C; B was chosen).
+- make_photo_textures.py `WALL_AO`: ground-floor tiles get up to 38% darker over their bottom 6 texels (12 in the close bank).
+- Looked at and left: mip sharpening (no visible gain), water palette cycling (two shades in 2 m cells would flash), checkerboard car shadows (true translucent shadows need a read-modify-write in the sprite column loops).
+
+## Trades for speed (v2.7, owner allowed tiny trade-offs)
+- Flat hazy walls (`wall_fog` bit 0, render.c) from fog level 24 (about 115 m) instead of 40 (171 m): 603289 -> 593743 busy cycles (frames 313-520, -1.6%). Level 32 (143 m) gave -0.65%.
+- Measured and dropped: walkers behind the camera at half rate (-0.17%, and it changes the bench drive); the radar is already built in quarters over 4 frames; the mixer already runs at 10.5 kHz; drawing mid-distance walls in 4-pixel columns would save under 2% (per-column set-up only; copying a column costs about as much per row as texturing it).
+- On foot (DEBUG_SHOP=3, leave the shop, walk) the game averages 473k busy cycles (about 35 fps); driving downtown (frames 313-520) is the slow case.
+
+## Smoother mid streets (v2.6)
+- Mid rows (lanes 1, z 448..640) are single rows of 2-pixel columns. nmzones.h flags (bit 7) a level-1 bin next to an edge between two plain colours (`NM_SOFT1` leaves asphalt/gutter and kerb/sidewalk out); the row loops test `cmp #0x80` instead of `#0xF0` (same cost) and go to `.Ldet1e` / `.Ldet1o` (even/odd column: which half of r6 is this column's fog), which sample lat -+ dlat/4 and store both pixels as one halfword. C reference: `nm_run` (shift 17 for lanes 1). Cost 601539 -> 603289 (+0.3%).
+- Tried and dropped: near-row dash edges (codes 0xF6..0xF9 through `.Lspecial`, dash phase per sample): +1.3% at a 1-subcell band, +4.1% at 3, barely visible.
+
+## Smoother near streets (v2.5)
+- Near ground rows (z < 448) are pairs: one sample per 2x2 pixel block. road_detail flags (bit 7) every subcell within `NM_DW` (3/32 m) of an edge between two plain colours (nmzones.h; `NM_SOFT_EDGE` leaves asphalt/gutter and kerb/sidewalk out: low contrast, and they cost the most). For a flagged pair `.Ldetail` (nmrun.s) samples both pixels of this row and both of the row below, whose lat is lat + A + column * B (`RS_A`, `RS_B`, set in `.Lsegnew` from `nm_d1`, which draw_ground fills per pair row with `nm_row1`). Samples that land on a special code (>= 0xF0) take the pixel above / the centre colour. The C reference is `nm_run` (pair flag = pp bit 31) with `nm_seg_pair`; `EXTRA_CF=-DNM_C` drive dumps are identical.
+- Cost (bench busy cycles, frames 313-520): 585399 -> 601539 (+2.8%). Band 1 subcell: +1.9%; 3 subcells with every edge: +4.3%.
+
+## Sharper walls and signs (v2.4)
+- Wall texels: the 20 texel/m close bank (make_photo_textures.py `close_bank`, after `TEX_BYTES`) is used whenever a fog-0 wall is magnified (`dvt < 1` texel a row; it was `< 1/2`). The doubled scan step is then 1..2 texels, which `.Lpaired2` in wallcol.s handles (one texel on every row, a second when the fraction carries); `.Lpaired` (step under 1) is unchanged. The C reference is `texcol1_c` (HOST). Cost about 1% (bench busy cycles 579541 -> 585399 over frames 313-520). Moving `ped_move`/`step_cars` to ARM in IWRAM to pay it back was slower: VRAM Thumb already runs at IWRAM speed.
+- Signs: `signs.S2` lets the sign functions draw at 2x with their 10 texel/m coordinates (`put` renders the text itself at 2x); `signed()` draws each sign into the close tile too, and the close bank takes sign pixels straight from that drawing (`sign_masks2`, neon colours by the same rule). The 10 texel/m bank and the palette are unchanged, so only the close bank part of textures.bin changes.
+
+## Outlines, street shadows and crosswalks (v2.2)
+- Outlines: `make_assets.py` `outline_frame` (`SPR_OUTLINE`, darkness `OUTLINE_CAR` 0.15, `OUTLINE_PED` 0.18, `OUTLINE_SETS`; the palette is fitted to the un-outlined frames), `append_props.py` `K_OUT` (`OUTLINE_PROP`).
+- Shadows: `gen_map.py` `street_details` ray-marches each segment against a building height raster (`SUN_DIR` (0.6,-0.8), `SUN_TAN` 1.5) and stores a shaded lateral range (1 m steps, up to the sidewalk's outer edge). Unique (class, lo, hi) are variants (`zvar` section, `NM_N_ZVAR`); `tools/make_zones.c` (shares `src/nmzones.h` with render.c) builds shaded copies of the zone tables, each only `NM_ZR` either side of the centre line, into `build/newmap/zones.bin` (`nm_zones`, ROM). The palette is full, so shade = a darker existing entry (`nm_shadow[]`); trim was made cooler for it. Junction cells in shadow use the junction word with trim (`JSHADE`).
+- **Crosswalks are off since v2.3 (owner chose the clean look; about 4% faster).** `CROSSWALKS=1 python3 tools/gen_map.py ...` brings them back: it writes `NM_XWALK` to newmap_gen.h, which assembles `src/nmxw.s` and the jumps to it in nmrun.s (off, IWRAM `__bss_end` drops 0x77E8 -> 0x728C). The 16 m end pieces are still split off, so segment numbering, random placement and the bench drive stay as they were.
+- Crosswalks (when on): `segments()` splits a 16 m piece off road ends at real junctions (`SEG_XW`); `seg_x` (`NmSegX`: variant, band set-back at each end in 1/4 m). `nm_run_a` jumps to `nm_xwgo` (`src/nmxw.s`) for those pieces: it splits the row at band edges (`nm_xwend`, VRAM, divides) so pixels outside bands keep the fast loops. Since v2.3 the bars are 1 m (lat bit 20), the stop line 0.625 m (`XW_STOP`), and far rows (|dlat| >= 1/2 m a column) get no bars. The C `nm_run`/`nm_xwalk` is the reference: `EXTRA_CF=-DNM_C` builds a GBA ROM with it; the drive dumps are identical outside radar timing.
+- Speed: `nm_xwinit` (IWRAM, once per piece per `nm_run_a` call) drops an end whose band the call's lon range cannot reach, so most rows draw the piece as a plain road. gen_map.py keeps the two ends' bands apart (2 short pieces lose end b), so one band flag is set at a time and the paint is one lat window plus a stripe mask (`RS_PLO`, `RS_M7`, `RS_M0`; frame `FR` 84).
+- Cost: about 3.4% on the standard drive versus the same map without the features. IWRAM `__bss_end` 0x77F0, deepest stack 0x7940 (drive, at new-game set-up), golf 0x791C. `ground_base` is VRAM Thumb; `nm_bg`, `lamp_dot`, `update_damage`, `ped_nav_target`, `quad_dist`, `nm_water_push`, `nm_is_water` are ROM Thumb. Build needs clang 20 (clang 18 overflows the VRAM gaps).
+- VRAM GAP3 (gba.ld, 0x06017000, 4 KB): the portrait's OBJ tiles 384..511 hold `.fast3` code while portraits are off (`PORTRAIT_TILES` 0 in gba_main.c skips the portrait upload). It holds `update_cars` (game_update's car loop), `update_traffic`, `obstacle_ahead`, `ped_ahead`, `pk_near`, `radar_compass`, `nm_bg`, `world_point_blocked`. Turning portraits back on needs that code moved first. GAP3 is in the upper VRAM bank with GAP1/GAP2: no direct calls into GAP0 (build.sh checks).
+- Crosswalk cost breakdown (driving part of the bench, cycles a frame): band loops + per-cell entry 12k, `.Lpaint` 7k, `nm_xwinit` 4.9k, band-edge maths 3.6k, minus 4.5k of plain road; shadows cost under 1%. A per-run 32-bit bin mask for the paint was tried: same speed, more IWRAM.
+- Measuring: frames are quantised to whole refreshes, so compare mean busy cycles (`WAITPC` = the `while (flip_req)` loop in main; `PROF_MIN_VBLANKS=3` profiles only slow frames). On the standard drive the driving part (frames 313-520) needs about 614k cycles a frame; 30 fps there needs 561k.
 
 ## Ideas not done yet
 - Boats (the yacht model exists; needs water driving).

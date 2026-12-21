@@ -24,10 +24,18 @@
 
 typedef long long s64;
 
-static s16 col_ymax[SCR_W];
-static s16 col_wtop[SCR_W];
-static s32 col_wiz[SCR_W];   /* inverse depth of nearest wall (0 = none) */
+/* Exclusive visible limit. Zero also represents all negative roof edges. */
+static u8 col_ymax[SCR_W] __attribute__((aligned(4)));
+/* Inverse depth (bits 9..31), guard rail present (8), first
+   visible wall row (0..7). An ordinary sprite column needs just one
+   load. The nearest projected depth is below 2^21 at NEARZ = 8. */
+static u32 col_wiz[SCR_W];
+#define WALL_Z(c) ((int)(col_wiz[c] >> 9))
+#define WALL_TOP(c) ((int)(col_wiz[c] & 255))
+#define HAS_RAIL(c) (col_wiz[c] & 256)
+#ifndef NEWMAP
 static int cols_left;
+#endif
 #ifdef NEWMAP
 #ifndef HILLS
 #error "NEWMAP needs HILLS (row depths come from row_z)"
@@ -36,6 +44,7 @@ EWRAM_BSS static s16 col_ltop[SCR_W];   /* EWRAM: only guard rails and sprite co
 EWRAM_BSS static s32 col_liz[SCR_W];   /* the nearest low wall (guard rail) in front of the nearest tall wall: things behind it show above it */
 static int wall_low;         /* draw_buildings: the wall being drawn is a guard rail */
 EWRAM_BSS static u32 gtog[SCR_H + 1][4];   /* ground rows: per row, the columns where ground starts or stops (even/odd column, pair word) */
+static int last_toggle;
 #define GTOG(y, x) (gtog[y][((x) & 1) * 2 + ((x) >> 6)] ^= 1u << (((x) >> 1) & 31))
 #endif
 
@@ -70,9 +79,14 @@ static inline int fog_pick(int f16, int dither)
 /* ---------------------------------------------------------------- walls */
 /* Inverse depth (iz = FY*65536/z) is linear across a wall in screen space, so heights come
    from an add per column; texture u and depth z are divided out once every 4 columns. */
-static u8 fog_iz[128];
-static u8 col_ang[SCR_W];          /* view angle of each column, 256 per turn */                 /* fog16 indexed by iz >> 8 (only near-ish values matter) */
-static inline int fog_from_iz(int iz) { return iz >= (127 << 8) ? 0 : fog_iz[iz >> 8]; }
+/* Per inverse-depth bucket and column parity, pack both fog variants
+   exactly where wallcol.s expects them. Bit 0 marks distant solid walls. */
+/* First visible fog at level 3 (480 + 3*170/3), above Bayer minimum 2. */
+#define ZK (FY * 65536)
+#define WALL_FOG_COUNT (((ZK / 650) >> 8) + 1)
+EWRAM_BSS static u16 wall_fog[WALL_FOG_COUNT][2];
+EWRAM_BSS static u16 col_ang[SCR_W];          /* view angle of each column, 1024 per turn */
+
 
 void vfill(u16 *dst, int rows, u16 c0, u16 c1);
 /* fill rows [r0, r1] of one column with a 2-colour vertical dither */
@@ -115,8 +129,13 @@ static inline int band(u16 *col, int cr, int re, int until, u16 c0, u16 c1)
 
 
 
-#define ZK (FY * 65536)
-static s16 col_gfl[SCR_W];               /* first row of ground below the nearest wall */
+/* First row of ground below the nearest wall. On the city map
+   255 means no visible ground boundary has been recorded yet. */
+#ifdef NEWMAP
+static u8 col_gfl[SCR_W] __attribute__((aligned(4)));
+#else
+static s16 col_gfl[SCR_W] __attribute__((aligned(4)));
+#endif
 #ifdef HILLS
 /* Hills, the way racing games draw them: the height profile straight ahead of the camera (hp_tab) is
    taken to hold across the whole width of the view, so every screen row is still one depth (row_z) and
@@ -124,6 +143,11 @@ static s16 col_gfl[SCR_W];               /* first row of ground below the neares
    ground rises in front of them; sprites stand on it and are cut the same way. A view with no hills in
    it (hills_frame = 0) draws as flat ground at its height (href). */
 #define HILL_FN __attribute__((noinline, section(".romcode"), THUMB_FN))   /* once a frame: compact Thumb in ROM */
+#if defined(NEWMAP) && !defined(HOST) && !defined(NO_VRAM_CODE)
+#define HILL_FAST FAST_CODE(0) __attribute__((THUMB_FN))
+#else
+#define HILL_FAST HILL_FN
+#endif
 #ifdef __arm__
 #define TH_INL static inline __attribute__((always_inline, target("thumb")))
 #else
@@ -200,7 +224,7 @@ void hill_sample(s16 *out, int x16, int y16, int dx, int dy);   /* vfill.s: 18 x
 u32 hill_march(int camh, s32 yp16, s16 *row_z);                 /* vfill.s: the march in hill_prep; ycur | k << 16 */
 TH_INL u32 th_recip24(u32 d) { int sh = 0; while (d > 511) { d >>= 1; sh++; } return rcp24[d] >> sh; }
 /* is anything but flat ground in view? Then build the profile and the depth of every ground row. */
-static HILL_FN void hill_prep(void)
+static HILL_FAST void hill_prep(void)
 {
     const int c = C->c, s = C->s, far = 4000, side = 2800;
     int xs[3] = { C->x, C->x + ((c * far + s * side) >> 14), C->x + ((c * far - s * side) >> 14) };
@@ -285,7 +309,7 @@ TH_INL int th_wall_oc(int z, int iz)                /* first row of nearer groun
     if (o >= SCR_H) { int y = HORIZON + (((C->h - th_hp_at(z)) * iz) >> 16); if (y > 16000) y = 16000; if (y > o) o = y; }
     return o;
 }
-static HILL_FN s32 wall_occl(int sx0, int sx1, int z0, int z1, int iz0, int iz1, int c0, s32 *doc)   /* once per wall */
+static HILL_FAST s32 wall_occl(int sx0, int sx1, int z0, int z1, int iz0, int iz1, int c0, s32 *doc)   /* once per wall */
 {
     int o0 = th_wall_oc(z0, iz0), o1 = th_wall_oc(z1, iz1);
     int den = sx1 - sx0, num = (c0 << 8) + 128 - sx0;           /* screen x, 8.8 */
@@ -307,7 +331,28 @@ static inline u16 *texcol_c(u16 *p, int n, const u8 *ca, const u8 *cb, u32 t, u3
 u16 *texcol1(u16 *p, int n, const u8 *c, u32 t, u32 dt);              /* vfill.s: one variant, dt < 1 texel */
 static inline u16 *texcol1_c(u16 *p, int n, const u8 *c, u32 t, u32 dt)
 {
-    for (int i = 0; i < n; i++, p += SCR_W, t += dt) *p = PIX2(c[t >> 16]);
+    const u8 *pair = tex_pixels + TEX_BYTES/3 + 2*(c - tex_pixels);
+#ifdef HOST
+    if (dt < 0x10000) {   /* magnified: the 20 texel/m bank (wallcol.s .Lpaired / .Lpaired2) */
+        const u8 *close = tex_pixels + TEX_BYTES;
+        for (unsigned i = 0; i < sizeof tex_tiles / sizeof tex_tiles[0]; i++) {
+            const TexTile *tile = &tex_tiles[i];
+            int size = tile->w * (tile->h + TEX_PAD);
+            for (int light = 0; light < 2; light++, close += 4*size) {
+                const u8 *base = tex_pixels + tile->off[light*16];
+                if (c >= base && c < base + size) {
+                    pair = close + 4*(c-base);
+                    t *= 2;
+                    dt *= 2;
+                }
+            }
+        }
+    }
+#endif
+    for (int i = 0; i < n; i++, p += SCR_W, t += dt) {
+        const u8 *q = pair + 2*(t >> 16);
+        *p = q[0] | (q[1] << 8);
+    }
     return p;
 }
 #ifdef HOST
@@ -339,12 +384,35 @@ static inline __attribute__((always_inline)) u16 *tex_run(u16 *p, int cr, int r1
     return TEXCOL(p, n, (cr & 1) ? co : ce, (cr & 1) ? ce : co, t, dvt);
 }
 /* the textured part of one wall column: parapet, storeys and ground floor (rows rs..re) */
-typedef struct { const TexStyle *TS; int H, camh, seed; int bay, shu, kmax; const TexTile *Tst; int gb; const TexTile *Tgr; } WallK;   /* bay..Tst: storey tile of the last bay */
+#ifdef HOST
+typedef TexStyle WallStyle;
+typedef TexTile WallTile;
+#define wall_styles tex_styles
+#else
+/* Resolve style and mip lookups once. Tiles of the same dimensions share
+   the clamped column offsets. make_photo_textures.py checks the shapes. */
+typedef struct {
+    u32 pair_stride;
+    const u16 (*columns)[128];
+    u32 shu;
+    const u8 *pixels[32];
+    const u8 *paired[32];
+    const u8 *close_pair[2];
+} WallTile;
+typedef struct { const WallTile *st[4], *gr[8], *co; } WallStyle;
+static EWRAM_BSS WallTile wall_tiles[sizeof tex_tiles / sizeof tex_tiles[0]];
+static EWRAM_BSS WallStyle wall_styles[sizeof tex_styles / sizeof tex_styles[0]];
+static EWRAM_BSS u16 wall_columns[4][4][128];
+_Static_assert(offsetof(WallTile, columns) == 4 && offsetof(WallTile, shu) == 8 &&
+               offsetof(WallTile, pixels) == 12 && offsetof(WallTile, paired) == 140 &&
+               offsetof(WallTile, close_pair) == 268, "wallcol.s tile layout");
+_Static_assert(offsetof(WallStyle, gr) == 16 && offsetof(WallStyle, co) == 48, "wallcol.s style layout");
+#endif
+typedef struct { const WallStyle *TS; int H, camh, seed; int bay, shu, kmax; const WallTile *Tst; int gb; const WallTile *Tgr; } WallK;   /* bay..Tst: storey tile of the last bay */
 #ifndef HOST
 _Static_assert(offsetof(WallK, H) == 4 && offsetof(WallK, bay) == 16 && offsetof(WallK, Tst) == 28 && offsetof(WallK, Tgr) == 36
-               && sizeof(TexTile) == 132 && offsetof(TexTile, off) == 4 && offsetof(TexStyle, st) == 2 && offsetof(TexStyle, gr) == 6
-               && offsetof(TexStyle, co) == 14 && TEX_PAD == 6 && HORIZON == 80, "wallcol.s");
-void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt, u32 dvt0, int mv, int tu);   /* wallcol.s */
+               && HORIZON == 80, "wallcol.s");
+void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt0, int mv, int tu);   /* wallcol.s */
 #else
 static __attribute__((noinline)) void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt, u32 dvt0, int mv, int tu)
 {
@@ -406,7 +474,19 @@ static __attribute__((noinline)) void tex_column(WallK *K, u16 *p, int rs, int r
         #undef MODW
 }
 #endif
-static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
+#if defined(NEWMAP) && !defined(HOST)
+/* Ground between a low foreground wall and the next one. */
+void wall_gap(int c, int start, int end)
+{
+    if (start < ytop) start = ytop;
+    if (start < end) {
+        GTOG(start, c);
+        GTOG(end, c);
+        if (end > last_toggle) last_toggle = end;
+    }
+}
+#endif
+static __attribute__((noinline)) void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
                       int L, int H, int B, int mat, int wmat, int light, int seed, int style)
 {
     if (z0 < NEARZ && z1 < NEARZ) return;
@@ -442,8 +522,9 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
     /* fully hidden behind nearer walls? */
     int yt0 = HORIZON - ((hc * iz0) >> 16), yt1 = HORIZON - ((hc * iz1) >> 16);
     int ytmin = yt0 < yt1 ? yt0 : yt1;
+    if (ytmin < 0) ytmin = 0;  /* negative limits already hide the entire column */
     int vis = 0;
-    for (int c = c0; c < c1; c++) if (col_ymax[c] >= ytmin) { vis = 1; break; }
+    for (int c = c0; c < c1; c++) if (col_ymax[c] > ytmin) { vis = 1; break; }
     if (!vis) return;
 
     int dx16 = (sx1 - sx0) >> 4; if (dx16 < 1) dx16 = 1;
@@ -460,12 +541,20 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
 #else
 #define OC_STEP
 #endif
+#if defined(NEWMAP) && !defined(HOST)
+    WallK K = { &wall_styles[style], H, camh, seed, -1, 0, 0, 0, -1, 0 };
+    _Static_assert(WALL_FOG_COUNT == 68, "wall_span fog limit");
+    extern void wall_span(int,int,int,int,int,int,int,WallK *,int,int,int,int,int,
+                          u8 *,u8 *,u32 *,const u16 *,u16 *,int,s32 *,s16 *);
+    wall_span(c0,iz,uz,oc16,izstep,uzstep,doc,&K,c1,L,light*0x10100,WPAL(mat,0,light),
+              wall_low,col_ymax,col_gfl,col_wiz,&wall_fog[0][0],FB,hc,col_liz,col_ltop);
+#else
     int ua = 0, ub = 0, blk = -1, cstart = 0;
     u32 dva = 0, dvb = 0; int izb_last = -1;             /* dvb = K / izb_last: reused when the next block starts there */
 
-    WallK K = { &tex_styles[style], H, camh, seed, -1, 0, 0, 0, -1, 0 };
+    WallK K = { &wall_styles[style], H, camh, seed, -1, 0, 0, 0, -1, 0 };
     for (int c = c0; c < c1; c++, iz += izstep, uz += uzstep OC_STEP) {
-        int ym = col_ymax[c];
+        int ym = col_ymax[c]-1;
         if (ym < 0) continue;
         int izc = iz < 64 ? 64 : iz;
         int yt = HORIZON - ((hc * izc) >> 16);
@@ -475,40 +564,44 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
         { int o = oc16 >> 16; if (yb > o) yb = o; }             /* nearer ground hides the rest */
         int rs = yt < 0 ? 0 : yt;
         int re = yb - 1 < ym ? yb - 1 : ym;
-        if (col_gfl[c] > SCR_H) col_gfl[c] = (s16)(yb < 0 ? 0 : yb);   /* the nearest wall: ground below it */
+        if (col_gfl[c] > SCR_H) {
+            if (yb <= SCR_H) col_gfl[c] = (u8)(yb < 0 ? 0 : yb);
+        }
         else if (re < ym) {                                     /* ground between this wall and the nearer one (rows g0..ym) */
             int g0 = re + 1 > rs ? re + 1 : rs; if (g0 < ytop) g0 = ytop;
-            if (g0 <= ym) { GTOG(g0, c); GTOG(ym + 1, c); }
+            if (g0 <= ym) { GTOG(g0, c); GTOG(ym + 1, c); if (ym+1 > last_toggle) last_toggle = ym+1; }
         }
-        if (col_wiz[c] == 0) {
-            if (!wall_low) { col_wiz[c] = izc; col_wtop[c] = yt; }
-            else if (col_liz[c] == 0) { col_liz[c] = izc; col_ltop[c] = yt; }
+        if (WALL_Z(c) == 0) {
+            if (!wall_low) { col_wiz[c] |= ((u32)izc << 9) | (u32)rs; }
+            else if (!HAS_RAIL(c)) { col_wiz[c] = 256; col_liz[c] = izc; col_ltop[c] = yt; }
         }
 #elif defined(HILLS)
         { int o = oc16 >> 16; if (yb > o) yb = o; }             /* nearer ground hides the rest */
         int rs = yt < 0 ? 0 : yt;
         int re = yb - 1 < ym ? yb - 1 : ym;
-        if (col_wiz[c] == 0) { col_wiz[c] = izc; col_wtop[c] = yt; col_gfl[c] = (s16)(yb < 0 ? 0 : yb); }
+        if (WALL_Z(c) == 0) { col_wiz[c] |= ((u32)izc << 9) | (u32)rs; col_gfl[c] = (s16)(yb < 0 ? 0 : yb); }
         else if (re < ym && ngap < ngap_lim) {                  /* hills: ground between this wall and the nearer one */
             int g0 = re + 1 > rs ? re + 1 : rs;
             gap_x[ngap] = (u8)c; gap_a[ngap] = (u8)g0; gap_b[ngap] = (u8)ym; ngap++;
         }
 #else
-        if (col_wiz[c] == 0) { col_wiz[c] = izc; col_wtop[c] = yt; col_gfl[c] = (s16)(yb < 0 ? 0 : yb); }
         int rs = yt < 0 ? 0 : yt;
         int re = yb - 1 < ym ? yb - 1 : ym;
+        if (WALL_Z(c) == 0) { col_wiz[c] |= ((u32)izc << 9) | (u32)rs; col_gfl[c] = (s16)(yb < 0 ? 0 : yb); }
 #endif
-        int nym = yt - 1;
-        col_ymax[c] = nym;
-        if (nym < 0) cols_left--;
+        col_ymax[c] = rs;
+#ifndef NEWMAP
+        if (!rs) cols_left--;
+#endif
         if (rs > re) continue;
 
-        int f16 = fog_from_iz(izc);
-        int fe = fog_pick(f16, bayer[(c & 1)]), fo = fog_pick(f16, bayer[(c & 1) | 2]);
+        unsigned fog = izc >= (WALL_FOG_COUNT << 8) ? 0 : wall_fog[izc >> 8][c & 1];
         u16 *col = FB + c;
-        int detail = f16 < 40;
-        u16 cw0 = PIX2(WPAL(mat, fe, light)), cw1 = PIX2(WPAL(mat, fo, light));
-        if (!detail) { vspan(col, rs, re, cw0, cw1); continue; }
+        if (fog & 1) {
+            int fe = (fog >> 6) & 3, fo = fog >> 14;
+            vspan(col, rs, re, PIX2(WPAL(mat, fe, light)), PIX2(WPAL(mat, fo, light)));
+            continue;
+        }
         /* texture u: exact every 4 columns, linear in between */
         int b = c >> 2;
         if (b != blk) {
@@ -516,25 +609,36 @@ static void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
             if (b == blk + 1 && c == cstart + 4) ua = ub;
             else ua = uz / (izc >> 4 > 0 ? izc >> 4 : 1);
             ub = (uz + uzstep * 4) / (izb >> 4 > 0 ? izb >> 4 : 1);
+            /* Vertical step uses the same four-column endpoints. Limit
+               extrapolation past the wall only for the vertical samples. */
+            if (izb < (izc >> 1)) izb = izc >> 1;
+            dva = izc == izb_last ? dvb : 2684354560u / (u32)izc;
+            dvb = izb == izc ? dva : 2684354560u / (u32)izb;
+            izb_last = izb;
             blk = b; cstart = c;
         }
         int u = ua + (((ub - ua) * (c - cstart)) >> 2);
         if (u < 0) u = 0;
         if (u > L) u = L;                 /* past the wall's end (edge of screen, near plane): stay on the wall */
-        /* photo-textured facade (make_photo_textures.py): one texel lookup per row pair-pixel */
-        /* texels per screen row (16.16) = units per row * 10/16; units per row = 65536 / izc */
-        if (c == cstart) {                                            /* texels per row: exact every 4 columns, linear between */
-            int izb = iz + izstep * 4; if (izb < (izc >> 1)) izb = izc >> 1; if (izb < 64) izb = 64;   /* never extrapolate wildly past the wall */
-            dva = izc == izb_last ? dvb : 2684354560u / (u32)izc;
-            dvb = izb == izc ? dva : 2684354560u / (u32)izb; izb_last = izb;
-        }
         u32 dvt = dva + (u32)(((s32)(dvb - dva) * (c - cstart)) >> 2);
+#ifndef HOST
+        tex_column(&K, col + rs * SCR_W, rs, re, izc, dvt, fog | (light * 0x10100), (u * 5) >> 3);
+#else
+        /* The far endpoint clamp can underestimate depth on the last
+           column of a grazing wall. Sample its actual depth if that
+           would select a mip finer than the fog bank supports. */
+        unsigned levels = (fog | (fog >> 8)) & 0xc0;
+        if (levels && dvt < ((levels & 128) ? 131074u : 65537u))
+            dvt = 2684354560u / (u32)izc;
         const u32 dvt0 = dvt;
-        int mip = 0;
-        while (dvt > 0x10000 && mip < 3) { dvt >>= 1; mip++; }
-        const int ve = (light * 4 + fe) * 4 + mip, vo = (light * 4 + fo) * 4 + mip;
-        tex_column(&K, col + rs * SCR_W, rs, re, izc, dvt, dvt0, mip | (ve << 4) | (vo << 12), (u * 5) >> 3);
+        int mip = (dvt > 0x10000) + ((dvt >> 1) > 0x10000) + ((dvt >> 2) > 0x10000);
+        dvt >>= mip;
+        /* Each variant has a two-bit mip, two-bit fog and one light bit. */
+        const unsigned variants = fog | (light << 8) | (light << 16) | (mip * 0x1011);
+        tex_column(&K, col + rs * SCR_W, rs, re, izc, dvt, dvt0, variants, (u * 5) >> 3);
+#endif
     }
+#endif
 }
 
 #ifndef NEWMAP
@@ -545,13 +649,15 @@ EWRAM_BSS static SortEnt vis[MAX_BUILDINGS];
 #ifdef NEWMAP
 static int bld_reach = 1 << 14;            /* the largest chunk_reach (kept for reference) */
 EWRAM_BSS static u16 chunk_reach[NM_NC * NM_NC];   /* per chunk: its buildings all lie within this of its centre */
-EWRAM_BSS static u32 visk[MAX_BUILDINGS];   /* the buildings in view: distance << 20 | index, ascending */
+EWRAM_BSS static u32 visk[MAX_BUILDINGS+1];   /* the buildings in view: distance << 20 | index, ascending */
 _Static_assert(FARZ < 4096, "visk keys");   /* how far any building reaches from its chunk's centre (+ margin), set in render_init */
 /* new map: convex quads from ROM, near to far; a face is drawn when the camera is on its outer side */
 /* the buildings in view, near to far, into vis */
-static inline int bld_list(void)
+static int visible_count;
+static __attribute__((noinline)) int bld_list(void)
 {
     int nv = 0;
+    visk[0] = 0;
     const int cx = C->x, cy = C->y;
     int bx0 = (cx - FARZ) >> 10, bx1 = (cx + FARZ) >> 10, by0 = (cy - FARZ) >> 10, by1 = (cy + FARZ) >> 10;
     if (bx0 < 0) bx0 = 0; if (by0 < 0) by0 = 0; if (bx1 > NM_NC - 1) bx1 = NM_NC - 1; if (by1 > NM_NC - 1) by1 = NM_NC - 1;
@@ -560,6 +666,10 @@ static inline int bld_list(void)
     const int dj = C->s >= 0 ? 1 : -1, di = C->c >= 0 ? 1 : -1;
     const int bjs = dj > 0 ? by0 : by1, bje = dj > 0 ? by1 + 1 : by0 - 1;
     const int bis = di > 0 ? bx0 : bx1, bie = di > 0 ? bx1 + 1 : bx0 - 1;
+    /* Inward normals for the two side planes, scaled down so the
+       full chunk range fits in signed 32-bit products. */
+    const int lx = (62*C->c + FX*C->s) >> 4, ly = (62*C->s - FX*C->c) >> 4;
+    const int rx = (62*C->c - FX*C->s) >> 4, ry = (62*C->s + FX*C->c) >> 4;
     for (int bj = bjs; bj != bje; bj += dj)
     for (int bi_ = bis; bi_ != bie; bi_ += di) {
     int i = nm_bstart[bj * NM_NC + bi_], ie = nm_bstart[bj * NM_NC + bi_ + 1];
@@ -568,57 +678,73 @@ static inline int bld_list(void)
         int xm, zm; const int cr = chunk_reach[bj * NM_NC + bi_];
         to_cam((bi_ << 10) + 512, (bj << 10) + 512, &xm, &zm);
         if (zm + cr < NEARZ) continue;
-        if ((xm - cr) * FX > (zm + cr) * 62 || (-xm - cr) * FX > (zm + cr) * 62) continue;
+        /* Plane distance varies by at most radius * |(86,62)|.
+           Round the norm up to 107. The radius includes camera
+           rounding and every corner of every building in the chunk. */
+        _Static_assert(FX == 86, "chunk plane bound");
+        if (__builtin_abs(xm)*FX > zm*62 + cr*107) continue;
     }
     for (; i < ie; i++) {
         const NmBld *b = &nm_blds[i];
-        int qx = cx < b->x0 ? b->x0 : (cx > b->x1 ? b->x1 : cx);
-        int qy = cy < b->y0 ? b->y0 : (cy > b->y1 ? b->y1 : cy);
-        int ax = cx - qx, ay = cy - qy;
-        if (ax < 0) ax = -ax;
-        if (ay < 0) ay = -ay;
+        /* Two aligned ROM reads cover the entire bounding box. Keep
+           each axis in registers for both distance and projection. */
+        u32 lo, hi;
+        __builtin_memcpy(&lo, __builtin_assume_aligned(&b->x0,4),4);
+        __builtin_memcpy(&hi, __builtin_assume_aligned(&b->x1,4),4);
+        int x0 = lo & 65535, y0 = lo >> 16, x1 = hi & 65535, y1 = hi >> 16;
+        x0 -= cx; x1 -= cx; y0 -= cy; y1 -= cy;
+        /* Maximum dot product of the whole AABB with each normal.
+           The margin covers the two truncated coefficients plus
+           the final camera-space rounding. */
+        if (lx*(lx < 0 ? x0 : x1) + ly*(ly < 0 ? y0 : y1) < -160000 ||
+            rx*(rx < 0 ? x0 : x1) + ry*(ry < 0 ? y0 : y1) < -160000) continue;
+        int ax = x0 > 0 ? x0 : x1 < 0 ? -x1 : 0;
+        int ay = y0 > 0 ? y0 : y1 < 0 ? -y1 : 0;
         int d = ax > ay ? ax + (ay >> 1) : ay + (ax >> 1);
         if (d > FARZ) continue;
-        {   /* quick reject from the bounding box centre: the box lies within r of it (r >= half the diagonal) */
-            int r = ((b->x1 - b->x0) + (b->y1 - b->y0)) >> 1, xm, zm;
-            to_cam((b->x0 + b->x1) >> 1, (b->y0 + b->y1) >> 1, &xm, &zm);
-            if (zm + r < NEARZ) continue;                                      /* every corner behind */
-            if ((xm - r) * FX > (zm + r) * 62 || (-xm - r) * FX > (zm + r) * 62) continue;   /* all right / all left */
-            /* the whole box in front and inside the view: no corner is behind, right or left, so the
-               corner test below would pass */
-            if (zm - r >= NEARZ && (xm + r) * FX <= (zm - r) * 62 && (r - xm) * FX <= (zm - r) * 62) goto inview;
-        }
-        int behind = 0, right = 0, left = 0;
-#pragma clang loop unroll(disable)
-        for (int k = 0; k < 4; k++) {
-            int xs, zs; to_cam(b->x[k], b->y[k], &xs, &zs);
-            if (zs < NEARZ) behind++;
-            if (xs * FX > zs * 62) right++;
-            if (-xs * FX > zs * 62) left++;
-        }
-        if (behind == 4 || right == 4 || left == 4) continue;
-    inview:
         if (nv >= MAX_BUILDINGS) goto listed;
-        int j = nv++;                                    /* near to far, ties by building index */
+        int j = ++nv;                                   /* visk[0] is the zero sentinel */
         const u32 key = ((u32)d << 20) | (u32)i;
-        while (j > 0 && visk[j - 1] > key) { visk[j] = visk[j - 1]; j--; }
+        while (visk[j - 1] > key) { visk[j] = visk[j - 1]; j--; }
         visk[j] = key;
     }
     }
 listed:
     return nv;
 }
-static void draw_buildings(void)
+static __attribute__((noinline)) void draw_buildings(void)
 {
     const int cx = C->x, cy = C->y;
-    int nv = bld_list();
-    {   const u32 *vs = visk;
-    for (int k = 0; k < nv && cols_left > 0; k++) {
+    int nv = visible_count;
+    {   const u32 *vs = visk+1;
+    for (int k = 0; k < nv; k++) {
         int bi = (int)(vs[k] & 0xFFFFF);
         const NmBld *b = &nm_blds[bi];
         int qx[4], qz[4];                                /* the corners in camera space (the faces' end points) */
+#ifdef HOST
 #pragma clang loop unroll(disable)
         for (int q = 0; q < 4; q++) to_cam(b->x[q], b->y[q], &qx[q], &qz[q]);
+#else
+        extern void project_quad(const NmBld *, const Camera *, int *, int *);
+        project_quad(b, C, qx, qz);
+#endif
+#ifndef HOST
+        extern int quad_base(const int *, const int *, const s16 *, int, int, const u8 *);
+        int BB = quad_base(qx,qz,hills_frame ? hp_tab : 0,href,b->h-C->h,col_ymax);
+        if (BB == 32768) continue;
+#else
+        /* Keep the exact near-plane decision before clipping an edge
+           that crosses the eye. Fully forward faces clip in screen space. */
+        if (qz[0] < NEARZ || qz[1] < NEARZ || qz[2] < NEARZ || qz[3] < NEARZ) {
+            unsigned outside = 7;
+#pragma clang loop unroll(disable)
+            for (int q = 0; q < 4; q++) {
+                if (qz[q] >= NEARZ) outside &= ~1u;
+                if (qx[q]*FX <= qz[q]*62) outside &= ~2u;
+                if (-qx[q]*FX <= qz[q]*62) outside &= ~4u;
+            }
+            if (outside) continue;
+        }
 #ifdef HILLS
         int BB = href;                                   /* hills: the lowest profile height under its corners */
         if (hills_frame) {
@@ -657,10 +783,12 @@ static void draw_buildings(void)
             int c0 = (sl + 127) >> 8, c1 = (sr + 127) >> 8;
             if (c0 < 0) c0 = 0;
             if (c1 > SCR_W) c1 = SCR_W;
+            if (ytmin < 0) ytmin = 0;
             int c = c0;
-            while (c < c1 && col_ymax[c] < ytmin) c++;
+            while (c < c1 && col_ymax[c] <= ytmin) c++;
             if (c >= c1) continue;
         }
+#endif
         for (int e = 0; e < 4; e++) {
             if ((cx - b->x[e]) * b->nx[e] + (cy - b->y[e]) * b->ny[e] <= 0) continue;   /* camera behind this face */
             if (b->flags & (16 << e)) continue;                                        /* a guard rail's end where the next piece joins */
@@ -754,6 +882,7 @@ static void draw_buildings(void)
 /* ---------------------------------------------------------------- ground */
 EWRAM_BSS static s32 col_k[SCR_W];                     /* column slope (2x-119)/(2FX), 16.16 */
 EWRAM_BSS static u8 fogpair[128][2][2];                  /* palette fog offsets [z>>5][column parity][row parity] */
+#ifndef NEWMAP
 #define GRID_LIM GRID_U
 #define LOTW (NB + 1)
 
@@ -900,6 +1029,7 @@ static __attribute__((noinline)) void gen_run2(u16 *p, u16 *e, u32 u, u32 v, u32
 void gen_run(u16 *p, u16 *e, u32 u, u32 v, u32 su8, u32 sv8, u32 pp);               /* vfill.s */
 void gen_run2(u16 *p, u16 *e, u32 u, u32 v, u32 su8, u32 sv8, u32 pp0, u32 pp1);
 #endif
+#endif
 #ifdef NEWMAP
 /* ------------------------------------------------ new map ground (newmap.h)
    Per pixel: the 2 m cell under it (reused while the pixel stays in the same cell). Background cells
@@ -908,72 +1038,63 @@ void gen_run2(u16 *p, u16 *e, u32 u, u32 v, u32 su8, u32 sv8, u32 pp0, u32 pp1);
    |lat| in 1/8 m picks the colour from the class's zone table: asphalt, lane lines, kerb, sidewalk,
    or the surface beyond the sidewalk. */
 #include "newmap.h"
-enum { NZ_SIDE = 0xF0, NZ_DASHY, NZ_DASHW };
-EWRAM_BSS u8 nm_zone[2][5][128];                   /* [lane lines on][class][|lat| in 1/8 m] -> palette base or NZ_* */
-/* nm_zs: the same by signed lat, [lat >> 17] for lat within +-32 m (index + 256): the side becomes 0xF0
-   (lat >= 0, side0... see nm_seg_px) or 0xF1, the dashes 0xF2 (yellow) and 0xF3 (white). Road cells lie
+/* Index by signed lat >> 17 within +/-32 m, biased by 256. The two
+   verges use 0xF0 (lat >= 0) and 0xF1 (lat < 0). Road cells lie
    within about 15 m of their segment's centre line (gen_map.py build_vector), so no clamp is needed. */
 EWRAM_BSS u8 nm_zs[2][5][512];
+EWRAM_BSS u8 road_detail[5][2048];
 /* nm_pal8: palette bases [background code & 7] (0..6), [7] asphalt, [8] yellow line, [9] white line */
-EWRAM_BSS u8 nm_pal8[16];
-EWRAM_BSS const NmSeg *nm_segs_p;
-#define NB_ASPH (8 + MAT_ASPHALT * 8 + 1)
-#define NB_YEL (8 + MAT_YELLOW * 8 + 1)
-#define NB_WHITE (8 + MAT_SILVER * 8 + 1)
-__attribute__((section(".romcode"))) static void nm_zones_init(void)
-{
-    static const u8 w8s[5] = NM_CLS_W8;
-    static const u8 bg8[7] = { 8 + MAT_CONCRETE * 8, 8 + MAT_WATER * 8, 8 + MAT_GRASS * 8, 8 + MAT_SAND * 8, 8 + MAT_GRASS * 8, 8 + MAT_SIDEWALK * 8,
-                               8 + MAT_GRASS * 8 + 1 };   /* 4 fairway, 6 green (lit grass) */
-    for (int i = 0; i < 7; i++) nm_pal8[i] = bg8[i];
-    nm_pal8[7] = NB_ASPH; nm_pal8[8] = NB_YEL; nm_pal8[9] = NB_WHITE;
-    nm_segs_p = nm_segs;
-    for (int ln = 0; ln < 2; ln++)
-    for (int c = 0; c < 5; c++) {
-        int w = w8s[c];
-        for (int a = 0; a < 128; a++) {
-            int z;
-            if (a < w) {
-                z = NB_ASPH;
-                if (ln) {
-                    if (c == NM_C_AVENUE || c == NM_C_HIGHWAY) {
-                        if (a == 0) z = NB_YEL;                       /* double yellow centre line */
-                        else if (a == w / 2) z = NZ_DASHW;            /* lane divider */
-                        else if (c == NM_C_HIGHWAY && a == w - 3) z = NB_WHITE;   /* edge line */
-                    } else if (a == 0) z = NZ_DASHY;                  /* two-lane street: dashed centre line */
-                }
-            } else if (c == NM_C_HIGHWAY) z = NZ_SIDE;
-            else if (a == w) z = 8 + MAT_SIDEWALK * 8;                /* kerb */
-            else if (a < w + 24) z = 8 + MAT_SIDEWALK * 8 + 1;        /* 3 m sidewalk */
-            else z = NZ_SIDE;
-            nm_zone[ln][c][a] = (u8)z;
-        }
-        for (int i = 0; i < 512; i++) {
-            int L = i - 256, a = L >= 0 ? L : -L - 1;
-            if (a > 127) a = 127;
-            int z = nm_zone[ln][c][a];
-            if (z == NZ_SIDE) z = L >= 0 ? 0xF0 : 0xF1;
-            else if (z == NZ_DASHY) z = 0xF2;
-            else if (z == NZ_DASHW) z = 0xF3;
-            nm_zs[ln][c][i] = (u8)z;
-        }
-    }
-}
-static inline u32 nm_shade(u32 u, u32 v) { return ((u >> 21) * 0x9E3779B1u ^ (v >> 21) * 0x85EBCA77u) >> 31; }
+u8 nm_pal8[16];
+/* nm_shadow: the colour a ground palette index takes in a building's shadow (same fog step). The palette
+   has no spare entries, so each material borrows a darker existing one (about 3/4 of the brightness). */
+EWRAM_BSS u8 nm_shadow[256];
+#ifndef HOST
+/* The assembly forms 384-wide tile indices and uses one base address. */
+_Static_assert(NM_NC == 48 && NM_OFF_GROUND_DATA - NM_OFF_GROUND_INDEX == 0x48000, "nmrun.s ground layout");
+#endif
+#include "nmzones.h"
+__attribute__((section(".romcode"))) static void nm_zones_init(void) { nm_zone_build(nm_zs, road_detail, nm_pal8, nm_shadow); }
+static inline __attribute__((always_inline)) u32 nm_shade(u32 u, u32 v) { return ((u >> 21) * 0x9E3779B1u ^ (v >> 21) * 0x85EBCA77u) >> 31; }
 /* the palette base of a background or junction cell code */
-static inline u32 nm_bg(int c, u32 u, u32 v)
+#ifdef HOST
+#define NM_ROM_THUMB
+#define NM_FAST3
+#else
+#define NM_ROM_THUMB __attribute__((section(".romcode"), THUMB_FN))
+#define NM_FAST3 __attribute__((section(".fast3"), THUMB_FN))
+#endif
+static __attribute__((noinline)) NM_FAST3 u32 nm_bg(int c, u32 u, u32 v)   /* exposed single pixels only: Thumb in VRAM (GAP3) */
 {
-    if (c == NM_JUNCTION) return NB_ASPH;
+    if (c == NM_JUNCTION) return nm_cell_pal(u >> 16, v >> 16);    /* asphalt, or its shade colour in a building's shadow */
     c &= 7;
     if (c == 4) return nm_pal8[4] + (((u + v) >> 22) & 1);    /* golf fairway: diagonal mowing stripes, 4 m */
     if (c == 6) return nm_pal8[6];                            /* golf green and tee: even */
     return nm_pal8[c] + nm_shade(u, v);
 }
-static __attribute__((noinline)) u32 nm_bg_f(int c, u32 u, u32 v) { return nm_bg(c, u, v); }   /* shared, out of line: IWRAM room */
-typedef struct { const NmSeg *s; s32 lat, lon, dlat, dlon; const u8 *zt; u8 sb[2]; } NmSegRun;
+/* the zone table of a segment for a row's detail level: the class's table, or (a street in a building's
+   shadow) its shaded copy from zones.bin (tools/make_zones.c) */
+static inline const u8 *nm_ztab(const NmSeg *s, int lanes)
+{
+    int var = nm_segx[s - nm_segs].var;
+    if (var) return NM_ZONES + ((const u32 *)NM_ZONES)[var * 3 + lanes];
+    return lanes == 2 ? road_detail[s->cls] + 1024 : nm_zs[lanes][s->cls] + 256;
+}
+typedef struct { const NmSeg *s; s32 lat, lon, dlat, dlon; const u8 *zt; u8 sb[2]; u8 xw, far; s32 shlo, shhi, la, lb, aw; s32 A, B; const u16 *p0; } NmSegRun;
+/* near pair rows: the row below's map point minus this row's, as u32 sums: Du at the pixel at u16 address
+   index i is nm_d1[0] + i * nm_d1[2] (likewise v with [1], [3]). Set by draw_ground (nm_row1). */
+u32 nm_d1[4];
+/* the row below's lat offset at pixel p (A) and per column (B): nmrun.s .Lsegnew does the same sums */
+static inline __attribute__((always_inline)) void nm_seg_pair(NmSegRun *R, const u16 *p)
+{
+    u32 i = (u32)((unsigned long)p >> 1);
+    s32 du = (s32)(nm_d1[0] + i * nm_d1[2]) >> 6, dv = (s32)(nm_d1[1] + i * nm_d1[3]) >> 6;
+    int tx = R->s->tx, ty = R->s->ty;
+    R->p0 = p;
+    R->A = (s32)((u32)du * (u32)-ty + (u32)dv * (u32)tx) >> 8;
+    R->B = (s32)((u32)((s32)nm_d1[2] >> 6) * (u32)-ty + (u32)((s32)nm_d1[3] >> 6) * (u32)tx) >> 8;
+}
 /* set up a segment at map point (u, v) for steps (su, sv) */
-#if defined(HOST) || defined(NM_C)
-static __attribute__((noinline)) void nm_seg_setup(NmSegRun *R, const NmSeg *s, u32 u, u32 v, u32 su, u32 sv, int lanes)
+static inline __attribute__((always_inline)) void nm_seg_setup(NmSegRun *R, const NmSeg *s, u32 u, u32 v, u32 su, u32 sv, int lanes)
 {
     s32 dx = (s32)(u - ((u32)s->mx << 16)), dy = (s32)(v - ((u32)s->my << 16));
     int tx = s->tx, ty = s->ty;
@@ -982,35 +1103,72 @@ static __attribute__((noinline)) void nm_seg_setup(NmSegRun *R, const NmSeg *s, 
     R->lon = (s32)(((s64)dx * tx + (s64)dy * ty) >> 14) + ((s32)s->s0 << 16);
     R->dlat = (s32)(((s64)(s32)su * -ty + (s64)(s32)sv * tx) >> 14);
     R->dlon = (s32)(((s64)(s32)su * tx + (s64)(s32)sv * ty) >> 14);
-    R->zt = nm_zs[lanes][s->cls] + 256;
-    R->sb[0] = (u8)nm_bg_f(s->side1, u, v); R->sb[1] = (u8)nm_bg_f(s->side0, u, v);   /* [0]: lat >= 0, [1]: lat < 0 (side0) */
+    R->zt = nm_ztab(s, lanes);
+    {   /* crosswalk pieces (gen_map.py street_details): the band starts LA (end a) and LB (end b) in lon */
+        const NmSegX *x = &nm_segx[s - nm_segs];
+        R->xw = (x->xwa != 0) | (x->xwb != 0) << 1;
+        R->far = (R->dlat < 0 ? -R->dlat : R->dlat) >= (1 << 19);
+        R->la = (s32)(((u32)(s->s0 - s->hl) << 16) + ((u32)x->xwa << 18));
+        R->lb = (s32)(((u32)(s->s0 + s->hl) << 16) - ((u32)x->xwb << 18));
+        R->aw = (s->w8 << 17) - (3 << 17);
+        R->shlo = 0x7fffffff; R->shhi = -0x7fffffff;
+        if (x->var) { const NmZVar *z = &nm_zvar[x->var - 1]; R->shlo = z->lo << 18; R->shhi = z->hi << 18; }
+    }
+    /* Both sides share the same cell shade. Golf surfaces and junctions
+       have their own shading rules, handled by the reference path. */
+    int a = s->side1, b = s->side0;
+    if ((unsigned)(a - 128) < 4 && (unsigned)(b - 128) < 4) {
+        int shade = nm_shade(u, v);
+        R->sb[0] = nm_pal8[a - 128] + shade;
+        R->sb[1] = nm_pal8[b - 128] + shade;
+    } else {
+        R->sb[0] = (u8)nm_bg(a, u, v); R->sb[1] = (u8)nm_bg(b, u, v);
+    }   /* [0]: lat >= 0, [1]: lat < 0 (side0) */
 }
-#endif
-static inline __attribute__((always_inline)) u32 nm_seg_px(const NmSegRun *R)
+static inline __attribute__((always_inline)) u32 nm_seg_px(const NmSegRun *R, int z)
 {
-    u32 z = R->zt[R->lat >> 17];
-    if (z < 0xF0) return z;
+    if (z < 0xF0) return z & 127;
     if (z < 0xF2) return R->sb[z - 0xF0];
-    if ((R->lon >> 22) & 1) return NB_ASPH;
-    return nm_pal8[z - 0xF2 + 8];
+    return nm_pal8[z - 0xF2 + 8 + ((R->lon >> 20) & 4)];   /* 4 m on, 4 m off */
+}
+/* crosswalks and stop lines (crosswalk pieces only): the paint colour of the pixel at column parity odd, or -1 */
+#define XW_LEN (3 << 20)
+#define XW_GAP (39 << 14)
+#define XW_STOP (40 << 14)
+static inline __attribute__((always_inline)) int nm_xwalk(const NmSegRun *R, int odd)
+{
+    s32 lat = R->lat, alat = lat < 0 ? -lat : lat;          /* the same steps as .Lpaint in nmxw.s; -1: no paint */
+    if (alat >= R->aw) return -1;
+    int white = -1;
+    for (int e = 0; e < 2 && white < 0; e++) {
+        if (!((R->xw >> e) & 1)) continue;
+        s32 d = e ? (s32)((u32)R->lb - (u32)R->lon) : (s32)((u32)R->lon - (u32)R->la);
+        if ((u32)d < (u32)XW_LEN) white = R->far ? 0 : !(lat & (1 << 20));       /* zebra stripes 1 m; none on far rows */
+        else if ((u32)(d - XW_LEN - XW_GAP) < (u32)XW_STOP && (e ? lat < -(1 << 18) : lat > (1 << 18))) white = 1;
+    }
+    if (white <= 0) return -1;
+    return lat >= R->shlo && lat <= R->shhi ? nm_pal8[11] : nm_pal8[9];
 }
 /* the cell code at map point (u, v) and, for a segment cell, its segment */
 static inline __attribute__((always_inline)) int nm_cell_uv(u32 u, u32 v, const NmSeg **sp)
 {
-    if (u >= ((u32)NM_UNITS << 16) || v >= ((u32)NM_UNITS << 16)) return NM_WATER;
-    const NmChunk *ch = &nm_crec[nm_ctab[(v >> 26) * NM_NC + (u >> 26)]];
-    int c = nm_cells[ch->cells + (((v >> 21) & 31) << 5) + ((u >> 21) & 31)];
-    if (c < NM_JUNCTION) *sp = &nm_segs[nm_refs[ch->list + c]];
+    int c = nm_cell(u >> 16, v >> 16);
+    if (c < NM_JUNCTION) *sp = nm_seg_of(c);
     return c;
 }
 #if defined(HOST) || defined(NM_C)
 /* pixels p..e-1 of one row (the PC build; nmrun.s on the GBA draws the same picture).
    A pixel takes the colour of the 2 m cell under it; in a road segment's cells the colour comes from
    the segment's zone table at the pixel's lateral position, kept by one add per pixel. */
+#ifdef NM_C
+__attribute__((section(".romcode")))      /* the reference build: no IWRAM room for it */
+#endif
 static void nm_run(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, int lanes)
 {
-    u32 cu = ~u, cv = v, cb = 0;
+    u32 cu = ~u, cv = v, cb = 0, cb1 = 0;
     int mode = 0;                                       /* 0: background colour cb, 1: segment */
+    const int pair = pp >> 31;                          /* near pair rows: also write the row below */
+    if (pair) pp = 0;
     NmSegRun R; R.s = 0; R.lat = R.lon = R.dlat = R.dlon = 0;
     for (; p < e; p++, u += su, v += sv, R.lat += R.dlat, R.lon += R.dlon, pp = ROR16(pp)) {
         if (((u ^ cu) | (v ^ cv)) >= (1u << 21)) {
@@ -1018,53 +1176,43 @@ static void nm_run(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, int lan
             const NmSeg *s = 0;
             int c = nm_cell_uv(u, v, &s);
             if (c >= NM_JUNCTION) { mode = 0; cb = nm_bg(c, u, v) * 0x0101; }
-            else { mode = 1; if (s != R.s) nm_seg_setup(&R, s, u, v, su, sv, lanes); }
+            else { mode = 1; if (s != R.s) { nm_seg_setup(&R, s, u, v, su, sv, lanes); if (lanes == 2) nm_seg_pair(&R, p); } }
         }
-        if (mode) cb = nm_seg_px(&R) * 0x0101;
+        cb1 = 0x10000;                                  /* none: the row below copies this one */
+        if (mode) {
+            int zone = R.zt[R.lat >> (lanes == 2 ? 15 : 17)];
+            cb = nm_seg_px(&R, zone) * 0x0101;
+            if (zone >= 128 && zone < 240) {            /* an edge: both pixels (.Ldet1e/o), and in pair rows the row below (.Ldetail) */
+                const int sh = lanes == 2 ? 15 : 17;
+                int q = R.dlat >> 2, c0 = R.zt[(R.lat-q)>>sh], c1 = R.zt[(R.lat+q)>>sh];
+                if (c0 >= 0xF0) c0 = zone;
+                if (c1 >= 0xF0) c1 = zone;
+                c0 &= 127; c1 &= 127;
+                cb = c0 | c1 << 8;
+                if (pair) {
+                    s32 l1 = R.lat + R.A + (s32)(p - R.p0) * R.B;
+                    int d0 = R.zt[(l1-q)>>15], d1 = R.zt[(l1+q)>>15];
+                    if (d0 >= 0xF0) d0 = c0;
+                    if (d1 >= 0xF0) d1 = c1;
+                    cb1 = (d0 & 127) | (d1 & 127) << 8;
+                }
+            }
+            if (R.xw) { int w = nm_xwalk(&R, ((unsigned long)p >> 1) & 1); if (w >= 0) cb = (u32)w * 0x0101; }
+        }
         p[0] = (u16)(cb + pp);
+        if (pair) p[SCR_W] = (u16)(cb1 < 0x10000 ? cb1 : cb);
     }
 }
 #endif
 #ifndef HOST
-/* nmrun.s keeps this state on its stack and calls the two helpers below when the chunk or segment changes */
+/* nmrun.s keeps this state on its stack */
 typedef struct {
-    u32 su, sv; s32 key; const u8 *cells; const u16 *list; const NmSeg *seg;
-    s32 lat0, dlat; u16 *p0; s32 lon0, dlon; const u8 *zt; u8 sb[2], ok, pad0[2], lanes, pad1[2]; const NmSeg *segs;
-    u32 u, v;                                       /* where the segment was set up: the side colours' cell */
-    u32 sidx, pad2;                                 /* nmrun.s: last segment index (+ 0x10000: reload r7-r9) */
+    const NmSeg *seg;
+    s32 lat0, dlat; u16 *p0; s32 lon0, dlon; const u8 *zt; u8 sb[2], ok, lanes;
 } NmRS;
-_Static_assert(offsetof(NmRS, key) == 8 && offsetof(NmRS, seg) == 20 && offsetof(NmRS, p0) == 32 && offsetof(NmRS, zt) == 44
-               && offsetof(NmRS, sb) == 48 && offsetof(NmRS, lanes) == 53 && offsetof(NmRS, segs) == 56 && offsetof(NmRS, u) == 60
-               && offsetof(NmRS, sidx) == 68 && sizeof(NmRS) == 76, "nmrun.s NmRS");
+_Static_assert(offsetof(NmRS, p0) == 12 && offsetof(NmRS, zt) == 24 &&
+               offsetof(NmRS, sb) == 28 && offsetof(NmRS, lanes) == 31 && sizeof(NmRS) == 32, "nmrun.s NmRS");
 void nm_run_a(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, u32 lanes);
-void nm_chunk_ld(NmRS *rs, u32 key)
-{
-    const NmChunk *ch = &nm_crec[nm_ctab[key]];
-    rs->key = (s32)key; rs->cells = nm_cells + ch->cells; rs->list = nm_refs + ch->list;
-}
-/* nm_seg_setup's sums, written straight into the state nmrun.s reads */
-void nm_seg_ld(NmRS *rs, const NmSeg *s, u32 u, u32 v)
-{
-    s32 dx = (s32)(u - ((u32)s->mx << 16)), dy = (s32)(v - ((u32)s->my << 16));
-    const int tx = s->tx, ty = s->ty;
-    const s32 su = (s32)rs->su, sv = (s32)rs->sv;
-    rs->seg = s;
-    rs->lat0 = (s32)(((s64)dx * -ty + (s64)dy * tx) >> 14);
-    rs->lon0 = (s32)(((s64)dx * tx + (s64)dy * ty) >> 14) + ((s32)s->s0 << 16);
-    rs->dlat = (s32)(((s64)su * -ty + (s64)sv * tx) >> 14);
-    rs->dlon = (s32)(((s64)su * tx + (s64)sv * ty) >> 14);
-    rs->zt = nm_zs[rs->lanes][s->cls] + 256;
-    rs->sb[0] = rs->sb[1] = 0;                      /* side colours: worked out when first drawn (nm_sb_get) */
-    rs->u = u; rs->v = v;
-}
-/* the colour beyond the sidewalk on one side (0: lat >= 0, side1; 1: lat < 0, side0), as nm_seg_setup's sb */
-u32 nm_sb_get(NmRS *rs, int side)
-{
-    const NmSeg *s = rs->seg;
-    u32 b = nm_bg_f(side ? s->side0 : s->side1, rs->u, rs->v);
-    rs->sb[side] = (u8)b;
-    return b;
-}
 #ifndef NM_C
 #define nm_run(p, e, u, v, su, sv, pp, lanes) nm_run_a(p, e, u, v, su, sv, pp, lanes)
 #endif
@@ -1072,22 +1220,23 @@ u32 nm_sb_get(NmRS *rs, int side)
 #ifdef HOST
 #undef nm_run
 #endif
-/* one ground pixel at map point (u, v): what nm_seg_setup + nm_seg_px give with no steps, working out only
-   what this pixel needs (the along-road position only for dashes, one side colour only beyond the sidewalk) */
-static __attribute__((noinline)) int nm_px(u32 u, u32 v, int lanes)
+static inline __attribute__((always_inline)) int nm_px(u32 u, u32 v, int lanes)
 {
     const NmSeg *s = 0;
     int c = nm_cell_uv(u, v, &s);
-    if (c >= NM_JUNCTION) return (int)nm_bg_f(c, u, v);
+    if (c >= NM_JUNCTION) return (int)nm_bg(c, u, v);
+    /* A single exposed pixel needs no stepping. Only dashed lines need
+       distance along the road, and only verges need a background shade. */
     s32 dx = (s32)(u - ((u32)s->mx << 16)), dy = (s32)(v - ((u32)s->my << 16));
     int tx = s->tx, ty = s->ty;
-    s32 lat = (s32)(((s64)dx * -ty + (s64)dy * tx) >> 14);
-    u32 z = (nm_zs[lanes][s->cls] + 256)[lat >> 17];
-    if (z < 0xF0) return (int)z;
-    if (z < 0xF2) return (int)nm_bg_f(z == 0xF0 ? s->side1 : s->side0, u, v);
-    s32 lon = (s32)(((s64)dx * tx + (s64)dy * ty) >> 14) + ((s32)s->s0 << 16);
-    if ((lon >> 22) & 1) return NB_ASPH;
-    return nm_pal8[z - 0xF2 + 8];
+    /* 32-bit products (this runs as Thumb, which has no long multiply): dx, dy >> 11 keeps each under 2^29 */
+    s32 ex = dx >> 11, ey = dy >> 11;
+    s32 lat = (ex * -ty + ey * tx) >> 3;
+    int z = lanes < 2 ? nm_ztab(s, lanes)[lat >> 17] : nm_zs[lanes][s->cls][256 + (lat >> 17)];
+    if (z < 0xF0) return z & 127;
+    if (z < 0xF2) return nm_bg(z == 0xF0 ? s->side1 : s->side0, u, v);
+    u32 lon = (u32)((ex * tx + ey * ty) >> 3) + ((u32)s->s0 << 16);
+    return nm_pal8[z - 0xF2 + 8 + ((lon >> 20) & 4)];
 }
 static void gen_span(u16 *row, int x, int x1, int gu, int gv, int su, int sv, int fe, int fo, int lanes)
 {
@@ -1095,19 +1244,23 @@ static void gen_span(u16 *row, int x, int x1, int gu, int gv, int su, int sv, in
     u32 pp = (x & 1) ? po | (pe << 16) : pe | (po << 16);
     nm_run(row + x, row + x1, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, pp, lanes);
 }
-static void gen_span2(u32 *dst, int n, int gu, int gv, int su, int sv, u32 pp0, u32 pp1, int lanes)
+static void gen_span2(u32 *dst, int n, int gu, int gv, int su, int sv)
 {
-    nm_run((u16 *)dst, (u16 *)dst + 2 * n, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, pp0, lanes);
-    /* row y + 1: the same colours with its own fog offsets (whole words: ground bases + fog never carry) */
-#ifdef HOST
-    const u32 k = pp1 - pp0;
-    for (u32 *d = dst, *de = dst + n; d < de; d++) d[SCR_W / 2] = *d + k;
+    /* All paired spans have z < 448. Even the far edge of the last
+       depth bin is inside the 480-unit fog start. The ARM loop writes
+       both scanlines directly and uses bit 31 as a two-row flag. */
+#if defined(HOST) || defined(NM_C)
+    nm_run((u16 *)dst, (u16 *)dst + 2*n, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, 0x80000000u, 2);
 #else
-    void nm_copy2(u32 *d, int n, u32 k);
-    if (n > 0) nm_copy2(dst, n, pp1 - pp0);
+    nm_run_a((u16 *)dst, (u16 *)dst + 2*n, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, 0x80000000u, 2);
 #endif
 }
-static inline int ground_base(int gu, int gv, int lanes) { return nm_px((u32)gu << 3, (u32)gv << 3, lanes); }
+#ifdef HOST
+static __attribute__((noinline)) int ground_base(int gu, int gv, int lanes) { return nm_px((u32)gu << 3, (u32)gv << 3, lanes); }
+#else
+/* single exposed pixels (a few dozen a frame): Thumb in a VRAM gap, out of IWRAM */
+FAST_CODE(2) static __attribute__((THUMB_FN)) int ground_base(int gu, int gv, int lanes) { return nm_px((u32)gu << 3, (u32)gv << 3, lanes); }
+#endif
 #else
 /* off-grid ground, columns x..x1-1 of one row */
 static void gen_span(u16 *row, int x, int x1, int gu, int gv, int su, int sv, int fe, int fo, int lanes)
@@ -1130,6 +1283,7 @@ static __attribute__((noinline)) ROM_THUMB int ground_base(int gu, int gv, int l
     return gen_slow((u32)(gu << 3) + GRID_U0, (u32)(gv << 3) + GRID_U0, lanes);
 }
 #endif
+#ifndef NEWMAP
 /* Tight span loops, kept out of draw_ground so every variable stays in a register:
    n column pairs of on-grid ground, one texture sample per column. */
 #ifdef HOST
@@ -1160,6 +1314,7 @@ static __attribute__((noinline)) void grid_span2(u32 *dst, int n, int gu, int gv
 void grid_span(u32 *dst, int n, int gu, int gv, int su, int sv, u32 pp);              /* vfill.s */
 void grid_span2(u32 *dst, int n, int gu, int gv, int su, int sv, u32 pp0, u32 pp1);
 #endif
+#endif
 
 /* index of the single set bit of x (de Bruijn) */
 static inline int ctz32(u32 x)
@@ -1182,6 +1337,7 @@ static HILL_FN void hill_gaps(int gu0, int gv0, int du0, int dv0, int ddu, int d
     }
 }
 #endif
+#ifndef NEWMAP
 __attribute__((noinline, section(".romcode"))) static void lots_init(void)
 {
     for (int i = 0; i < LOTW * LOTW; i++) {
@@ -1189,11 +1345,54 @@ __attribute__((noinline, section(".romcode"))) static void lots_init(void)
         tile_pal[128 * 128 + (i / LOTW) * 32 + i % LOTW] = lot_base[i];
     }
 }
+#endif
 #ifdef NEWMAP
+int ground_bottom = SCR_H;
+int backdrop_valid;
+#if !defined(HOST) && !defined(HILL_RENDERONLY) && !GROUND_LIGHTS
+#define CACHE_CITY
+/* A stationary camera can reuse the exact city pixels AND wall depth buffers.
+   Wait for a repeat before spending a copy on it. Any camera or HUD coverage
+   change makes the previous backdrop ineligible. */
+static int reuse_city, save_city;
+__attribute__((section(".romcode"))) static void check_city(void)
+{
+    EWRAM_BSS static Camera last;
+    static int bottom, seen;
+    int same = seen && C->x == last.x && C->y == last.y && C->c == last.c &&
+               C->s == last.s && C->h == last.h && C->gh == last.gh &&
+               bottom == ground_bottom;
+    reuse_city = same && backdrop_valid;
+    save_city = same && !backdrop_valid;
+    if (!same) {
+        backdrop_valid = 0;
+        seen = 1; last = *C; bottom = ground_bottom;
+    }
+}
+static __attribute__((noinline, section(".romcode"))) void copy_city(const void *src, void *dst)
+{
+    /* Short bursts let VBlank and the audio mixer run between transfers. */
+#pragma clang loop unroll(disable)
+    for (unsigned off = 0; off < SCR_W * SCR_H * 2; off += 2400) {
+        *(volatile u32 *)0x040000D4 = (u32)src + off;
+        *(volatile u32 *)0x040000D8 = (u32)dst + off;
+        *(volatile u32 *)0x040000DC = 0x84000000u | 600;
+        __asm__ volatile("nop\n nop" ::: "memory");
+    }
+}
+#endif
 /* new map: floor-cast row by row into every pixel not covered by a wall. A column can show ground in
    several row ranges (below its nearest wall, above a guard rail lower than the eye, between two walls),
    so the ground columns of each row are kept as bit masks of even and odd columns (L, R: pairs 0..31 in
    word 0, 32..59 in word 1), flipped where a range starts or stops (gtog, filled in draw_wall and here). */
+/* near pair rows: the row below's map point minus row y's (nm_d1), in nm_run's units (texel 16.16 << 3) */
+static inline __attribute__((always_inline)) void nm_row1(const u16 *row, int z, int z1, int du0, int dv0, int ddu, int ddv)
+{
+    u32 Du = (u32)(((z1 * du0) >> 3) - ((z * du0) >> 3)) << 3, Dv = (u32)(((z1 * dv0) >> 3) - ((z * dv0) >> 3)) << 3;
+    u32 Dsu = (u32)(((z1 * ddu) >> 3) - ((z * ddu) >> 3)) << 3, Dsv = (u32)(((z1 * ddv) >> 3) - ((z * ddv) >> 3)) << 3;
+    u32 i0 = (u32)((unsigned long)row >> 1);
+    nm_d1[0] = Du - i0 * Dsu; nm_d1[1] = Dv - i0 * Dsv; nm_d1[2] = Dsu; nm_d1[3] = Dsv;
+}
 static void draw_ground(void)
 {
     const int c = C->c, s = C->s, gy0 = ytop;                  /* gy0: first row with ground */
@@ -1201,33 +1400,52 @@ static void draw_ground(void)
     const int du0 = (c << 2) + ((s * col_k[0]) >> 14), dv0 = (s << 2) - ((c * col_k[0]) >> 14);   /* units 16.16 per z */
     const int kst = col_k[1] - col_k[0];
     const int ddu = (s * kst) >> 14, ddv = -((c * kst) >> 14);
+#ifndef HOST
+    extern int ground_limits(const u8 *, const u8 *, u32 *, int, int);
+    int last = ground_limits(col_ymax, col_gfl, gtog[0], gy0, last_toggle);
+#else
+    int last = last_toggle;
     for (int x = 0; x < SCR_W; x++) {
-        int ym = col_ymax[x], gf = col_gfl[x];
+        int ym = col_ymax[x]-1, gf = col_gfl[x];
         if (gf > SCR_H) gf = SCR_H;
         if (gf < gy0) gf = gy0;
+        if (ym < gf-1 && gf > last) last = gf;
         if (ym < gy0) { if (gf < SCR_H) GTOG(gf, x); }        /* only below the nearest wall */
         else if (ym >= gf - 1) GTOG(gy0, x);                  /* every row from gy0 */
         else { GTOG(gy0, x); GTOG(ym + 1, x); if (gf < SCR_H) GTOG(gf, x); }   /* above a low wall, and below it */
     }
+#endif
     u32 L0 = 0, L1 = 0, R0 = 0, R1 = 0;
     #define FULL0 0xFFFFFFFFu
     #define FULL1 ((1u << (SCR_W / 2 - 32)) - 1)
-    for (int y = gy0; y < SCR_H; y++) {
+    for (int y = gy0; y < ground_bottom; y++) {
         L0 ^= gtog[y][0]; L1 ^= gtog[y][1]; R0 ^= gtog[y][2]; R1 ^= gtog[y][3];
         const int z = row_z[y];                       /* hill_prep */
         int gu = gu0 + ((z * du0) >> 3), gv = gv0 + ((z * dv0) >> 3);
         const int su = (z * ddu) >> 3, sv = (z * ddv) >> 3;
-        const int fe = fogpair[z >> 5][0][y & 1], fo = fogpair[z >> 5][1][y & 1];
         const int lanes = z < 640;
         u16 *row = FB + y * SCR_W;
-        if (z < 256 && y + 1 < SCR_H) {        /* near rows: one sample per column, shared by two rows */
+        if (z < 448 && y + 1 < SCR_H) {        /* near rows: one sample per column, shared by two rows */
             const int y1 = y + 1;
-            const int fe1 = fogpair[z >> 5][0][y1 & 1], fo1 = fogpair[z >> 5][1][y1 & 1];
-            const u32 pp0 = (u32)(fe * 0x0101) | ((u32)(fo * 0x0101) << 16), pp1 = (u32)(fe1 * 0x0101) | ((u32)(fo1 * 0x0101) << 16);
+            nm_row1(row, z, row_z[y1], du0, dv0, ddu, ddv);
             u32 *r0 = (u32 *)row;
             const u32 nL0 = L0 ^ gtog[y1][0], nL1 = L1 ^ gtog[y1][1], nR0 = R0 ^ gtog[y1][2], nR1 = R1 ^ gtog[y1][3];
             const u32 f0 = L0 & R0 & nL0 & nR0, f1 = L1 & R1 & nL1 & nR1;   /* all four pixels of the pair are ground */
-            if (f0 == FULL0 && f1 == FULL1) gen_span2(r0, SCR_W / 2, gu, gv, su, sv, pp0, pp1, lanes);
+            if (f0 == FULL0 && f1 == FULL1) {
+                gen_span2(r0, SCR_W / 2, gu, gv, su, sv);
+                /* Once past the final wall edge, all remaining near
+                   pairs share this full-width mask, even on hills. */
+                if (y+1 >= last) {
+                    while (y+2 < ground_bottom && y+3 < SCR_H && row_z[y+2] < 448) {
+                        y += 2;
+                        int d = row_z[y];
+                        nm_row1(FB + y*SCR_W, d, row_z[y+1], du0, dv0, ddu, ddv);
+                        gen_span2((u32 *)(FB + y*SCR_W), SCR_W/2,
+                                  gu0 + ((d*du0)>>3), gv0 + ((d*dv0)>>3),
+                                  (d*ddu)>>3, (d*ddv)>>3);
+                    }
+                }
+            }
             else {
                 u32 w1x = f1;                              /* word 1, less any run carried over from word 0 */
                 for (int wd = 0; wd < 2; wd++) {
@@ -1240,7 +1458,7 @@ static void draw_ground(void)
                             j = nb1 ? 32 + ctz32(nb1) : 64;
                             w1x &= ~(nb1 - 1);
                         }
-                        gen_span2(r0 + i, j - i, gu + su * 2 * i, gv + sv * 2 * i, su, sv, pp0, pp1, lanes);
+                        gen_span2(r0 + i, j - i, gu + su * 2 * i, gv + sv * 2 * i, su, sv);
                         w &= ~(nb - lb);
                     }
                 }
@@ -1251,14 +1469,14 @@ static void draw_ground(void)
                         u32 bit = w & -w; w &= w - 1;
                         int i = (wd << 5) + ctz32(bit);
                         int gx = gu + su * 2 * i, gy = gv + sv * 2 * i;
-                        int b0 = ((la | lb_) & bit) ? ground_base(gx, gy, lanes) : 0;           /* only the columns drawn */
+                        int b0 = ((la | lb_) & bit) ? ground_base(gx, gy, lanes) : 0;
                         int b1 = ((ra | rb) & bit) ? ground_base(gx + su, gy + sv, lanes) : 0;
-                        u32 bb = (u32)b0 * 0x0101u | ((u32)b1 * 0x0101u << 16), p0 = bb + pp0, p1 = bb + pp1;
+                        u32 bb = (u32)b0 * 0x0101u | ((u32)b1 * 0x0101u << 16);
                         u16 *q0 = row + i * 2, *q1 = q0 + SCR_W;
-                        if (la & bit) q0[0] = (u16)p0;
-                        if (ra & bit) q0[1] = (u16)(p0 >> 16);
-                        if (lb_ & bit) q1[0] = (u16)p1;
-                        if (rb & bit) q1[1] = (u16)(p1 >> 16);
+                        if (la & bit) q0[0] = (u16)bb;
+                        if (ra & bit) q0[1] = (u16)(bb >> 16);
+                        if (lb_ & bit) q1[0] = (u16)bb;
+                        if (rb & bit) q1[1] = (u16)(bb >> 16);
                     }
                 }
             }
@@ -1266,29 +1484,23 @@ static void draw_ground(void)
             y++;
             continue;
         }
-        if (z < 256) {                         /* near rows: one sample per two columns */
-            const u32 pp = (u32)(fe * 0x0101) | ((u32)(fo * 0x0101) << 16);
-            u32 *rw = (u32 *)row;
-            for (int wd = 0; wd < 2; wd++) {
-                const u32 la = wd ? L1 : L0, ra = wd ? R1 : R0;
-                u32 w = la | ra;
-                while (w) {
-                    u32 bit = w & -w; w &= w - 1;
-                    int i = (wd << 5) + ctz32(bit);
-                    u32 p = (u32)ground_base(gu + su * 2 * i, gv + sv * 2 * i, lanes) * 0x01010101u + pp;
-                    if ((la & ra) & bit) rw[i] = p;
-                    else if (la & bit) row[2 * i] = (u16)p; else row[2 * i + 1] = (u16)(p >> 16);
-                }
-            }
-            continue;
-        }
+        const int fe = fogpair[z >> 5][0][y & 1], fo = fogpair[z >> 5][1][y & 1];
+        /* A final unpaired row uses the ordinary span path too. This avoids
+           setting up the road segment individually for every pair. */
         const u32 f0 = L0 & R0, f1 = L1 & R1;
         if (f0 == FULL0 && f1 == FULL1) { gen_span(row, 0, SCR_W, gu, gv, su, sv, fe, fo, lanes); continue; }
+        u32 rest = f1;
         for (int wd = 0; wd < 2; wd++) {
-            u32 w = wd ? f1 : f0;
+            u32 w = wd ? rest : f0;
             while (w) {                        /* runs of pairs that are all ground */
                 u32 lb = w & -w, t = w | (lb - 1), nb = (t + 1) & ~t;
                 int i = (wd << 5) + ctz32(lb), j = nb ? (wd << 5) + ctz32(nb) : (wd << 5) + 32;
+                /* Carry a continuous road across the 32-bit mask boundary. */
+                if (!wd && !nb && (rest & 1)) {
+                    u32 stop = (rest + 1) & ~rest;
+                    j = 32 + ctz32(stop);
+                    rest &= ~(stop-1);
+                }
                 gen_span(row, 2 * i, 2 * j, gu + su * 2 * i, gv + sv * 2 * i, su, sv, fe, fo, lanes);
                 w &= ~(nb - lb);
             }
@@ -1314,7 +1526,9 @@ static void draw_ground(void)
 #else
     const int c = C->c, s = C->s, camh = C->h, gy0 = HORIZON + 1;
 #endif
+#ifndef NEWMAP
     if (!lot_base[0]) lots_init();                           /* the lots never change: build once */
+#endif
     const int gu0 = C->x << 13, gv0 = C->y << 13;            /* texel 16.16 */
     const int du0 = (c << 2) + ((s * col_k[0]) >> 14), dv0 = (s << 2) - ((c * col_k[0]) >> 14);   /* units 16.16 per z */
     const int kst = col_k[1] - col_k[0];
@@ -1323,7 +1537,7 @@ static void draw_ground(void)
     static u8 gs[SCR_W];
     int npatch = 0; EWRAM_BSS static u8 patch[SCR_W];   /* rarely used: EWRAM */
     for (int x = 0; x < SCR_W; x++) {
-        int ym = col_ymax[x], gf = col_gfl[x];
+        int ym = col_ymax[x]-1, gf = col_gfl[x];
         if (ym < gy0) gs[x] = (u8)(gf > SCR_H ? SCR_H : gf);
         else if (ym >= gf - 1) gs[x] = (u8)gy0;
         else { gs[x] = (u8)gf; patch[npatch++] = (u8)x; }
@@ -1477,7 +1691,7 @@ static void draw_ground(void)
 #endif
     for (int i = 0; i < npatch; i++) {           /* ground seen above a wall lower than the eye */
         int x = patch[i];
-        for (int y = gy0; y <= col_ymax[x]; y++) {
+        for (int y = gy0; y < col_ymax[x]; y++) {
 #ifdef HILLS
             const int z = row_z[y];
 #else
@@ -1491,63 +1705,55 @@ static void draw_ground(void)
 }
 
 #endif
-EWRAM_BSS static u32 cloud_bits[256][4];   /* clouds[y][a] packed 2 bits per row, per view angle a (built at start-up) */
 #ifdef HILLS
 #define SKY_B (ytop - 1)                             /* the sky ends where the ground starts */
 #else
 #define SKY_B HORIZON
 #endif
+#ifndef HOST
+/* Rows of untouched sky at the top of each column of each video page.
+   Framebuffer HUD and cached backdrops invalidate the whole page. */
+EWRAM_BSS static u8 clear_sky[2][SCR_W];
+static u8 *sky_rows;
+int sky_heading[2];
+static inline int sky_page(void) { return (unsigned)FB != 0x06000000; }
+static inline void sky_damage(int first, int end, int top)
+{
+    if (top <= HORIZON)
+        for (int c = first; c < end; c++)
+            if (sky_rows[c] > top) sky_rows[c] = top;
+}
+#endif
 static void draw_sky(void)
 {
-    /* sky: 6-level gradient into the haze, with clouds (palette 6 = white, 7 = shade) that
-       scroll with the camera heading. Filled column-pair by column-pair, only down to each
-       column's first covered row, so hidden sky costs nothing. */
-    static u32 grad[HORIZON + 1];             /* gradient colour pair per row (IWRAM: read for every sky pixel) */
-    static u8 grad_ok;
-    if (!grad_ok) { grad_ok = 1;                     /* fixed palette entries: built once */
-    for (int y = 0; y <= HORIZON; y++) {
-        int g = (y * 5 * 16) / HORIZON;
-        int l = g >> 4, fr = g & 15;
-        int le = l + (fr > bayer[(y & 1) << 1] && l < 5);
-        int lo = l + (fr > bayer[1 | ((y & 1) << 1)] && l < 5);
-        grad[y] = PIX2(le) | ((u32)PIX2(lo) << 16);
-    }
-    }
-    int hang = iatan2(C->s, C->c) >> 4;                    /* 0..255 */
-    for (int x = 0; x < SCR_W; x += 2) {
-        int ya = col_ymax[x], yb = col_ymax[x + 1];
-        if (ya > SKY_B) ya = SKY_B;
-        if (yb > SKY_B) yb = SKY_B;
-        int ymin = ya < yb ? ya : yb, ymaxx = ya > yb ? ya : yb;
-        if (ymaxx < 0) continue;
-        const u32 *cb = cloud_bits[(hang + col_ang[x]) & 255];   /* 2 bits per row: 0 sky, 1 shade, 2 white */
-        u16 *p = FB + x;
-        int y = 0;
-        const int lim = ymin < 63 ? ymin : 63;                 /* rows where clouds can be */
-        while (y <= lim) {
-            int end = y | 15; if (end > lim) end = lim;
-            u32 w = cb[y >> 4] >> ((y & 15) * 2);
-            if (!w) { for (; y <= end; y++, p += SCR_W) *(u32 *)p = grad[y]; continue; }   /* clear sky */
-            for (; y <= end; y++, p += SCR_W, w >>= 2) {
-                u32 v = grad[y];
-                int k = w & 3;
-                if (k == 2) v = PIX2(6) * 0x10001u;
-                else if (k == 1) v = (y & 1) ? ((v & 0xFFFF0000u) | PIX2(7)) : ((v & 0xFFFFu) | ((u32)PIX2(7) << 16));
-                *(u32 *)p = v;
-            }
-        }
-        for (; y <= ymin; y++, p += SCR_W) *(u32 *)p = grad[y];
-        for (; y <= ymaxx; y++, p += SCR_W) {             /* the taller of the pair */
-            u32 v = grad[y];
-            if (y < 64 && ((cb[y >> 4] >> ((y & 15) * 2)) & 3) == 2) v = PIX2(6) * 0x10001u;
-            if (ya >= y) p[0] = (u16)v; else p[1] = (u16)(v >> 16);
+    int heading = iatan2(C->s, C->c) >> 2;
+#ifndef HOST
+    extern void sky_columns(u16 *, const u8 *, const u16 *, int, int, u8 *);
+    int pg = sky_page();
+    sky_rows = clear_sky[pg];
+    /* Bit 10 invalidates this page. Otherwise the upper halfword
+       maps the current bearing back to the previous panorama column. */
+    int old = sky_heading[pg];
+    int change = old ? ((old - 1 - heading) & 1023) << 16 : 1024;
+    sky_heading[pg] = heading+1;
+    sky_columns(FB, col_ymax, col_ang, heading | change, SKY_B, sky_rows);
+#else
+    for (int x = 0; x < SCR_W; x++) {
+        int end = col_ymax[x]-1;
+        if (end < 0) continue;
+        if (end > SKY_B) end = SKY_B;
+        const u32 *sky = sky_panorama + ((heading + col_ang[x]) & 1023) * 41;
+        u16 *dst = FB + x;
+        for (int y = 0; y <= end; y++, dst += SCR_W) {
+            *dst = (u16)(sky[y >> 1] >> ((y & 1) * 16));
         }
     }
+#endif
 }
 
 /* -------------------------------------------------------------- sprites */
 typedef struct { s16 idx; s16 pad; s32 z; s32 x; } SprEnt;
-static u32 skey[MAX_SPRITES]; EWRAM_BSS static s16 sprx[MAX_SPRITES];   /* depth sort keys (IWRAM: hot) */
+static u32 skey[65]; EWRAM_BSS static s16 sprx[MAX_SPRITES];   /* depth sort keys (IWRAM: hot) */
 
 /* Sprites are stored at full horizontal resolution (240 px). Each logical column
    covers two physical pixels, which are merged into one halfword write. */
@@ -1556,6 +1762,61 @@ unsigned char spr_pack[1 << 25] __attribute__((aligned(4)));   /* build/sprpack.
 #else
 extern const unsigned char spr_pack[];                         /* src/sprpack.s */
 #endif
+/* One decoded sprite, shared between the street renderer and garage.
+   Only cosmetic changes invalidate the cache. Run lengths and offsets are
+   verified against the exact packed columns by tools/make_mods.py. */
+#ifdef HOST
+u8 mod_data[4 << 20] __attribute__((aligned(4)));
+#else
+extern const u8 mod_data[];
+#endif
+__attribute__((noinline,section(".romcode")))
+const u8 *custom_pixels(int id, unsigned mods, const u8 *src)
+{
+    EWRAM_BSS static u8 pixels[15000];
+    static unsigned cached;
+    mods &= 63;
+    if (!mods || id >= CAR_NSETS * CAR_SET_FRAMES) return src;
+#ifdef HOST
+    if (!mod_data[1]) return src;
+#endif
+    unsigned key = (id << 8) | mods;
+    if (cached == key) return pixels;
+    const u8 *ramps = mod_data + CAR_NSETS*CAR_SET_FRAMES*4;
+    const u16 *meta = (const u16 *)(mod_data + ((const u32 *)mod_data)[id]);
+    /* Unpack only on a cosmetic cache miss. Distance copies may overlap. */
+    EWRAM_BSS static u8 decoded[2048];
+    const u8 *encoded = (const u8 *)(meta + 2 + meta[1]);
+    const u8 *runs = decoded, *end = decoded + meta[0];
+    u8 *write = decoded;
+    while (write < end) {
+        unsigned code = *encoded++;
+        if (code < 192) *write++ = code;
+        else {
+            const u8 *ref = write - (1 + *encoded++);
+            unsigned n = code - 192 + 3;
+            do { *write++ = *ref++; } while (--n);
+        }
+    }
+    int paint = mods & 15, wheels = (mods >> 4) & 3;
+    const u8 *base = paint ? ramps + (paint-1)*256 : 0;
+    const u8 *dark = ramps + 4*256;
+    const u8 *lut[6] = {0,base,base,base,0,0};
+    if (wheels) {
+        lut[4] = dark;
+        lut[5] = ramps + (7+wheels)*256;
+    }
+    u8 *dst = pixels;
+    while (runs < end) {
+        unsigned run = *runs++, n = (run & 31)+1;
+        const u8 *map = lut[run >> 5];
+        if (map) { do { *dst++ = map[*src++]; } while (--n); }
+        else { do { *dst++ = *src++; } while (--n); }
+    }
+    cached = key;
+    return pixels;
+}
+
 /* n / d for the sprite scale divisors (15 distinct f->upx values): an exact multiply by a cached
    reciprocal (Granlund-Montgomery: for n < 2^31 and 2^(l-1) < d <= 2^l, m = ceil(2^(31+l) / d) gives
    floor(n * m / 2^(31+l)) == floor(n / d) for every n). Reciprocals are built with shifts and subtracts. */
@@ -1583,7 +1844,7 @@ void sprcol2(u16 *p, int n, const u8 *sa, const u8 *sb, u32 v, u32 inv);
 _Static_assert(SPR_PAL_BASE == 103, "tools/make_pack.py PAL_BASE");
 #define SPR_PAD_R 1                                /* tools/make_pack.py PAD_R */
 /* first row k >= 0 (from the sprite's first row, source row v0) whose source row (v0 + k * inv) >> 16
-   reaches t: exact (rinv gives an estimate at most a little low, the loop finishes it) */
+   reaches t */
 static inline int spr_row(int t, int v0, int inv, u32 rinv)
 {
     s32 d = (t << 16) - v0;
@@ -1594,7 +1855,7 @@ static inline int spr_row(int t, int v0, int inv, u32 rinv)
     return k;
 }
 /* one pixel of the pair (halfword read-modify-write: VRAM takes no single-byte writes); sh 0 = left, 8 = right */
-static __attribute__((noinline)) void spr_one(u16 *p, int n, const u8 *s, int v, int inv, int sh)
+FAST_CODE(0) static __attribute__((noinline, THUMB_FN)) void spr_one(u16 *p, int n, const u8 *s, int v, int inv, int sh)
 {
     const u32 keep = 0xFF00u >> sh;
     for (; n > 0; n--, p += SCR_W, v += inv) { int a = s[v >> 16]; if (a) { volatile u16 *q = p; *q = (u16)((*q & keep) | (a << sh)); } }
@@ -1657,7 +1918,9 @@ static inline int spr_ground(int z)               /* hills: ground height at dep
     return hp_at(z);
 }
 #endif
-static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip)
+#include "body.h"
+
+static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned mods)
 {
     int izs = recip_z[z > 4095 ? 4095 : z];
     int inv = (z >= 0 ? (int)upx_div((u32)z << 16, f->upx) : (z << 16) / f->upx) * 64 / 43;   /* source px per screen px, 16.16 */
@@ -1677,11 +1940,20 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip)
     if (cs < 0) cs = 0;
     if (ce > SCR_W) ce = SCR_W;
     int rs = r0 < 0 ? 0 : r0, re = r1 > SCR_H ? SCR_H : r1;
-    if (cs >= ce || rs >= re) return;
+    if (p0 >= p1 || cs >= ce || rs >= re) return;
+#ifndef HOST
+    sky_damage(cs, ce, rs);
+#endif
     int h = f->h, w = f->w;
     int v0 = (((rs << 8) + 128 - yt) * i4) >> 4;
     while (v0 < 0 && rs < re) { v0 += inv; rs++; }              /* rows above the image */
-    const u32 rinv = 0xFFFFFFFFu / (u32)inv;           /* (x * rinv) >> 32 <= x / inv */
+    /* ri/4 approximates 2^32 / (inv rounded down to 16). For inv >=
+       32768 shave off 1/2048 to cover the missing low four bits.
+       With d < 2^24 the estimate loses < 512/2048 + 2/256 rows,
+       so the two existing corrections still give the exact ceiling. */
+    u32 rinv = (u32)ri >> 2;
+    if (inv >= 32768) rinv -= (rinv >> 11) + 1;
+    else rinv = 0xffffffffu / (u32)inv;
     {   /* last row still inside the image, worked out once instead of testing every pixel */
         int left = (h << 16) - v0;
         if (left <= 0) return;
@@ -1696,32 +1968,41 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip)
     /* packed pixels (tools/make_pack.py): column x holds rows top..end-1 at pix + rel */
     const u32 *cent = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[f - spr_frames]);
     const u8 *pix = spr_pack + cent[0];
+    if (mods & 63) pix = custom_pixels(f-spr_frames, mods, pix);
     cent++;
     /* source columns of the pair: ((((px << 8) + 128 - xl) * i4) >> 4) >> 16, stepped by an exact add */
-    const int xst = 512 * i4, xhalf = 256 * i4;
-    int xa = (((cs << 9) + 128 - xl) * i4);
+    u32 xhalf = 256u * i4;
+    int pad = (f - spr_frames < CAR_NSETS * CAR_SET_FRAMES) ? 2 : SPR_PAD_R;
+    u32 xa = ((cs << 9) + 128 - xl) * (u32)i4;
+    if (flip) { xa = ((u32)w << 20) - 1 - xa; xhalf = -xhalf; }
+
+#if defined(NEWMAP) && !defined(HOST)
+    extern void sprite_pairs(int, u32, u32, const u32 *, int, int, u32,
+                             int, int, int, int, int, int, const u8 *, u16 *, const u32 *, const s32 *, const s16 *, int);
+    sprite_pairs(cs*2, xa, xhalf, cent, inv, v0, rinv,
+                 ce*2, rs, re, izs, p0, p1, pix, FB, col_wiz, col_liz, col_ltop, pad);
+#else
+    const u32 xst = 2 * xhalf;
     int mt = -1, me = -1, mr0 = 0, mr1 = 0;            /* last row bounds worked out (pair path) */
     for (int c = cs; c < ce; c++, xa += xst) {
-        int pa = c << 1, pb = pa + 1;
-        int ua = xa >> 20;
-        int ub = (xa + xhalf) >> 20;
-        int va = (pa >= p0 && pa < p1 && (unsigned)ua < (unsigned)w);
-        int vb = (pb >= p0 && pb < p1 && (unsigned)ub < (unsigned)w);
-        if (!va && !vb) continue;
-        if (flip) { ua = w - 1 - ua; ub = w - 1 - ub; }
         int rend = re;
-        if (izs < col_wiz[c] && col_wtop[c] < rend) rend = col_wtop[c];
+        if (izs < WALL_Z(c) && WALL_TOP(c) < rend) rend = WALL_TOP(c);
 #ifdef NEWMAP
-        if (izs < col_liz[c] && col_ltop[c] < rend) rend = col_ltop[c];
+        if (HAS_RAIL(c) && izs < col_liz[c] && col_ltop[c] < rend) rend = col_ltop[c];
 #endif
         if (rs >= rend) continue;
+        /* Every pair intersects [p0,p1). Only its outer pixel can miss.
+           Covered centres lie in [xl,xr), and (xr-xl)*i4 <= w<<20
+           since ri rounds down. Mirroring the accumulator preserves this. */
+        int va = (c << 1) >= p0, vb = (c << 1) + 1 < p1;
+        int ua = xa >> 20, ub = (xa + xhalf) >> 20;
         /* stored rows top..end-1 of each source column (they cover the opaque rows of the column and its
            neighbours, tools/make_pack.py), drawn over rows worked out exactly from them */
         u32 ea = va ? cent[ua] : 0xFF0000u, eb = vb ? cent[ub] : 0xFF0000u;
         int ta = (ea >> 16) & 255, enda = ea >> 24, tb = (eb >> 16) & 255, endb = eb >> 24;
         const u8 *sa = pix + (ea & 0xFFFF) - ta, *sb = pix + (eb & 0xFFFF) - tb;
         int d = ub - ua;
-        if (va && vb && d >= -SPR_PAD_R && d <= SPR_PAD_R) {   /* one column, or neighbours: one pass */
+        if (va && vb && d >= -pad && d <= pad) {   /* one column, or neighbours: one pass */
             int t = ta > tb ? ta : tb, e = enda < endb ? enda : endb;
             if (t >= e) continue;
             if (t != mt) { mt = t; mr0 = rs + spr_row(t, v0, inv, rinv); }   /* neighbouring columns often repeat them */
@@ -1758,37 +2039,65 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip)
             spr_one(FB + r0 * SCR_W + c, r1 - r0, vb ? sb : sa, v0 + (r0 - rs) * inv, inv, vb << 3);
         }
     }
+#endif
 }
 
-/* a lamp after dark: a small glowing dot, sized by distance, hidden behind nearer walls */
-__attribute__((noinline, section(".romcode"), THUMB_FN)) static void lamp_dot(int sx8, int sb8, int z, int tail)   /* ROM (Thumb): night only, a few dots */
+/* Byte stores duplicate pixels in Mode 4. Prepare both alignments of each
+   lamp once. A zero byte leaves the underlying scene unchanged. */
+EWRAM_BSS static u16 light_pair[4][7][2][4][6];
+
+static __attribute__((noinline,section(".romcode"),THUMB_FN)) void init_lights(void)
+{
+    for (int kind = 0; kind < 4; kind++)
+    for (int d = 1; d <= 6; d++)
+    for (int odd = 0; odd < 2; odd++)
+    for (int c = 0; c < 4; c++)
+    for (int y = 0; y < d; y++) {
+        int pair = 0;
+        for (int b = 0; b < 2; b++) {
+            int x = 2*c+b-odd;
+            if ((unsigned)x >= (unsigned)d) continue;
+            int ex = x == 0 || x == d-1, ey = y == 0 || y == d-1;
+            if (d >= 3 && ex && ey) continue;
+            int color = (kind & 1) ? 252 : ((d >= 4 || kind == 2) && (ex || ey)) ? 253 : 254;
+            pair |= color << (b*8);
+        }
+        light_pair[kind][d][odd][c][y] = pair;
+    }
+}
+
+static __attribute__((noinline,THUMB_FN)) NM_ROM_THUMB void lamp_dot(int sx8, int sb8, int z, int tail)   /* a few dots a frame: ROM (IWRAM room for the street details) */
 {
     int izs = recip_z[z];
-    /* tail: 0 headlight, 1 tail light, 2 street lamp head (bigger, a warm rim), 3 brake light (bigger red) */
     static const u8 sz[4] = { M(0.28), M(0.20), M(0.40), M(0.30) }, dmax[4] = { 5, 3, 6, 4 }, dmin[4] = { 1, 1, 1, 2 };
     int d = (sz[tail] * izs) >> 16;
-    if (d < dmin[tail]) d = dmin[tail]; if (d > dmax[tail]) d = dmax[tail];
-    int px0 = (sx8 >> 7) - (d >> 1), py0 = (sb8 >> 8) - (d >> 1);
-    for (int yy = 0; yy < d; yy++) {
-        int y = py0 + yy;
-        if ((unsigned)y >= SCR_H) continue;
-        int ey = yy == 0 || yy == d - 1;
-        for (int xx = 0; xx < d; xx++) {
-            int x = px0 + xx;
-            if ((unsigned)x >= SCR_W * 2) continue;
-            int ex = xx == 0 || xx == d - 1;
-            if (d >= 3 && ex && ey) continue;                /* round the corners */
-            int c = x >> 1;
-            if (izs < col_wiz[c] && y >= col_wtop[c]) continue;
-#ifdef NEWMAP
-            if (izs < col_liz[c] && y >= col_ltop[c]) continue;
-#endif
+    if (d < dmin[tail]) d = dmin[tail];
+    if (d > dmax[tail]) d = dmax[tail];
+    int x = (sx8 >> 7) - (d >> 1), y = (sb8 >> 8) - (d >> 1);
+    int first = y < 0 ? 0 : y, end = y+d;
+    if (end > SCR_H) end = SCR_H;
 #ifdef HILLS
-            if (y >= spr_ylim) continue;
+    if (end > spr_ylim) end = spr_ylim;
 #endif
-            int col = (tail & 1) ? 252 : ((d >= 4 || tail == 2) && (ex || ey)) ? 253 : 254;   /* HUD red / yellow / white: never night-tinted */
-            u16 *p = FB + y * SCR_W + c;
-            { volatile u16 *q = p; *q = (x & 1) ? (u16)((*q & 0x00FF) | (col << 8)) : (u16)((*q & 0xFF00) | col); }
+    if (first >= end) return;
+    const u16 (*shape)[6] = light_pair[tail][d][x&1];
+    for (int c = x >> 1; c < (x+d+1)>>1; c++,shape++) {
+        if ((unsigned)c >= SCR_W) continue;
+#ifndef HOST
+        if (first <= HORIZON && sky_rows[c] > first) sky_rows[c] = first;
+#endif
+        int stop = end;
+        if (izs < WALL_Z(c) && stop > WALL_TOP(c)) stop = WALL_TOP(c);
+#ifdef NEWMAP
+        if (HAS_RAIL(c) && izs < col_liz[c] && stop > col_ltop[c]) stop = col_ltop[c];
+#endif
+        u16 *dst = FB + first*SCR_W + c;
+        for (int row = first; row < stop; row++, dst+=SCR_W) {
+            unsigned pair = (*shape)[row-y];
+            if (!pair) continue;
+            if (!(pair & 255)) pair |= *dst & 255;
+            else if (pair < 256) pair |= *dst & 0xff00;
+            *dst = (u16)pair;
         }
     }
 }
@@ -1808,10 +2117,14 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) static void blit_outlin
     int yt = sb8 + (f->oy << 20) / i4, yb = yt + (f->h << 20) / i4;
     int h0 = ((xl >> 8) - 3) >> 1, h1 = ((xr >> 8) + 4) >> 1, y0 = (yt >> 8) - 2, y1 = (yb >> 8) + 3;
     if (h0 < 0) h0 = 0; if (h1 > SCR_W) h1 = SCR_W; if (y0 < 0) y0 = 0; if (y1 > SCR_H) y1 = SCR_H;
-    if (h0 >= h1 || y0 >= y1) { blit(f, sx8, sb8, z, flip); return; }
+    if (h0 >= h1 || y0 >= y1) { blit(f, sx8, sb8, z, flip, 0); return; }
+#ifdef CACHE_CITY
+    sky_heading[sky_page()] = 0;
+    backdrop_valid = 0;   /* outline scratch overwrites the backdrop */
+#endif
     int w = h1 - h0;
     for (int y = y0; y < y1; y++) { const u16 *p = FB + y * SCR_W + h0; u16 *q = ol_buf + y * SCR_W + h0; for (int x = 0; x < w; x++) q[x] = p[x]; }
-    blit(f, sx8, sb8, z, flip);
+    blit(f, sx8, sb8, z, flip, 0);
     for (int y = y0; y < y1; y++) {                    /* the buffer becomes a mask: 0x0001 left / 0x0100 right pixel drawn */
         const u16 *p = FB + y * SCR_W + h0; u16 *q = ol_buf + y * SCR_W + h0;
         for (int x = 0; x < w; x++) { u32 d = p[x] ^ q[x]; q[x] = (u16)((d & 0xFF ? 1 : 0) | (d & 0xFF00 ? 0x100 : 0)); }
@@ -1838,33 +2151,99 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) int render_ground_hidde
 {
     if ((unsigned)px >= SCR_W * 2 || (unsigned)y >= SCR_H) return 0;
     int c = px >> 1, izs = recip_z[z > 4095 ? 4095 : z];
-    return col_wiz[c] > izs && y >= col_wtop[c];
+    return WALL_Z(c) > izs && y >= WALL_TOP(c);
+}
+/* v2.23: does screen pixel (px 0..239, y) show the ground, not a wall or the sky? (water glints: building
+   glass and signs share the water colours) */
+__attribute__((noinline, section(".romcode"), THUMB_FN)) int render_shows_ground(int px, int y)
+{
+    if ((unsigned)px >= SCR_W * 2 || (unsigned)y >= SCR_H || y < ytop) return 0;
+    int c = px >> 1, z = row_z[y];
+    return !(WALL_Z(c) > recip_z[z > 4095 ? 4095 : z] && y >= WALL_TOP(c));
 }
 #define IS_DECAL(f) ((unsigned)(((f) & 0x7FFF) - BLOOD_POOL) < 12u)
-static void draw_sprites(const Sprite *spr, int n)
+static int sprite_count;
+static __attribute__((noinline)) void prepare_sprites(const Sprite *spr, int n)
 {
     int nv = 0;
+    skey[0] = 0;   /* sentinel before the ascending keys */
     for (int i = 0; i < n; i++) {
         int x, z;
-        to_cam(spr[i].x, spr[i].y, &x, &z);
+        if (i == C->focus && C->focus_z) { x = 0; z = C->focus_z; }
+        else to_cam(spr[i].x, spr[i].y, &x, &z);
         if (z < M(2.0) || z > 4000) continue;
-        if (x * FX > z * 90 || -x * FX > z * 90) continue;
+        if (__builtin_abs(x) * FX > z * 90) continue;
         int key = z + (IS_DECAL(spr[i].frame) ? M(3) : 0);   /* decals sort behind things standing on them */
         /* sort compact 32-bit keys (depth, then sprite index) instead of whole records */
         u32 kk = ((u32)key << 8) | (u32)i;
         sprx[i] = (s16)x;
-        int j = nv++;
-        while (j > 0 && skey[j - 1] < kk) { skey[j] = skey[j - 1]; j--; }
+        /* Only the nearest 64 are drawn. Replace the last entry
+           when a closer sprite arrives, preserving the index tie break. */
+        if (nv == 64 && kk >= skey[64]) continue;
+        if (nv < 64) nv++;
+        int j = nv;
+        while (skey[j - 1] > kk) { skey[j] = skey[j - 1]; j--; }
         skey[j] = kk;
     }
-    int first = nv > 64 ? nv - 64 : 0;          /* draw at most the 64 nearest */
-    for (int k = first; k < nv; k++) {
+    sprite_count = nv;
+}
+
+#if defined(NEWMAP) && !defined(HOST) && !defined(NO_CHASE_CACHE)
+extern const u8 chase_data[];
+extern void chase_copy(u16 *dst, const u8 *runs);
+static FAST_CODE(1) __attribute__((THUMB_FN)) const u8 *chase_pose(int frame, int z, int height)
+{
+    const u32 *index = (const u32 *)chase_data;
+    const u8 *p;
+    unsigned angle = (frame & 0x7fff) - 33;
+    if (angle < 3 && (unsigned)(height-32) < 8 && (unsigned)(z-112) < 14) {
+        /* Five near-rear headings per height, including mirrored turns.
+           The camera's height is relative to the car's own ground. */
+        if (frame & 0x8000) {
+            if (!angle) return 0;
+            angle += 2;
+        }
+        unsigned k = ((height-32)*5 + angle)*14 + (z-112);
+        p = chase_data + index[CAR_NSETS+k];
+    } else {
+        if ((unsigned)frame >= CAR_NSETS*CAR_SET_FRAMES) return 0;
+        /* Exact division by 100 for frame indices 0..3899. */
+        unsigned set = (unsigned)frame * 41944 >> 22;
+        const u8 *poses = chase_data + index[set];
+        unsigned k = z - poses[0];
+        if (k >= poses[2] || height != poses[1]) return 0;
+        u32 entry = ((const u32 *)poses)[1+k];
+        if (frame - set*CAR_SET_FRAMES != entry >> 24) return 0;
+        p = chase_data + (entry & 0xffffff);
+    }
+    int iz = recip_z[z];
+#ifdef HILLS
+    if (p[2] > spr_ylim) return 0;
+#endif
+    for (int c = p[0]; c < p[1]; c++) {
+        if (WALL_Z(c) > iz || (HAS_RAIL(c) && col_liz[c] > iz)) return 0;
+    }
+    if (p[3] <= HORIZON) sky_damage(p[0],p[1],p[3]);
+    return p+4;
+}
+#endif
+
+static void draw_sprites(const Sprite *spr)
+{
+    int nv = sprite_count;
+    /* Draw the nearest 64 in reverse order, back to front. */
+    for (int k = nv; k > 0; k--) {
         int i = skey[k] & 255;
         const Sprite *s = &spr[i];
         int x = sprx[i];
         int z = (int)(skey[k] >> 8) - (IS_DECAL(s->frame) ? M(3) : 0);
-        /* x*FX*256/z == x*recip_z[z]/512 and dh*FY*256/z == dh*recip_z[z]/256: multiplies, no divisions */
-        int sx8 = (60 << 8) + (int)(((s64)x * recip_z[z]) >> 9);
+        /* Widest frame reaches 59.58 units from its origin. Allow 64
+           plus two logical columns for rounding and outlines. Cull
+           after sorting so the nearest-64 limit is unchanged. */
+        if ((x < 0 ? -x : x) * FX > z * 62 + 64 * FX) continue;
+        /* prepare_sprites bounds |x| by 90*z/FX. The product
+           is at most 90*2*65536, well within a signed word. */
+        int sx8 = (60 << 8) + ((x * recip_z[z]) >> 9);
 #ifdef HILLS
         /* s->h is the height over the sprite's own ground (game.c push_h): stand it on the drawn ground */
         int gz = href, sh = s->h;
@@ -1874,20 +2253,65 @@ static void draw_sprites(const Sprite *spr, int n)
             gz = tower_base(sh, gz); sh = nm_blds[sh].h;
         }
 #endif
-        int sb8 = (HORIZON << 8) + (int)(((s64)(C->h - sh - gz) * recip_z[z]) >> 8);
+        int height = C->h - sh - gz;
 #else
-        int sb8 = (HORIZON << 8) + (int)(((s64)(C->h - s->h) * recip_z[z]) >> 8);
+        int height = C->h - s->h;
 #endif
+        int sb8 = (HORIZON << 8) + (int)(((s64)height * recip_z[z]) >> 8);
         if ((s->frame & 0x7FFF) >= SPR_LIGHT) { lamp_dot(sx8, sb8, z, (s->frame & 0x7FFF) - SPR_LIGHT); continue; }
         if (s->frame & SPR_OUTLINE) { blit_outline(&spr_frames[s->frame & 0x3FFF], sx8, sb8, z, s->frame >> 15); continue; }
-        blit(&spr_frames[s->frame & 0x7FFF], sx8, sb8, z, s->frame >> 15);
+#if defined(NEWMAP) && !defined(HOST) && !defined(NO_CHASE_CACHE)
+        const u8 *pose = i == C->focus && !x && !(s->mods & 63)
+                         ? chase_pose(s->frame, z, height) : 0;
+        if (pose) chase_copy(FB, pose);
+        else
+#endif
+            blit(&spr_frames[s->frame & 0x7FFF], sx8, sb8, z, s->frame >> 15, s->mods);
+        if (s->mods & 192) draw_body(FB, s->frame, s->mods, (sx8+64)>>7, (sb8+128)>>8, z);
     }
 }
 
 __attribute__((section(".romcode"))) void render_init(void)   /* runs once: lives in ROM, not IWRAM */
 {
+    init_lights();
 
+#ifndef HOST
+    const u8 *close = tex_pixels + TEX_BYTES;
+    for (unsigned i = 0; i < sizeof tex_tiles / sizeof tex_tiles[0]; i++) {
+        const TexTile *t = tex_tiles + i;
+        WallTile *w = wall_tiles + i;
+        w->pair_stride = 2 * (t->h + TEX_PAD);
+        for (int light = 0; light < 2; light++) {
+            w->close_pair[light] = close;
+            close += 2 * w->pair_stride * t->w;
+        }
+        for (int v = 0; v < 32; v++)
+            w->paired[v] = tex_pixels + TEX_BYTES/3 + 2*t->off[v];
+        w->shu = t->h * 8 / 5;
+        u16 (*columns)[128] = wall_columns[t->w / 20 - 1];
+        w->columns = columns;
+        if (!columns[0][1]) {
+            for (int m = 0; m < 4; m++) {
+                int width = t->w >> m, stride = (t->h >> m) + TEX_PAD;
+                for (int x = 0; x < 128; x++) {
+                    int u = x >> m;
+                    columns[m][x] = (u < width ? u : width - 1) * stride;
+                }
+            }
+        }
+        for (int v = 0; v < 32; v++) w->pixels[v] = tex_pixels + t->off[v];
+    }
+    for (unsigned i = 0; i < sizeof tex_styles / sizeof tex_styles[0]; i++) {
+        const TexStyle *s = tex_styles + i;
+        WallStyle *w = wall_styles + i;
+        for (int j = 0; j < 4; j++) w->st[j] = wall_tiles + s->st[j];
+        for (int j = 0; j < 8; j++) w->gr[j] = wall_tiles + s->gr[j];
+        w->co = wall_tiles + s->co;
+    }
+#endif
+#ifndef NEWMAP
     for (int t = 0; t < 128 * 8; t++) zone_of_t[t] = (u8)lane_zone(t);
+#endif
 #ifdef NEWMAP
     nm_init();
     nm_zones_init();
@@ -1947,17 +2371,21 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
         cflat[cy * CFW + cx] = (u16)v;
     }
 #endif
-    for (int a = 0; a < 256; a++)
-        for (int y = 0; y < 64; y++) cloud_bits[a][y >> 4] |= (u32)(clouds[(y << 8) + a] & 3) << ((y & 15) * 2);
+#ifndef NEWMAP
     for (int i = 0; i < 128 * 128; i++) tile_pal[i] = tile_base[ground_tile[i]];
+#endif
     for (int x = 0; x < SCR_W; x++) {
-        col_ang[x] = (u8)(-(iatan2(2 * x + 1 - SCR_W, 2 * FX) >> 4));
+        col_ang[x] = (u16)((2 - iatan2(4 * x + 1 - 2 * SCR_W, 4 * FX)) >> 2);
         col_k[x] = ((2 * x + 1 - SCR_W) * 65536) / (2 * FX);
     }
     for (int i = 0; i < 128; i++) {
         int iz = (i << 8) + 128;
         int z = ZK / iz;
-        fog_iz[i] = (u8)fog16(z);
+        int level = fog16(z);
+        for (int p = 0; p < 2; p++) {
+            int even = fog_pick(level, bayer[p]), odd = fog_pick(level, bayer[p | 2]);
+            if (i < WALL_FOG_COUNT) wall_fog[i][p] = (u16)((even << 6) | (odd << 14) | (level >= 16));   /* flat hazy walls from 77 m (v2.15; v2.7: 115 m, before: 171 m) */
+        }
         for (int p = 0; p < 2; p++) {
             int f = fog16(i * 32 + 16);
             fogpair[i][p][0] = (u8)(fog_pick(f, bayer[p]) * 2);
@@ -1966,16 +2394,57 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
     }
 }
 
+/* The depth buffers and visibility list are private to the renderer. None
+   of this work writes to either video page, so it can precede the flip. */
+static __attribute__((noinline)) void prepare_columns(void)
+{
+#if defined(NEWMAP) && !defined(HOST)
+    extern void reset_columns(u8 *, u32 *, u8 *, u32 *, int);
+    _Static_assert(SCR_W == 120 && SCR_H == 160, "reset_columns dimensions");
+    reset_columns(col_ymax,col_wiz,col_gfl,gtog[ytop],SCR_H+1-ytop);
+
+#else
+    /* Clear both columns of a pair with one aligned word store. */
+    const u16 bottoms = SCR_H*0x101u;
+    for (int i = 0; i < SCR_W; i+=2) {
+        __builtin_memcpy(&col_ymax[i],&bottoms,2);
+        col_wiz[i] = col_wiz[i+1] = 0;
+    }
+#ifndef NEWMAP
+    cols_left = SCR_W;
+#endif
+#ifdef NEWMAP
+    __builtin_memset(col_gfl, 255, sizeof col_gfl);
+    for (int i = 0; i < SCR_W; i+=2) {
+        col_liz[i] = col_liz[i+1] = 0;
+    }
+    for (int y = ytop; y <= SCR_H; y++) gtog[y][0] = gtog[y][1] = gtog[y][2] = gtog[y][3] = 0;
+#else
+    for (int i = 0; i < SCR_W; i++) col_gfl[i] = SCR_H;
+#endif
+#endif
+#ifdef NEWMAP
+    last_toggle = ytop;
+    visible_count = bld_list();
+#endif
+}
+
 /* per-frame set-up that needs only the camera: run while the last frame waits for its flip (gba_main.c) */
-__attribute__((section(".romcode"))) void render_prep(const Camera *cam)
+__attribute__((section(".romcode"))) void render_prep(const Camera *cam, const Sprite *spr, int nspr)
 {
     C = cam;
 #ifdef HILL_RENDERONLY
     static Camera cc; cc = *cam; cc.h += cam_ground(cc.x, cc.y); C = &cc;   /* test: flat physics, hilly picture */
 #endif
 #ifdef HILLS
+#ifdef CACHE_CITY
+    check_city();
+    if (reuse_city) { prepare_sprites(spr, nspr); return; }
+#endif
     hill_prep();
 #endif
+    prepare_columns();
+    prepare_sprites(spr, nspr);
 }
 void render_frame(u16 *fb, const Camera *cam, const Sprite *spr, int nspr)
 {
@@ -1983,19 +2452,20 @@ void render_frame(u16 *fb, const Camera *cam, const Sprite *spr, int nspr)
     C = cam;
 #endif
     FB = fb;
-    for (int i = 0; i < SCR_W; i++) {
-        col_ymax[i] = SCR_H - 1;
-        col_wiz[i] = 0; col_wtop[i] = SCR_H;
+#ifdef CACHE_CITY
+    if (reuse_city) {
+        sky_rows = clear_sky[sky_page()];
+        sky_heading[sky_page()] = 0;
+        copy_city(ol_buf, fb);
+        draw_sprites(spr);
+        return;
     }
-    cols_left = SCR_W;
-#ifdef NEWMAP
-    for (int i = 0; i < SCR_W; i++) { col_gfl[i] = 0x7fff; col_liz[i] = 0; }
-    { u32 *t = &gtog[0][0]; for (int i = 0; i < (SCR_H + 1) * 4; i += 4) { t[i] = 0; t[i + 1] = 0; t[i + 2] = 0; t[i + 3] = 0; } }
-#else
-    for (int i = 0; i < SCR_W; i++) col_gfl[i] = SCR_H;
 #endif
     draw_buildings();
     draw_ground();
     draw_sky();
-    draw_sprites(spr, nspr);
+#ifdef CACHE_CITY
+    if (save_city) { copy_city(fb, ol_buf); backdrop_valid = 1; }
+#endif
+    draw_sprites(spr);
 }

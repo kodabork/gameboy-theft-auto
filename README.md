@@ -1,4 +1,4 @@
-# GTA (Gameboy Theft Auto): New York
+# Gameboy Theft Auto New York
 
 An original open-city game for Game Boy Advance, with a third-person chase camera,
 written from scratch in C. It's inspired by the GTA IV look but has no Rockstar code or assets.
@@ -14,8 +14,109 @@ written from scratch in C. It's inspired by the GTA IV look but has no Rockstar 
 | Up / Down | Change radio station | Walk forward / back |
 | R | Get out (when slow, or any speed if the car is burning); with A held it is the handbrake | Get in the nearest car (any car) |
 | SELECT | Horn | |
-| START | Pause menu (resume, save, radio station, quit) | |
-| SELECT + START | Toggle FPS counter | |
+| START | Pause menu (map, save, radio, stats, garage, camera, quit) | Same |
+| SELECT + START | Toggle FPS counter (off at startup) | |
+
+## Camera settings and rendering
+
+Driving starts in **Close**. On foot, a new game starts in **Medium**.
+On foot, Close, Medium and Far zoom along the same sight line: 5, 5.6 and
+6.25 metres back. Driving: 7.5, 8.4 and 9.5 metres back (since v2.3).
+Use **Start → Camera** to change the current view, then save to keep
+both settings. Older saves keep their previous distance for walking
+and start in Close for driving.
+
+Nearby facades now use separate left and right pixels for window frames,
+brickwork and reflections. The texture generator prepares these pairs
+from the source artwork so the GBA can draw them with a single halfword
+store. Distant walls still use the smaller textures. The speed display
+has new digits and the sky has a deeper blue gradient.
+
+The skyline now samples a separate bearing for each pixel in a pair.
+Look across the water for thinner bridge cables, deck lights and stepped
+towers. Nearby solid lane lines and kerbs also get separate edge samples.
+The ground renderer writes two rows together in the clear foreground.
+Building visibility and wall projection skip redundant calculations.
+
+### Cars
+
+All 39 cars use the original model shading, darker glass and solid contact
+shadows. The sprite builder suppresses isolated paint speckles and trims
+stray pixels from the compact minivan. The AE86 keeps its white body and
+black trim. The widebody coupe uses the original blue-grey paint and has
+its wing supports restored. Its full model replacement is still pending.
+
+The Close camera uses 802 precomputed projections. All cars have straight
+rear views, and the starter car has additional views for hills and turns.
+When the angle, depth, relative height or visibility does not match, the
+normal sprite renderer takes over. Cosmetic upgrades also use that path.
+The build checks each encoded projection against its source on a solid
+background.
+
+### Driving performance
+
+The five daytime drives in Close averaged **30.14 FPS** over 600 frames,
+up from 30.01 FPS. They used 1,189 refreshes, down from 1,194. Of those
+frames, 45 took one refresh, 521 took two and 34 took three. The hill
+bends remain the slowest daytime drive. The goal of 35 FPS requires
+1,023 refreshes or fewer over the same 600 frames.
+
+The GBA profiler uses a fixed simulation step. The table counts whole
+display refreshes between flips because a page can change partway
+through VBlank. Elapsed cycles across the five samples also give
+30.14 FPS. Set `CHECK_FLIPS=1` to detect changes outside VBlank or
+multiple flips within one VBlank. Hardware performance is unverified.
+
+| Route | Frames | Previous FPS | Current FPS |
+|---|---:|---:|---:|
+| City | 96 | 29.40 | 29.40 |
+| Hills | 76 | 30.47 | 30.67 |
+| Cliffside | 76 | 33.88 | 33.88 |
+| Gull Island | 186 | 30.03 | 30.19 |
+| Hill bends | 166 | 28.66 | 28.82 |
+
+Separate 186-frame checks used the same driving inputs. Each row is
+excluded from the five-route average. Use the route name with
+`ROUTE` in `tools/bench.sh` for both `--start-flags` and timing.
+
+| Area | Route | FPS |
+|---|---|---:|
+| Industrial | `industrial` | 37.03 |
+| Brookside | `brookside` | 30.77 |
+| Seaside | `seaside` | 36.91 |
+| Old Town | `oldtown` | 29.47 |
+| Gull Island at dusk | `dusk` | 29.94 |
+| City at night | `night` | 27.91 |
+
+The retail ROM occupies **29,110,416 bytes**, down by 2,761,236 bytes.
+The default build omits the old grid map’s radar, lane tables and
+coastline data. The current map, sprites and textures are unchanged.
+The build rejects padded images of 30,000,000 bytes or more.
+
+The texture generator omits fine mip levels beyond their fog range. At
+grazing edges the renderer checks the actual depth if interpolation
+would select an omitted level. Paired wall samples use precomputed
+pointers, and short camera turns reuse matching sky rows.
+
+All 10,031 comparable framebuffer hashes and recorded car states
+matched the preceding build across the eleven drives. A separate
+city run matched 735 radar updates. A mixed driving, walking and
+pause-menu run matched all 669 frames.
+
+Street textures include fire escape ladders, recessed
+door panels and garage windows, with less texture noise at a distance.
+
+## Bay Two
+
+Niko Belnyk arrives in New York with a brass key to his cousin Roman’s
+garage. Roman is in hospital and someone wants the deed to the shop.
+Start a new game to see their story from the beginning. Existing saves
+continue at the same mission.
+
+On foot, hold **Left** or **Right** while standing still to see Niko
+from every side. Walk forward about 0.75 m and the camera begins to
+swing behind him. Backing up keeps the viewing angle. Use **Start →
+Camera** to change the distance for the current mode.
 
 ## License
 This project is under the **PolyForm Noncommercial License 1.0.0** (see `LICENSE.md`). You may play it,
@@ -23,6 +124,392 @@ read and learn from the code, change it and share it for free. You may **not** s
 cartridges or ROMs of it, or use it in anything commercial without written permission from the
 copyright holder (kodabork).
 The vehicle sprites are made from CC BY 4.0 models; their creators are credited in `art/fleet/CREDITS.md`.
+
+## Waterfront visual update
+
+The title camera glides along the waterfront. The city now has a 14-step
+sky gradient, a suspension bridge on the horizon, stepped towers, stars
+and warm windows after dark. Shop signs use hand-drawn lettering at half
+resolution. A double yellow line separates traffic on wide roads.
+
+The dashboard shows speed in MPH alongside shaded health and vehicle
+condition gauges. Use **START** to see the new pause panel, map and stats.
+Hold **SELECT** and tap **START** to show the frame rate.
+
+For physical play, use the standard build with a 32 KiB SRAM save.
+Keep a backup of any existing save before trying a new build. The cartridge
+ID and save format are unchanged.
+
+## Earlier development builds
+
+### Test 16 • Driving performance
+
+The renderer prepares wall texture addresses and map chunk pointers at startup.
+It draws nearby storeys and transparent sprite edges in batches, and skips
+unneeded road calculations for single pixels beside buildings.
+
+| Driving section | Test 15 FPS | Test 16 FPS | Frames taking four or more refreshes |
+|---|---:|---:|---:|
+| City | 18.99 | 19.50 | 14 → 9 |
+| Heights | 19.82 | 20.26 | 6 → 2 |
+| Cliffside | 21.51 | 22.04 | 2 → 1 |
+| Gull Island | 18.99 | 19.39 | 37 → 30 |
+| Heights bend | 19.07 | 19.56 | 23 → 12 |
+
+These are the same fixed-clock emulator drives as Test 15. Car position,
+heading and speed matched. All 209 sampled scenes matched outside the HUD
+and radar, with differences in those areas in six captures. The standard
+460-frame run including waiting and dialogue rose from 23.89 to 24.44 FPS.
+Driving still falls short of 23 FPS. Physical GBA testing remains open.
+
+### Test 15 • Driving performance
+
+The renderer draws four road samples together when they share a cell, skips
+hidden ground samples, and looks up both wall fog variants at once. A 128 KiB
+reciprocal table speeds up common divisions with an exact remainder correction.
+When the camera stays still, the renderer can reuse the city background while
+traffic, people and the HUD keep updating.
+
+Measured with gbaprof and the same input script and game clock in both builds.
+The standard run includes dialogue and waiting. The other runs measure the
+driving sections only. A long frame takes at least four screen refreshes.
+
+| Route | Test 14 FPS | Test 15 FPS | Long frames, before → after |
+|---|---:|---:|---:|
+| Standard, 460 frames | 19.05 | 23.89 | 115 → 67 |
+| City, 96 frames | 18.26 | 18.99 | 26 → 14 |
+| Heights, 76 frames | 18.91 | 19.82 | 14 → 6 |
+| Cliffside, 76 frames | 20.63 | 21.51 | 4 → 2 |
+| Gull Island, 186 frames | 17.92 | 18.99 | 61 → 37 |
+| Heights bend, 166 frames | 18.16 | 19.07 | 48 → 23 |
+
+The bend adds steering inputs to follow the curved street over a hill.
+The moving sections still fall short of the 23 FPS minimum. Physical GBA
+timings are unverified.
+
+To repeat a drive, set ROUTE to standard, city, heights, cliffside, gull or bend.
+Rebuild after changing the start location. Use a separate save for test ROMs.
+
+```sh
+export ROUTE=bend
+EXTRA_CF="$(tools/bench.sh --start-flags)" ./build.sh
+tools/bench.sh
+# Optional trace of frame index, cycles and slot-zero car x, y, heading and speed in Q8
+TRACE_CAR="$(llvm-nm build/steelharbor.elf | awk '$3=="cars" {print $1}')" tools/bench.sh
+# Automated hardware test, upper-left result in tenths of an FPS
+EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh
+```
+
+### Test 14 • Centered on-foot camera
+
+Close, Medium and Far now follow directly behind the player. The camera
+sits a little higher and farther back. The player is rendered from 26° above,
+with the rear view facing straight ahead. Driving is unchanged.
+
+### Test 13 • Street cast, falls and shoulder camera
+
+All 12 street NPC sets have new near and far sprites. Look for details like
+the officer's cap and badge, the suit and tie, and contrasting sleeve bands.
+During a tumble, the knees tuck and the arms move independently. A backward
+landing now keeps its direction through the slide and into the resting pose.
+
+On foot, **Start → Camera** still offers Close, Medium and Far. The camera
+sits higher and six degrees toward the right shoulder, with the player slightly
+left of center. The player sprites are rendered from 22° above instead of 17°.
+The driving camera and save format are unchanged.
+
+The preview ROM is 28.10 MiB. The sprite packer shares repeated columns,
+including the matching paint and trim tags for cars. Garage masks are decoded
+on a cache miss. The collision grid stores four cells per byte. After an art
+build, run `python3 tools/check_columns.py build` to compare every packed
+sprite and vehicle material against the unshared data.
+
+### Test 12 • Street player redesign
+
+The new street model has broader shoulders, a longer torso and a wider stance.
+A folded red hood and contrasting sleeve bands make the upper body easier to
+follow as the character turns. The new run cycle includes a bent supporting
+knee, a heel lift and a brief airborne phase. Walking uses a wider arm swing.
+
+Choose **Start → Camera → Close** to inspect the model. Hold **Up** to walk
+and **Up + B** to run. The new poses use the existing animation slots. Movement
+speed, saves, the street cast and minigame models are unchanged.
+
+### Test 11 • Street player
+
+The street player now wears a blue jacket with a contrasting collar, faded
+jeans and leather boots. All 401 poses use higher-resolution sprites. The
+revised stride gives the ankles more flex and the elbows more room to swing.
+The player keeps the same outfit when knocked down. Try **START → CAMERA →
+Close** and hold **Up + B** to see the run cycle.
+
+This preview retains Test 10's pedestrians, props and cars. Golf and the other
+minigames use their own artwork. Save data and controls are unchanged.
+
+### Test 10 • Camera options and garage customs
+
+Open **START → CAMERA** and press left, right or A to cycle through **Close**,
+**Medium** and **Far**. Driving and walking remember separate choices. The chase camera pulls back
+with speed and limits rotation during a slide. The camera can still move in near
+walls and banks. Use **Save Game** to keep your choice.
+
+Stop and open **START → GARAGE**. Select an occupied bay to work on the stored
+car, or an empty bay to work on the car you're driving. Press **SELECT** to
+open Customs. Up/down changes category, left/right changes the part and L/R
+rotates the preview. **A** fits the entire setup and **B** cancels the preview.
+Choose **Save Game** after fitting. Upgrades are free in this preview.
+
+| Category | Choices beyond factory |
+|---|---|
+| Paint | Scarlet, cobalt, gold, forest, graphite, pearl, lagoon, tangerine |
+| Wheels | Gunmetal, silver or bronze five-spoke rims |
+| Body | Street (splitter, side skirts and diffuser), GT Wing, or Race Kit (both) |
+| Engine | Stages 1–3, each adding 10% base acceleration and 3 m/s top speed |
+| Suspension | Sport adds grip and tightens turns. Drift makes slides last longer. Ride height stays the same. |
+| Brakes | Sport and race increase braking by 4 and 8 m/s² respectively |
+
+Each bay and the active vehicle keep separate setups. The former roof, aero and combined options now select Street, GT Wing and Race Kit respectively. The AE86 still starts white.
+
+### Test 09 • Personal garage
+
+Stop the car and open **START → GARAGE**. All six bays are available from the
+start. Use left/right to select a bay, hold L or R to rotate the preview, and
+press B to go back. In an empty bay the preview shows the car you can store.
+
+| Press A | Empty bay | Occupied bay |
+|---|---|---|
+| Driving | Store your car and step out | Swap your car with the stored one |
+| On foot | No change | Drive the stored car |
+
+Stored cars keep their damage. For pickup or swaps, stand or park near a clear
+street away from junctions. If no space is available, the car stays in its bay.
+Jobs, chases, burning cars and vehicles in reserved police or mission slots
+block transfers.
+
+**Use START → SAVE GAME after changing your collection.** Saving is manual.
+Older saves start with six empty bays. The garage has its own checksum, so a
+damaged garage record leaves the main save readable.
+
+### Test 08
+
+- **Harbor Lanes** shows all ten frames. X marks a strike, / a spare and - a miss.
+  Move with left/right and choose hook with up/down. Press A to aim, lock and
+  throw. B steps back before release. The pin deck shows estimated entry at
+  the head pin using 70% power until you lock your aim, then live power.
+  Red warns of a gutter. A tied game returns your stake.
+- **The Velvet Room** has a free Dance Floor. Left/right picks a station.
+  Press A, then tap the indicated direction as the white line crosses gold.
+  Nine hits out of twelve restore up to 25 HP. B returns to the counter.
+  In a private booth left/right switches performers during the same booking.
+- **Cliffside** adds bowling, pool and Cliffside Classics. **Industrial**
+  adds pool, **Brookside** adds Brookside Performance and **Seaside** adds
+  bowling. Each new dealer has five models. The 37 original doors are unchanged.
+- The 460-frame emulator drive averaged 19.19 fps using the preview assets.
+
+### Previous tests
+
+Test 07 keeps the white AE86 and adds sky reflections to its windows.
+Buildings have warmer sunlit walls, cooler shadows and illuminated shop signs.
+The radar has an outlined arrow, the condition bar gets a car icon and the
+cash display drops leading zeroes. The same preview drive measured 19.20 fps.
+
+Test 06 moves the chase camera from 7.6 to 8.6 metres behind the car at rest
+and up to 10.3 metres at speed. Walls can still pull it closer. The driving
+view now has a distant skyline, layered clouds, worn lanes, cooler window
+reflections and selective apartment lights. Dawn and dusk use a warmer sky.
+
+Test 05 pulls the chase camera back, separates the boost gauge into eight cells,
+and makes lane markings and kerbs easier to see. The vehicle art uses baked
+window reflections. The starter liftback, Audi R8 and Ford Ranger Raptor also
+get model-specific lamp positions.
+
+The renderer prepares building visibility and sprite order while it waits for
+the next video page. An extra 576 KiB in the map lets the game skip collision
+checks across open ground. On the same 460-frame emulator drive, Test 03 ran
+at 18.23 fps, Test 05 at 19.08 fps and Test 06 at 19.23 fps. These previews use remapped v2.1
+people and props and car sprites generated from the current fleet sheets.
+A full asset rebuild and a hardware check are still needed before release.
+
+Choose **Minigames → Golf** at the title screen. Aim with left/right and select a club
+with up/down. Press A to address the ball, then A to start, A to set power and A in
+the yellow zone for accuracy. The whole yellow zone now gives a clean strike.
+Wind and power above 100% can still bend the shot. The downswing is a little slower,
+and slow putts can catch more of the cup's edge. Each hole shows only its own playing surface.
+
+The preview also changes bowling aim and hook precision. Small lateral movements
+accumulate during the roll, so a slightly off-centre throw can miss the pocket.
+
+Run `tools/test_gameplay.sh` for the host gameplay tests. Use `tools/bench.sh path/to/game.gba`
+for the standard 460-frame drive. For a dedicated automatic drive on hardware, build with
+`EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
+for fps. Rebuild without those flags for normal play.
+
+## What's new in v2.25
+- Smarter traffic: city drivers used to plough into each other several times a minute. Now they:
+  - steer round cars parked at the kerb instead of stopping and then ramming through them;
+  - follow the car in front at a safe distance instead of stopping dead behind it;
+  - see turning and crossing cars by their real size and angle, and brake hard when the car ahead stops.
+- In 32 test drives, crashes between computer-driven cars fell from 1,445 to 335.
+- Frame rate unchanged.
+
+## What's new in v2.24
+- People stay on the sidewalk: on streets that bend sharply, pedestrians used to cut the corner straight through the middle of the road, where ordinary traffic ran them over. They now walk round the corner on the sidewalk.
+- Careful drivers: traffic looks a little farther ahead, notices people who are about to step into the road (it now watches two seconds of their walk, not one) and brakes harder when someone is in the way. In test drives, calm traffic (not counting panicking drivers or police) ran over 7 people where it used to run over 18, and the traffic flows just as before.
+- Checked: all 40 missions, the gameplay tests, 200 memory-checked PC sessions and a 40-minute emulator soak ran clean; frame rate unchanged.
+
+## What's new in v2.23
+- Snappy shops: every shop, club and venue counter screen now runs at 60 fps (it was 20 fps). The room picture is put together once and copied to the screen in one go, instead of re-pasting the clerk and counter pixel by pixel every frame. The picture is unchanged.
+- Fix: the water sparkles from v2.19 could appear on shop windows and signs, which share the water's colours. They now only appear on water you can actually see on the ground.
+- Checked: saving from the pause menu and choosing CONTINUE after a reboot restores the game; two more 40-minute emulator soaks and 150 memory-checked PC sessions ran clean.
+
+## What's new in v2.22
+- Smooth city map: the pause-menu map used to redraw the whole city every frame and ran at 6-7 fps, so scrolling and zooming felt sluggish. It now redraws only when the view changes, slides the picture you already see when you scroll and draws only the newly revealed strip. It scrolls at 30 fps and looks exactly the same.
+- Shop icons just left of or above the middle of the map were drawn one pixel out of place; they now line up.
+- Release checks: six 40-minute random play sessions in the emulator (with checks for screen-flip timing, code memory and stack depth) and about 1,000 random sessions on the PC build with memory checking, all clean.
+
+## What's new in v2.21
+- Green trees: the street trees were almost black, so they read as dark blobs. They're now relit with sunlight on their tops and sunny side, a leafy texture and brown bark trunks.
+- City glow at night: the haze over the skyline now glows a warm sodium orange fading up into the navy sky, and the city lights catch the undersides of the clouds, the way a big city's night sky looks.
+- Both cost nothing: the trees are the same size, and the glow is only a colour change.
+
+## What's new in v2.20
+- Sharper player: your character's sprite was stored at two and a half times the size it's drawn, and the game skipped pixels to shrink it, so the jacket, arms and face broke up into noise and the outline had gaps. It's now shrunk properly ahead of time: smooth shading, a clean outline all round, same size on screen. It also frees 1.1 MB of ROM (28.8 MB now).
+- Puffier clouds: the sky's clouds are now round, layered cumulus, lit from above with a shaded flat underside, instead of the old spiky shapes. Same places and sizes, so the sky costs the same to draw.
+- Bug fix: getting into a car measured the distance to every car on the map; for a car about 3 km away the sum overflowed, which could make a far-off car count as the nearest one. Found by an automated crash hunt (800 random play sessions with memory checks, all clean now).
+
+## What's new in v2.19
+- Sun glints: by day, small sparkles twinkle on the harbour and rivers as you drive along the water. They use spare hardware sprites, so they cost no frame rate.
+
+## What's new in v2.18
+- Smoother steering: the d-pad now eases into a turn (full lock in about a tenth of a second) and back out, instead of snapping straight to full turn and back. Flicking from one side to the other is quicker.
+- Tyre smoke: light puffs roll off the rear wheels while you drift, handbrake or skid, and hang in the air behind you.
+- Crash jolt: a hard hit shakes the camera for a moment (bigger hits shake more).
+
+## What's new in v2.17
+- Stays at 30 fps more: the steady 2-3 rhythm now kicks in only when a scene really keeps missing 30 fps, and hands back to 30 fps sooner. Standard drive: 26.7 fps (v2.16: 25.4) with 66 rhythm breaks (v2.16: 37; without the rule: 90); downtown 27.7 fps (v2.16: 26.1).
+
+## What's new in v2.16
+- Steadier frame timing. When a busy scene keeps needing the odd slower frame, the game switches to an even 2-3-2-3 rhythm (24 fps, like film on a TV) instead of breaking the 30 fps rhythm at random several times a second. It goes back to 30 fps once the scene is lighter. On the standard drive the rhythm breaks 60% less often (90 -> 37).
+- The radar picture is redrawn in eighths instead of quarters (your choice for speed): it updates about 4 times a second.
+
+## What's new in v2.15
+- More downtown frames at 30 fps: on the standard downtown drive 81% of frames now run at 30 fps (v2.14: 77%), and the rest are evenly timed 20 fps frames.
+- Traffic behind or well beside the camera is updated half as often, like distant traffic (you can't see the difference).
+- Far walls switch to their flat hazy look from about 77 m instead of 115 m (barely visible: the haze is already heavy there).
+
+## What's new in v2.14
+- Smoother frame timing. Each frame now picks its screen time ahead (2 refreshes = 30 fps, 3 = 20 fps when the view is very busy) and moves the world by exactly that much. Before, the game mixed 60, 30 and 20 fps frames and moved things by the *previous* frame's time, which made motion stutter even at a high frame rate.
+- 3D play never runs faster than 30 fps, so the pace stays even; menus and shops still run at up to 60.
+- Frames shown later than planned on the standard drive: 3 of 460 (before: about 1 in 6 frames).
+
+## What's new in v2.13
+
+- **Richer colours.** A colour grade over the whole picture: a little more saturation and contrast,
+  warmer sunlit surfaces and cooler shade, like a film grade. It is applied to the palette once at
+  start-up, so it costs nothing per frame. Night and the shop and minigame screens get it too.
+- **Buildings sit on the street.** The bottom 0.6 m of every ground floor is softly darker where the
+  wall meets the sidewalk, which gives the streets more depth.
+
+## What's new in v2.12
+
+- **See-through radar.** The radar is drawn with the Game Boy's hardware blending (about 80% radar,
+  20% street), so people and cars behind it stay faintly visible. Its roads stay easy to read.
+
+## What's new in v2.11
+
+- **Bright fire.** Burning cars and wrecks have big red, orange and yellow flames with a white-hot
+  core, about 1.8 m tall (they were small, about 1 m, and their hot base came out a dull beige), and a
+  second flame toward the engine. The explosion fireball uses the same bright colours and turns to
+  smoke without the muddy brown in between.
+
+## What's new in v2.10
+
+- **No junk on screen when the street comes back.** The first frame after a story scene (and after
+  menus) showed a stray "TIME 0:00", an empty PRESSURE bar and a 00:00 clock. The HUD now always
+  has its real values, and the radar is complete as the picture fades in (it used to fill in over
+  three frames).
+- **NOS label** beside the nitro bar, so it is clear what the cyan bar is.
+- The gameplay test suite passes again (two checks were out of date: shaded junctions and the
+  v2.3 camera distances).
+
+## What's new in v2.9
+
+- **Screen fades.** The screen fades to black and back when the scene changes: title to story, story
+  scenes in and out, walking into a shop or a minigame, the garage, and coming round at the hospital or
+  police station. Done with the Game Boy's brightness hardware, so it costs no frame rate.
+- **Big banners.** WASTED, BUSTED, MISSION PASSED (with the job and its pay underneath) and MISSION
+  FAILED (with the reason) appear as bold outlined lettering, like the title menu. Dying during a job
+  now shows MISSION FAILED after the respawn instead of nothing.
+- **Tidier dialogue box and shop menus.** The speaker's name has yellow accents, the "next" arrow
+  bobs, and the shop counter menu is a solid panel with a highlighted row instead of a dotted band.
+- **Radio name no longer runs into the weapon icon** next to the clock on foot.
+- **Cleaner distant shop signs.** Far signs show a clean board with a soft line of lettering instead of
+  broken letter fragments (the walls are drawn in 2-pixel columns, which cut the tiny letters apart).
+- **New job and door markers.** A glowing column with a ring on the ground replaces the speckled beam.
+- The unused cutscene portraits are left out of the ROM (26 KB).
+
+## What's new in v2.8
+
+- **Easier-to-read text.** Mission messages and other HUD text have a full dark outline instead of a
+  thin shadow, so they stay readable over bright streets and sky.
+- **Cleaner shop signs from a distance.** Small words on signs (Lucky Deli, Cafe Luna, Hardware, Market,
+  No Parking, 24H, the OPEN and BAR neon) use a crisp pixel font at mid distance instead of a blurry
+  shrunken typeface, and Rosa's DINER no longer smears into a red blob.
+
+## What's new in v2.7
+
+- **A bit faster (about 1.6% in the busiest part of the drive).** Far-away buildings deep in the haze
+  (beyond about 115 m, was 171 m) are drawn in their simple hazy colours instead of with full window
+  textures. The windows there were mostly washed out by the haze already.
+- **Crash guard.** The build now refuses to make a ROM that uses the fast memory timing behind the old
+  crash on real Game Boys.
+
+## What's new in v2.6
+
+- **Smoother streets further away.** The middle distance (about 28-40 m ahead) now draws painted
+  lines and kerb edges one pixel at a time sideways, so the yellow line no longer turns into chunky
+  steps where the close-up smoothing stops. Costs about 0.3%.
+- Smoothing the dashed lane lines close to the camera was tried and left out: it cost 1.3% and was
+  hard to see.
+
+## What's new in v2.5
+
+- **Smoother streets.** Close to the camera the road is drawn in 2x2-pixel blocks for speed. Now the
+  edges of painted lines and of the sidewalk get their own pixel in both directions, so the yellow
+  centre line and the kerbs run in fine steps instead of chunky stairs. Costs about 2.8% of frame time
+  in the busiest part of the test drive.
+
+## What's new in v2.4
+
+- **Sharper buildings.** Walls at normal street distance now use the double-detail textures that used
+  to switch on only when you were right next to a wall: window frames, doors, stoops and shop windows
+  are crisper. Costs about 1% of frame time in the busiest part of the test drive.
+- **Readable shop signs.** Signs are drawn at double detail in that texture set too, so "Cafe Luna",
+  "Rosa's" and the rest can be read instead of turning into blocks.
+- **Crosswalks removed for good** (your pick from v2.3), and their code left out, which frees fast
+  memory for later speed work.
+
+## What's new in v2.3
+- **Cleaner streets.** The road surface is now plain asphalt with bold, simple markings: one solid
+  yellow centre line on avenues and highways and wider lane lines. The thin worn-lane edges, sidewalk
+  joint lines and kerb lines that broke up into scattered dots are gone, and lines in the middle
+  distance are drawn wider so they stay solid.
+- **No more crosswalks.** You picked the clean look: junctions are plain road now. That also makes the
+  busy downtown driving about 4% faster (about 29 fps in the test drive, up from 27.7).
+- **Closer cameras.** Medium and Far sit closer to you, both in a car and on foot.
+- **A little faster.** Hot traffic and car code now runs from fast video memory.
+
+## What's new in v2.2
+- **Dark outlines.** Cars, people, trees, lamps and street props get a thin dark rim around their edges,
+  so they stand out from the street and buildings. The models themselves are unchanged.
+- **Building shadows on the street.** Tall buildings now cast shadows across the road and sidewalk
+  (the sun is fixed in the south-east sky). Shadows are worked out from the real building heights when
+  the map is built, so they cost almost nothing in the game.
+- **Crosswalks and stop lines.** Streets that meet another street at a junction get zebra crosswalks
+  and a white stop line on the incoming side (not on highways).
+- **A little faster again.** The crosswalks are now skipped on every screen row that can't reach one,
+  and the paint is worked out with fewer steps. Some rarely used collision code moved out of the GBA's
+  small fast memory, which leaves more safety room for the stack.
 
 ## What's new in v2.1
 - **Minigames from the title screen.** The main menu has a new **MINIGAMES** entry: pick bowling, pool
@@ -778,8 +1265,12 @@ Built on v0.44, the last version that boots on real hardware (v0.45 was withdraw
   doors and footsteps (DirectSound), plus an original radio loop on the PSG channels
 
 ## Rebuilding the art
-`tools/sprites_sdf.py` holds the models. Change shapes or colours there, then run
-`REGEN_ASSETS=1 ./build.sh` (about 1 minute).
+Run `python3 tools/fetch_cc0.py` to fetch the MakeHuman mesh and rig before
+regenerating the street player. The build uses the simpler fallback mesh if
+these files are absent. Keep `MH_PEOPLE` enabled. The player uses the poses in
+`tools/sprites_people.py`, clothing geometry in `tools/mh_pose.py` and fabric
+shading in `tools/mh_street.py`. Run `REGEN_ASSETS=1 ./build.sh` after changes.
+A cold render can take considerably longer than a cached build.
 
 ## Engine notes
 - Mode 4 page-flipped, rendered at 120x160 with double-wide pixels

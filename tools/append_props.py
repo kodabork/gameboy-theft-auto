@@ -18,6 +18,7 @@ def tolab(c): return np.sqrt(np.clip(c, 0, 1)) * np.array((1.0, 1.25, 0.8), np.f
 pal_lab = tolab(pal)
 blob = bytearray(open(bfile, 'rb').read())
 
+K_OUT = float(os.environ.get('OUTLINE_PROP', '0.15')) if os.environ.get('SPR_OUTLINE', '1') != '0' else 1.0
 def add(model, yaw, elev, s, w, up, dn, ss=2):
     rgb, a, sh = render(model, yaw, np.radians(elev), s / ss, w * ss, up * ss, dn * ss, True)
     H0, W0 = a.shape
@@ -26,6 +27,10 @@ def add(model, yaw, elev, s, w, up, dn, ss=2):
     rgb = csum / np.maximum(a4.sum((1, 3)), 1)[..., None]
     sh = sh.reshape(H0 // ss, ss, W0 // ss, ss).mean((1, 3)) >= 0.5
     a = a4.mean((1, 3)) >= 0.5; sh &= ~a
+    if K_OUT < 1:                          # dark line along the inside of the silhouette (as make_assets.py)
+        m_ = np.pad(a, 1)
+        inner = m_[1:-1, 1:-1] & m_[:-2, 1:-1] & m_[2:, 1:-1] & m_[1:-1, :-2] & m_[1:-1, 2:]
+        rgb = rgb.copy(); rgb[a & ~inner] *= K_OUT
     H, W = a.shape
     yy, xx = np.mgrid[0:H, 0:W]
     smask = sh & (((xx + yy) & 1) == 0)

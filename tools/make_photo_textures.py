@@ -9,11 +9,17 @@ import sys, os, numpy as np
 from PIL import Image
 sys.path.insert(0, os.path.dirname(__file__))
 import make_facades as MF
+from sky_palette import SKY, STARS
 from make_facades import Facade, C, RES
 
 SRC, OUT_C, OUT_H, PREVIEW = sys.argv[1:5]
 TEX = 10                                   # texels per metre in the game
-TEX_PAL_BASE, TEX_NCOL = 224, 28
+TEX_PAL_BASE, TEX_NCOL = 224, 26  # 250 and 251 are reserved for stars
+# Dedicated colours for near lightboxes. Keep them out of the general
+# texture quantizer so that brickwork and sky reflections never light up.
+NEON = np.array([(225, 43, 52), (255, 224, 145), (83, 202, 240)], np.float32)/255
+NATURAL = TEX_NCOL - len(NEON)
+SIGN_BASE = TEX_PAL_BASE + NATURAL
 TEX_PAD = 6                                # copies of each column's last texel: rows that sample a little past
                                            # the end of a section (rounding at storey edges) get the edge colour
 
@@ -63,7 +69,12 @@ def fire_escape(f):
     blk = C(28, 28, 30)
     f.fill(0.2, 2.9, 3.8, 3.02, blk, 0.6)
     for x in np.arange(0.25, 3.8, 0.18): f.fill(x, 2.25, x + 0.03, 2.9, blk, 0.62)
-    f.fill(0.2, 2.2, 3.8, 2.25, blk, 0.62)
+    f.fill(0.2, 2.2, 3.8, 2.28, blk, 0.62)
+    # A ladder linking the landings, thick enough for the 10 texel/m tile.
+    for x in (1.70,2.30):
+        f.fill(x,0,x+.08,3.5,blk,.66)
+    for y in np.arange(.08,3.5,.36):
+        f.fill(1.70,y,2.38,y+.066,blk,.68)
     return f
 def ground_shop(name, wall, metres, tint=None, awning=None, board=C(28, 30, 34), ink=C(244, 214, 110), seed=4):
     f = MF.shopfront(name, lambda ff: surf(ff, 0, 0, 6, 4, wall, metres, tint, ox=seed * 29), awning, board, ink, seed)
@@ -77,6 +88,11 @@ def ground_stoop(wall, metres, seed=6):
     f.window(2.5, 1.0, 3.5, 1.6, frame=C(60, 38, 26), depth=0.1, bars=0, seed=seed + 2)
     for k in range(5):                                         # stone stoop: each step a little further out
         surf(f, 1.9 - k * 0.12, 3.3 + k * 0.14, 4.1 + k * 0.12, 3.44 + k * 0.14, 'Bricks076A', 1.2, z=0.2 + k * 0.25)
+    for x in (2.48,3.08):
+        for y in (1.80,2.58):
+            f.fill(x,y,x+.44,y+.54,C(92,57,37),-.10)
+            f.fill(x+.06,y+.06,x+.38,y+.49,C(54,34,23),-.11)
+    f.fill(3.38,2.15,3.53,2.28,C(203,160,78),-.03)
     f.weather(seed, 0.12)
     return f
 def ground_garage(seed=7):
@@ -85,6 +101,12 @@ def ground_garage(seed=7):
     f.fill(0.5, 0.8, 4.2, 4.0, C(186, 160, 80), -0.05)
     for y in np.arange(0.9, 4.0, 0.22): f.fill(0.5, y, 4.2, y + 0.04, C(140, 118, 56), -0.06)
     f.fill(4.7, 1.6, 5.6, 4.0, C(80, 86, 92), -0.04)
+    # Frame the loading door and add a high strip of inspection windows.
+    for x in (.40,4.20):
+        f.fill(x,.7,x+.12,4,C(56,55,53),.08)
+    for x in np.arange(.76,3.97,.84):
+        f.fill(x,1.56,x+.64,1.96,C(39,45,49),.02)
+        f.fill(x+.06,1.62,x+.58,1.88,C(91,111,124),.01)
     f.weather(seed, 0.2)
     return f
 def ground_lobby(seed=8):
@@ -130,15 +152,63 @@ def tower(name):                                                # the photo-scan
     return np.asarray(im).astype(np.float32)[:7 * TEX] / 255
 TOWERS = [tower('Facade018A'), tower('Facade019A'), tower('Facade020A'), tower('Facade006')]
 
+# Preserve the left/right difference of the original high-resolution
+# render while applying the same glass, sill and lighting pass to both.
+detail = []
+close_tiles = []
 def shrink(f):
-    return MF.down(f.render(), TEX)
+    source = f.render()
+    t = MF.down(source, TEX)
+    hi = MF.down(source, TEX*2)
+    close_tiles.append(hi)
+    hi = (hi[::2] + hi[1::2]) * .5
+    detail.append((hi[:,1::2] - hi[:,::2]) * .5)
+    h, w = t.shape[:2]
+    y, x = np.mgrid[:h, :w]
+    glass = glass_mask(f, w, h)
+    # Keep the glazing recessed under its lintel without painted streaks.
+    t[glass] += (.04 + .15*(1-y[glass]/h)**2)[:,None]*[.52,.76,1.]
+    above = np.roll(glass, 1, axis=0)
+    above[0] = False
+    t[glass & ~above] *= .68
+    t[glass & ~np.roll(glass, 1, axis=1)] *= .80
+    if h == 35:
+        sill = above & ~glass
+        t[sill] += np.array([.16,.14,.11])
+        t[np.roll(sill, 1, axis=0) & ~glass] *= .70
+    if h == 40:
+        # Contact shade where the facade meets the pavement. Keep the
+        # shop fascia clear for the painted and illuminated signs.
+        t[-4:] *= np.array([.97,.88,.76,.63])[:,None,None]
+        t[12:16] *= np.array([.68,.78,.90,.96])[:,None,None]
+    return np.clip(t, 0, 1)
+
+def glass_mask(f, w, h):
+    mask = Image.fromarray(f.glass.astype(np.uint8)*255)
+    return np.asarray(mask.resize((w, h), Image.BOX)) >= 160
+
 import signs
+sign_masks = []
+sign_masks2 = []
 def signed(f, key):
     t = shrink(f)
+    before = t.copy()
     if key: signs.SIGNS[key](t)
+    sign_masks.append(Image.fromarray((np.abs(t-before).max(-1) > .05).astype(np.uint8)*255))
+    # the same sign drawn at 20 texels/m for the close-up bank (not the 10 texel/m blow-up)
+    hi = close_tiles[-1]; hb = hi.copy()
+    if key: signs.SIGNS[key](signs.S2(hi))
+    close_tiles[-1] = np.clip(hi, 0, 1)
+    sign_masks2.append(np.abs(close_tiles[-1] - hb).max(-1) > .05)
     return np.clip(t, 0, 1)
 tiles = [shrink(t) for t in STOREY] + [signed(t, k) for t, k in zip(GROUND, GSIGN)] + [shrink(t) for t in CORNICE] + TOWERS
 NS, NG, NC, NT = len(STOREY), len(GROUND), len(CORNICE), len(TOWERS)
+# v2.13: soft shading where the wall meets the sidewalk (the bottom 0.6 m of every ground floor, up to 38% darker), baked in
+if os.environ.get('WALL_AO', '1') == '1':
+    for _i in range(NS, NS + NG):
+        for _t, _n in ((tiles[_i], 6), (close_tiles[_i], 12)):
+            _r = np.arange(_n, dtype=np.float32)                    # 0 = bottom row
+            _t[-_n:] *= (1 - 0.38 * (1 - _r / _n) ** 1.5)[::-1, None, None]
 # styles: storey tiles, ground tiles, cornice
 STYLES = [((0, 0, 1, 2), (0, 1, 2, 3), 0),          # 0 brick tenement
           ((3,), (4, 4, 5, 4), 1),                  # 1 brownstone
@@ -148,11 +218,13 @@ STYLES = [((0, 0, 1, 2), (0, 1, 2, 3), 0),          # 0 brick tenement
           ((8,), (11,), 4)]                         # 5 warehouse
 
 # ------------------------------------------------------------------ variants, palette, data
-haze = np.array((170, 174, 178), np.float32) / 255
+haze = np.array((209, 225, 232), np.float32) / 255
 fog_pct = (0, 20, 46, 80)
-SHADE = np.array((0.70, 0.74, 0.82), np.float32)
+SUN = np.array((1.27, 1.15, 1.01), np.float32)
+SHADE = np.array((0.75, 0.87, 1.06), np.float32)
 def variant(rgb, light, fog):
-    c = rgb * (1.0 if light else SHADE)
+    grey = rgb.mean(-1, keepdims=True)
+    c = np.clip((grey + 1.35*(rgb-grey)) * (SUN if light else SHADE), 0, 1)
     return c + (haze - c) * fog_pct[fog] / 100
 
 def mips(t):
@@ -160,12 +232,17 @@ def mips(t):
     for m in range(1, 4):
         im = Image.fromarray((t * 255).astype(np.uint8))
         w, h = max(1, t.shape[1] >> m), max(1, t.shape[0] >> m)
-        out.append(np.asarray(im.resize((w, h), Image.BOX)).astype(np.float32) / 255)
+        small = np.asarray(im.resize((w,h),Image.LANCZOS),np.float32)/255
+        # Retain the main vertical frames between windows at middle distance.
+        if m <= 2:
+            smooth = (np.roll(small,1,axis=1)+np.roll(small,-1,axis=1))*.5
+            small = np.clip(small+.14*(small-smooth),0,1)
+        out.append(small)
     return out
 
-base_rgb = [(74,74,77),(150,147,140),(200,168,62),(70,96,52),(124,62,48),(98,72,58),(136,135,132),(176,156,122),(82,100,116),(52,72,86),(196,198,200),(56,52,50)]
-dark_pct = (92, 88, 80, 88, 74, 74, 78, 76, 66, 86, 82, 74)
-hz = (170, 174, 178)
+base_rgb = [(64,72,88),(184,176,161),(255,194,51),(72,138,83),(124,62,48),(98,72,58),(136,135,132),(176,156,122),(80,103,126),(26,113,145),(239,236,218),(56,52,50)]
+dark_pct = (85, 81, 80, 86, 74, 74, 78, 76, 70, 83, 82, 74)
+hz = (209, 225, 232)
 fixed = {}
 for m in range(12):
     for fg in range(4):
@@ -173,7 +250,8 @@ for m in range(12):
             v = [base_rgb[m][k] * (100 if l else dark_pct[m]) // 100 for k in range(3)]
             c = [v[k] + (hz[k] - v[k]) * fog_pct[fg] // 100 for k in range(3)]
             fixed[8 + m * 8 + fg * 2 + l] = (np.clip(np.array(c) // 8, 0, 31) * 8)
-fix_idx = np.array(sorted(fixed)); fix_rgb = np.array([fixed[i] for i in fix_idx], np.float32) / 255
+# Reserve warm night colours for actual windows, keeping masonry unlit.
+fix_idx = np.array(sorted(set(fixed) - set(SKY) - {73, 75, 77, 79})); fix_rgb = np.array([fixed[i] for i in fix_idx], np.float32) / 255
 W_ = np.array((1.0, 1.25, 0.8), np.float32)
 def lab(c): return np.sqrt(np.clip(c, 0, 1)) * W_
 samp = []
@@ -184,19 +262,19 @@ for t in tiles:
         for fg in range(3):
             samp.append(variant(px[rng.choice(len(px), min(len(px), 400), replace=False)], l, fg))
 S = lab(np.concatenate(samp)); F = lab(fix_rgb)
-free = S[rng.choice(len(S), TEX_NCOL, replace=False)]
+free = S[rng.choice(len(S), NATURAL, replace=False)]
 for it in range(25):
     P = np.concatenate([F, free])
     a = np.empty(len(S), np.int32)
     for k in range(0, len(S), 20000): a[k:k + 20000] = ((S[k:k + 20000, None] - P[None]) ** 2).sum(-1).argmin(1)
-    for k in range(TEX_NCOL):
+    for k in range(NATURAL):
         m = a == len(F) + k
         if m.any(): free[k] = S[m].mean(0)
 free_rgb = np.clip(((free / W_) ** 2 * 31).round() / 31, 0, 1)
-pal_idx = np.concatenate([fix_idx, np.arange(TEX_PAL_BASE, TEX_PAL_BASE + TEX_NCOL)])
+pal_idx = np.concatenate([fix_idx, np.arange(TEX_PAL_BASE, TEX_PAL_BASE + NATURAL)])
 pal_rgb = np.concatenate([fix_rgb, free_rgb]); P = lab(pal_rgb)
 BAYER = (np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]], np.float32) + 0.5) / 16 - 0.5
-def quant(img, amp=0.035):
+def quant(img, amp=0.026):
     H, W = img.shape[:2]
     yy, xx = np.mgrid[0:H, 0:W]
     d = np.clip(img + (BAYER[yy & 3, xx & 3] * amp)[..., None], 0, 1)
@@ -204,26 +282,117 @@ def quant(img, amp=0.035):
     for k in range(0, len(L_), 20000): out[k:k + 20000] = ((L_[k:k + 20000, None] - P[None]) ** 2).sum(-1).argmin(1)
     return pal_idx[out].reshape(H, W)
 
-blob = bytearray(); meta = []
-for t in tiles:
+# Keep the original 20 samples/metre on both axes for nearby walls.
+# Transfer the lighting from the base tile, but not its downsampling blur.
+for name in ('Facade018A','Facade019A','Facade020A','Facade006'):
+    tower_img = Image.open(os.path.join(SRC, name + '.png')).convert('RGB')
+    close_tiles.append(np.asarray(tower_img.resize((160,160),Image.LANCZOS),np.float32)[:140]/255)
+
+close_bank = bytearray()
+pairs = bytearray()
+blob = bytearray(); meta = []; preview = []
+for tile, t in enumerate(tiles):
     ms = mips(t)
+    if NS <= tile < NS+NG:
+        signs.small_sign(ms[1], GSIGN[tile-NS])
+    lights = []
+    for img in ms:
+        h, w = img.shape[:2]
+        if tile in (0, 2, 4, 7):
+            y, x = np.mgrid[:h, :w]
+            pane = x < w//2 if tile in (0, 7) else x >= w//2
+            # Leave the sash and blinds visible across lit panes.
+            lit = glass_mask(STOREY[tile], w, h) & pane & (y < h*.63)
+            if w >= 20:
+                lit &= (x != (w*11//40 if tile in (0,7) else w*29//40)) & (y != h*3//7)
+            lights.append(lit)
+        elif tile >= NS + NG + NC:
+            # Keep the mullions in the scan. Only illuminate cool,
+            # mid-tone glass in a few irregular groups of offices.
+            y, x = np.mgrid[:h, :w]
+            r, g, b = img.transpose(2,0,1)
+            rooms = ((x*8//w)*13 + (y*4//h)*7 + tile*3) % 11
+            lights.append((rooms < 4) & (b > r*1.04) & (g > .22) & (g < .64))
+        else:
+            lights.append(None)
     offs = []
     for l in (0, 1):
         for fg in range(4):
             for m, img in enumerate(ms):
-                q = quant(variant(img, l, fg))
+                # A fogged wall starts beyond the base mip. Fog 2 and
+                # above start beyond mip 1 as well. See tex_interpolate
+                # for the grazing-angle correction at block ends.
+                if (fg and m == 0) or (fg >= 2 and m == 1):
+                    offs.append(0)
+                    continue
+                q = quant(variant(img, l, fg), amp=0)
+                if lights[m] is not None:
+                    q[lights[m]] = 73 + 2*fg
+                if NS <= tile < NS+NG and fg == 0 and m <= 2:
+                    # Restrict light to painted sign pixels at close range.
+                    mask = sign_masks[tile-NS].resize((img.shape[1],img.shape[0]), Image.BOX)
+                    sign = np.asarray(mask) > 145
+                    if m == 1 and GSIGN[tile-NS] in signs.SMALL_SIGNS:
+                        sign[:7,2:-2] = True
+                    r, g, b = img.transpose(2,0,1)
+                    q[sign & (r > .58) & (g < .55*r)] = SIGN_BASE
+                    q[sign & (r > .80) & (g > .65)] = SIGN_BASE+1
+                    q[sign & (b > .62) & (b > 1.38*r)] = SIGN_BASE+2
+                if fg == 0 and m == 0:
+                    hi = close_tiles[tile]
+                    h,w = q.shape
+                    avg = hi.reshape(h,2,w,2,3).mean((1,3))
+                    def twice(a): return a.repeat(2,0).repeat(2,1)
+                    sharp = twice(img) + 1.12*(hi-twice(avg))
+                    if NS <= tile < NS+NG:
+                        sharp[sign_masks2[tile-NS]] = hi[sign_masks2[tile-NS]]   # the 2x sign as drawn
+                    fine = quant(variant(np.clip(sharp,0,1),l,0),amp=0)
+                    keep = (q == 73) | (q >= SIGN_BASE)
+                    if NS <= tile < NS+NG:
+                        # signs come from the 20 texel/m drawing; neon colours by the same rule as above
+                        keep = q == 73
+                        sign2 = sign_masks2[tile-NS]
+                        r, g, b = hi.transpose(2,0,1)
+                        fine[sign2 & (r > .58) & (g < .55*r)] = SIGN_BASE
+                        fine[sign2 & (r > .80) & (g > .65)] = SIGN_BASE+1
+                        fine[sign2 & (b > .62) & (b > 1.38*r)] = SIGN_BASE+2
+                    fine[twice(keep)] = twice(q)[twice(keep)]
+                    fine = fine.reshape(2*h,w,2).transpose(1,0,2).astype(np.uint8)
+                    close_bank += np.pad(fine, ((0,0),(0,2*TEX_PAD),(0,0)), mode='edge').tobytes()
+                if l and fg == 0 and m == 0:
+                    preview.append(q)
                 offs.append(len(blob))
                 assert q.shape[0] == t.shape[0] >> m and q.shape[1] == t.shape[1] >> m
                 qt = q.T.astype(np.uint8)                              # column-major, one column per row
                 blob += np.concatenate([qt] + [qt[:, -1:]] * TEX_PAD, 1).tobytes()   # + TEX_PAD copies of the last texel
+                # A second, halfword-addressed bank is read by the single-fog
+                # magnification loop. Never interpolate palette IDs or light masks.
+                h, w = q.shape
+                delta = (np.roll(img,-1,1) - np.roll(img,1,1)) * .14
+                if m == 0 and tile < len(detail):
+                    delta = .8*detail[tile] + .2*delta
+                halves = np.stack((img-delta, img+delta), axis=2)
+                pair = quant(variant(halves.reshape(h,w*2,3), l, fg), amp=0).reshape(h,w,2)
+                special = (q >= SIGN_BASE) | ((q >= 73) & (q <= 79) & (q % 2 == 1))
+                pair[special] = q[special,None]
+                if NS <= tile < NS+NG and m <= 1:
+                    pair[:h//3] = q[:h//3,:,None]
+                pair = pair.transpose(1,0,2).astype(np.uint8)
+                pairs += np.pad(pair, ((0,0),(0,TEX_PAD),(0,0)), mode='edge').tobytes()
     meta.append((t.shape[1], t.shape[0], offs))
+assert len(pairs) == len(blob)*2 and len(blob) % 2 == 0
+blob += pairs
+assert set(blob + close_bank).isdisjoint(SKY + STARS)
+assert len(close_bank) == sum(w*(h+TEX_PAD)*8 for w,h,_ in meta)
 L = ['/* generated by tools/make_photo_textures.py from CC0 photo textures (art/cc0) and original details */',
      '#include "textures.h"', '']
+# wall_columns in render.c indexes these shapes by width.
+assert all((w,h) in ((20,10),(40,35),(60,40),(80,70)) for w,h,_ in meta)
 L.append('const TexTile tex_tiles[%d] = {' % len(meta))
 for w, h, offs in meta: L.append('  {%d,%d,%d,{%s}},' % (w, h, -(-(1 << 20) // w), ','.join(map(str, offs))))
 L.append('};')
 def rgb15(c): r, g, b = (np.clip(c, 0, 1) * 31).round().astype(int); return r | (g << 5) | (b << 10)
-L.append('const unsigned short tex_palette[%d] = { %s };' % (TEX_NCOL, ','.join(str(rgb15(c)) for c in free_rgb)))
+L.append('const unsigned short tex_palette[%d] = { %s };' % (TEX_NCOL, ','.join(str(rgb15(c)) for c in np.vstack((free_rgb, NEON)))))
 L.append('const TexStyle tex_styles[%d] = {' % len(STYLES))
 TW = NS + NG + NC                                                   # first tower tile
 for si, (st, gr, co) in enumerate(STYLES):
@@ -232,29 +401,34 @@ for si, (st, gr, co) in enumerate(STYLES):
     L.append('  {%d,%d,{%s},{%s},%d},' % (len(st), len(gr), ','.join(str(i) for i in sl[:4]), ','.join(str(NS + i) for i in gl), NS + NG + co))
 L.append('};')
 open(OUT_C, 'w').write('\n'.join(L) + '\n')
-open(sys.argv[2].replace('.c', '_data.bin') if False else os.path.join(os.path.dirname(OUT_C), '../build/textures.bin'), 'wb').write(blob)
+open(sys.argv[2].replace('.c', '_data.bin') if False else os.path.join(os.path.dirname(OUT_C), '../build/textures.bin'), 'wb').write(blob + close_bank)
 open(OUT_H, 'w').write('''#ifndef TEXTURES_H
 #define TEXTURES_H
 /* per-pixel facade textures: column-major bytes (palette indices) in tex_pixels (build/textures.bin);
-   each column of a mip (h >> mip texels) is followed by TEX_PAD copies of its last texel */
+   TEX_BYTES covers single and paired samples. Double-height paired columns follow.
+   Each column of a mip (h >> mip texels) is followed by TEX_PAD copies of its last texel */
 typedef struct { unsigned char w, h; unsigned short rw; unsigned int off[32]; } TexTile;  /* texels; rw = ceil(2^20 / w); off[(light*4 + fog)*4 + mip] */
 typedef struct { unsigned char ns, ng, st[4], gr[8], co; } TexStyle;
-extern const TexTile tex_tiles[];
+extern const TexTile tex_tiles[%d];
 extern const unsigned short tex_palette[];
-extern const TexStyle tex_styles[];
+extern const TexStyle tex_styles[%d];
 extern const unsigned char tex_pixels[];
 #define TEX_PAD %d           /* padding copies of each column's last texel */
 #define TEX_PAL_BASE %d
 #define TEX_NCOL %d
+#define TEX_SIGN_BASE %d
 #define TEX_TPM %d          /* texels per metre */
 #define TEX_BYTES %d
 #endif
-''' % (TEX_PAD, TEX_PAL_BASE, TEX_NCOL, TEX, len(blob)))
+''' % (len(meta), len(STYLES), TEX_PAD, TEX_PAL_BASE, TEX_NCOL, SIGN_BASE, TEX, len(blob)))
 # preview: lit side, no fog, quantised
 pal_full = np.zeros((256, 3)); pal_full[pal_idx] = pal_rgb
 def pad(img, h, w):
     o = np.full((h, w, 3), 0.12); o[:img.shape[0], :img.shape[1]] = img; return o
-qs = [pal_full[quant(t)] for t in tiles]
+pal_full[SIGN_BASE:SIGN_BASE+len(NEON)] = NEON
+for fg in range(4):
+    pal_full[73 + 2*fg] = fixed[73 + 2*fg]/255
+qs = [pal_full[q] for q in preview]
 row1 = np.concatenate([pad(q, 72, q.shape[1] + 2) for q in qs[:NS] + qs[NS + NG + NC:]], 1)
 row2 = np.concatenate([pad(q, 72, q.shape[1] + 2) for q in qs[NS:NS + NG]], 1)
 Wm = max(row1.shape[1], row2.shape[1])

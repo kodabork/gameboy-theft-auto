@@ -68,13 +68,12 @@ def axis_rot(ax, a):
     K = np.array([[0, -ax[2], ax[1]], [ax[2], 0, -ax[0]], [-ax[1], ax[0], 0]])
     return np.eye(3) + np.sin(a) * K + (1 - np.cos(a)) * K @ K
 
+# The topology stays fixed across actors and poses.
+_FAN = np.array([(f[0], f[k], f[k+1]) for f in F0 for k in range(1,len(f)-1)])
 def vertex_normals(P):
     acc = np.zeros_like(P)
-    for f in F0:
-        for k in range(1, len(f) - 1):
-            a, b, c = f[0], f[k], f[k + 1]
-            n = np.cross(P[b] - P[a], P[c] - P[a])
-            acc[a] += n; acc[b] += n; acc[c] += n
+    a,b,c = P[_FAN].transpose(1,0,2)
+    np.add.at(acc, _FAN.reshape(-1), np.repeat(np.cross(b-a,c-a),3,0))
     return acc / np.maximum(np.linalg.norm(acc, axis=1, keepdims=True), 1e-12)
 
 def pose(P, H, H0):
@@ -177,6 +176,18 @@ class MHPosed(MeshHuman):
         P = to_game(body(self.targets))
         P[:, 2] -= P[:, 2].min()
         P *= self.height / P[:, 2].max()
+        if self.name == 'player':
+            # Make room for the ribcage above the hips. At handheld resolution
+            # the head and hands otherwise lose their contours in motion.
+            z = P[:, 2]
+            head = np.clip((z-1.50)/.09, 0, 1)
+            P[:, 0] *= 1 + .09*head
+            P[:, 1] *= np.interp(z, [.1,.92,1.30,1.50,1.6], [1.03,1.03,1.09,1.08,1.13])
+            P[:, 2] = np.interp(z, [0,.94,1.48,1.78], [0,.89,1.455,1.78])
+        elif getattr(self, 'street', False):
+            h = P[:,2]/self.height
+            P[:,1] *= np.interp(h,[0,.5,.8,.91,1],[1.02,1.02,1.065,1.11,1.11])
+            P[:,2] = self.height*np.interp(h,[0,.53,.83,1],[0,.508,.817,1])
         # clothes and hair stand off the skin (in the rest pose, along the normals) so hems, cuffs and
         # collars show as real edges; shoes get a thick sole
         N = vertex_normals(P)
@@ -206,6 +217,19 @@ class MHPosed(MeshHuman):
             bare = lg & ~sk
             th[bare] = 0.0; tags_v[bare] = 'skin'
         self.vtags = tags_v
+        if self.name == "player":
+            # Room in the jacket and straight-cut trousers below the knee.
+            z = P[:, 2]
+            th[REG == "top"] += np.interp(z[REG == "top"], [.85,.98,1.2,1.45], [.013,.022,.006,.012])
+            th[REG == "sleeve"] += 0.009
+            lg = REG == "legs"
+            th[lg] += np.interp(z[lg], [.12,.34,.51,.70,.95], [.024,.015,.009,.012,.01])
+        elif getattr(self, 'street', False):
+            th[REG == 'top'] += .010 if self.sleeves == 'long' else .005
+            if self.sleeves == 'long': th[REG == 'sleeve'] += .008
+            if not self.skirt:
+                lg = REG == 'legs'
+                th[lg] += np.interp(P[lg,2],[.12,.48,.75],[.022,.009,.006])
         P2 = P + N * th[:, None]
         sole = REG == 'shoes'
         P2[sole, 2] = np.maximum(P2[sole, 2], 0.0) - 0.012 * (P[sole, 2] < 0.03)
@@ -248,6 +272,7 @@ class MHPosed(MeshHuman):
         nb = len(vid)
         hair = hairv[vid].sum(1) >= 2
         self.tags[:nb][hair] = 'hair'
+        if getattr(self, 'street', False): self.rest = P[vid].astype(np.float32)
         self.H.J['head'] = Q[P[:, 2] > top - 0.25].mean(0)
         nrm_ = np.cross(self.tris[:, 1] - self.tris[:, 0], self.tris[:, 2] - self.tris[:, 0])
         fn = nrm_ / np.maximum(np.linalg.norm(nrm_, axis=1, keepdims=True), 1e-9)

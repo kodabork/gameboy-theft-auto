@@ -5,6 +5,13 @@
 
    usage: gbaprof rom.gba seconds "frames:keys,frames:keys,..." [dump_flip,dump_flip,...] [outprefix]
           keys = hex GBA key bits (1=A 2=B 4=SEL 8=START 10=R 20=L 40=U 80=D 100=R-shoulder 200=L-sh.)
+   PROF=file records cycles by PC. PROF_MIN_VBLANKS=N restricts this to
+   completed frames taking N or more refreshes in the HIST=first-last range.
+   FRAME_HASH=1 prints a checksum of each displayed Mode 4 page before
+   hardware sprites are composited. Use with FIXDT to compare motion.
+   CHECK_FLIPS=1 rejects active-display page changes and duplicate flips in one VBlank.
+   CHECK_GAPS=1 checks that the Mode 4 code regions from gba.ld remain
+   unchanged after the first flip.
    prints flips, fps, and per-second fps. */
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,7 +37,13 @@ static int romN16 = 5, romS16 = 3;
 static u16 tm_reload[4], tm_ctl[4]; static u64 tm_start[4];
 static u64 frame_start;         /* cycle when current video frame started */
 static int vblank_done;
-static long flips; static u64 flip_cyc[100000], wait_cyc[100000]; static u64 wait_acc; static u32 wait_lo, wait_hi;
+/* Optional car-state trace, using the address of cars from the matching ELF.
+   The standard drives keep the player in car slot zero. */
+static u32 trace_car;
+static int car_state[100000][4];
+static int frame_hash, check_gaps, check_flips;
+static long flips; static u64 flip_cyc[100000], wait_cyc[100000]; static u64 wait_acc; static u32 wait_lo, wait_hi; static u32 count_pc, count_n, count_at[100000]; static u32 flipmin_addr; static int prof_count; static u32 rh_pc; static u64 rh[64]; static int incl_log; static int ncall; static u32 call_lr[256], call_n[256]; static long incl_f0, incl_f1 = 1L << 30; static int incl_n, incl_on[8]; static u32 incl_pc[8], incl_ret[8]; static u64 incl_c0[8], incl_acc[8], incl_calls[8]; static u8 flipmin_at[100000]; static u32 work_addr; static u16 work_at[100000];
+static u32 rd8n(u32 a);
 static u32 min_sp = 0xFFFFFFFF, min_isp = 0xFFFFFFFF, min_sp_pc, min_sp_lr; static u8 min_stack[0x800];
 static u32 callee_addr; static u32 call_hist[1000000]; static long ncall_hist;
 static u32 keys_now;
@@ -99,7 +112,15 @@ static u16 io_rd16(u32 a)
     switch (a) {
     case 0x004: { u16 v = *(u16 *)&io[4] & 0xFFF8; if (line >= 160 && line < 227) v |= 1; if ((fc_ % LINE_CYC) >= 960) v |= 2; if (line == (*(u16 *)&io[4] >> 8)) v |= 4; return v; }
     case 0x006: return (u16)line;
-    case 0x108: if (fixdt) { fixdt_acc += fixdt; game_frames++; return (u16)fixdt_acc; } return timer_val(2);
+    case 0x108:
+        if (!fixdt) return timer_val(2);
+        /* At a page flip the following update can be halfway through physics.
+           Snapshot at the game clock read instead and print after emulation. */
+        if (trace_car && game_frames < 100000)
+            memcpy(car_state[game_frames], ewram + (trace_car - 0x02000000), sizeof car_state[0]);
+        fixdt_acc += fixdt;
+        game_frames++;
+        return (u16)fixdt_acc;
     case 0x100: case 0x104: case 0x10C: return timer_val((a - 0x100) >> 2);
     case 0x130: return (u16)(~(fixdt ? keys_for_frame(game_frames) : keys_now) & 0x3FF);
     }
@@ -135,8 +156,30 @@ static void io_wr16(u32 a, u16 v)
         u16 old = *(u16 *)&io[0];
         *(u16 *)&io[0] = v;
         if ((old ^ v) & 0x10) {
-            if (flips < 100000) { flip_cyc[flips] = cycles; wait_cyc[flips] = wait_acc; }
+            if (check_flips) {
+                static u64 previous;
+                u32 line = (cycles % FRAME_CYC) / LINE_CYC;
+                if (line < 160 || line >= 227) fatal("page flip outside VBlank, line", line);
+                if (flips && previous == cycles / FRAME_CYC) fatal("two flips in VBlank, line", line);
+                previous = cycles / FRAME_CYC;
+            }
+            if (flips < 100000) { flip_cyc[flips] = cycles; wait_cyc[flips] = wait_acc; count_at[flips] = count_n; if (incl_log && flips > incl_f0 && flips <= incl_f1) { static u64 last[8]; printf("F %ld", flips); for (int q = 0; q < incl_n; q++) { printf(" %llu", (unsigned long long)(incl_acc[q] - last[q])); last[q] = incl_acc[q]; } printf("\n"); } if (flipmin_addr) flipmin_at[flips] = (u8)rd8n(flipmin_addr); if (work_addr) work_at[flips] = (u16)(rd8n(work_addr) | rd8n(work_addr + 1) << 8); }
+            if (check_gaps) {
+                static const u32 begin[] = {0x9600, 0x13600, 0x16080};
+                static const u32 end[] = {0xA000, 0x14000, 0x17000};
+                static u8 initial[sizeof vram];
+                if (!flips) memcpy(initial, vram, sizeof vram);
+                for (int i = 0; i < 3; i++)
+                    if (memcmp(initial + begin[i], vram + begin[i], end[i] - begin[i]))
+                        fatal("VRAM code region changed", 0x06000000 + begin[i]);
+            }
             flips++;
+            if (frame_hash) {
+                const u8 *page = vram + ((v & 0x10) ? 0xA000 : 0);
+                u64 hash = 14695981039346656037ull;
+                for (int i = 0; i < 240 * 160; i++) hash = (hash ^ page[i]) * 1099511628211ull;
+                printf("page %ld %016llx\n", flips, (unsigned long long)hash);
+            }
             for (int i = 0; i < ndump; i++) if (dump_list[i] == flips) dump_page(flips);
         }
         return;
@@ -674,8 +717,29 @@ static void dump_page(long fl)
             int t = tile + (ty / 8) * (w / 8) + tx / 8;
             u8 b = vram[0x10000 + ((t * 32) & 0x7FFF) + (ty & 7) * 4 + (tx & 7) / 2];
             int ci = (tx & 1) ? b >> 4 : b & 15;
-            if (ci) scr[sy][sx] = *(u16 *)&pal[0x200 + bank * 32 + ci * 2];
+            if (ci) {
+                u16 oc = *(u16 *)&pal[0x200 + bank * 32 + ci * 2];
+                u16 bcn = *(u16 *)&io[0x50], ba = *(u16 *)&io[0x52];
+                if (((a0 >> 10) & 3) == 1 && (bcn & 0x0400)) {   /* semi-transparent OBJ over BG2 */
+                    int ea = ba & 31, eb = (ba >> 8) & 31; if (ea > 16) ea = 16; if (eb > 16) eb = 16;
+                    u16 bg = scr[sy][sx]; int rr = 0, sh;
+                    for (sh = 0; sh < 15; sh += 5) {
+                        int v = (((oc >> sh) & 31) * ea + ((bg >> sh) & 31) * eb) >> 4; if (v > 31) v = 31;
+                        rr |= v << sh;
+                    }
+                    oc = (u16)rr;
+                }
+                scr[sy][sx] = oc;
+            }
         }
+    }
+    {   u16 bc = *(u16 *)&io[0x50]; int Y = *(u16 *)&io[0x54] & 31; if (Y > 16) Y = 16;
+        if (((bc >> 6) & 3) == 3 && Y)                /* brightness decrease (screen fades) */
+            for (int i = 0; i < 240 * 160; i++) {
+                u16 c = scr[i / 240][i % 240]; int cr = c & 31, cg = (c >> 5) & 31, cb = (c >> 10) & 31;
+                cr -= cr * Y / 16; cg -= cg * Y / 16; cb -= cb * Y / 16;
+                scr[i / 240][i % 240] = (u16)(cr | cg << 5 | cb << 10);
+            }
     }
     for (int i = 0; i < 240 * 160; i++) {
         u16 c = scr[i / 240][i % 240];
@@ -702,6 +766,13 @@ int main(int argc, char **argv)
     const char *sramf = getenv("SRAM_FILE");
     if (sramf) { FILE *sf = fopen(sramf, "rb"); if (sf) { fread(sram, 1, sizeof sram, sf); fclose(sf); } else memset(sram, 0xFF, sizeof sram); }
     double secs = atof(argv[2]);
+    if (getenv("TRACE_CAR")) {
+        trace_car = (u32)strtoul(getenv("TRACE_CAR"), 0, 16);
+        if (trace_car < 0x02000000 || trace_car > 0x0203fff0) return 2;
+    }
+    check_flips = getenv("CHECK_FLIPS") != NULL;
+    check_gaps = getenv("CHECK_GAPS") != NULL;
+    frame_hash = getenv("FRAME_HASH") != NULL;
     if (getenv("FIXDT")) fixdt = atoi(getenv("FIXDT"));
     for (char *p = argv[3]; *p && nscript < 4096; ) {
         script_n[nscript] = (int)strtol(p, &p, 10); if (*p == ':') p++;
@@ -725,7 +796,28 @@ int main(int argc, char **argv)
     if (getenv("CALLEE")) callee_addr = (u32)strtoul(getenv("CALLEE"), 0, 16) & ~1u;
     const char *profp = getenv("PROF");
     u64 *hrom = profp ? calloc(romsize / 2 + 1, 8) : 0, *hiw = profp ? calloc(0x4000, 8) : 0;
+    u64 *hvideo = profp ? calloc(sizeof vram / 2, sizeof(u64)) : NULL;
+    if (profp && (!hrom || !hiw || !hvideo)) { perror("profile counters"); return 1; }
     u64 prof_from = (u64)(getenv("PROF_FROM") ? atof(getenv("PROF_FROM")) * 16777216.0 : 0);
+    /* For targeted profiling keep one frame of samples until its duration
+       is known. Use the same flip indices as the HIST summary below. */
+    long min_vbl = getenv("PROF_MIN_VBLANKS") ? atol(getenv("PROF_MIN_VBLANKS")) : 0;
+    prof_count = getenv("PROFN") != 0; if (getenv("REGHIST")) rh_pc = (u32)strtoul(getenv("REGHIST"), 0, 16); incl_log = getenv("INCLLOG") != 0;
+    if (getenv("INCLF")) sscanf(getenv("INCLF"), "%ld-%ld", &incl_f0, &incl_f1);
+    if (getenv("INCL")) { char *q = getenv("INCL"); while (*q && incl_n < 8) { incl_pc[incl_n++] = (u32)strtoul(q, &q, 16) & ~1u; if (*q == ',') q++; } }
+    if (getenv("WORKADDR")) work_addr = (u32)strtoul(getenv("WORKADDR"), 0, 16);
+    if (getenv("FLIPMIN")) flipmin_addr = (u32)strtoul(getenv("FLIPMIN"), 0, 16);
+    if (getenv("COUNTPC")) count_pc = (u32)strtoul(getenv("COUNTPC"), 0, 16) & ~1u;
+    long max_vbl = getenv("PROF_MAX_VBLANKS") ? atol(getenv("PROF_MAX_VBLANKS")) : 1000000;
+    long first = 0, last = 0, selected = 0;
+    if (min_vbl && (!profp || min_vbl < 1 || !getenv("HIST") ||
+                    sscanf(getenv("HIST"), "%ld-%ld", &first, &last) != 2 ||
+                    first < 0 || first >= last || last >= 100000)) {
+        fprintf(stderr, "PROF_MIN_VBLANKS requires PROF and HIST=first-last\n");
+        return 1;
+    }
+    struct Sample { u64 *counter; u64 cost; } *samples = NULL;
+    size_t used = 0, capacity = 0;
     while (cycles < limit) {
         /* video timing */
         while (cycles >= frame_start + FRAME_CYC) { frame_start += FRAME_CYC; vframe++; next_vbl = frame_start + 160 * LINE_CYC; keys_now = keys_for_frame(vframe); }
@@ -738,6 +830,7 @@ int main(int argc, char **argv)
             continue;
         }
         u32 pc = r[15];
+        long frame = flips;
         u64 c0 = cycles;
         if (mode == 0x1F && r[13] < min_sp && r[13] > 0x03000000) { min_sp = r[13]; min_sp_pc = pc; min_sp_lr = r[14]; memcpy(min_stack, &iwram[0x7E00 - 0x800], 0x800); }
         if (mode == 0x12 && r[13] < min_isp && r[13] > 0x03000000) min_isp = r[13];
@@ -760,15 +853,52 @@ int main(int argc, char **argv)
             arm_step(op, pc);
         }
         if (wait_hi && pc >= wait_lo && pc < wait_hi) wait_acc += cycles - c0;
-        if (profp && c0 >= prof_from) {
-            if ((pc >> 24) >= 8) { u32 o = (pc & 0x1FFFFFF) >> 1; if (o <= romsize / 2) hrom[o] += cycles - c0; }
-            else if ((pc >> 24) == 3) hiw[(pc & 0x7FFF) >> 1] += cycles - c0;
+        if (rh_pc && pc == rh_pc && flips > incl_f0 && flips <= incl_f1) {   /* REGHIST=pc: r7 (scale) weighted by r1 (rows) */
+            u32 v = r[7] >> 12; if (v > 63) v = 63; rh[v] += r[1];
+        }
+        if (count_pc && pc == count_pc) { count_n++; if (flips > incl_f0 && flips <= incl_f1) { u32 l = r[14] & ~1u; int q; for (q = 0; q < ncall && call_lr[q] != l; q++) ; if (q == ncall && ncall < 256) call_lr[ncall++] = l; if (q < 256) call_n[q]++; } }
+        if (incl_n) for (int q = 0; q < incl_n; q++) {   /* INCL=a,b,..: inclusive cycles of these functions */
+            if (!incl_on[q] && pc == incl_pc[q]) { incl_on[q] = 1; incl_ret[q] = r[14] & ~1u; incl_c0[q] = c0; }
+            else if (incl_on[q] && pc == incl_ret[q]) { incl_on[q] = 0; if (flips > incl_f0 && flips <= incl_f1) { incl_acc[q] += c0 - incl_c0[q]; incl_calls[q]++; } }
+        }
+        if (profp && (!min_vbl || (frame > first && frame <= last))) {
+            u64 *counter = NULL;
+            if ((pc >> 24) >= 8) {
+                u32 o = (pc & 0x1FFFFFF) >> 1;
+                if (o <= romsize / 2) counter = hrom + o;
+            } else if ((pc >> 24) == 3) counter = hiw + ((pc & 0x7FFF) >> 1);
+            else if ((pc >> 24) == 6) counter = hvideo + (vptr(pc) - vram) / 2;
+            if (counter && c0 >= prof_from) {
+                if (!min_vbl) *counter += prof_count ? 1 : cycles - c0;
+                else {
+                    if (used == capacity) {
+                        /* Bound memory if the game hangs without flipping. */
+                        if (capacity >= 1u << 23) { fprintf(stderr, "Frame too long to profile\n"); return 1; }
+                        capacity = capacity ? 2 * capacity : 65536;
+                        samples = realloc(samples, capacity * sizeof(*samples));
+                        if (!samples) { perror("frame profile"); return 1; }
+                    }
+                    samples[used++] = (struct Sample){counter, prof_count ? 1 : cycles - c0};
+                }
+            }
+            if (min_vbl && frame != flips) {
+                u64 duration = flip_cyc[frame] - flip_cyc[frame - 1];
+                if ((duration + FRAME_CYC / 2) / FRAME_CYC >= (u64)min_vbl && (duration + FRAME_CYC / 2) / FRAME_CYC <= (u64)max_vbl) {
+                    for (size_t i = 0; i < used; i++) *samples[i].counter += samples[i].cost;
+                    selected++;
+                }
+                used = 0;
+            }
         }
     }
+    free(samples);
     if (profp) {
+        if (min_vbl) fprintf(stderr, "Profiled %ld frames taking at least %ld refreshes\n", selected, min_vbl);
         FILE *pf_ = fopen(profp, "w");
+        if (!pf_) { perror(profp); return 1; }
         for (u32 i = 0; i <= romsize / 2; i++) if (hrom[i]) fprintf(pf_, "%08x %llu\n", 0x08000000 + i * 2, (unsigned long long)hrom[i]);
         for (u32 i = 0; i < 0x4000; i++) if (hiw[i]) fprintf(pf_, "%08x %llu\n", 0x03000000 + i * 2, (unsigned long long)hiw[i]);
+        for (u32 i = 0; i < sizeof vram / 2; i++) if (hvideo[i]) fprintf(pf_, "%08x %llu\n", 0x06000000 + i * 2, (unsigned long long)hvideo[i]);
         fclose(pf_);
     }
     if (callee_addr) { FILE *cf = fopen("callers.txt", "w"); for (long i = 0; i < ncall_hist; i++) fprintf(cf, "%08x\n", call_hist[i]); fclose(cf); }
@@ -783,6 +913,13 @@ int main(int argc, char **argv)
     printf("\n");
     if (getenv("STACK")) printf("lowest stack: sys %08x irq %08x (at pc %08x lr %08x)\n", min_sp, min_isp, min_sp_pc, min_sp_lr);
     if (getenv("STACK")) { FILE *sf = fopen("stackdump.bin", "wb"); fwrite(min_stack, 1, 0x800, sf); fclose(sf); }
+    if (trace_car && fixdt) {
+        for (long i = 1; i < flips && i < game_frames && i < 100000; ++i) {
+            const int *pos = car_state[i];
+            printf("drive %ld %llu %d %d %d %d\n", i, (unsigned long long)(flip_cyc[i] - flip_cyc[i-1]),
+                   pos[0], pos[1], pos[2], pos[3]);
+        }
+    }
     if (getenv("HIST")) {      /* how many VBlanks each displayed frame took */
         /* HIST=seconds, or HIST=first_frame-last_frame (displayed-frame numbers) */
         long h[16] = {0}; double from = atof(getenv("HIST")) * 16777216.0;
@@ -800,7 +937,40 @@ int main(int argc, char **argv)
                 if (flip_cyc[i - 1] < from || i <= f0 || i > f1) continue;
                 u64 busy = (flip_cyc[i] - flip_cyc[i - 1]) - (wait_cyc[i] - wait_cyc[i - 1]);
                 long b = (long)(busy * 10 / FRAME_CYC); if (b > 79) b = 79; bh[b]++; bsum += busy; bn++;
+                if (getenv("BUSYLIST") && busy * 10 / FRAME_CYC >= (u64)atoi(getenv("BUSYLIST"))) printf("heavy frame %ld busy %.2f VBlanks at %.2f s count %u\n", i, (double)busy / FRAME_CYC, (double)flip_cyc[i] / 16777216.0, count_at[i] - count_at[i - 1]);
             }
+            if (flipmin_addr) {   /* frames shown later than they planned (their motion step is then short) */
+                long late = 0, n = 0;
+                for (long i = f0 + 1; i <= f1 && i < flips; i++) {
+                    long iv = (long)((flip_cyc[i] - flip_cyc[i - 1] + FRAME_CYC / 2) / FRAME_CYC);
+                    n++; if (iv > flipmin_at[i]) late++;
+                }
+                printf("frames shown late (interval > planned): %ld of %ld\n", late, n);
+                long brk = 0, p1 = 0, p2 = 0;   /* rhythm breaks: an interval unlike the one two frames back */
+                for (long i = f0 + 1; i <= f1 && i < flips; i++) {
+                    long iv = (long)((flip_cyc[i] - flip_cyc[i - 1] + FRAME_CYC / 2) / FRAME_CYC);
+                    if (p2 && iv != p2) brk++;
+                    p2 = p1; p1 = iv;
+                }
+                printf("rhythm breaks: %ld\n", brk);
+                long sw = 0, prev = 0, run = 0, runs = 0, rsum = 0, rmin = 1 << 30;   /* cadence: changes between 2 and 3 VBlanks, runs of 2s */
+                for (long i = f0 + 1; i <= f1 && i < flips; i++) {
+                    long iv = (long)((flip_cyc[i] - flip_cyc[i - 1] + FRAME_CYC / 2) / FRAME_CYC);
+                    if (prev && iv != prev) sw++;
+                    if (iv == 2) run++; else if (run) { runs++; rsum += run; if (run < rmin) rmin = run; run = 0; }
+                    prev = iv;
+                }
+                printf("cadence changes: %ld, runs of 30 fps frames: %ld (mean %.1f, shortest %ld)\n", sw, runs, runs ? (double)rsum / runs : 0.0, runs ? rmin : 0);
+            }
+            if (work_addr) {   /* the game's own work measure (scanlines), in tenths of a VBlank */
+                long h[64] = {0}; double sum = 0; long n = 0;
+                for (long i = f0 + 1; i <= f1 && i < flips; i++) { int b = work_at[i] * 10 / 228; if (b > 63) b = 63; h[b]++; sum += work_at[i]; n++; }
+                printf("work per frame (VBlanks):"); for (int b = 0; b < 64; b++) if (h[b]) printf(" %d.%d:%ld", b / 10, b % 10, h[b]);
+                printf("  mean %.3f\n", n ? sum / n / 228 : 0);
+            }
+            if (rh_pc) { printf("reghist (r7>>12: rows):"); for (int q = 0; q < 64; q++) if (rh[q]) printf(" %d:%llu", q, (unsigned long long)rh[q]); printf("\n"); }
+            for (int q = 0; q < ncall; q++) printf("caller %08x %u\n", call_lr[q], call_n[q]);
+            for (int q = 0; q < incl_n; q++) printf("incl %08x: %llu calls, %llu cycles total (whole run)\n", incl_pc[q], (unsigned long long)incl_calls[q], (unsigned long long)incl_acc[q]);
             if (bn) printf("mean busy cycles per frame: %llu (%.2f fps if never idle)\n", (unsigned long long)(bsum / bn), 16777216.0 * bn / (double)bsum);
             printf("busy per frame (VBlanks): "); for (int b = 0; b < 80; b++) if (bh[b]) printf(" %d.%d:%ld", b / 10, b % 10, bh[b]); printf("\n");
         }

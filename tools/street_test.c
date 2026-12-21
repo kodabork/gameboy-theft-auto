@@ -1,16 +1,550 @@
 /* stands the player on a street corner for ten minutes of game time and counts street crimes */
+#include <assert.h>
+#include <string.h>
 #include "game.c"
 const unsigned char spr_pixels[1 << 25];
 unsigned char tex_pixels[1 << 24];
 unsigned char terrain_m[TMAP_W * TMAP_W], terrain_r[TMAP_W * TMAP_W], radar_map[RADAR_MAP_W * RADAR_MAP_W];
-int main(void)
+int main(int argc, char **argv)
 {
     FILE *tf = fopen("../build/terrain.bin", "rb"); fread(terrain_m, 1, sizeof terrain_m, tf); fread(terrain_r, 1, sizeof terrain_r, tf); fread(radar_map, 1, sizeof radar_map, tf); fclose(tf);
 #ifdef NEWMAP
     { void nm_init(void); nm_init(); }         /* new map: load build/newmap/newmap.bin */
+    if (argc > 1 && argv[1][0] == 's') {
+        u16 day[256], live[256];
+        for (int i = 0; i < 256; i++) day[i] = 0xffff;
+        palette_build(day);
+        for (int i = 0; i < 256; i++) assert(day[i] <= 0x7fff);
+        for (int i = 0; i < 16; i++) {
+            int slot = sky_slots[i];
+            assert(slot < 8 || (slot >= 40 && slot <= 43) ||
+                   (slot >= 88 && slot <= 94 && !(slot & 1)));
+            for (int j = 0; j < i; j++) assert(slot != sky_slots[j]);
+        }
+        /* Every paired column must join its neighbour, including the
+           wrap from bearing zero to 1023. Check both rows of each word. */
+        /* Each cached pair of rows must agree across all eligible
+           bearings, including the seam and columns with no common sky. */
+        for (int y = 0; y < 40; y++) {
+            int found = 0;
+            u32 word = 0;
+            for (int x = 0; x < 1024; x++) {
+                assert(sky_common[x] <= 80 && !(sky_common[x] & 1));
+                if (sky_common[x] <= y*2) continue;
+                if (found) assert(word == sky_panorama[x*41+y]);
+                word = sky_panorama[x*41+y];
+                found = 1;
+            }
+        }
+        /* Every short turn must preserve exactly the matching prefix,
+           including turns crossing north. The same prefix applies in reverse. */
+        FILE *turns = fopen("test_skyturn.bin", "rb");
+        assert(turns);
+        for (int d = 1; d <= 32; d++) {
+            for (int x = 0; x < 1024; x++) {
+                int y = (x+d) & 1023;
+                int rows = fgetc(turns);
+                assert(rows >= 0 && rows <= 80 && !(rows & 1));
+                for (int k = 0; k < rows/2; k++)
+                    assert(sky_panorama[x*41+k] == sky_panorama[y*41+k]);
+                if (rows < 80)
+                    assert(sky_panorama[x*41+rows/2] != sky_panorama[y*41+rows/2]);
+            }
+        }
+        assert(fgetc(turns) == EOF);
+        fclose(turns);
+        int distinct = 0;
+        for (int x = 0; x < 1024; x++) {
+            for (int y = 0; y <= HORIZON; y++) {
+                int shift = (y & 1) * 16;
+                u16 pair = sky_panorama[x*41 + y/2] >> shift;
+                u16 prev = sky_panorama[((x+1023)&1023)*41 + y/2] >> shift;
+                assert((pair >> 8) == (prev & 255));
+                distinct += (pair >> 8) != (pair & 255);
+            }
+        }
+        assert(distinct > 0);
+        for (int m = 0; m < 1440; m++) {
+            for (int i = 0; i < 256; i++) live[i] = 0xffff;
+            palette_tod(live, day, m);
+            for (int i = 0; i < 252; i++) {
+                assert(live[i] <= 0x7fff);
+                if (m >= 450 && m <= 1050) assert(live[i] == day[i]);
+            }
+            for (int i = 252; i < 256; i++) assert(live[i] == 0xffff);
+            for (int i = 0; i < 2; i++) {
+                if (m == 0) assert(live[250+i] != live[i]);
+                if (m == 720) assert(live[250+i] == live[i]);
+            }
+        }
+        puts("All 1440 sky and city palettes restore cleanly and preserve HUD colours");
+        return 0;
+    }
+    if (argc > 1 && argv[1][0] == 'g') {
+        /* Verify the broad phase against the exact tables, including bridge
+           segments with water on just one side and inclusive rail bounds. */
+        const u8 *grid = NM_T(u8, COLLISION);
+        int stride = NM_UNITS >> 8;
+        assert(NM_LEN_COLLISION == stride*(NM_UNITS >> 6));
+        for (int y = 0; y < NM_UNITS; y += 32)
+            for (int x = 0; x < NM_UNITS; x += 32) {
+                int tile = nm_index[(y >> 7) * (NM_UNITS >> 7) + (x >> 7)];
+                int word;
+                if (tile & 0x8000) {
+                    word = tile & 0x7fff;
+                    assert(word < NM_N_SEGS);
+                } else {
+                    assert(tile < NM_LEN_GROUND_DATA / 32);
+                    word = nm_tiles[tile * 16 + ((y >> 5) & 3) * 4 + ((x >> 5) & 3)];
+                }
+                int c = nm_cell(x, y), wet = c == NM_WATER;
+                if (c < NM_JUNCTION) {
+                    /* Mixed tiles may mark a uniform 2x2 road quadrant.
+                       Check all four raw words before decoding the ID. */
+                    if (word & 0x4000) {
+                        assert(!(tile & 0x8000));
+                        int base = tile * 16 + ((y >> 5) & 2) * 4 + ((x >> 5) & 2);
+                        for (int k = 0; k < 4; k++)
+                            assert(nm_tiles[base + (k / 2) * 4 + k % 2] == word);
+                        word ^= 0x4000;
+                    }
+                    assert(~c == word && word < NM_N_SEGS);
+                } else if (c == NM_JUNCTION) {
+                    if (word != 0xff00 + 9 + MAT_ASPHALT * 8 && word != 0xff00 + 9 + MAT_TRIM * 8) {   /* plain, or in a building's shadow */ printf("junction word %x at %d,%d expect %x\n", word, x, y, 0xff00 + 9 + MAT_ASPHALT * 8); exit(1); }
+                } else {
+                    /* ARM samples the cell origin for mowing stripes and noise. */
+                    static const int mat[] = { MAT_CONCRETE, MAT_WATER, MAT_GRASS, MAT_SAND,
+                                               MAT_GRASS, MAT_SIDEWALK, MAT_GRASS };
+                    int k = c - NM_LOT;
+                    assert(k >= 0 && k < 7);
+                    int shade = ((x >> 5) * 0x9E3779B1u ^ (y >> 5) * 0x85EBCA77u) >> 31;
+                    if (k == 4) shade = ((x + y) >> 6) & 1;
+                    if (k == 6) shade = 1;
+                    assert(word == (c << 8) + 8 + mat[k] * 8 + shade);
+                }
+                if (c < NM_JUNCTION) {
+                    const NmSeg *s = nm_seg_of(c);
+                    wet = s->side0 == NM_WATER || s->side1 == NM_WATER;
+                }
+                if (wet && !(grid[(y >> 6)*stride + (x >> 8)] & (1 << ((x >> 6 & 3)*2)))) return 1;
+            }
+        for (int i = 0; i < NM_N_BLDS; i++) {
+            const NmBld *b = &nm_blds[i];
+            for (int y = b->y0 >> 6; y <= (b->y1 >> 6); y++)
+                for (int x = b->x0 >> 6; x <= (b->x1 >> 6); x++)
+                    if (!(grid[y*stride + (x >> 2)] & (2 << ((x & 3)*2)))) return 1;
+        }
+        /* Compare the camera's endpoint rejection and lazy sampling
+           with individual collision queries around the whole map. */
+        for (int a = 0; a < 4096; a++) {
+            int tx = M(20) + (a * 7919) % (NM_UNITS - M(40));
+            int ty = M(20) + (a * 12347) % (NM_UNITS - M(40));
+            int c = icos(a), s = isin(a), n = 6 + a % 31;
+            int q = 0;
+            for (; q < n; q++) {
+                int t = M(1) + q * M(0.5);
+                if (world_point_blocked(tx - ((c * t) >> 14), ty - ((s * t) >> 14), M(0.6))) break;
+            }
+            assert(world_first_blocked(tx, ty, c, s, n, M(0.6)) == q);
+        }
+        /* The packed pair filter reserves a signed byte per axis.
+           Check every model, including the longest pair in the fleet. */
+        for (int i = 0; i < CAR_NSETS; i++)
+            assert(2 * car_dims[i][0] + M(0.5) <= 127);
+        /* Cover every offset within a grid cell, including wraparound
+           at the 256 m boundary. All four inclusive corners must pass. */
+        near_cars[0] = 0;
+        n_near = 1;
+        for (int x = 3968; x < 4224; x++)
+        for (int y = 3968; y < 4224; y++) {
+            cars[0].x = Q8(x);
+            cars[0].y = Q8(y);
+            pack_car_positions();
+            for (int dx = -M(4.5); dx <= M(4.5); dx += M(9))
+            for (int dy = -M(4.5); dy <= M(4.5); dy += M(9))
+                assert(car_cells[((y + dy) >> 8) & 15] & (1u << (((x + dx) >> 8) & 15)));
+        }
+        puts("All vehicle bounds and pedestrian grid offsets passed");
+        puts("Collision grid covers every water cell, building and rail");
+        return 0;
+    }
 #endif
     game_init(); new_game_state(); gstate = GS_PLAY; mission = NMISSIONS;      /* free roam */
+    if (argc > 1 && !strcmp(argv[1], "kits")) {
+        static u16 buf[SCR_W * SCR_H + 2], views[4][SCR_W * SCR_H];
+        static Sprite scene[MAX_SPRITES];
+        Camera camera;
+        int count;
+        for (int set = 0; set < CAR_NSETS; set++) {
+            Car *car = &cars[pl.in_car];
+            car->model = set * CAR_SET_FRAMES;
+            car->mods = 0;
+            for (int kit = 0; kit < 4; kit++) {
+                garage_menu(0, KEY_SELECT, 0);
+                assert(g_hud.tuning);
+                garage_menu(0, KEY_DOWN, 0);
+                garage_menu(0, KEY_DOWN, 0);
+                if (kit) garage_menu(0, KEY_RIGHT, 0);
+                garage_menu(0, KEY_A, 0);
+                assert(car->mods == kit * 64);
+                game_build_scene(&camera, scene, &count);
+                assert(camera.focus >= 0 && camera.focus < count);
+                Sprite *driver = &scene[camera.focus];
+                assert(driver->mods == car->mods && car_set_of(driver->frame & 0x7fff) == set);
+            }
+            for (int road = 0; road <= 1; road++) {
+                int frame = road ? scene[camera.focus].frame : garage_frame(set, 384);
+                for (int kit = 0; kit < 4; kit++) {
+                    memset(views[kit], 0, sizeof views[kit]);
+                    draw_body(views[kit], frame, kit << 6, 120, road ? 132 : 70, road ? 128 : 0);
+                    for (int prev = 0; prev < kit; prev++)
+                        assert(memcmp(views[kit], views[prev], sizeof views[kit]));
+                }
+            }
+            memset(buf, 0, sizeof buf);
+            for (int angle = 0; angle < 4096; angle += 64) {
+                int frame = garage_frame(set, angle);
+                draw_body(buf+1, frame, 192, angle & 64 ? 239 : 0, 70, 0);
+                assert(!buf[0] && !buf[SCR_W*SCR_H+1]);
+            }
+        }
+        puts("Body parts and garage clipping passed for all vehicle sets");
+        return 0;
+    }
+    if (argc > 1 && !strcmp(argv[1], "boost")) {
+        Car *c = &cars[pl.in_car];
+        c->model = garage_frame(5, 0) & 0x7fff;
+        c->mods = 3 << 8;
+        c->head = 0; c->vx = Q8(M(63)); c->vy = 0;
+        nitro = 1000;
+        game_update(KEY_A | KEY_L, TICKS / 30);
+        assert(g_snd.engine_rpm == (6500 * handling[5].note >> 4));
+        return 0;
+    }
+    if (argc > 1 && !strcmp(argv[1], "longrun")) {
+        static Sprite sprites[MAX_SPRITES];
+        static u32 radar[64 * 8], beam[SCR_H];
+        static u16 levels[SCR_H];
+        Camera cam;
+        int n;
+        for (int f = 0; f < 30 * 1800; ++f) {
+            int keys = (f / 90) % 3 ? KEY_A : KEY_B;
+            if (f % 180 < 42) keys |= (f / 180) % 2 ? KEY_LEFT : KEY_RIGHT;
+            game_update(keys, (f + 1) * TICKS / 30 - f * TICKS / 30);
+            game_build_scene(&cam, sprites, &n);
+            assert(n >= 0 && n <= MAX_SPRITES);
+            radar_build(radar, f & 7);
+            game_beam(beam, levels, &cam);
+            assert(game_tod() == (540 + (f + 1) / 30) % 1440);
+        }
+        puts("30 minutes of simulated free roam passed");
+        return 0;
+    }
+    if (argc > 1 && !strcmp(argv[1], "distances")) {
+        /* These slots change after the proximity scan but before their
+           update. Poison the old distances so stale reads always fail. */
+        Car car = { .x = pl.x, .y = pl.y };
+        peds[0].active = 0;
+        for (int i = PED_CREW0; i < PED_MISSION0; i++) peds[i].active = 0;
+        nearby_lists(plx(), ply());
+        ped_distance[0] = -1;
+        for (int i = PED_CREW0; i < PED_MISSION0; i++) ped_distance[i] = -1;
+        eject_driver(&car);
+        crew_exit(&car);
+        assert(peds[0].active && peds[PED_CREW0].active);
+        for (int i = 0; i < MAX_PEDS; i++) {
+            Ped *p = &peds[i];
+            if (p->active)
+                assert(ped_distance[i] == dist_approx((p->x >> 8) - plx(), (p->y >> 8) - ply()));
+        }
+        Ped *cop = &peds[PED_CREW0];
+        cop->x = peds[0].x; cop->y = peds[0].y; cop->tgt = 0;
+        peds[0].crim = 1;
+        ped_distance[0] = -1;
+        street_copchase(cop, TICKS / 20);
+        assert(cop->tgt == -1);
+        assert(!peds[0].active || ped_distance[0] ==
+               dist_approx((peds[0].x >> 8) - plx(), (peds[0].y >> 8) - ply()));
+        puts("Pedestrian distances refreshed after ejection, crew exit and arrest");
+        return 0;
+    }
+    if (argc > 1 && !strcmp(argv[1], "doors")) {
+        /* Alternate camera and radar queries right at the cache limits.
+           Compare the ordered matches with a full shop scan. */
+        assert(nshops > 0);
+        for (int i = 0; i < nshops; i++)
+        for (int sx = -1; sx <= 1; sx += 2)
+        for (int sy = -1; sy <= 1; sy += 2) {
+            local_shops.count = -1;
+            int x0 = shops[i].x + sx * M(104), y0 = shops[i].y + sy * M(104);
+            nearby_shops(x0, y0);
+            for (int step = -1; step <= 1; step++) {
+                int x = x0 - sx * (M(32) + step), y = y0 - sy * (M(32) + step);
+                int n = nearby_shops(x, y);
+                for (int k = 1; k < n; k++) assert(local_shops.ids[k-1] < local_shops.ids[k]);
+                for (int j = 0; j < nshops; j++) {
+                    if (iabs(shops[j].x-x) > M(72) || iabs(shops[j].y-y) > M(72)) continue;
+                    int k = 0;
+                    while (k < n && local_shops.ids[k] != j) k++;
+                    assert(k < n);
+                }
+            }
+        }
+        puts("Shop cache includes every radar and door candidate across its 32 m boundary");
+        return 0;
+    }
+    if (argc > 1 && argv[1][0] == 'p') {
+        /* Every mirrored direction must stay in its own motion block. */
+        for (int d = 0; d < 16; d++) {
+            int base = PED_PLAYER + (d > 8 ? 16-d : d)*PED_DIR_FRAMES;
+            for (int k = 0; k < PED_CYCLE; k++) {
+                int phase = k*512/PED_CYCLE;
+                int walk_id = ped_frame(PED_PLAYER, d*256, 1, 0, 0, phase, 0);
+                int run_id = ped_frame(PED_PLAYER, d*256, 1, 1, 0, phase, 0);
+                assert((walk_id & 0x7fff) == base + PED_IDLE + k);
+                assert((run_id & 0x7fff) == base + PED_IDLE + PED_CYCLE + k);
+                assert(!!(walk_id & 0x8000) == (d > 8));
+            }
+        }
+        for (int base = PED_GREY; base < BLOOD_POOL; base += PED_BLOCK) {
+            for (int d = 0; d < 4; d++)
+                for (int angle = 0; angle < 4096; angle += 64) {
+                    int id = ped_tumble_frame(base,d*1024,angle);
+                    assert((id & 0x7fff) >= base + PED_TUMBLE);
+                    assert((id & 0x7fff) < base + PED_BLOCK);
+                    assert(!!(id & 0x8000) == (d == 3));
+                }
+        }
+        for (int k = 0; k < 2; k++) {
+            Ped landing = {0};
+            landing.x = pl.x; landing.y = pl.y;
+            landing.rag = landing.down = 1;
+            landing.rang = k ? 3072 : 1024;
+            update_ragdoll(&landing,TICKS/20);
+            assert(!landing.rag && landing.down && landing.head == Q8(k*2048));
+        }
+        Camera camera;
+        Sprite scene[MAX_SPRITES];
+        int count;
+        pl.in_car = -1;
+        cam_ang = pl.head = 0;
+        n_near = 0;
+        for (int i = 0; i < 92; i++) {
+            walk(KEY_LEFT, TICKS/20);
+            follow_on_foot(0, TICKS/20);
+            assert(cam_ang == 0);
+        }
+        assert((pl.head >> 8) < 64);  /* just past a complete turn */
+        pl.head = Q8(2048);
+        for (int i = 0; i < 12; i++) follow_on_foot(Q8(1), TICKS/20);
+        assert(cam_ang == 0);
+        for (int i = 0; i < 60; i++) {
+            int old = cam_ang >> 8;
+            follow_on_foot(Q8(2), TICKS/20);
+            assert(iabs(angdiff(cam_ang >> 8, old)) <= 80);
+        }
+        assert(iabs(angdiff(cam_ang >> 8, 2048)) <= 1);
+        cam_ang = Q8(4080); pl.head = Q8(16);
+        follow_on_foot(Q8(2), TICKS/20);
+        assert(cam_ang > Q8(4080));
+        follow_on_foot(0, TICKS/20);
+        assert(foot_travel == 0);
+        cam_ang = pl.head = cars[0].head;  /* Face along the road, clear of the wall. */
+        for (foot_view = VIEW_CLOSE; foot_view < VIEW_COUNT; foot_view++) {
+            /* Let the boom settle after changing zoom. */
+            for (int i = 0; i < 30; i++) game_build_scene(&camera, scene, &count);
+            assert(camera.focus_z == M(5) + foot_view * M(0.625));   /* v2.3 distances: 5, 5.625, 6.25 m */
+            assert((camera.h - ground_h(plx(), ply())) * 5 == camera.focus_z * 2);
+            for (int down = 0; down < 2; down++) {
+                pl.dead_t = down*TICKS; pl.dead_kind = 0;
+                game_build_scene(&camera, scene, &count);
+                assert(count > 0);
+                assert(camera.focus == 0 && camera.focus_z == cam_dist);
+                assert(camera.c == icos(cam_ang >> 8) && camera.s == isin(cam_ang >> 8));
+                int dx = plx() - camera.x, dy = ply() - camera.y;
+                assert(iabs(dx*camera.s - dy*camera.c) < 2*16384);  /* Q14 rounding */
+                int id = scene[0].frame & 0x7fff;
+                assert(id >= PED_PLAYER && id < PED_PLAYER + PED_TUMBLE);
+                assert((id >= PED_PLAYER + PED_DOWN) == down);
+            }
+        }
+        puts("NPC tumbles, landing directions and all three player camera modes passed");
+        return 0;
+    }
+    if (argc > 1 && argv[1][0] == 'b') {
+        SaveData d;
+        /* Start with no other traffic so every model has the same test street. */
+        for (int i = 1; i < ncars; i++) cars[i].active = 0;
+        for (int i = 0; i < MAX_PEDS; i++) peds[i].active = 0;
+        pl.money = 3141; st.play_s = 19; cst.tips = 80;
+        save_write(); assert(save_read(&d));
+        for (int i = GARAGE_AT; i < 512; i++) sram_sim[i] = 255;
+        load_game(&d);
+        assert(pl.money == 3141 && st.play_s == 19 && cst.tips == 80);
+        assert(pl.in_car == 0 && !garage.bay[0]);
+        assert(drive_view == VIEW_CLOSE && foot_view == VIEW_MEDIUM);
+        gstate = GS_PAUSE; menu_sel = 6;
+        meta_update(0, KEY_LEFT, 0); assert(drive_view == VIEW_FAR);
+        meta_update(0, KEY_A, 0); assert(drive_view == VIEW_CLOSE && gstate == GS_PAUSE);
+        meta_update(0, KEY_RIGHT, 0); assert(drive_view == VIEW_MEDIUM);
+        meta_update(0, KEY_RIGHT, 0); assert(drive_view == VIEW_FAR);
+        pl.in_car = -1;
+        meta_update(0, KEY_LEFT, 0);
+        assert(foot_view == VIEW_CLOSE && drive_view == VIEW_FAR);
+        pl.in_car = 0;
+        gstate = GS_PLAY;
+        g_hud.garage_open = 1;
+        garage_menu(0, KEY_SELECT, 0);
+        garage_menu(0, KEY_RIGHT, 0);
+        assert(g_hud.tuning && g_hud.tune == 1 && !cars[0].mods);
+        garage_menu(0, KEY_B, 0);
+        assert(!g_hud.tuning && !cars[0].mods);
+        garage_menu(0, KEY_SELECT, 0);
+        garage_menu(0, KEY_LEFT, 0);
+        garage_menu(0, KEY_A, 0);
+        assert(cars[0].mods == 8 && !g_hud.tuning);
+        g_hud.garage_open = 0;
+
+        Car stock = cars[0], tuned = stock;
+        stock.head = tuned.head = 0;
+        stock.mods = 0; tuned.mods = 3 << 8;
+        drive(&stock, KEY_A, TICKS/20); drive(&tuned, KEY_A, TICKS/20);
+        assert(tuned.vx > stock.vx);
+        stock.vx = tuned.vx = Q8(M(20)); tuned.mods = 2 << 12;
+        drive(&stock, KEY_B, TICKS/20); drive(&tuned, KEY_B, TICKS/20);
+        assert(tuned.vx < stock.vx);
+        stock.vy = Q8(M(4)); tuned = stock;
+        Car slide = stock;
+        tuned.mods = 1 << 10; slide.mods = 2 << 10;
+        drive(&stock, 0, TICKS/20); drive(&tuned, 0, TICKS/20); drive(&slide, 0, TICKS/20);
+        assert(tuned.vy < stock.vy && stock.vy < slide.vy);
+        mstate = 1; assert(garage_exchange(0)); mstate = 0;
+        wanted = 1; assert(garage_exchange(0)); wanted = 0;
+        cars[0].speed = Q8(M(4)); assert(garage_exchange(0)); cars[0].speed = 0;
+        cars[0].dmg = CAR_FIRE; assert(garage_exchange(0));
+        assert(pl.in_car == 0 && !garage.bay[0]);
+        for (int i = 0; i < GARAGE_BAYS; i++) {
+            pl.in_car = 0; cars[0].active = 1;
+            cars[0].model = CAR_COUPE_BLUE + i*CAR_SET_FRAMES;
+            cars[0].dmg = 101 + 100*i; cars[0].mods = i+1;
+            assert(!garage_exchange(i));
+            assert(pl.in_car < 0 && !cars[0].active);
+        }
+        save_write(); assert(save_read(&d)); load_game(&d);
+        assert(pl.in_car < 0 && foot_view == VIEW_CLOSE && drive_view == VIEW_FAR);
+        for (int i = 0; i < GARAGE_BAYS; i++)
+            assert(setups.bay[i] == i+1 && garage.bay[i] == ((i+1)<<10) + 101 + 100*i);
+        assert(!garage_exchange(0));
+        int driver = pl.in_car;
+        assert(driver >= 0 && cars[driver].mods == 1 && !garage.bay[0] && cars[driver].dmg == 101);
+        int x = pl.x, y = pl.y;
+        pl.x = pl.y = Q8(M(1));
+        u16 held = garage.bay[1];
+        assert(garage_exchange(1) && garage.bay[1] == held && pl.in_car == driver);
+        assert(setups.bay[1] == 2 && cars[driver].mods == 1);
+        pl.x = x; pl.y = y;
+        assert(!garage_exchange(1));
+        assert(setups.bay[1] == 1 && cars[driver].mods == 2);
+        assert(garage.bay[1] == 1024+101 && cars[driver].dmg == 201);
+        for (int i = 0; i < CAR_NSETS; i++) {
+            for (int a = 0; a < 4096; a += 64) {
+                int f = garage_frame(i, a) & 0x7fff;
+                assert(car_set_of(f) == i && spr_frames[f].h <= 79 && spr_frames[f].w <= 240);
+            }
+            garage.bay[0] = (i+1)<<10;
+            assert(!garage_exchange(0));
+            assert(car_set_of(cars[pl.in_car].model) == i);
+        }
+        cars[pl.in_car].mods = 0x2bf3;
+        save_write(); assert(save_read(&d)); load_game(&d);
+        assert(pl.in_car == 0 && cars[0].mods == 0x2bf3 && setups.bay[1] == 1);
+        ModSave old = setups;
+        old.version = 1; old.view = VIEW_MEDIUM; old.sum = setup_sum(&old);
+        for (unsigned i = 0; i < sizeof old; i++) sram_sim[MOD_AT+i] = ((u8 *)&old)[i];
+        load_game(&d);
+        assert(drive_view == VIEW_CLOSE && foot_view == VIEW_MEDIUM);
+        assert(cars[0].mods == 0x2bf3 && setups.bay[1] == 1);
+        sram_sim[MOD_AT] ^= 1;
+        load_game(&d);
+        assert(!cars[0].mods && !setups.bay[1] && garage.bay[1]);
+        sram_sim[GARAGE_AT+8] ^= 1;
+        assert(save_read(&d)); load_game(&d);
+        assert(pl.money == 3141 && cst.tips == 80);
+        for (int i = 0; i < GARAGE_BAYS; i++) assert(!garage.bay[i]);
+        puts("Camera, tuning, six bays, legacy saves, corruption, blocked swaps and all car sets passed");
+        return 0;
+    }
     if (pl.in_car >= 0) { cars[pl.in_car].ai = AI_NONE; pl.in_car = -1; }
+#ifdef NEWMAP
+    if (argc > 1 && argv[1][0] == 'v') {
+        assert(nshops == NM_N_SHOPS && nshops == 43 && shops[36].type == SHOP_GOLF);
+        const int types[] = {SHOP_BOWL, SHOP_POOL, SHOP_CARS, SHOP_POOL, SHOP_CARS, SHOP_BOWL};
+        for (int i = 37; i < 43; i++) {
+            Shop *h = &shops[i];
+            assert(h->type == types[i-37]);
+            pl.x = Q8(h->x); pl.y = Q8(h->y); shop_away = 1;
+            game_update(0, TICKS/20);
+            assert(shop_cur == i && gstate == GS_SHOP);
+            const ShopItem *items[8];
+            shop_menu(items);
+            if (i == 39 || i == 41) {
+                assert(items[0] == (i == 39 ? cliff_cars : brook_cars));
+                assert(nav_nearest_seg(h->x+h->ex*3, h->y+h->ey*3, 1) >= 0);
+            }
+            shop_update(0, KEY_B, 0);
+            assert(gstate == GS_PLAY);
+        }
+        g_snd.station = 6; g_snd.radio_on = 0;
+        pl.x = Q8(shops[33].x); pl.y = Q8(shops[33].y); shop_away = 1;
+        game_update(0, TICKS/20);
+        assert(shop_cur == 33 && g_snd.station == 1);
+        shop_update(0, KEY_A, 0);
+        assert(g_hud.floor_mode == 1);
+        shop_update(0, KEY_RIGHT, 0);
+        assert(g_snd.station == 2);
+        pl.hp = 50; music_phase = 0;
+        shop_update(0, KEY_A, 0);
+        const u16 pad[] = {KEY_LEFT, KEY_UP, KEY_RIGHT, KEY_DOWN};
+        for (int i = 0; i < 12; i++) {
+            music_phase = 0x40000; shop_update(0, 0, 0);
+            assert(g_hud.cue >= 0 && g_hud.cue < 4);
+            music_phase = 0;
+            shop_update(0, pad[g_hud.cue], 0);
+            shop_update(0, pad[g_hud.cue], 0);
+            assert(g_hud.hits == i+1);
+        }
+        music_phase = 0x40000; shop_update(0, 0, 0);
+        assert(g_hud.floor_mode == 3 && pl.hp == 75 && g_hud.streak == 12);
+        shop_update(0, KEY_B, 0); assert(gstate == GS_SHOP && !g_hud.floor_mode);
+        shop_update(0, KEY_B, 0); assert(gstate == GS_PLAY && !g_snd.radio_on && g_snd.station == 6);
+        puts("Six new venues, both dealer inventories and dance challenge passed");
+        return 0;
+    }
+#endif
+    if (argc > 1 && argv[1][0] == 'r') {
+        /* Exercise both normal expiry and retry after a failed placement. */
+        int restored[PED_CIV_END] = {0}, count = 0;
+        for (int i = 0; i < PED_CIV_END; i++) {
+            Ped *p = &peds[i];
+            p->active = i & 1; p->down = 1; p->rag = 0;
+            p->timer = 30 * 256; p->hp = 0;
+            p->x = pl.x; p->y = pl.y;
+        }
+        for (int f = 0; f < 20 * 45 && count < PED_CIV_END; f++) {
+            frame_no++;
+            nearby_lists(plx(), ply());
+            pack_car_positions();
+            update_peds(TICKS / 20);
+            for (int i = 0; i < PED_CIV_END; i++) {
+                Ped *p = &peds[i];
+                if (!restored[i] && p->active && !p->down && p->hp == 100) {
+                    restored[i] = 1; count++;
+                }
+            }
+        }
+        printf("Street slots restored within 45 seconds: %d/%d\n", count, PED_CIV_END);
+        return count != PED_CIV_END;
+    }
     int wanted_seen = 0;
     for (int f = 0; f < 20 * 600; f++) {
         game_update(0, TICKS / 20);

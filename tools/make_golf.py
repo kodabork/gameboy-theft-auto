@@ -78,7 +78,7 @@ OUT, ROUGH, FAIR, GREEN, TEE, SAND, WATER_, TREE, HOUSE = range(9)
 COL = {OUT: (70, 110, 60), ROUGH: (64, 128, 52), FAIR: (104, 172, 70), GREEN: (128, 200, 92), TEE: (118, 186, 80),
        SAND: (226, 210, 150), WATER_: (60, 120, 190), TREE: (34, 80, 34), HOUSE: (150, 110, 80)}
 
-def build(px=0.5, mp=None):
+def build(px=0.5, mp=None, owners=False):
     poly = park_poly(mp)
     P = np.array(poly)
     u0, v0 = P.min(0) - 10; u1, v1 = P.max(0) + 10
@@ -91,12 +91,16 @@ def build(px=0.5, mp=None):
     S = np.full((H, W), OUT, np.uint8); S[inpark] = ROUGH
     rng = np.random.default_rng(7)
     near = np.full((H, W), 1e9)
-    for h in HOLES:
+    owner = np.zeros_like(S)
+    def paint(mask, material):
+        S[mask] = material
+        owner[mask] = number
+    for number, h in enumerate(HOLES, 1):
         line = h['line']
         d = np.min([seg_dist(Q, a, b) for a, b in zip(line[:-1], line[1:])], 0)
         near = np.minimum(near, d)
-        # fairway from about 1/3 of the way (par 3: none) to the green, a little wobble in width
-        if h['par'] > 3:
+        # Leave a short collar of rough beyond the tee, then open into the landing area.
+        if owners or h['par'] > 3:
             L = length(line); start = 0.28 * L if h['par'] == 4 else 0.22 * L
             along = np.zeros((H, W)); acc = 0; best = np.full((H, W), 1e9)
             for a, b in zip(line[:-1], line[1:]):
@@ -104,17 +108,21 @@ def build(px=0.5, mp=None):
                 t = np.clip(((Q - np.array(a)) @ dd) / max(sl * sl, 1e-9), 0, 1)
                 m = ds < best; best = np.where(m, ds, best); along = np.where(m, acc + t * sl, along); acc += sl
             w = FAIRWAY_W / 2 * (1 + 0.12 * np.sin(along / 23.0))
-            S[inpark & (best < w) & (along > start)] = FAIR
+            if owners:
+                start = 8
+                w *= np.clip(0.50 + along / 110, 0.55, 1)
+                if h['par'] == 3: w *= 0.78
+            paint(inpark & (best < w) & (along > start), FAIR)
         g = line[-1]
-        S[np.hypot(uu - g[0], vv - g[1]) < h['green'] + 6] = FAIR        # apron
+        paint(np.hypot(uu - g[0], vv - g[1]) < h['green'] + 6, FAIR)        # apron
         t = line[0]; tx, ty = np.array(line[1]) - np.array(t); tl = math.hypot(tx, ty); tx, ty = tx / tl, ty / tl
         lu = (uu - t[0]) * tx + (vv - t[1]) * ty; lv = -(uu - t[0]) * ty + (vv - t[1]) * tx
-        S[(np.abs(lu) < 7) & (np.abs(lv) < 5)] = TEE
-    for h in HOLES:
+        paint((np.abs(lu) < 7) & (np.abs(lv) < 5), TEE)
+    for number, h in enumerate(HOLES, 1):
         g = h['line'][-1]
-        S[np.hypot((uu - g[0]) / 1.0, (vv - g[1]) / 0.85) < h['green']] = GREEN
+        paint(np.hypot((uu - g[0]) / 1.0, (vv - g[1]) / 0.85) < h['green'], GREEN)
         for (cu, cv), rx, ry in h['bunkers']:
-            S[((uu - cu) / rx) ** 2 + ((vv - cv) / ry) ** 2 < 1] = SAND
+            paint(((uu - cu) / rx) ** 2 + ((vv - cv) / ry) ** 2 < 1, SAND)
     for (cu, cv), rx, ry, a in WATER:
         c, s = math.cos(a), math.sin(a); du, dv = uu - cu, vv - cv
         S[((du * c + dv * s) / rx) ** 2 + ((-du * s + dv * c) / ry) ** 2 < 1] = WATER_
@@ -129,7 +137,8 @@ def build(px=0.5, mp=None):
         if near[i, j] < 24: continue
         if any(math.hypot(cu - a, cv - b) < 9 for a, b in trees[-60:]): continue
         trees.append((round(cu, 1), round(cv, 1)))
-    return poly, S, (u0, v0, px), trees
+    result = poly, S, (u0, v0, px), trees
+    return result + (owner,) if owners else result
 
 def main(out):
     os.makedirs(out, exist_ok=True)
@@ -180,11 +189,11 @@ GPX = 0.5                               # raster cell (m)
 TILE = 8                                # raster tiles of 8 x 8 cells, identical tiles stored once
 def emit(path):
     """src/golf_course.h: the raster (codes 0 out of bounds, 1 rough, 2 fairway, 3 green, 4 tee, 5 sand,
-    6 water) in deduplicated 8 x 8 tiles of 4-bit cells, the holes, the green slopes and the trees.
+    6 water) in deduplicated 8 x 8 tiles of tagged cells, the holes, the green slopes and the trees.
     Out of bounds: outside the park, or past the ring road round the course (the road and beyond)."""
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import gen_map
-    poly, S, (u0, v0, px), trees = build(GPX, gen_map.PARKS['golf'])
+    poly, S, (u0, v0, px), trees, owner = build(GPX, gen_map.PARKS['golf'], owners=True)
     H, W = S.shape
     code = np.zeros((H, W), np.uint8)
     for k, c in ((ROUGH, 1), (FAIR, 2), (GREEN, 3), (TEE, 4), (SAND, 5), (WATER_, 6)): code[S == k] = c
@@ -214,6 +223,9 @@ def emit(path):
     # tiles
     TH, TW = (H + TILE - 1) // TILE, (W + TILE - 1) // TILE
     pad = np.zeros((TH * TILE, TW * TILE), np.uint8); pad[:H, :W] = code
+    # Adjacent holes can share a tile. Store the owner of each play
+    # surface in its high nibble. Water, rough and OB stay shared.
+    pad[:H, :W] |= np.where((code >= FAIR) & (code <= SAND), owner << 4, 0).astype(np.uint8)
     tiles, index, tmap = [], {}, []
     for tj in range(TH):
         for ti in range(TW):
@@ -251,9 +263,9 @@ def emit(path):
          '#define GC_PX_M 2           /* raster cells per metre */',
          '#define GC_W %d' % W, '#define GC_H %d' % H, '#define GC_TW %d' % TW, '#define GC_TH %d' % TH,
          '#define GC_NTILES %d' % len(tiles), '#define GC_NHOLES %d' % len(holes), '#define GC_NTREES %d' % len(tr)]
-    L.append('static const u8 gc_tiles[GC_NTILES][32] = {')
+    L.append('static const u8 gc_tiles[GC_NTILES][64] = {')
     for t in tiles:
-        b = [int(t[y, x]) | int(t[y, x + 1]) << 4 for y in range(TILE) for x in range(0, TILE, 2)]
+        b = t.ravel()
         L.append('{' + ','.join(map(str, b)) + '},')
     L.append('};')
     L.append('static const u16 gc_map[GC_TH * GC_TW] = {')

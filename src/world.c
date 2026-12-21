@@ -129,15 +129,28 @@ void world_generate(void)
 #include "assets.h"
 #include "textures.h"
 static const u8 base_rgb[NUM_MATS][3] = {
-    {74,74,77},    /* asphalt  */ {150,147,140}, /* sidewalk */ {200,168,62},  /* yellow */
-    {70,96,52},    /* grass    */ {124,62,48},   /* brick    */ {98,72,58},    /* brownstone */
-    {136,135,132}, /* concrete */ {176,156,122}, /* sandstone*/ {82,100,116},  /* glass */
-    {52,72,86},    /* water    */ {196,198,200}, /* white paint / frames */ {56,52,50}, /* trim */
+    {64,72,88},    /* asphalt  */ {184,176,161}, /* sidewalk */ {255,194,51},  /* yellow */
+    {72,138,83},    /* grass    */ {124,62,48},   /* brick    */ {98,72,58},    /* brownstone */
+    {136,135,132}, /* concrete */ {176,156,122}, /* sandstone*/ {80,103,126},  /* glass */
+    {26,113,145},    /* water    */ {239,236,218}, /* white paint / frames */ {50,52,60}, /* trim (also the asphalt shade in building shadows: keep it cool) */
 };
-static const u8 dark_pct[NUM_MATS] = { 92, 88, 80, 88, 74, 74, 78, 76, 66, 86, 82, 74 };
+static const u8 dark_pct[NUM_MATS] = { 85, 81, 80, 86, 74, 74, 78, 76, 70, 83, 82, 74 };
 static const u8 fog_pct[4] = { 0, 20, 46, 80 };
-static const u8 haze[3] = { 170, 174, 178 };
-static const u8 sky_top[3] = { 92, 124, 168 };
+static const u8 haze[3] = { 209, 225, 232 };
+/* Hand-picked 5-bit steps, from cool zenith to sunlit marine haze. */
+static const u8 sky_day[16][3] = {
+    {32,96,184}, {32,112,200}, {40,128,208}, {48,144,216},
+    {64,160,224}, {80,168,224}, {96,176,232}, {112,184,232},
+    {136,192,232}, {152,200,232}, {168,208,232}, {184,216,232},
+    {200,224,232}, {216,232,232}, {255,250,233}, {191,215,239}
+};
+static const u8 sky_dusk[16][3] = {
+    {56,56,136}, {80,64,144}, {104,72,152}, {132,80,152},
+    {160,80,144}, {184,88,136}, {208,96,128}, {224,104,112},
+    {240,116,96}, {248,132,88}, {255,148,80}, {255,164,88},
+    {255,180,104}, {255,196,128}, {255,220,168}, {172,104,144}
+};
+_Static_assert(TEX_PAL_BASE + TEX_NCOL == 250, "sky star palette");
 
 static u16 rgb15(int r, int g, int b)
 {
@@ -148,13 +161,6 @@ static u16 rgb15(int r, int g, int b)
 
 void palette_build(u16 *pal)
 {
-    for (int i = 0; i < 6; i++) {
-        int c[3];
-        for (int k = 0; k < 3; k++) c[k] = sky_top[k] + (haze[k] - sky_top[k]) * i / 5;
-        pal[i] = rgb15(c[0], c[1], c[2]);
-    }
-    pal[6] = rgb15(222, 224, 228);        /* cloud */
-    pal[7] = rgb15(178, 184, 194);        /* cloud shade */
     for (int m = 0; m < NUM_MATS; m++)
     for (int f = 0; f < 4; f++)
     for (int l = 0; l < 2; l++) {
@@ -167,6 +173,10 @@ void palette_build(u16 *pal)
     }
     for (int i = 0; i < SPR_NCOL; i++) pal[SPR_PAL_BASE + 1 + i] = spr_palette[i];
     for (int i = 0; i < TEX_NCOL; i++) pal[TEX_PAL_BASE + i] = tex_palette[i];
+    for (int i = 0; i < 16; i++)
+        pal[sky_slots[i]] = rgb15(sky_day[i][0], sky_day[i][1], sky_day[i][2]);
+    pal[250] = pal[0];
+    pal[251] = pal[1];
     pal[252] = 0x0C3F;          /* HUD red   */
     pal[253] = 0x1BDF;          /* HUD yellow */
     pal[254] = 0x7FFF;          /* HUD white */
@@ -197,35 +207,79 @@ static int warmth(int m)                                 /* 0..256, peaks at sun
     int d = a < b ? a : b;
     return d >= 90 ? 0 : (90 - d) * 256 / 90;
 }
+/* v2.13 colour grade of the base palette (owner: "make it prettier"), applied once at boot: saturation x1.15,
+   contrast x1.06 round mid grey, warm highlights and cool shadows. Entries 252..255 (HUD) are left alone.
+   PAL_GRADE=0 at build time turns it off. */
+__attribute__((section(".romcode"))) void palette_grade(u16 *pal)
+{
+#if PAL_GRADE
+    for (int i = 0; i < 252; i++) {
+        int c = pal[i], ch[3] = { (c & 31) << 5, ((c >> 5) & 31) << 5, ((c >> 10) & 31) << 5 };   /* 0..992 */
+        int l = (ch[0] * 299 + ch[1] * 587 + ch[2] * 114) / 1000;
+        for (int k = 0; k < 3; k++) {
+            int v = l + (ch[k] - l) * 115 / 100;                /* saturation */
+            ch[k] = 512 + (v - 512) * 106 / 100;                /* contrast */
+        }
+        int l2 = (ch[0] * 299 + ch[1] * 587 + ch[2] * 114) / 1000 - 512;
+        ch[0] += l2 * 60 / 1000; ch[1] += l2 * 21 / 1000; ch[2] -= l2 * 48 / 1000;   /* warm light, cool shade */
+        int o = 0;
+        for (int k = 0; k < 3; k++) { int v = (ch[k] + 16) >> 5; if (v < 0) v = 0; if (v > 31) v = 31; o |= v << (5 * k); }
+        pal[i] = (u16)o;
+    }
+#else
+    (void)pal;
+#endif
+}
+
 __attribute__((section(".romcode"))) void palette_tod(volatile u16 *out, const u16 *day, int minute)
 {
     int dl = tod_daylight(minute), w = warmth(minute), n = 256 - dl;
+    /* Daylight already matches the cartridge palette. This also restores
+       entries borrowed by the map and minigames without another tint. */
+    if (dl == 256 && !w) {
+        for (int i = 0; i < 252; i++) out[i] = day[i];
+        return;
+    }
     /* world and sprites: scale each channel; night is moonlit blue, dusk adds orange */
-    int mr = 256 - (n * 150 >> 8) + (w * 40 >> 8), mg = 256 - (n * 140 >> 8) + (w * 6 >> 8), mb = 256 - (n * 90 >> 8) - (w * 40 >> 8);
-    for (int i = 8; i < 252; i++) {
+    int mr = 256 - (n * 130 >> 8) + (w * 61 >> 8), mg = 256 - (n * 112 >> 8) + (w * 6 >> 8), mb = 256 - (n * 62 >> 8) - (w * 21 >> 8);
+    for (int i = 8; i < TEX_SIGN_BASE; i++) {
         u16 c = day[i];
         int r = (c & 31) << 3, g = ((c >> 5) & 31) << 3, b = ((c >> 10) & 31) << 3;
         out[i] = rgb15(clamp255(r * mr >> 8), clamp255(g * mg >> 8), clamp255(b * mb >> 8));
     }
+    /* Lightboxes use the last texture colours, independent of daylight. */
+    for (int i = TEX_SIGN_BASE; i < TEX_PAL_BASE + TEX_NCOL; i++) out[i] = day[i];
+    /* Reflective road paint stays legible on an unlit LCD. Use just
+       the close, bright variants so distant markings still fade. */
+    out[WPAL(MAT_YELLOW, 0, 1)] = rgb15(248 - (n*62 >> 8), 192 - (n*53 >> 8), 48);
+    out[WPAL(MAT_SILVER, 0, 1)] = rgb15(232 - (n*74 >> 8), 232 - (n*62 >> 8), 216 - (n*26 >> 8));
     /* lit windows: the glass in the light variant glows a warm yellow after dark */
     for (int f = 0; f < 4; f++) {
-        int k = WPAL(MAT_GLASS, f, 1), u = n * (4 - f) * 5 / 32;    /* about 60% of the way to lamp-light, fading with distance */
+        int k = WPAL(MAT_GLASS, f, 1), u = n * (4 - f) * 6 / 32;    /* about 75% of the way to lamp-light, fading with distance */
         u16 c = out[k];
         int r = (c & 31) << 3, g = ((c >> 5) & 31) << 3, b = ((c >> 10) & 31) << 3;
-        out[k] = rgb15(r + ((214 - r) * u >> 8), g + ((168 - g) * u >> 8), b + ((96 - b) * u >> 8));
+        out[k] = rgb15(r + ((255 - r) * u >> 8), g + ((190 - g) * u >> 8), b + ((86 - b) * u >> 8));
     }
-    /* sky: day gradient, then sunset orange at the horizon, then navy night */
-    static const u8 night_top[3] = { 10, 16, 40 }, night_hor[3] = { 34, 42, 72 }, dusk_top[3] = { 90, 80, 140 }, dusk_hor[3] = { 250, 150, 80 };
-    for (int i = 0; i < 8; i++) {
-        u16 c = day[i];
-        int r = (c & 31) << 3, g = ((c >> 5) & 31) << 3, b = ((c >> 10) & 31) << 3;
-        int t = i < 6 ? i * 256 / 5 : 200;                 /* 0 top .. 256 horizon; clouds near the horizon colour */
-        int nr = night_top[0] + ((night_hor[0] - night_top[0]) * t >> 8), ng = night_top[1] + ((night_hor[1] - night_top[1]) * t >> 8), nb = night_top[2] + ((night_hor[2] - night_top[2]) * t >> 8);
-        if (i >= 6) { nr += 14; ng += 14; nb += 16; }      /* clouds catch a little city glow */
-        int dr = dusk_top[0] + ((dusk_hor[0] - dusk_top[0]) * t >> 8), dg = dusk_top[1] + ((dusk_hor[1] - dusk_top[1]) * t >> 8), db = dusk_top[2] + ((dusk_hor[2] - dusk_top[2]) * t >> 8);
-        r = r + ((dr - r) * w >> 9); g = g + ((dg - g) * w >> 9); b = b + ((db - b) * w >> 9);   /* half-strength dusk tint */
-        r = nr + ((r - nr) * dl >> 8); g = ng + ((g - ng) * dl >> 8); b = nb + ((b - nb) * dl >> 8);
-        out[i] = rgb15(clamp255(r), clamp255(g), clamp255(b));
+    /* Cloud tops and the horizon catch the glow from the city. */
+    for (int i = 0; i < 16; i++) {
+        int t = i == 14 ? 17 : i == 15 ? 11 : i;
+        int r = 8 + 4*t, g = 16 + 4*t, b = 48 + 6*t;
+        /* v2.21: the city lights the haze above the skyline (sodium orange fading up into the navy) and the
+           undersides of the clouds. gl 0..6 over the lowest sky bands. */
+        {   int gl = i == 15 ? 4 : i == 14 ? 2 : i > 7 && i < 14 ? i - 7 : 0;
+            r += gl * gl * 3; g += gl * gl * 5 / 4; b -= gl * gl / 2; }
+        r += (sky_day[i][0] - r) * dl >> 8;
+        g += (sky_day[i][1] - g) * dl >> 8;
+        b += (sky_day[i][2] - b) * dl >> 8;
+        r += (sky_dusk[i][0] - r) * w >> 8;
+        g += (sky_dusk[i][1] - g) * w >> 8;
+        b += (sky_dusk[i][2] - b) * w >> 8;
+        out[sky_slots[i]] = rgb15(r, g, b);
+        if (i < 2) {
+            /* Fade the two star fields in only after the warm twilight. */
+            int glow = (n > 160 ? n - 160 : 0) * (i ? 1 : 2);
+            out[250+i] = rgb15(r+glow, g+glow, b+glow);
+        }
     }
 }
 

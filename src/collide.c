@@ -6,20 +6,15 @@
 #include "newmap.h"
 #endif
 
-#ifndef HOST
-#ifdef NEWMAP
-#define OLDMAP_FN __attribute__((section(".romcode")))   /* the old map's coast ring: never read on the new map */
-#else
-#define OLDMAP_FN
-#endif
-OLDMAP_FN int tm_cell(int u, int v)               /* packed terrain_m (ground.h) */
+#if !defined(HOST) && !defined(NEWMAP)
+int tm_cell(int u, int v)               /* packed terrain_m (ground.h) */
 {
     unsigned b = (unsigned)(u - TRING_A), r = (unsigned)(v - TRING_A);
     if (b < TRING_B - TRING_A && r < TRING_B - TRING_A)  /* inside the grid (the usual case): the water bit */
         return (tring_water[r * 162 + (b >> 3)] >> (b & 7)) & 1 ? TM_WATER : TM_GRID;
     return tring_m[tring_index(u, v)];
 }
-OLDMAP_FN int tr_cell(int u, int v) { int i = tring_index(u, v); return i >= 0 ? tring_r[i] : 0; }
+int tr_cell(int u, int v) { int i = tring_index(u, v); return i >= 0 ? tring_r[i] : 0; }
 #endif
 
 
@@ -58,8 +53,13 @@ int isqrt(u32 v)
 #define MAP_HI (TMAP_ORIGIN + TMAP_W * 16 - M(6))
 #ifdef HOST
 #define ROM_THUMB
-#else
+#define FAST3_THUMB
+#elif defined(NEWMAP)
 #define ROM_THUMB __attribute__((section(".romcode"), target("thumb")))   /* compact Thumb code in ROM: frees IWRAM */
+#define FAST3_THUMB __attribute__((section(".fast3"), target("thumb"), noinline))   /* Thumb in VRAM (gba.ld GAP3) */
+#else
+#define ROM_THUMB __attribute__((section(".romcode"), target("thumb")))
+#define FAST3_THUMB ROM_THUMB
 #endif
 int water_out(int x, int y, int *nx, int *ny);   /* world.c (Thumb, ROM): rare, in the water or off the map */
 static int water_push(int x, int y, int *nx, int *ny)
@@ -74,22 +74,22 @@ static int water_push(int x, int y, int *nx, int *ny)
    building reaches less than 64 m from its centre, so the 3 x 3 chunks round a point hold every
    building that can touch it. The sea comes from the ground cells. */
 /* is (x, y) water? (nm_surface == NM_WATER, without the segment maths unless a side of the road is water) */
-static inline int nm_is_water(int x, int y)
+ROM_THUMB __attribute__((noinline)) static int nm_is_water(int x, int y)   /* ROM: only near water */
 {
     int c = nm_cell(x, y);
     if (c >= NM_JUNCTION) return c == NM_WATER;
-    const NmSeg *s = nm_seg_of(x, y, c);
+    const NmSeg *s = nm_seg_of(c);
     if (s->side0 != NM_WATER && s->side1 != NM_WATER) return 0;
     return nm_surface(x, y) == NM_WATER;
 }
-static int nm_water_push(int x, int y, int *nx, int *ny)
+ROM_THUMB __attribute__((noinline)) static int nm_water_push(int x, int y, int *nx, int *ny)
 {
     if (x < M(6) || y < M(6) || x > NM_UNITS - M(6) || y > NM_UNITS - M(6) || nm_is_water(x, y)) return water_out(x, y, nx, ny);
     return 0;
 }
 /* signed distance from (x, y) to quad b (units; negative inside) and the outward normal (Q14) of the
    nearest face; outside, the distance is to the nearest point of the nearest face's edge */
-static int quad_dist(const NmBld *b, int x, int y, int *nx, int *ny)
+ROM_THUMB __attribute__((noinline)) static int quad_dist(const NmBld *b, int x, int y, int *nx, int *ny)   /* ROM: only on contact */
 {
     int best = -0x7fffffff, k = 0;
     for (int e = 0; e < 4; e++) {
@@ -118,6 +118,29 @@ int nm_bout = 1 << 10;
     if (i0_ <= i1_) for (int j_ = j0_; j_ <= j1_; j_++) { \
         for (int k_ = nm_bstart[j_ * NM_NC + i0_], e_ = nm_bstart[j_ * NM_NC + i1_ + 1]; k_ < e_; k_++) { const NmBld *b = &nm_blds[k_]; __VA_ARGS__ } } } while (0)
 
+/* Bits 0 and 1 mark possible water and buildings respectively. Test every
+   4 m cell touched by the query, including the far edge. At the map border
+   always use the exact path, which also supplies the push-out normal. */
+static __attribute__((noinline)) int collision_flags(int x0, int y0, int x1, int y1)
+{
+    if (x0 < M(6) || y0 < M(6) || x1 > NM_UNITS - M(6) || y1 > NM_UNITS - M(6)) return 3;
+    /* Eight cells per halfword. The longest query (36 half-metre
+       camera samples with margins) spans at most two halfwords. */
+    _Static_assert(!(NM_OFF_COLLISION & 1), "collision grid alignment");
+    const int first = x0 >> 9, last = x1 >> 9;
+    unsigned bits = 0;
+    for (int y = y0 >> 6; y <= (y1 >> 6); y++) {
+        const u16 *row = NM_T(u16, COLLISION) + y * (NM_UNITS >> 9);
+        bits |= row[first];
+        if (first != last) bits |= (unsigned)row[last] << 16;
+    }
+    bits >>= ((x0 >> 6) & 7) * 2;
+    bits &= (1u << (2 * ((x1 >> 6) - (x0 >> 6) + 1))) - 1;
+    bits |= bits >> 8;
+    bits |= bits >> 4;
+    return (bits | (bits >> 2)) & 3;
+}
+
 ROM_THUMB int world_collide(int *px, int *py, int rad)
 {
     int x = *px, y = *py, hit = 0;
@@ -135,7 +158,7 @@ ROM_THUMB int world_collide(int *px, int *py, int rad)
     return hit;
 }
 
-ROM_THUMB int world_point_blocked(int x, int y, int margin)
+FAST3_THUMB int world_point_blocked(int x, int y, int margin)
 {
     if (nm_is_water(x, y)) return 1;
     NM_NEAR_BLDS(x, y, margin < 0 ? 0 : margin, {
@@ -148,31 +171,39 @@ ROM_THUMB int world_point_blocked(int x, int y, int margin)
 }
 
 /* the first of n points that world_point_blocked would call blocked (n if none): the buildings near the
-   points are gathered once (camera boom: up to 17 points a frame along one line) */
-ROM_THUMB int world_first_blocked(const int *px, const int *py, int n, int margin)
+   points are gathered once (camera boom: up to 36 points a frame along one line) */
+ROM_THUMB int world_first_blocked(int tx, int ty, int c, int s, int n, int margin)
 {
-    int x0 = px[0], x1 = px[0], y0 = py[0], y1 = py[0];
-    for (int k = 1; k < n; k++) {
-        if (px[k] < x0) x0 = px[k]; if (px[k] > x1) x1 = px[k];
-        if (py[k] < y0) y0 = py[k]; if (py[k] > y1) y1 = py[k];
-    }
+    /* Camera samples form a monotone line, including after rounding. */
+    const int last = M(1) + (n - 1) * M(0.5);
+    int x0 = tx - ((c * M(1)) >> 14), x1 = tx - ((c * last) >> 14);
+    int y0 = ty - ((s * M(1)) >> 14), y1 = ty - ((s * last) >> 14);
+    if (x0 > x1) { int t = x0; x0 = x1; x1 = t; }
+    if (y0 > y1) { int t = y0; y0 = y1; y1 = t; }
     x0 -= margin; x1 += margin; y0 -= margin; y1 += margin;
+    int flags = collision_flags(x0, y0, x1, y1);
+    if (!flags) return n;
     const NmBld *cand[24]; int nc = 0;
     int cx0 = (x0 >> 10) - 1, cx1 = (x1 >> 10) + 1, cy0 = (y0 >> 10) - 1, cy1 = (y1 >> 10) + 1;
     if (cx0 < 0) cx0 = 0; if (cy0 < 0) cy0 = 0; if (cx1 >= NM_NC) cx1 = NM_NC - 1; if (cy1 >= NM_NC) cy1 = NM_NC - 1;
-    for (int j = cy0; j <= cy1; j++)
+    if (flags & 2) for (int j = cy0; j <= cy1; j++)
         for (int k = nm_bstart[j * NM_NC + cx0], e = nm_bstart[j * NM_NC + cx1 + 1]; k < e; k++) {
             const NmBld *b = &nm_blds[k];
             if (b->x1 <= x0 || b->x0 >= x1 || b->y1 <= y0 || b->y0 >= y1) continue;
             if (nc == 24) {                            /* too many: test point by point */
-                for (int q = 0; q < n; q++) if (world_point_blocked(px[q], py[q], margin)) return q;
+                for (int q = 0; q < n; q++) {
+                    int t = M(1) + q * M(0.5);
+                    if (world_point_blocked(tx - ((c * t) >> 14), ty - ((s * t) >> 14), margin)) return q;
+                }
                 return n;
             }
             cand[nc++] = b;
         }
+    if (!nc && !(flags & 1)) return n;
     for (int q = 0; q < n; q++) {
-        int x = px[q], y = py[q];
-        if (nm_is_water(x, y)) return q;
+        int t = M(1) + q * M(0.5);
+        int x = tx - ((c * t) >> 14), y = ty - ((s * t) >> 14);
+        if ((flags & 1) && nm_is_water(x, y)) return q;
         for (int i = 0; i < nc; i++) {
             const NmBld *b = cand[i];
             if (x <= b->x0 - margin || x >= b->x1 + margin || y <= b->y0 - margin || y >= b->y1 + margin) continue;
@@ -190,11 +221,21 @@ int car_vs_world(int cx, int cy, int c, int s, int hl, int hw,
     /* the buildings the car can touch: one scan of the chunks round it (every test point and every corner
        inside the car lies within hl + hw of its centre) */
     const int reach = hl + hw;
+    /* The eight sample points and interior building corners lie in
+       the rotated box. One extra unit covers the Q14 table rounding
+       and the floor on negative coordinates. Keep the original
+       candidate order and limit for the detailed contact tests. */
+    int ac = __builtin_abs(c), as = __builtin_abs(s);
+    int rx = ((hl * ac + hw * as) >> 14) + 1;
+    int ry = ((hl * as + hw * ac) >> 14) + 1;
+    int flags = collision_flags(cx-rx, cy-ry, cx+rx, cy+ry);
+    if (!flags) return 0;
     const NmBld *cand[8]; int nc = 0;
-    NM_NEAR_BLDS(cx, cy, reach < 0 ? 0 : reach, {
+    if (flags & 2) NM_NEAR_BLDS(cx, cy, reach < 0 ? 0 : reach, {
         if (b->x1 < cx - reach || b->x0 > cx + reach || b->y1 < cy - reach || b->y0 > cy + reach) continue;
         if (nc < 8) cand[nc++] = b;
     });
+    if (!nc && !(flags & 1)) return 0;
     int best = 0;
     static const s8 pts[8][2] = { {1,1},{1,-1},{-1,1},{-1,-1},{0,1},{0,-1},{1,0},{-1,0} };
     for (int i = 0; i < 8; i++) {
@@ -202,7 +243,7 @@ int car_vs_world(int cx, int cy, int c, int s, int hl, int hw,
         int px = cx + ((f * c + r * s) >> 14);
         int py = cy + ((f * s - r * c) >> 14);
         int tnx, tny;
-        int d = nm_water_push(px, py, &tnx, &tny);       /* point_in_buildings over the candidates */
+        int d = (flags & 1) ? nm_water_push(px, py, &tnx, &tny) : 0;       /* point_in_buildings over the candidates */
         for (int k = 0; k < nc; k++) {
             const NmBld *b = cand[k];
             if (px <= b->x0 || px >= b->x1 || py <= b->y0 || py >= b->y1) continue;

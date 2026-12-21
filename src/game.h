@@ -34,6 +34,8 @@ typedef struct {
     u8 title_id[8];                              /* which label each title item shows (TITLE_*) */
     const char *menu_title, *menu_item[8], *menu_note; int menu_n, menu_sel;
     int shop, shop_pose, shop_cash, mini;
+    int floor_mode, cue, timing, hits, verdict, streak;
+    const char *dj;
     int club_fr, club_booth, club_dancer;        /* the club: dance frame, private booth on, which dancer */        /* mini: a minigame is on screen */
                  /* shop interior: 1 + type (0 = outside), clerk pose, hold-up cash */
     const char *shop_name, *shop_note, *shop_line, *shop_big;
@@ -41,6 +43,8 @@ typedef struct {
     int clock_min;                               /* time of day for the HUD clock */     /* pause menu > STATS page */
     const char *dlg_who, *dlg_l1, *dlg_l2;       /* story dialogue page */
     int cutscene;                                /* letterbox the dialogue */
+    int big_img;                                 /* banner art for the big text: 1 WASTED, 2 BUSTED, 3 MISSION PASSED, 4 FAILED */
+    int scene;                                   /* bumped when the view jumps (respawn): the screen fades */
     const char *radio_name; int radio_t;         /* station name, shown briefly after a change */
 #define MAX_PK_BLIPS 16
     wpos16 pk_x[MAX_PK_BLIPS], pk_y[MAX_PK_BLIPS]; u8 pk_t[MAX_PK_BLIPS]; int npk;   /* pickups on the radar (type: 2 = health) */
@@ -48,6 +52,12 @@ typedef struct {
     int map;                                     /* pause menu > MAP: the whole city on screen */
     wpos16 map_x[MAX_MAP_ICONS], map_y[MAX_MAP_ICONS]; u8 map_t[MAX_MAP_ICONS]; int map_n;   /* 10 + shop type, 1 job */
     int map_cx, map_cy, map_upp;                 /* the map view: centre (units) and units per screen pixel */
+#define GARAGE_BAYS 6
+    int garage_open, bay, angle, preview, current_set, condition;
+    u16 bays[GARAGE_BAYS];
+    u16 tune;
+    int tuning, category;
+    const char *part, *option, *effect;
 } GameHud;
 void hud_draw(u16 *fb);
 int hud_map_span(void);                          /* the map's width (units) and its first unit */
