@@ -610,7 +610,10 @@ static const char *const garage_names[CAR_NSETS] = {
     "PONY COUPE", "MINIVAN", "TWO-TONE GT", "WIDEBODY COUPE", "CLASSIC COUPE", "DELIVERY VAN",
     "TACTICAL VAN", "CLASSIC MUSCLE", "AMBULANCE", "SPORT HARDTOP", "TOURING COUPE",
     "MID-ENGINE SPORT", "CLASSIC WEDGE", "PANEL VAN", "TRACK SUPERCAR", "ROADSTER",
-    "HYBRID HATCH", "REAR-ENGINE GT", "BOX AMBULANCE", "TOURING GT", "RETRO PATROL", "HIGHWAY PATROL"
+    "HYBRID HATCH", "REAR-ENGINE GT", "BOX AMBULANCE", "TOURING GT", "RETRO PATROL", "HIGHWAY PATROL",
+#define VEHICLE(id, name, ...) [id / CAR_SET_FRAMES] = name,
+#include "borough.inc"
+#undef VEHICLE
 };
 
 /* The garage uses the fleet's full-resolution column data, including the

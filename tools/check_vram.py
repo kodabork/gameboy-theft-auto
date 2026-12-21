@@ -17,5 +17,5 @@ def check(lines):
 
 if __name__ == '__main__':
     command = ['llvm-objdump', '-d', '--section=.fast0', '--section=.fast1',
-               '--section=.fast2', sys.argv[1]]
+               '--section=.fast2', '--section=.fast3', sys.argv[1]]
     check(subprocess.check_output(command, text=True).splitlines())

@@ -2196,17 +2196,18 @@ static FAST_CODE(1) __attribute__((THUMB_FN)) const u8 *chase_pose(int frame, in
     const u32 *index = (const u32 *)chase_data;
     const u8 *p;
     unsigned angle = (frame & 0x7fff) - 33;
-    if (angle < 3 && (unsigned)(height-32) < 8 && (unsigned)(z-112) < 14) {
+    if (angle < 3 && (unsigned)(height-32) < 3 && (unsigned)(z-112) < 13) {
         /* Five near-rear headings per height, including mirrored turns.
            The camera's height is relative to the car's own ground. */
         if (frame & 0x8000) {
             if (!angle) return 0;
             angle += 2;
         }
-        unsigned k = ((height-32)*5 + angle)*14 + (z-112);
-        p = chase_data + index[CAR_NSETS+k];
+        unsigned k = ((height-32)*5 + angle)*13 + (z-112);
+        p = chase_data + index[39+k];
     } else {
-        if ((unsigned)frame >= CAR_NSETS*CAR_SET_FRAMES) return 0;
+        /* Only the original cars have cached projections. */
+        if ((unsigned)frame >= 39*CAR_SET_FRAMES) return 0;
         /* Exact division by 100 for frame indices 0..3899. */
         unsigned set = (unsigned)frame * 41944 >> 22;
         const u8 *poses = chase_data + index[set];

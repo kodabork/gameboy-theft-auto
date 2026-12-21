@@ -331,7 +331,9 @@ FAST_CODE(0) static int nav_nearest_seg(int x, int y, int skip_hw)
     return best;
 }
 /* back on the network at the road nearest the car, going the way the car faces */
-static void nav_rejoin(Car *c)
+/* A ROM call separates update_traffic (upper VRAM) from nav_nearest_seg
+   (lower VRAM). Inlining this path can freeze mGBA on a road rejoin. */
+static __attribute__((noinline)) void nav_rejoin(Car *c)
 {
     int x = c->x >> 8, y = c->y >> 8, si = nav_nearest_seg(x, y, 0);
     if (si < 0) return;
@@ -542,7 +544,13 @@ static void traffic_rejoin(Car *c)
     }
     lane_point(c->dir, c->road, c->cross, &c->tx, &c->ty);
 }
-FAST_CODE(3) static __attribute__((noinline)) void update_traffic(int i, int dt, int nearp)
+/* Keep the traffic loop within the 4 KiB VRAM code bank. */
+#ifdef __clang__
+#define TRAFFIC_SIZE __attribute__((minsize))
+#else
+#define TRAFFIC_SIZE
+#endif
+FAST_CODE(3) static __attribute__((noinline)) TRAFFIC_SIZE void update_traffic(int i, int dt, int nearp)
 {
     Car *c = &cars[i];
     int x = c->x >> 8, y = c->y >> 8;
@@ -642,7 +650,7 @@ static int active_police(void)
 
 /* Traffic vehicles: every civilian vehicle at least once, everyday ones more often. A traffic car
    picks a new one each time it respawns out of sight, so the whole fleet turns up on the road. */
-static const u16 traffic_models[64] = {
+static const u16 traffic_models[] = {
     CAR_COUPE_BLUE, CAR_COUPE_BLACK, CAR_MUSCLE_ORANGE, CAR_MUSCLE_SILVER, CAR_HATCH_LIME, CAR_HATCH_WHITE,
     CAR_SUPER_RED, CAR_SUPER_YELLOW, CAR_SEDAN_SILVER, CAR_SEDAN_BLUE, CAR_TAXI, CAR_SUV_BLACK,
     CAR_SUV_WHITE, CAR_HATCH5_RED, CAR_HATCH5_GREEN, CAR_PICKUP_WHITE, CAR_PICKUP_BLUE, CAR_VAN_WHITE,
@@ -653,8 +661,19 @@ static const u16 traffic_models[64] = {
     CAR_SEDAN_SILVER, CAR_SEDAN_SILVER, CAR_SEDAN_SILVER, CAR_SEDAN80, CAR_SEDAN80, CAR_SEDAN80,
     CAR_SEDAN_BLUE, CAR_SEDAN_BLUE, CAR_MINIVAN_SILVER, CAR_MINIVAN_SILVER, CAR_PICKUP_WHITE, CAR_PICKUP_WHITE,
     CAR_VAN_WHITE, CAR_VAN_WHITE, CAR_SUV_BLACK, CAR_SUV_BLACK, CAR_HATCH_WHITE, CAR_TAXI90,
-    CAR_SUV_WHITE, CAR_SEDAN00, CAR_SUV00, CAR_WAGON00 };
-static u16 traffic_model(void) { return traffic_models[rnd() & 63]; }
+    CAR_SUV_WHITE, CAR_SEDAN00, CAR_SUV00, CAR_WAGON00,
+#define VEHICLE(id, name, ...) id,
+#include "borough.inc"
+#undef VEHICLE
+};
+static u16 random_model(const u16 *models, unsigned count)
+{
+    return models[((rnd() & 65535u) * count) >> 16];
+}
+static u16 traffic_model(void)
+{
+    return random_model(traffic_models, sizeof traffic_models / sizeof traffic_models[0]);
+}
 
 static void spawn_police(void)
 {
@@ -732,6 +751,9 @@ static const Handling handling[CAR_NSETS] = {     /* the owner's fleet (tools/fl
     /* 36 touring supercar     */ { 67, 140, 34, 12, 9, 46, 15, 18, 17 },
     /* 37 retro patrol coupe   */ { 58, 100, 30, 10, 7, 46, 15, 17, 16 },
     /* 38 highway patrol sedan */ { 60, 104, 30, 10, 7, 48, 16, 20, 14 },
+#define VEHICLE(id, name, ...) [id / CAR_SET_FRAMES] = { __VA_ARGS__ },
+#include "borough.inc"
+#undef VEHICLE
 };
 static int car_set_of(int model);
 /* police cars: two patrol sedans and, now and then, the retro patrol coupe (in the CAR_LIMO slot) */
@@ -3793,7 +3815,7 @@ static void respawn_player(void)
 /* ------------------------------------------------------------ init */
 /* Parked cars: a fixed pool of slots that follows the player. A parked car that is left far
    behind (and nobody is using) is moved to a free kerb 80-140 m ahead of you, out of sight. */
-static const u16 park_models[64] = {
+static const u16 park_models[] = {
     CAR_COUPE_BLUE, CAR_COUPE_BLACK, CAR_MUSCLE_ORANGE, CAR_MUSCLE_SILVER, CAR_HATCH_LIME, CAR_HATCH_WHITE,
     CAR_SUPER_RED, CAR_SUPER_YELLOW, CAR_SEDAN_SILVER, CAR_SEDAN_BLUE, CAR_TAXI, CAR_SUV_BLACK,
     CAR_SUV_WHITE, CAR_HATCH5_RED, CAR_HATCH5_GREEN, CAR_PICKUP_WHITE, CAR_PICKUP_BLUE, CAR_VAN_WHITE,
@@ -3804,7 +3826,11 @@ static const u16 park_models[64] = {
     CAR_SUV90, CAR_MINIVAN_SILVER, CAR_MINIVAN90, CAR_PICKUP_WHITE, CAR_PICKUP00, CAR_HATCH_WHITE,
     CAR_HATCH5_RED, CAR_HATCH5_GREEN, CAR_WAGON00, CAR_WAGON_BROWN, CAR_TAXI, CAR_TAXI90,
     CAR_VAN_WHITE, CAR_COUPE_BLACK, CAR_MUSCLE_ORANGE, CAR_MUSCLE_SILVER, CAR_SUPER_RED, CAR_SUPER_YELLOW,
-    CAR_TUNER_GREEN, CAR_LUXURY_BLACK, CAR_WEDGE80, CAR_CLASSIC_PICKUP };
+    CAR_TUNER_GREEN, CAR_LUXURY_BLACK, CAR_WEDGE80, CAR_CLASSIC_PICKUP,
+#define VEHICLE(id, name, ...) id,
+#include "borough.inc"
+#undef VEHICLE
+};
 static int park_spot(Car *c, int dmin, int dmax)
 {
 #ifdef NEWMAP
@@ -3830,7 +3856,7 @@ static int park_spot(Car *c, int dmin, int dmax)
         if (busy) continue;
         int a = iatan2(sg->ty, sg->tx);
         c->x = Q8(x); c->y = Q8(y); c->head = Q8(side > 0 ? (a + 2048) & 4095 : a);   /* parked facing that side's traffic */
-        c->mods = 0; c->model = park_models[rnd() & 63]; c->ai = AI_NONE; c->speed = 0; c->vx = c->vy = 0; c->active = 1; c->police = 0;
+        c->mods = 0; c->model = random_model(park_models, sizeof park_models / sizeof park_models[0]); c->ai = AI_NONE; c->speed = 0; c->vx = c->vy = 0; c->active = 1; c->police = 0;
         c->kx = c->ky = c->spin = 0; c->dmg = 0; c->burn = 0;
         return 1;
     }
@@ -3853,7 +3879,7 @@ static int park_spot(Car *c, int dmin, int dmax)
         if (busy) continue;
         c->x = Q8(x); c->y = Q8(y);
         if (axis == 0) c->head = Q8(side < 0 ? 0 : 2048); else c->head = Q8(side > 0 ? 1024 : 3072);
-        c->mods = 0; c->model = park_models[rnd() & 63]; c->ai = AI_NONE; c->speed = 0; c->vx = c->vy = 0; c->active = 1; c->police = 0;
+        c->mods = 0; c->model = random_model(park_models, sizeof park_models / sizeof park_models[0]); c->ai = AI_NONE; c->speed = 0; c->vx = c->vy = 0; c->active = 1; c->police = 0;
         c->kx = c->ky = c->spin = 0; c->dmg = 0; c->burn = 0;
         return 1;
     }
@@ -4073,13 +4099,15 @@ static void club_read(void)
     for (unsigned i = 0; i < sizeof cst; i++) b[i] = SRAM_B(CLUB_AT + i);
     if (cst.magic != CLUB_MAGIC || cst.sum != (u32)cst.tips * 31u + (u32)cst.dances * 7u + 0x5A5Au) cst.magic = 0, cst.tips = 0, cst.dances = 0;
 }
-/* Optional save extension. Each bay packs set+1 in six bits and damage
-   in ten. An old save, bad checksum or mismatched main slot loads empty. */
+/* Each bay stores 10 damage bits and a seven-bit model number. Keep the
+   original SRAM layout by carrying bit 16 of each bay in the record tag.
+   Garages with only the original cars retain the original tag and checksum. */
 #define GARAGE_AT 464
 #define GARAGE_MAGIC 0x31475247u
-typedef struct { u32 magic, owner; u16 bay[GARAGE_BAYS]; u32 sum; } Garage;
-_Static_assert(CLUB_AT + sizeof cst <= GARAGE_AT && GARAGE_AT + sizeof(Garage) <= 512, "garage SRAM");
-_Static_assert(CAR_NSETS < 64 && CAR_FIRE < 1024, "garage encoding");
+typedef struct { u32 magic, owner; u16 bay[GARAGE_BAYS]; u32 sum; } GarageDisk;
+typedef struct { u32 owner, bay[GARAGE_BAYS], sum; } Garage;
+_Static_assert(CLUB_AT + sizeof cst <= GARAGE_AT && GARAGE_AT + sizeof(GarageDisk) <= 512, "garage SRAM");
+_Static_assert(GARAGE_BAYS <= 6 && CAR_NSETS < 128 && CAR_FIRE < 1024, "garage encoding");
 EWRAM_BSS static Garage garage;
 /* Four paint bits followed by two bits per category. The same bit positions are used by
    drive(), custom_pixels() and the independent tuning save record. */
@@ -4131,7 +4159,7 @@ static void tune_menu(GameHud *h, u16 *target, u16 pressed)
 
 /* Keep Test 09 garage records byte compatible. This optional extension
    binds the six bay setups and active car to that garage's checksum. */
-#define MOD_AT (GARAGE_AT + sizeof(Garage))
+#define MOD_AT (GARAGE_AT + sizeof(GarageDisk))
 typedef struct { u16 bay[GARAGE_BAYS], driven; u8 version, view; u32 sum; } ModSave;
 _Static_assert(MOD_AT + sizeof(ModSave) <= 512, "garage tuning SRAM");
 EWRAM_BSS static ModSave setups;
@@ -4181,15 +4209,25 @@ static u32 garage_sum(const Garage *g)
 }
 static void garage_write(u32 owner)
 {
-    garage.magic = GARAGE_MAGIC; garage.owner = owner; garage.sum = garage_sum(&garage);
-    const u8 *b = (const u8 *)&garage;
-    for (unsigned i = 0; i < sizeof garage; i++) SRAM_B(GARAGE_AT + i) = b[i];
+    garage.owner = owner;
+    garage.sum = garage_sum(&garage);
+    GarageDisk disk = { .magic = GARAGE_MAGIC, .owner = owner, .sum = garage.sum };
+    for (int i = 0; i < GARAGE_BAYS; i++) {
+        disk.bay[i] = (u16)garage.bay[i];
+        disk.magic ^= (garage.bay[i] >> 16) << i;
+    }
+    for (unsigned i = 0; i < sizeof disk; i++) SRAM_B(GARAGE_AT + i) = ((u8 *)&disk)[i];
 }
 static void garage_read(u32 owner)
 {
-    Garage g;
-    for (unsigned i = 0; i < sizeof g; i++) ((u8 *)&g)[i] = SRAM_B(GARAGE_AT + i);
-    if (g.magic != GARAGE_MAGIC || g.owner != owner || g.sum != garage_sum(&g)) return;
+    GarageDisk disk;
+    for (unsigned i = 0; i < sizeof disk; i++) ((u8 *)&disk)[i] = SRAM_B(GARAGE_AT + i);
+    unsigned high = disk.magic ^ GARAGE_MAGIC;
+    if (high >= (1u << GARAGE_BAYS) || disk.owner != owner) return;
+    Garage g = { .owner = owner, .sum = disk.sum };
+    for (int i = 0; i < GARAGE_BAYS; i++)
+        g.bay[i] = disk.bay[i] | (((high >> i) & 1) << 16);
+    if (g.sum != garage_sum(&g)) return;
     garage.sum = g.sum;
     for (int i = 0; i < GARAGE_BAYS; i++) {
         int set = g.bay[i] >> 10;
@@ -4389,7 +4427,7 @@ static const char *garage_exchange(int bay)
     if (reason) return reason;
     int slot = pl.in_car;
     u16 outgoing_mods = slot < 0 ? 0 : cars[slot].mods;
-    u16 incoming = garage.bay[bay], outgoing = 0;
+    u32 incoming = garage.bay[bay], outgoing = 0;
     if (slot >= 0) outgoing = ((car_set_of(cars[slot].model)+1) << 10) | cars[slot].dmg;
     if (!incoming) {
         if (!outgoing) return "DRIVE A CAR TO STORE IT";
@@ -4777,7 +4815,7 @@ static VIEW_CODE void nearby_lists(int pbx, int pby)
 }
 
 /* every car's driving for this frame (the car loop of game_update): Thumb in VRAM */
-FAST_CODE(3) static void update_cars(u16 keys, int dt, int pbx, int pby, u16 *mdt)
+FAST_CODE(3) static TRAFFIC_SIZE void update_cars(u16 keys, int dt, int pbx, int pby, u16 *mdt)
 {
     for (int i = 0; i < ncars; i++) {
         mdt[i] = 0;

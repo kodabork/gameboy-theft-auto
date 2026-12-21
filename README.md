@@ -40,20 +40,35 @@ Building visibility and wall projection skip redundant calculations.
 
 ### Cars
 
-All 39 cars use the original model shading, darker glass and solid contact
+The playable fleet now has **69 vehicles**. Look for the 30 Borough
+Collection cars in traffic and parked along the curb. You can drive,
+customize and store each one. The starter AE86 is still white. Back up
+your save before upgrading. The new build reads older garages, but
+older versions cannot read garages holding cars 64–69.
+
+The new models are built from original geometry in `tools/borough.py`.
+The build packs 17 near and 9 distant views per car, sharing adjacent
+headings and elevations across the engine’s 100 frame slots. The other
+side uses the engine’s normal mirror flag. The geometry, paint masks,
+dimensions, lamp positions and handling data are generated together.
+After building, run `python3 tools/fleet_sheet.py` with LLVM and DejaVu
+fonts installed to preview the cartridge sprites in `build/Borough-Collection.png`.
+
+The original 39 cars use the original model shading, darker glass and solid contact
 shadows. The sprite builder suppresses isolated paint speckles and trims
 stray pixels from the compact minivan. The AE86 keeps its white body and
 black trim. The widebody coupe uses the original blue-grey paint and has
 its wing supports restored. Its full model replacement is still pending.
 
-The Close camera uses 802 precomputed projections. All cars have straight
-rear views, and the starter car has additional views for hills and turns.
+The Close camera caches 438 projections for the original 39 cars.
+The starter car gets additional views for common slopes and turns.
+The 30 additions use the regular sprite renderer at every distance.
 When the angle, depth, relative height or visibility does not match, the
 normal sprite renderer takes over. Cosmetic upgrades also use that path.
 The build checks each encoded projection against its source on a solid
 background.
 
-### Driving performance
+### Driving performance before the fleet expansion
 
 The five daytime drives in Close averaged **30.14 FPS** over 600 frames,
 up from 30.01 FPS. They used 1,189 refreshes, down from 1,194. Of those
@@ -88,9 +103,9 @@ excluded from the five-route average. Use the route name with
 | Gull Island at dusk | `dusk` | 29.94 |
 | City at night | `night` | 27.91 |
 
-The retail ROM occupies **29,110,416 bytes**, down by 2,761,236 bytes.
+The 69-car retail build measured **29,965,544 bytes**.
 The default build omits the old grid map’s radar, lane tables and
-coastline data. The current map, sprites and textures are unchanged.
+coastline data.
 The build rejects padded images of 30,000,000 bytes or more.
 
 The texture generator omits fine mip levels beyond their fog range. At

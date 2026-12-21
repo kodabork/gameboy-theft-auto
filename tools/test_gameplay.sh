@@ -34,3 +34,4 @@ cd ../build
 ./street_test kits
 ./street_test boost
 ./street_test longrun
+./street_test fleet

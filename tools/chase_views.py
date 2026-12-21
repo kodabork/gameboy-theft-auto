@@ -88,7 +88,7 @@ def generate(src,raw,dest):
     # steering angles. Layout matches chase_pose in render.c.
     angles = (33,34,35,34|0x8000,35|0x8000)
     grid = len(cars)*4
-    blob = bytearray(grid + 8*len(angles)*14*4)
+    blob = bytearray(grid + 3*len(angles)*13*4)
     offsets = {}
 
     def add(index, z, height, flip=False):
@@ -126,9 +126,9 @@ def generate(src,raw,dest):
             address = add(i*100+pose,z,ht)
             struct.pack_into('<I',blob,base+4+k*4,address | (pose<<24))
 
-    for height in range(32,40):
+    for height in range(32,35):
         for pose in angles:
-            for z in range(112,126):
+            for z in range(112,125):
                 address = add(pose & 0x7fff,z,height,bool(pose & 0x8000))
                 struct.pack_into('<I',blob,grid,address)
                 grid += 4
