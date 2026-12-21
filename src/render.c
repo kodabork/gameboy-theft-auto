@@ -69,6 +69,12 @@ static inline int fog16(int z)
     int f = z < 480 ? 0 : ((z - 480) * 3) / 170;   /* clean up to 30 m, 48 at FARZ */
     return f > 47 ? 47 : f;
 }
+/* v2.28: clean haze. The four haze levels used to be mixed in a checkerboard of 2-pixel blocks, which made everything past the
+   first block look coarse and kept those walls off the full-width paired texels (wallcol.s takes them only for one level a column) */
+#ifndef FOG_CHECKER
+#define FOG_CHECKER 0
+#endif
+#define FOG_DITHER(i) (FOG_CHECKER ? bayer[i] : 8)
 static inline int fog_pick(int f16, int dither)
 {
     int l = f16 >> 4;
@@ -2387,13 +2393,13 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
         int z = ZK / iz;
         int level = fog16(z);
         for (int p = 0; p < 2; p++) {
-            int even = fog_pick(level, bayer[p]), odd = fog_pick(level, bayer[p | 2]);
+            int even = fog_pick(level, FOG_DITHER(p)), odd = fog_pick(level, FOG_DITHER(p | 2));
             if (i < WALL_FOG_COUNT) wall_fog[i][p] = (u16)((even << 6) | (odd << 14) | (level >= 16));   /* flat hazy walls from 77 m (v2.15; v2.7: 115 m, before: 171 m) */
         }
         for (int p = 0; p < 2; p++) {
             int f = fog16(i * 32 + 16);
-            fogpair[i][p][0] = (u8)(fog_pick(f, bayer[p]) * 2);
-            fogpair[i][p][1] = (u8)(fog_pick(f, bayer[p | 2]) * 2);
+            fogpair[i][p][0] = (u8)(fog_pick(f, FOG_DITHER(p)) * 2);
+            fogpair[i][p][1] = (u8)(fog_pick(f, FOG_DITHER(p | 2)) * 2);
         }
     }
 }
