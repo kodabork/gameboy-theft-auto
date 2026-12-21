@@ -74,6 +74,9 @@ static inline int fog16(int z)
 #ifndef FOG_CHECKER
 #define FOG_CHECKER 0
 #endif
+#ifndef WALL_FLAT
+#define WALL_FLAT 32          /* flat hazy walls from this haze level: 16 = 77 m, 24 = 115 m, 32 = 143 m, 40 = 171 m */
+#endif
 #define FOG_DITHER(i) (FOG_CHECKER ? bayer[i] : 8)
 static inline int fog_pick(int f16, int dither)
 {
@@ -328,67 +331,18 @@ static HILL_FAST s32 wall_occl(int sx0, int sx1, int z0, int z1, int iz0, int iz
 }
 #endif
 
-u16 *texcol(u16 *p, int n, const u8 *ca, const u8 *cb, u32 t, u32 dt);   /* vfill.s */
-static inline u16 *texcol_c(u16 *p, int n, const u8 *ca, const u8 *cb, u32 t, u32 dt)
+#ifdef HOST
+/* rows cr..r1-1 of one facade section whose top edge is at screen y16 (16.16), as wallcol.s .Lpaired */
+static inline u16 *tex_run(u16 *p, int cr, int r1, const TexTile *T, int x, int v, int row, s32 y16, u32 step)
 {
-    for (int i = 0; i < n; i++, p += SCR_W, t += dt) *p = PIX2((i & 1 ? cb : ca)[t >> 16]);
+    if (x < 0) x = 0;
+    const u8 *c = tex_pixels + T->off[v] + 2 * tex_cols[T->w / 20 - 1][row][x];
+    s32 d = (cr << 16) + 32768 - y16; if (d < 0) d = 0;
+    u64 t = (u64)(u32)d * step;
+    for (int n = r1 - cr; n > 0; n--, p += SCR_W, t += (u64)step << 16) { const u8 *q = c + 2 * (t >> 32); *p = q[0] | (q[1] << 8); }
     return p;
 }
-u16 *texcol1(u16 *p, int n, const u8 *c, u32 t, u32 dt);              /* vfill.s: one variant, dt < 1 texel */
-static inline u16 *texcol1_c(u16 *p, int n, const u8 *c, u32 t, u32 dt)
-{
-    const u8 *pair = tex_pixels + TEX_BYTES/3 + 2*(c - tex_pixels);
-#ifdef HOST
-    if (dt < 0x10000) {   /* magnified: the 20 texel/m bank (wallcol.s .Lpaired / .Lpaired2) */
-        const u8 *close = tex_pixels + TEX_BYTES;
-        for (unsigned i = 0; i < sizeof tex_tiles / sizeof tex_tiles[0]; i++) {
-            const TexTile *tile = &tex_tiles[i];
-            int size = tile->w * (tile->h + TEX_PAD);
-            for (int light = 0; light < 2; light++, close += 4*size) {
-                const u8 *base = tex_pixels + tile->off[light*16];
-                if (c >= base && c < base + size) {
-                    pair = close + 4*(c-base);
-                    t *= 2;
-                    dt *= 2;
-                }
-            }
-        }
-    }
 #endif
-    for (int i = 0; i < n; i++, p += SCR_W, t += dt) {
-        const u8 *q = pair + 2*(t >> 16);
-        *p = q[0] | (q[1] << 8);
-    }
-    return p;
-}
-#ifdef HOST
-#define TEXCOL texcol_c
-#define TEXCOL1 texcol1_c
-#else
-#define TEXCOL texcol
-#define TEXCOL1 texcol1
-#endif
-/* texel column x of tile T at this mip, both fog variants; returns the column height in texels */
-static inline __attribute__((always_inline)) int tile_col(const TexTile *T, int x, int mip, int ve, int vo, const u8 **ce, const u8 **co)
-{
-    int hm = T->h >> mip, xm = x >> mip, wm = T->w >> mip;
-    if (xm >= wm) xm = wm - 1;
-    if (xm < 0) xm = 0;
-    const int xo = xm * (hm + TEX_PAD);                                     /* + padding texels */
-    *ce = tex_pixels + T->off[ve] + xo;
-    *co = ve == vo ? *ce : tex_pixels + T->off[vo] + xo;
-    return hm;
-}
-/* rows cr..r1-1 of one facade section whose top edge is at screen y16 (16.16): texel (y - y16) * dvt */
-static inline __attribute__((always_inline)) u16 *tex_run(u16 *p, int cr, int r1, const u8 *ce, const u8 *co, s32 y16, u32 dvt)
-{
-    u32 t = (u32)(((s64)((cr << 16) + 32768 - y16) * dvt) >> 16);
-    if ((s32)t < 0) t = 0;
-    int n = r1 - cr;
-    /* rows that run past the tile (up to TEX_PAD texels) read the padding copies of texel hm - 1 */
-    if (ce == co && dvt < 0x10000) return TEXCOL1(p, n, ce, t, dvt);
-    return TEXCOL(p, n, (cr & 1) ? co : ce, (cr & 1) ? ce : co, t, dvt);
-}
 /* the textured part of one wall column: parapet, storeys and ground floor (rows rs..re) */
 #ifdef HOST
 typedef TexStyle WallStyle;
@@ -396,22 +350,16 @@ typedef TexTile WallTile;
 #define wall_styles tex_styles
 #else
 /* Resolve style and mip lookups once. Tiles of the same dimensions share
-   the clamped column offsets. make_photo_textures.py checks the shapes. */
+   the column table (tex_cols). make_photo_textures.py checks the shapes. */
 typedef struct {
-    u32 pair_stride;
-    const u16 (*columns)[128];
     u32 shu;
+    const u16 (*columns)[128];
     const u8 *pixels[32];
-    const u8 *paired[32];
-    const u8 *close_pair[2];
 } WallTile;
 typedef struct { const WallTile *st[4], *gr[8], *co; } WallStyle;
 static EWRAM_BSS WallTile wall_tiles[sizeof tex_tiles / sizeof tex_tiles[0]];
 static EWRAM_BSS WallStyle wall_styles[sizeof tex_styles / sizeof tex_styles[0]];
-static EWRAM_BSS u16 wall_columns[4][4][128];
-_Static_assert(offsetof(WallTile, columns) == 4 && offsetof(WallTile, shu) == 8 &&
-               offsetof(WallTile, pixels) == 12 && offsetof(WallTile, paired) == 140 &&
-               offsetof(WallTile, close_pair) == 268, "wallcol.s tile layout");
+_Static_assert(offsetof(WallTile, columns) == 4 && offsetof(WallTile, shu) == 0 && offsetof(WallTile, pixels) == 8, "wallcol.s tile layout");
 _Static_assert(offsetof(WallStyle, gr) == 16 && offsetof(WallStyle, co) == 48, "wallcol.s style layout");
 #endif
 typedef struct { const WallStyle *TS; int H, camh, seed; int bay, shu, kmax; const WallTile *Tst; int gb; const WallTile *Tgr; } WallK;   /* bay..Tst: storey tile of the last bay */
@@ -420,11 +368,10 @@ _Static_assert(offsetof(WallK, H) == 4 && offsetof(WallK, bay) == 16 && offsetof
                && HORIZON == 80, "wallcol.s");
 void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt0, int mv, int tu);   /* wallcol.s */
 #else
-static __attribute__((noinline)) void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt, u32 dvt0, int mv, int tu)
+static __attribute__((noinline)) void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt, u32 dvt0, int v, int row, int tu)
 {
     const TexStyle *TS = K->TS;
     const int H = K->H, camh = K->camh, seed = K->seed;
-    const int mip = mv & 15, ve = (mv >> 4) & 255, vo = mv >> 12;
     int cr = rs;
         const s32 hz16 = HORIZON << 16;
         #define MODW(x, T) ((x) - (int)(((u32)(x) * (T)->rw) >> 20) * (T)->w)
@@ -432,8 +379,8 @@ static __attribute__((noinline)) void tex_column(WallK *K, u16 *p, int rs, int r
             const TexTile *T = &tex_tiles[TS->co];
             int r1 = HORIZON - ((((H - 16) - camh) * izc) >> 16); if (r1 > re + 1) r1 = re + 1;
             if (r1 > cr) {
-                const u8 *ce, *co; tile_col(T, MODW(tu, T), mip, ve, vo, &ce, &co);
-                p = tex_run(p, cr, r1, ce, co, hz16 - (H - camh) * izc, dvt);
+                const int tx = MODW(tu, T);
+                p = tex_run(p, cr, r1, T, tx, v, row, hz16 - (H - camh) * izc, dvt);
                 cr = r1;
             }
         }
@@ -454,14 +401,14 @@ static __attribute__((noinline)) void tex_column(WallK *K, u16 *p, int rs, int r
                 if (hcr >= 64 && k1 + 1 < k) k = k1 + 1;
             }
             if (k >= 0) {
-                const u8 *ce, *co; tile_col(T, MODW(tu, T), mip, ve, vo, &ce, &co);
+                const int tx = MODW(tu, T);
                 const s32 step = shu * izc;
                 s32 pb = (64 + k * shu - camh) * izc;                 /* (bottom of storey k - camh) * izc */
                 for (; k >= 0 && cr <= re; k--, pb -= step) {
                     int r1 = HORIZON - (pb >> 16);
                     if (r1 <= cr) continue;
                     if (r1 > re + 1) r1 = re + 1;
-                    p = tex_run(p, cr, r1, ce, co, hz16 - (pb + step), dvt);
+                    p = tex_run(p, cr, r1, T, tx, v, row, hz16 - (pb + step), dvt);
                     cr = r1;
                 }
             }
@@ -471,8 +418,7 @@ static __attribute__((noinline)) void tex_column(WallK *K, u16 *p, int rs, int r
                 const TexTile *G = K->Tgr;
                 int r1 = HORIZON - (((0 - camh) * izc) >> 16); if (r1 > re + 1) r1 = re + 1;
                 if (r1 > cr) {
-                    const u8 *ce, *co; tile_col(G, tu - gb * 60, mip, ve, vo, &ce, &co);
-                    p = tex_run(p, cr, r1, ce, co, hz16 - (64 - camh) * izc, dvt);
+                    p = tex_run(p, cr, r1, G, tu - gb * 60, v, row, hz16 - (64 - camh) * izc, dvt);
                     cr = r1;
                 }
             }
@@ -630,18 +576,14 @@ static __attribute__((noinline)) void draw_wall(int x0, int z0, int u0, int x1, 
 #ifndef HOST
         tex_column(&K, col + rs * SCR_W, rs, re, izc, dvt, fog | (light * 0x10100), (u * 5) >> 3);
 #else
-        /* The far endpoint clamp can underestimate depth on the last
-           column of a grazing wall. Sample its actual depth if that
-           would select a mip finer than the fog bank supports. */
-        unsigned levels = (fog | (fog >> 8)) & 0xc0;
-        if (levels && dvt < ((levels & 128) ? 131074u : 65537u))
-            dvt = 2684354560u / (u32)izc;
-        const u32 dvt0 = dvt;
-        int mip = (dvt > 0x10000) + ((dvt >> 1) > 0x10000) + ((dvt >> 2) > 0x10000);
-        dvt >>= mip;
-        /* Each variant has a two-bit mip, two-bit fog and one light bit. */
-        const unsigned variants = fog | (light << 8) | (light << 16) | (mip * 0x1011);
-        tex_column(&K, col + rs * SCR_W, rs, re, izc, dvt, dvt0, variants, (u * 5) >> 3);
+        /* wallcol.s .Lchoose: the vertical mip from texels a row, the horizontal level from texels a column */
+        const int fl = fog >> 6 & 3; int du4 = ub - ua; if (du4 < 0) du4 = -du4;
+        if (fl && dvt < 65537u) dvt = 2684354560u / (u32)izc;      /* a grazing wall's clamped end: its actual depth */
+        const u32 dvt0 = dvt; int mip = 0;
+        if (dvt <= 0x10000 && !fl) { if (dvt == 0x10000) dvt--; dvt <<= 1; }
+        else { mip = 1 + ((dvt >> 1) > 0x10000) + ((dvt >> 2) > 0x10000); dvt >>= mip; }
+        const int du = du4 >> mip, row = mip * 4 + (du >= 10) + (du >= 22) + (du >= 44);
+        tex_column(&K, col + rs * SCR_W, rs, re, izc, dvt, dvt0, (light * 4 + fl) * 4 + mip, row, (u * 5) >> 3);
 #endif
     }
 #endif
@@ -2286,29 +2228,11 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
     init_lights();
 
 #ifndef HOST
-    const u8 *close = tex_pixels + TEX_BYTES;
     for (unsigned i = 0; i < sizeof tex_tiles / sizeof tex_tiles[0]; i++) {
         const TexTile *t = tex_tiles + i;
         WallTile *w = wall_tiles + i;
-        w->pair_stride = 2 * (t->h + TEX_PAD);
-        for (int light = 0; light < 2; light++) {
-            w->close_pair[light] = close;
-            close += 2 * w->pair_stride * t->w;
-        }
-        for (int v = 0; v < 32; v++)
-            w->paired[v] = tex_pixels + TEX_BYTES/3 + 2*t->off[v];
         w->shu = t->h * 8 / 5;
-        u16 (*columns)[128] = wall_columns[t->w / 20 - 1];
-        w->columns = columns;
-        if (!columns[0][1]) {
-            for (int m = 0; m < 4; m++) {
-                int width = t->w >> m, stride = (t->h >> m) + TEX_PAD;
-                for (int x = 0; x < 128; x++) {
-                    int u = x >> m;
-                    columns[m][x] = (u < width ? u : width - 1) * stride;
-                }
-            }
-        }
+        w->columns = tex_cols[t->w / 20 - 1];
         for (int v = 0; v < 32; v++) w->pixels[v] = tex_pixels + t->off[v];
     }
     for (unsigned i = 0; i < sizeof tex_styles / sizeof tex_styles[0]; i++) {
@@ -2394,7 +2318,7 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
         int level = fog16(z);
         for (int p = 0; p < 2; p++) {
             int even = fog_pick(level, FOG_DITHER(p)), odd = fog_pick(level, FOG_DITHER(p | 2));
-            if (i < WALL_FOG_COUNT) wall_fog[i][p] = (u16)((even << 6) | (odd << 14) | (level >= 16));   /* flat hazy walls from 77 m (v2.15; v2.7: 115 m, before: 171 m) */
+            if (i < WALL_FOG_COUNT) wall_fog[i][p] = (u16)((even << 6) | (odd << 14) | (level >= WALL_FLAT));
         }
         for (int p = 0; p < 2; p++) {
             int f = fog16(i * 32 + 16);

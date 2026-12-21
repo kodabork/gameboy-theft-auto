@@ -3,7 +3,7 @@
 @ storey edge, first texel, which loop) costs a few instructions and the texel loops run inline.
 @ void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt0, int mv, int tu)
 @ WallK: TS 0, H 4, camh 8, seed 12, bay 16, shu 20, kmax 24, Tst 28, gb 32, Tgr 36 (pinned in render.c)
-@ WallTile: pair stride 0, columns 4, shu 8, pixel pointers 12, paired 140. WallStyle: st[4] 0, gr[8] 16, co 48.
+@ WallTile: shu 0, columns 4, pixel pointers 8. WallStyle: st[4] 0, gr[8] 16, co 48.
     .syntax unified
     .section .iwram, "ax", %progbits
     .arm
@@ -15,24 +15,17 @@
     .equ MV, 52
     .equ TU, 56
 
-@ ---- texel column x of tile r0 at this mip, both fog variants: r1 x -> r2 ce, r3 co (clobbers r0, r1, r12)
-    .macro tile_columns
-    and     r3, r12, #3               @ mip
-    ldr     r2, [r0, #4]
-    add     r2, r2, r3, lsl #8
-    cmp     r1, #0
-    movlt   r1, #0
+@ ---- first texel pair of column x of tile r0: r1 x, r12 MV -> r2 (clobbers r1, r3)
+@ MV: pointer's offset in WallTile | column table row << 20
+    .macro tile_addr
+    mov     r2, r12, lsl #20
+    ldr     r3, [r0, #4]
+    ldr     r2, [r0, r2, lsr #20]
+    add     r3, r3, r12, lsr #12
+    bic     r1, r1, r1, asr #31
+    add     r3, r3, r1, lsl #1
+    ldrh    r1, [r3]
     add     r2, r2, r1, lsl #1
-    ldrh    r3, [r2]
-    mov     r1, r12, lsr #12
-    and     r12, r12, #0xff0
-    add     r0, r0, #12
-    ldr     r2, [r0, r12, lsr #2]
-    add     r2, r2, r3
-    cmp     r12, r1, lsl #4
-    ldrne   r1, [r0, r1, lsl #2]
-    addne   r3, r3, r1
-    moveq   r3, r2
     .endm
 
     .ifndef NEWMAP
@@ -47,6 +40,7 @@ tex_column:
     str     r3, [sp, #RE1]
     add     r12, sp, #IZC
     ldmia   r12, {r5,r6,r8,r9}        @ izc, dvt0, variants, tu
+    mov     r4, #0
     b       .Lchoose
     .endif
 
@@ -62,7 +56,9 @@ tex_interpolate:
     str     r3, [sp,#RE1]
     add     r12, sp, #IZC+16
     ldmia   r12, {r1,r2,r6,r9}         @ ua, ub, dva, dvb
-    sub     r2, r2, r1
+    subs    r2, r2, r1
+    mov     r4, r2                      @ r4 units along the wall over 4 columns
+    rsbmi   r4, r4, #0
     mul     lr, r2, r0
     add     r2, r1, lr, asr #2
     ldr     lr, [sp,#IZC+96+20]        @ L
@@ -81,23 +77,28 @@ tex_interpolate:
 .Lchoose:
     cmp     r6, #0x10000
     bhi     .Lmips
-    @ No fogged variant stores mip zero.
-    orr     r12, r8, r8, lsr #8
-    tst     r12, #0xc0
+    tst     r8, #0xc0                   @ no fogged variant stores mip zero
     bne     .Lcorrect
+    @ Magnified (at most one texel a row): the 20 texel/m bank. DVT0 stays for the
+    @ wall's geometry, only the scan step doubles (1..2 texels: .Lpaired2).
     cmp     r6, #0x10000
-    beq     .Lbase
-    @ Negative byte offset selects a full-resolution paired column.
-    @ Magnified (under one texel a row): use the double-height pair bank (20 texels/m).
-    @ Keep DVT0 unchanged for wall geometry and double only the scan step; a doubled
-    @ step of one texel or more goes through .Lpaired2.
-    cmp     r6, #0x10000
-    movlo   r6, r6, lsl #1
-    movlo   r8, r8, lsr #14
-    movhs   r8, r8, lsr #10
-    rsb     r8, r8, #0
-    sublo   r8, r8, #268
-    subhs   r8, r8, #140
+    subeq   r6, r6, #1
+    mov     r6, r6, lsl #1
+    and     r8, r8, #0x100              @ light: pointer 0 or 16
+    mov     r8, r8, lsr #2
+    add     r8, r8, #8
+    mov     r12, #0
+.Lhoriz:
+    @ horizontal level: 10/22/44 units over 4 columns = 1.6/3.4/6.9 texels a column
+    mov     r1, r4, lsr r12
+    mov     r12, r12, lsl #2
+    cmp     r1, #10
+    addhs   r12, r12, #1
+    cmp     r1, #22
+    addhs   r12, r12, #1
+    cmp     r1, #44
+    addhs   r12, r12, #1
+    orr     r8, r8, r12, lsl #20
 .Lsetmv:
     str     r8, [sp, #MV]
 .Lbase:
@@ -146,7 +147,7 @@ tex_interpolate:
     mov     r3, r3, lsr #30
     ldr     r0, [r0, r3, lsl #2]        @ TS->st
     str     r0, [r7, #28]
-    ldr     r1, [r0, #8]                @ shu
+    ldr     r1, [r0]                    @ shu
     str     r1, [r7, #20]
     ldr     r2, [r7, #4]
     sub     r2, r2, #80
@@ -195,15 +196,9 @@ tex_interpolate:
     add     r1, r1, r1, lsl #2
     sub     r1, r8, r1, lsl #3
     ldr     r12, [sp,#MV]
-    cmp     r12, #0
-    bpl     .Lstore_general
     str     r7, [sp,#4]
-    ldr     r2, [r0,-r12]
-    ldr     r3, [r0]
-    cmn     r12, #256
-    movlt   r3, r3, lsl #1             @ close pair offsets -268 / -272
-    bic     r1, r1, r1, asr #31
-    mla     r7, r3, r1, r2
+    tile_addr
+    mov     r7, r2
     ldr     r8, [sp, #RE1]
 .Lnear:
     mov     r0, #80
@@ -294,9 +289,6 @@ tex_interpolate:
     mov     r6, r6, lsr #1
     cmp     r6, #0x10000
     bhi     .Lhigher
-    tst     r8, #0x80
-    tsteq   r8, #0x8000
-    bne     .Lcorrect
     b       .Lvariant
 .Lhigher:
     mov     r6, r6, lsr #1
@@ -305,98 +297,11 @@ tex_interpolate:
     movhi   r12, #3
     movhi   r6, r6, lsr #1
 .Lvariant:
-    mov     r0, r8, lsr #12
-    and     r1, r8, #0xff0
-    cmp     r1, r0, lsl #4
-    bne     .Lmixed
-    cmp     r6, #0x10000
-    blo     .Ltestpair
-.Lmixed:
-    orr     r8, r8, r12
-    orr     r8, r8, r12, lsl #4
-    orr     r8, r8, r12, lsl #12
-    b       .Lsetmv
-.Ltestpair:
-    @ Bit 10 tags a paired mip. Low ten bits select the column
-    @ table row. Upper bits hold the paired pointer byte offset.
-    add     r0, r0, r12
-    add     r0, r0, #35
-    mov     r8, r0, lsl #14
-    orr     r8, r8, r12, lsl #8
-    orr     r8, r8, #1024
-    b       .Lsetmv
-    .macro mip_pair
-    ldr     r2, [r0,r12,lsr #12]
-    ldr     r3, [r0,#4]
-    and     r12, r12, #0x300
-    add     r3, r3, r12
-    bic     r1, r1, r1, asr #31
-    add     r3, r3, r1, lsl #1
-    ldrh    r1, [r3]
-    .endm
-.Lstore_general:
-    tst     r12, #1024
-    beq     .Lstore_mixed
-    mip_pair
-    str     r7, [sp,#4]
-    add     r7, r2, r1, lsl #1
-    ldr     r8, [sp,#RE1]
-    b       .Lnear
-.Lstore_mixed:
-    tile_columns
-.Lgeneral:
-    @ Keep both fog columns across storeys. The loop ends on an odd
-    @ row if the exclusive end is even, just as in .Lrunm below.
-    str     r7, [sp, #4]
-    mov     r7, r2
-    mov     r8, r3
-.Lsloop:
-    mov     r0, #80
-    sub     r0, r0, r5, asr #16
-    cmp     r0, r10
-    ble     .Lsnext
-    ldr     lr, [sp, #RE1]
-    cmp     r0, lr
-    movgt   r0, lr
-    add     r2, r5, r9
-    sub     r2, r2, #0x500000
-    add     r2, r2, #32768
-    add     r2, r2, r10, lsl #16
-    smull   r1, r3, r2, r6
-    mov     r1, r1, lsr #16
-    orrs    r1, r1, r3, lsl #16
-    movmi   r1, #0
-    sub     r12, r0, r10
-    mov     r10, r0
-    tst     r0, #1
-    moveq   r2, r7
-    movne   r2, r8
-    moveq   r3, r8
-    movne   r3, r7
-    rsb     r0, r12, #0
-    and     r0, r0, #7
-    add     r0, r0, r0, lsl #1
-    add     pc, pc, r0, lsl #2
-    nop
-1:
-    .rept 4
-    ldrb    r0, [r2, r1, lsr #16]
-    add     r1, r1, r6
-    strb    r0, [r11], #240
-    ldrb    r0, [r3, r1, lsr #16]
-    add     r1, r1, r6
-    strb    r0, [r11], #240
-    .endr
-    subs    r12, r12, #8
-    bgt     1b
-    cmp     r10, lr
-    bge     .Ldone
-.Lsnext:
-    sub     r5, r5, r9
-    subs    r4, r4, #1
-    bge     .Lsloop
-    ldr     r7, [sp, #4]
-    ldr     r8, [sp, #TU]
+    mov     r0, r8, lsr #12             @ light * 16 | fog * 4 | mip
+    orr     r0, r0, r12
+    mov     r8, r0, lsl #2
+    add     r8, r8, #8
+    b       .Lhoriz
 @ ---- ground floor, one tile per 60 units
 .Lground:
     ldr     r1, [sp, #RE1]
@@ -438,15 +343,7 @@ tex_interpolate:
 @ r4 = exclusive end, r9 = (section top - camera height) * izc.
 .Ltile_run:
     ldr     r12, [sp,#MV]
-    cmp     r12, #0
-    bpl     .Ltile_slow
-    ldr     r2, [r0,-r12]
-    ldr     r3, [r0]
-    cmn     r12, #256
-    movlt   r3, r3, lsl #1             @ close pair offsets -268 / -272
-    bic     r1, r1, r1, asr #31
-    mla     r2, r3, r1, r2
-.Ltile_start:
+    tile_addr
     add     r1, r9, r10, lsl #16
     sub     r1, r1, #0x500000
     adds    r1, r1, #32768
@@ -458,48 +355,6 @@ tex_interpolate:
     sub     r3, r4, r10
     mov     r10, r4
     b       .Lpaired
-.Ltile_slow:
-    tst     r12, #1024
-    beq     .Ltile_mixed
-    mip_pair
-    add     r2, r2, r1, lsl #1
-    b       .Ltile_start
-.Ltile_mixed:
-    tile_columns
-    add     r1, r9, r10, lsl #16
-    sub     r1, r1, #0x500000
-    add     r1, r1, #32768
-    mov     r9, lr
-    smull   r12, lr, r1, r6
-    mov     r1, r12, lsr #16
-    orrs    r1, r1, lr, lsl #16
-    movmi   r1, #0
-    sub     r0, r4, r10
-    mov     r10, r4
-@ Mixed fog variants. The last row is always from r3 when the
-@ exclusive end is even. This also aligns odd-length first groups.
-.Lrunm:
-    tst     r10, #1
-    movne   r12, r2
-    movne   r2, r3
-    movne   r3, r12
-    rsb     lr, r0, #0
-    and     lr, lr, #7
-    add     lr, lr, lr, lsl #1
-    add     pc, pc, lr, lsl #2
-    nop
-1:
-    .rept 4
-    ldrb    r12, [r2, r1, lsr #16]
-    add     r1, r1, r6
-    strb    r12, [r11], #240
-    ldrb    r12, [r3, r1, lsr #16]
-    add     r1, r1, r6
-    strb    r12, [r11], #240
-    .endr
-    subs    r0, r0, #8
-    bgt     1b
-    bx      r9
     .ltorg
 
 @ Inside-map row, 16.16 texels. Each 1536-pixel scanline is 768

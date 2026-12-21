@@ -288,8 +288,37 @@ for name in ('Facade018A','Facade019A','Facade020A','Facade006'):
     tower_img = Image.open(os.path.join(SRC, name + '.png')).convert('RGB')
     close_tiles.append(np.asarray(tower_img.resize((160,160),Image.LANCZOS),np.float32)[:140]/255)
 
-close_bank = bytearray()
-pairs = bytearray()
+# v2.28: one bank of texel pairs (the two pixels of a wall column), in a vertical mip and four horizontal ones.
+# A wall column is two pixels wide; the renderer picks the horizontal level by how many texels it steps over per
+# column, so windows seen at an angle are averaged instead of skipped, and head-on walls get a true texel a pixel.
+def halfgroups(img, spec, g):
+    """img (h, w, 3) and spec (h, w; palette index or -1 where it has a fixed colour) shrunk to groups of g columns,
+    an even number of them: (rgb, spec)"""
+    h, w = img.shape[:2]; n = max(2, -(-w // g)); n += n & 1
+    out = np.zeros((h, n, 3), np.float32); sp = np.full((h, n), -1, np.int32)
+    for i in range(n):
+        a = min(i * g, w - 1); b = max(a + 1, min((i + 1) * g, w))
+        out[:, i] = np.sqrt((img[:, a:b] ** 2).mean(1))
+        s = spec[:, a:b]; many = (s >= 0).sum(1) * 2 >= (b - a)
+        for y in np.nonzero(many)[0]:
+            v = s[y][s[y] >= 0]; sp[y, i] = np.bincount(v).argmax()
+    if g > 1:                                             # keep some of the window rhythm that averaging washes out
+        smooth = (np.roll(out, 1, 1) + np.roll(out, -1, 1)) * .5
+        out = np.clip(out + .12 * (out - smooth), 0, 1)
+    return out, sp
+def pair_columns(img, spec, g, pad, every=False):
+    rgb, sp = halfgroups(img, spec, g)
+    q = quant(rgb, amp=0); q[sp >= 0] = sp[sp >= 0]
+    if every:                                             # a pair starting at every pixel: (0,1) (1,2) (2,3) ..
+        q = np.stack((q, np.concatenate((q[:, 1:], q[:, -1:]), 1)), 2).reshape(len(q), -1)
+    h, n = q.shape
+    pr = q.reshape(h, n // 2, 2).transpose(1, 0, 2).astype(np.uint8)
+    return np.pad(pr, ((0, 0), (0, pad), (0, 0)), mode='edge').tobytes(), n // 2
+SHAPES = ((20,10),(40,35),(60,40),(80,70))
+def groups(m, lv): return 1 << lv if m == 0 else 1 << (max(lv, 1) - 1)   # columns (of the 20/m bank or the mip) in one pixel
+def level_width(w, m, lv):
+    W = 2 * w if m == 0 else w >> m
+    n = max(2, -(-W // groups(m, lv))); n += n & 1; return n if lv == 1 else n // 2   # level 1: a pair at every pixel
 blob = bytearray(); meta = []; preview = []
 for tile, t in enumerate(tiles):
     ms = mips(t)
@@ -357,37 +386,42 @@ for tile, t in enumerate(tiles):
                         fine[sign2 & (r > .80) & (g > .65)] = SIGN_BASE+1
                         fine[sign2 & (b > .62) & (b > 1.38*r)] = SIGN_BASE+2
                     fine[twice(keep)] = twice(q)[twice(keep)]
-                    fine = fine.reshape(2*h,w,2).transpose(1,0,2).astype(np.uint8)
-                    close_bank += np.pad(fine, ((0,0),(0,2*TEX_PAD),(0,0)), mode='edge').tobytes()
+                    lit_rgb = variant(np.clip(sharp,0,1),l,0)
+                    fspec = np.where((fine == 73) | (fine >= SIGN_BASE), fine, -1)
+                    offs.append(len(blob))
+                    flat = fine.reshape(2*h,w,2).transpose(1,0,2).astype(np.uint8)
+                    blob += np.pad(flat, ((0,0),(0,2*TEX_PAD),(0,0)), mode='edge').tobytes()
+                    for lv in (1, 2, 3):
+                        c_, n_ = pair_columns(lit_rgb, fspec, groups(0, lv), 2*TEX_PAD, lv == 1)
+                        assert n_ == level_width(w, 0, lv); blob += c_
                 if l and fg == 0 and m == 0:
                     preview.append(q)
-                offs.append(len(blob))
+                if m == 0: continue
                 assert q.shape[0] == t.shape[0] >> m and q.shape[1] == t.shape[1] >> m
-                qt = q.T.astype(np.uint8)                              # column-major, one column per row
-                blob += np.concatenate([qt] + [qt[:, -1:]] * TEX_PAD, 1).tobytes()   # + TEX_PAD copies of the last texel
-                # A second, halfword-addressed bank is read by the single-fog
-                # magnification loop. Never interpolate palette IDs or light masks.
-                h, w = q.shape
-                delta = (np.roll(img,-1,1) - np.roll(img,1,1)) * .14
-                if m == 0 and tile < len(detail):
-                    delta = .8*detail[tile] + .2*delta
-                halves = np.stack((img-delta, img+delta), axis=2)
-                pair = quant(variant(halves.reshape(h,w*2,3), l, fg), amp=0).reshape(h,w,2)
+                offs.append(len(blob))
                 special = (q >= SIGN_BASE) | ((q >= 73) & (q <= 79) & (q % 2 == 1))
-                pair[special] = q[special,None]
-                if NS <= tile < NS+NG and m <= 1:
-                    pair[:h//3] = q[:h//3,:,None]
-                pair = pair.transpose(1,0,2).astype(np.uint8)
-                pairs += np.pad(pair, ((0,0),(0,TEX_PAD),(0,0)), mode='edge').tobytes()
+                rgb, sp = variant(img, l, fg), np.where(special, q, -1)
+                for lv in (1, 2, 3):
+                    c_, n_ = pair_columns(rgb, sp, groups(m, lv), TEX_PAD, lv == 1)
+                    assert n_ == level_width(t.shape[1], m, lv); blob += c_
     meta.append((t.shape[1], t.shape[0], offs))
-assert len(pairs) == len(blob)*2 and len(blob) % 2 == 0
-blob += pairs
-assert set(blob + close_bank).isdisjoint(SKY + STARS)
-assert len(close_bank) == sum(w*(h+TEX_PAD)*8 for w,h,_ in meta)
+assert len(blob) % 2 == 0
+assert set(blob).isdisjoint(SKY + STARS)
 L = ['/* generated by tools/make_photo_textures.py from CC0 photo textures (art/cc0) and original details */',
      '#include "textures.h"', '']
-# wall_columns in render.c indexes these shapes by width.
-assert all((w,h) in ((20,10),(40,35),(60,40),(80,70)) for w,h,_ in meta)
+assert all((w,h) in SHAPES for w,h,_ in meta)
+# where column x (10 texels/m) of a tile starts, in pairs: [shape][mip * 4 + horizontal level][x]
+L.append('const unsigned short tex_cols[4][16][128] = {')
+for w, h in SHAPES:
+    L.append(' {')
+    for m in range(4):
+        for lv in range(4):
+            stride = 2*(h + TEX_PAD) if m == 0 else (h >> m) + TEX_PAD
+            base = sum(level_width(w, m, k) for k in range(0 if m == 0 else 1, lv))
+            n = level_width(w, m, max(lv, 1) if m else lv)          # the mips have no level 0
+            L.append('  {' + ','.join(str((base + min(x >> (m + (0, 0, 2, 3)[lv]), n - 1)) * stride) for x in range(128)) + '},')
+    L.append(' },')
+L.append('};')
 L.append('const TexTile tex_tiles[%d] = {' % len(meta))
 for w, h, offs in meta: L.append('  {%d,%d,%d,{%s}},' % (w, h, -(-(1 << 20) // w), ','.join(map(str, offs))))
 L.append('};')
@@ -401,18 +435,20 @@ for si, (st, gr, co) in enumerate(STYLES):
     L.append('  {%d,%d,{%s},{%s},%d},' % (len(st), len(gr), ','.join(str(i) for i in sl[:4]), ','.join(str(NS + i) for i in gl), NS + NG + co))
 L.append('};')
 open(OUT_C, 'w').write('\n'.join(L) + '\n')
-open(sys.argv[2].replace('.c', '_data.bin') if False else os.path.join(os.path.dirname(OUT_C), '../build/textures.bin'), 'wb').write(blob + close_bank)
+open(sys.argv[2].replace('.c', '_data.bin') if False else os.path.join(os.path.dirname(OUT_C), '../build/textures.bin'), 'wb').write(blob)
 open(OUT_H, 'w').write('''#ifndef TEXTURES_H
 #define TEXTURES_H
 /* per-pixel facade textures: column-major bytes (palette indices) in tex_pixels (build/textures.bin);
-   TEX_BYTES covers single and paired samples. Double-height paired columns follow.
-   Each column of a mip (h >> mip texels) is followed by TEX_PAD copies of its last texel */
-typedef struct { unsigned char w, h; unsigned short rw; unsigned int off[32]; } TexTile;  /* texels; rw = ceil(2^20 / w); off[(light*4 + fog)*4 + mip] */
+   every texel is a pair, the two pixels of a wall column. off[(light*4 + fog)*4 + mip]; mip 0 (fog 0 only) is the
+   20 texel/m close bank. In each, the columns of horizontal levels 0..3 (1..3 for mips 1..3) follow each other
+   (tex_cols gives the start). Each column is followed by TEX_PAD (close bank: twice that) copies of its last texel */
+typedef struct { unsigned char w, h; unsigned short rw; unsigned int off[32]; } TexTile;  /* texels; rw = ceil(2^20 / w) */
 typedef struct { unsigned char ns, ng, st[4], gr[8], co; } TexStyle;
 extern const TexTile tex_tiles[%d];
 extern const unsigned short tex_palette[];
 extern const TexStyle tex_styles[%d];
 extern const unsigned char tex_pixels[];
+extern const unsigned short tex_cols[4][16][128];
 #define TEX_PAD %d           /* padding copies of each column's last texel */
 #define TEX_PAL_BASE %d
 #define TEX_NCOL %d
