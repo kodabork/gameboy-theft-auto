@@ -237,7 +237,7 @@ print('rendered', round(time.time() - t0, 1), flush=True)
 # PLAYER_DS=1 keeps the old frames.
 PLAYER_DS = int(os.environ.get('PLAYER_DS', '2'))
 frames_pal = list(frames)          # the palette is built from the frames as rendered, so no colour changes
-def shrink(f, k):
+def shrink(f, k, cv=0.5):
     rgb, mask, smask, ox, oy, upx = f
     px, py = ox % k, oy % k                              # pad so the block grid lines up with the anchor
     h, w = mask.shape
@@ -247,13 +247,42 @@ def shrink(f, k):
     blk = lambda a: a.reshape(H // k, k, W // k, k, *a.shape[2:]).sum((1, 3))
     cov, sh = blk(M_), blk(S_)
     out = blk(R) / np.maximum(cov, 1e-6)[..., None]
-    m = cov >= k * k / 2
+    m = cov >= k * k * cv
     s = (sh + cov >= k * k / 2) & ~m
     return crop(out, m, s, (ox - px) // k, (oy - py) // k, upx * k)
 if PLAYER_DS > 1:
     a = dict(sets)['PED_PLAYER']; b = min(s for _, s in sets if s > a)
     for i in range(a, b): frames[i] = shrink(frames[i], PLAYER_DS)
     print('player frames shrunk', b - a, flush=True)
+
+# ----------------------------------------------------------- faraway people (v2.29)
+# The far block (used past 13 m) is resampled from 0.060 to 0.080 m per pixel, area-weighted: about one source
+# pixel per screen pixel at the switch, so the blitter no longer skips pixels and drops faces and legs.
+# Its dark outline goes AROUND the person (outline_out below): drawn inside, it covered most of a body that is
+# only 4 to 8 pixels wide. PED_FAR=0 keeps the old frames.
+PED_FAR = os.environ.get('PED_FAR', '1') != '0'
+FAR_SETS = []
+def enlarge(f, k):
+    rgb, mask, smask, ox, oy, upx = f
+    r = lambda a: a.repeat(k, 0).repeat(k, 1)
+    return (r(rgb), r(mask), r(smask), ox * k, oy * k, upx / k)
+def far_frame(f):
+    rgb, mask, smask, ox, oy, upx = shrink(enlarge(f, 3), 4, 0.6)
+    return (rgb, mask, smask, ox, oy, int(round(upx)))
+if PED_FAR:
+    for name, a in sets:
+        if name.startswith('PED_') and name != 'PED_PLAYER':
+            FAR_SETS.append(name)
+            for i in range(a + PED_BLOCK, a + 2 * PED_BLOCK): frames[i] = far_frame(frames[i])
+    print('far people', len(FAR_SETS), 'sets', flush=True)
+def outline_out(f, c=0.09):
+    pad = lambda a: np.pad(a, ((1, 1), (1, 1)) + ((0, 0),) * (a.ndim - 2))
+    rgb, mask, smask, ox, oy, upx = f
+    if not mask.any(): return f
+    r2, m, s = pad(rgb).copy(), pad(mask), pad(smask)
+    g = m.copy(); g[1:] |= m[:-1]; g[:-1] |= m[1:]; g[:, 1:] |= m[:, :-1]; g[:, :-1] |= m[:, 1:]
+    g &= ~m; r2[g] = c
+    return (r2, m | g, s & ~g, ox - 1, oy - 1, upx)
 
 # ----------------------------------------------------------- outlines
 # A dark line along the inside of each silhouette (the sprite keeps its size, so drawing costs nothing
@@ -279,7 +308,7 @@ if SPR_OUTLINE:
     for (name, a), b in zip(sets, ends):
         if not name.startswith(pick) or name.startswith('CAR_WRECK'): continue
         k = k_ped if name.startswith('PED_') else k_car
-        for i in range(a, b): frames[i] = outline_frame(frames[i], k); n_out += 1
+        for i in range(a, b): frames[i] = outline_out(frames[i]) if name in FAR_SETS and i >= a + PED_BLOCK else outline_frame(frames[i], k); n_out += 1
     print('outlined', n_out, 'frames', flush=True)
 
 # ----------------------------------------------------------- palette (k-means)

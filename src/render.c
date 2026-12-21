@@ -1001,7 +1001,7 @@ EWRAM_BSS u8 nm_shadow[256];
 _Static_assert(NM_NC == 48 && NM_OFF_GROUND_DATA - NM_OFF_GROUND_INDEX == 0x48000, "nmrun.s ground layout");
 #endif
 #include "nmzones.h"
-__attribute__((section(".romcode"))) static void nm_zones_init(void) { nm_zone_build(nm_zs, road_detail, nm_pal8, nm_shadow); }
+__attribute__((section(".romcode"))) static void nm_zones_init(void) { nm_zone_build(nm_zs, road_detail, nm_pal8, nm_shadow, 0); }
 static inline __attribute__((always_inline)) u32 nm_shade(u32 u, u32 v) { return ((u >> 21) * 0x9E3779B1u ^ (v >> 21) * 0x85EBCA77u) >> 31; }
 /* the palette base of a background or junction cell code */
 #ifdef HOST
@@ -1024,8 +1024,9 @@ static __attribute__((noinline)) NM_FAST3 u32 nm_bg(int c, u32 u, u32 v)   /* ex
 static inline const u8 *nm_ztab(const NmSeg *s, int lanes)
 {
     int var = nm_segx[s - nm_segs].var;
-    if (var) return NM_ZONES + ((const u32 *)NM_ZONES)[var * 3 + lanes];
-    return lanes == 2 ? road_detail[s->cls] + 1024 : nm_zs[lanes][s->cls] + 256;
+    if (var) return NM_ZONES + ((const u32 *)NM_ZONES)[var * 4 + lanes];
+    if (lanes == 3 && s->cls >= NM_C_AVENUE) return NM_ZONES + ((const u32 *)NM_ZONES)[s->cls - NM_C_AVENUE];
+    return lanes >= 2 ? road_detail[s->cls] + 1024 : nm_zs[lanes][s->cls] + 256;
 }
 typedef struct { const NmSeg *s; s32 lat, lon, dlat, dlon; const u8 *zt; u8 sb[2]; u8 xw, far; s32 shlo, shhi, la, lb, aw; s32 A, B; const u16 *p0; } NmSegRun;
 /* near pair rows: the row below's map point minus this row's, as u32 sums: Du at the pixel at u16 address
@@ -1073,11 +1074,18 @@ static inline __attribute__((always_inline)) void nm_seg_setup(NmSegRun *R, cons
         R->sb[0] = (u8)nm_bg(a, u, v); R->sb[1] = (u8)nm_bg(b, u, v);
     }   /* [0]: lat >= 0, [1]: lat < 0 (side0) */
 }
-static inline __attribute__((always_inline)) u32 nm_seg_px(const NmSegRun *R, int z)
+static inline __attribute__((always_inline)) u32 nm_seg_px(const NmSegRun *R, int z, const u16 *p)
 {
     if (z < 0xF0) return z & 127;
     if (z < 0xF2) return R->sb[z - 0xF0];
-    return nm_pal8[z - 0xF2 + 8 + ((R->lon >> 20) & 4)];   /* 4 m on, 4 m off */
+    if (z >= 0xF6) {                                        /* beside a lane divider (near pair rows): .Lfringe */
+        s32 d = R->A + (s32)(p - R->p0) * R->B;
+        int k = z - 0xF6, sh = k & 1;
+        if (d < 0) d = -d;
+        if (d < ((k | 1) << 16)) return nm_pal8[13 + sh * 2];
+        z = 0xF3 + sh * 2;
+    }
+    return nm_pal8[z - 0xF2 + 8 + ((R->lon >> 21) & 4)];   /* 8 m on, 8 m off */
 }
 /* crosswalks and stop lines (crosswalk pieces only): the paint colour of the pixel at column parity odd, or -1 */
 #define XW_LEN (3 << 20)
@@ -1124,14 +1132,14 @@ static void nm_run(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, int lan
             const NmSeg *s = 0;
             int c = nm_cell_uv(u, v, &s);
             if (c >= NM_JUNCTION) { mode = 0; cb = nm_bg(c, u, v) * 0x0101; }
-            else { mode = 1; if (s != R.s) { nm_seg_setup(&R, s, u, v, su, sv, lanes); if (lanes == 2) nm_seg_pair(&R, p); } }
+            else { mode = 1; if (s != R.s) { nm_seg_setup(&R, s, u, v, su, sv, lanes); if (lanes >= 2) nm_seg_pair(&R, p); } }
         }
         cb1 = 0x10000;                                  /* none: the row below copies this one */
         if (mode) {
-            int zone = R.zt[R.lat >> (lanes == 2 ? 15 : 17)];
-            cb = nm_seg_px(&R, zone) * 0x0101;
+            int zone = R.zt[R.lat >> (lanes >= 2 ? 15 : 17)];
+            cb = nm_seg_px(&R, zone, p) * 0x0101;
             if (zone >= 128 && zone < 240) {            /* an edge: both pixels (.Ldet1e/o), and in pair rows the row below (.Ldetail) */
-                const int sh = lanes == 2 ? 15 : 17;
+                const int sh = lanes >= 2 ? 15 : 17;
                 int q = R.dlat >> 2, c0 = R.zt[(R.lat-q)>>sh], c1 = R.zt[(R.lat+q)>>sh];
                 if (c0 >= 0xF0) c0 = zone;
                 if (c1 >= 0xF0) c1 = zone;
@@ -1184,7 +1192,7 @@ static inline __attribute__((always_inline)) int nm_px(u32 u, u32 v, int lanes)
     if (z < 0xF0) return z & 127;
     if (z < 0xF2) return nm_bg(z == 0xF0 ? s->side1 : s->side0, u, v);
     u32 lon = (u32)((ex * tx + ey * ty) >> 3) + ((u32)s->s0 << 16);
-    return nm_pal8[z - 0xF2 + 8 + ((lon >> 20) & 4)];
+    return nm_pal8[z - 0xF2 + 8 + ((lon >> 21) & 4)];
 }
 static void gen_span(u16 *row, int x, int x1, int gu, int gv, int su, int sv, int fe, int fo, int lanes)
 {
@@ -1192,15 +1200,17 @@ static void gen_span(u16 *row, int x, int x1, int gu, int gv, int su, int sv, in
     u32 pp = (x & 1) ? po | (pe << 16) : pe | (po << 16);
     nm_run(row + x, row + x1, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, pp, lanes);
 }
-static void gen_span2(u32 *dst, int n, int gu, int gv, int su, int sv)
+/* z: past FRINGE_Z the zone tables carry the lane line fringe (nmzones.h NZ_FRW): nearer, lines never break up */
+#define FRINGE_Z 192
+static void gen_span2(u32 *dst, int n, int gu, int gv, int su, int sv, int z)
 {
     /* All paired spans have z < 448. Even the far edge of the last
        depth bin is inside the 480-unit fog start. The ARM loop writes
        both scanlines directly and uses bit 31 as a two-row flag. */
 #if defined(HOST) || defined(NM_C)
-    nm_run((u16 *)dst, (u16 *)dst + 2*n, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, 0x80000000u, 2);
+    nm_run((u16 *)dst, (u16 *)dst + 2*n, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, 0x80000000u, z < FRINGE_Z ? 2 : 3);
 #else
-    nm_run_a((u16 *)dst, (u16 *)dst + 2*n, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, 0x80000000u, 2);
+    nm_run_a((u16 *)dst, (u16 *)dst + 2*n, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, 0x80000000u, z < FRINGE_Z ? 2 : 3);
 #endif
 }
 #ifdef HOST
@@ -1380,7 +1390,7 @@ static void draw_ground(void)
             const u32 nL0 = L0 ^ gtog[y1][0], nL1 = L1 ^ gtog[y1][1], nR0 = R0 ^ gtog[y1][2], nR1 = R1 ^ gtog[y1][3];
             const u32 f0 = L0 & R0 & nL0 & nR0, f1 = L1 & R1 & nL1 & nR1;   /* all four pixels of the pair are ground */
             if (f0 == FULL0 && f1 == FULL1) {
-                gen_span2(r0, SCR_W / 2, gu, gv, su, sv);
+                gen_span2(r0, SCR_W / 2, gu, gv, su, sv, z);
                 /* Once past the final wall edge, all remaining near
                    pairs share this full-width mask, even on hills. */
                 if (y+1 >= last) {
@@ -1390,7 +1400,7 @@ static void draw_ground(void)
                         nm_row1(FB + y*SCR_W, d, row_z[y+1], du0, dv0, ddu, ddv);
                         gen_span2((u32 *)(FB + y*SCR_W), SCR_W/2,
                                   gu0 + ((d*du0)>>3), gv0 + ((d*dv0)>>3),
-                                  (d*ddu)>>3, (d*ddv)>>3);
+                                  (d*ddu)>>3, (d*ddv)>>3, d);
                     }
                 }
             }
@@ -1406,7 +1416,7 @@ static void draw_ground(void)
                             j = nb1 ? 32 + ctz32(nb1) : 64;
                             w1x &= ~(nb1 - 1);
                         }
-                        gen_span2(r0 + i, j - i, gu + su * 2 * i, gv + sv * 2 * i, su, sv);
+                        gen_span2(r0 + i, j - i, gu + su * 2 * i, gv + sv * 2 * i, su, sv, z);
                         w &= ~(nb - lb);
                     }
                 }

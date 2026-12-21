@@ -3,7 +3,10 @@
    biased by 256; road_detail (near rows) by lat >> 15 biased by 1024. */
 #ifndef NMZONES_H
 #define NMZONES_H
-enum { NZ_SIDE = 0xF0, NZ_DASHY = 0xF2, NZ_DASHW = 0xF3, NZ_DASHY_SH = 0xF4, NZ_DASHW_SH = 0xF5 };
+enum { NZ_SIDE = 0xF0, NZ_DASHY = 0xF2, NZ_DASHW = 0xF3, NZ_DASHY_SH = 0xF4, NZ_DASHW_SH = 0xF5,
+       NZ_FRW = 0xF6 };   /* beside a lane divider, near rows only (v2.29): paint when the line passes
+                                               through this row pair's height on the screen, else asphalt. + 2 * k for
+                                               k = 0..3 (1/8 m bins away from the line), + 1 in a building's shadow */
 #define NB_ASPH (8 + MAT_ASPHALT * 8 + 1)
 #define NB_YEL (8 + MAT_YELLOW * 8 + 1)
 #define NB_WHITE (8 + MAT_SILVER * 8 + 1)
@@ -11,10 +14,11 @@ enum { NZ_SIDE = 0xF0, NZ_DASHY = 0xF2, NZ_DASHW = 0xF3, NZ_DASHY_SH = 0xF4, NZ_
 static inline int nm_zone_shade(int e, const u8 *nm_shadow)
 {
     if (e == NZ_DASHY || e == NZ_DASHW) return e + 2;
+    if (e >= NZ_FRW) return e | 1;
     if (e >= 0xF0) return e;
     return nm_shadow[e & 127] | (e & 128);
 }
-static void nm_zone_build(u8 nm_zs[2][5][512], u8 road_detail[5][2048], u8 nm_pal8[16], u8 nm_shadow[256])
+static void nm_zone_build(u8 nm_zs[2][5][512], u8 road_detail[5][2048], u8 nm_pal8[16], u8 nm_shadow[256], int fringe)   /* fringe: near table with NZ_FRW (make_zones only) */
 {
     static const u8 w8s[5] = NM_CLS_W8;
     static const u8 bg8[7] = { 8 + MAT_CONCRETE * 8, 8 + MAT_WATER * 8, 8 + MAT_GRASS * 8, 8 + MAT_SAND * 8, 8 + MAT_GRASS * 8, 8 + MAT_SIDEWALK * 8,
@@ -59,7 +63,8 @@ static void nm_zone_build(u8 nm_zs[2][5][512], u8 road_detail[5][2048], u8 nm_pa
                 if (ln) {
                     if (c == NM_C_AVENUE || c == NM_C_HIGHWAY) {
                         if (a < 2 * k) z = NB_YEL;                                       /* solid centre line */
-                        else if (a >= w / 2 - k + 1 && a <= w / 2 + k) z = NZ_DASHW;     /* lane divider */
+                        else if (a >= w / 2 - (ln == 1 ? 3 : 0) && a <= w / 2 + (ln == 1 ? 3 : 1)) z = NZ_DASHW;   /* lane divider */
+                        else if (ln == 2 && fringe && a >= w / 2 - 4 && a <= w / 2 + 5) z = NZ_FRW + 2 * (a < w / 2 ? w / 2 - 1 - a : a - w / 2 - 2);
                         else if (c == NM_C_HIGHWAY && a >= w - 3 - 2 * k && a < w - 3) z = NB_WHITE;   /* edge line */
                     } else if (a < 2 * k) z = NZ_DASHY;                                  /* two-lane street: dashed centre */
                 }

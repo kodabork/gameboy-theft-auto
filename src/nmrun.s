@@ -377,7 +377,7 @@ nm_run_wide:
     @ reference): A at this pixel, B per column. Only .Ldetail (edge pairs) uses it.
     ldrb    r3, [sp, #24+RS_LANES]
     cmp     r3, #2
-    bne     2f
+    blo     2f
     str     r2, [sp, #24+RS_A]          @ park the class
     add     lr, sp, #24+RS_LAT0
     stmia   lr, {r7, r8}                @ park lat0, dlat
@@ -410,12 +410,17 @@ nm_run_wide:
     ldrb    r0, [sp, #24+RS_LANES]
     mov     r2, r2, lsr #24
     cmp     r0, #2
-    ldreq   r9, =road_detail+1024
-    addeq   r9, r9, r2, lsl #11
-    ldrne   r9, =nm_zs+256
-    addne   r2, r2, r0
-    addne   r2, r2, r0, lsl #2
-    addne   r9, r9, r2, lsl #9
+    ldrhs   r9, =road_detail+1024
+    addhs   r9, r9, r2, lsl #11
+    ldrlo   r9, =nm_zs+256
+    addlo   r3, r2, r0
+    addlo   r3, r3, r0, lsl #2
+    addlo   r9, r9, r3, lsl #9
+    cmphi   r2, #2                      @ near rows past FRINGE_Z (lanes 3) on an avenue or highway (class 3, 4):
+    ldrhi   r12, =nm_zones              @ the near table with the lane line fringe
+    addhi   r9, r12, r2, lsl #2
+    ldrhi   r9, [r9, #-12]
+    addhi   r9, r9, r12
     @ street details (gen_map.py street_details): a street in a building's shadow reads a shaded copy of
     @ its zone table (zones.bin); a crosswalk piece goes on to nm_xwgo (nmxw.s), which sets up its bands
     ldr     r12, [sp, #24+RS_SEG]
@@ -426,9 +431,8 @@ nm_run_wide:
     movs    lr, r3, lsl #16
     beq     1f
     mov     lr, lr, lsr #16             @ variant
-    add     lr, lr, lr, lsl #1
     ldr     r12, =nm_zones
-    add     lr, r12, lr, lsl #2
+    add     lr, r12, lr, lsl #4
     ldr     r9, [lr, r0, lsl #2]        @ middle of the table for this row's detail level
     add     r9, r9, r12
 1:  mov     r1, #0
@@ -514,6 +518,9 @@ nm_run_special:
     ldrblo  r12, [r12, #RS_SB - 0xF0]
     bxlo    lr
     push    {r8, r9}
+    cmp     r12, #0xF6
+    bhs     .Lfringe
+.Ldash:
     ldr     r8, [sp, #8 + RS_P0]
     sub     r8, r0, r8
     mov     r8, r8, asr #1
@@ -522,10 +529,34 @@ nm_run_special:
     ldr     r9, [sp, #8 + RS_LON0]
     add     r8, r8, r9                  @ lon at this pixel
     ldr     r9, =nm_pal8
-    tst     r8, #0x400000               @ 4 m on, 4 m off: on colours at nm_pal8[8..11], off at [12..15]
+    tst     r8, #0x800000               @ 8 m on, 8 m off (v2.29): on colours at nm_pal8[8..11], off at [12..15]
     addne   r12, r12, #4
     add     r12, r12, r9
     ldrb    r12, [r12, #8 - 0xF2]
+    pop     {r8, r9}
+    bx      lr
+
+@ Beside a lane divider (near pair rows past FRINGE_Z, v2.29). A line far to the side moves more than its own
+@ width from one row pair to the next and used to break into dots: paint this pixel when the line lies within
+@ one row's lat step (RS_A + column * RS_B, as in .Ldetail). Code 0xF6 + 2 * k + shade, k = 1/8 m bins from the
+@ line. render.c nm_seg_px is the reference.
+.Lfringe:
+    ldr     r8, [sp, #8 + RS_B]
+    mov     r9, r0, lsr #1
+    mul     r8, r9, r8
+    ldr     r9, [sp, #8 + RS_A]
+    adds    r8, r8, r9
+    rsbmi   r8, r8, #0
+    sub     r12, r12, #0xF6
+    orr     r9, r12, #1
+    and     r12, r12, #1
+    cmp     r8, r9, lsl #16
+    movge   r12, r12, lsl #1
+    addge   r12, r12, #0xF3
+    bge     .Ldash
+    ldr     r9, =nm_pal8
+    add     r12, r9, r12, lsl #1
+    ldrb    r12, [r12, #13]             @ asphalt (13) or shaded asphalt (15)
     pop     {r8, r9}
     bx      lr
 

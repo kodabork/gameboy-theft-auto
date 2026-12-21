@@ -344,6 +344,11 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.29
+- Lane lines look like lane lines: the dashed lines across the road used to break into scattered dots. They are now joined-up dashes, twice as long, and no fatter up close.
+- People down the street are people: faces, shirts, jeans and shoes show from further away. The dark outline now goes around a distant person instead of covering them.
+- Speed: about 1% more work per frame than v2.28 (25.8 fps on the test drive, was 26.0).
+
 ## What's new in v2.28
 - Sharper city: distant walls used to be mixed with haze in a checkerboard, and walls seen at an angle skipped parts of their texture. Both are fixed: windows, storeys and shop signs stay clean along the whole street, and buildings keep their windows out to 115 m (was 77 m).
 - Solid shadows under people, trees and street props, and clean rings of light for the job and shop markers. Both were checkerboards. Smoke puffs are solid too.
