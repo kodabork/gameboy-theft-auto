@@ -168,6 +168,30 @@ int main(int argc, char **argv)
     }
 #endif
     game_init(); new_game_state(); gstate = GS_PLAY; mission = NMISSIONS;      /* free roam */
+    if (argc > 1 && !strcmp(argv[1], "fleet")) {
+        unsigned char road[CAR_NSETS] = {0}, parked[CAR_NSETS] = {0};
+        for (int i = 0; i < 8192; i++) {
+            int a = car_set_of(traffic_model());
+            int b = car_set_of(random_model(park_models, sizeof park_models / sizeof park_models[0]));
+            assert(a >= 0 && b >= 0);
+            road[a] = parked[b] = 1;
+        }
+        for (int i = 39; i < CAR_NSETS; i++) {
+            assert(road[i] && parked[i] && handling[i].top && car_dims[i][0] && car_lamps[i][4]);
+            for (int j = 0; j < 100; j++) assert(spr_frames[i*100+j].w > 0);
+        }
+        for (int i = 0; i < GARAGE_BAYS; i++) garage.bay[i] = ((64+i)<<10) | (11*i);
+        garage_write(123);
+        memset(&garage, 0, sizeof garage);
+        garage_read(123);
+        for (int i = 0; i < GARAGE_BAYS; i++) assert(garage.bay[i] == ((64+i)<<10) + 11*i);
+        sram_sim[GARAGE_AT] ^= 1;
+        memset(&garage, 0, sizeof garage);
+        garage_read(123);
+        assert(!garage.bay[0]);
+        puts("All new vehicles spawn on roads and at curbs. Garage models 64 through 69 passed.");
+        return 0;
+    }
     if (argc > 1 && !strcmp(argv[1], "kits")) {
         static u16 buf[SCR_W * SCR_H + 2], views[4][SCR_W * SCR_H];
         static Sprite scene[MAX_SPRITES];
@@ -456,6 +480,7 @@ int main(int argc, char **argv)
         cars[pl.in_car].mods = 0x2bf3;
         save_write(); assert(save_read(&d)); load_game(&d);
         assert(pl.in_car == 0 && cars[0].mods == 0x2bf3 && setups.bay[1] == 1);
+        assert(car_set_of(cars[0].model) == CAR_NSETS - 1);
         ModSave old = setups;
         old.version = 1; old.view = VIEW_MEDIUM; old.sum = setup_sum(&old);
         for (unsigned i = 0; i < sizeof old; i++) sram_sim[MOD_AT+i] = ((u8 *)&old)[i];

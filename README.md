@@ -123,7 +123,7 @@ This project is under the **PolyForm Noncommercial License 1.0.0** (see `LICENSE
 read and learn from the code, change it and share it for free. You may **not** sell it, sell
 cartridges or ROMs of it, or use it in anything commercial without written permission from the
 copyright holder (kodabork).
-The vehicle sprites are made from CC BY 4.0 models; their creators are credited in `art/fleet/CREDITS.md`.
+The vehicle sprites are made from CC BY 4.0 models; their creators are credited in `art/fleet/CREDITS.md` and `art/borough/CREDITS.md`.
 
 ## Waterfront visual update
 
@@ -343,6 +343,21 @@ Run `tools/test_gameplay.sh` for the host gameplay tests. Use `tools/bench.sh pa
 for the standard 460-frame drive. For a dedicated automatic drive on hardware, build with
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
+
+## What's new in v2.34
+- **30 more cars on the road: 69 in all.** From a Mini Cooper and a Fiat 500 to an F-150 pickup, a Jaguar
+  E-Type and a Lancia Delta. They turn up in traffic and parked at the kerb, drive differently, and fit in
+  your garage. Creators are credited in `art/borough/CREDITS.md`.
+- **Every car redrawn, old and new, in the same light.** All 69 now come out of one renderer with one sun, one
+  sky, the same shadows and the same limit on highlights. Before, two sets of cars had been finished in two
+  different ways, and it showed.
+- **The same windows on every car:** dark, slightly blue glass with the same soft reflection. Missing, white,
+  black and see-through windows are fixed.
+- **Much less speckle.** Paint shades smoothly from light to dark; windows, lamps, grilles and markings stay sharp.
+- **The wide-body coupe has its details back:** windows, lamps, trim and wheels.
+- **Real proportions for the new cars.** A tall aerial or a wide wing no longer squashes the car under it
+  (the Mini Cooper looked like a hamburger).
+- Head and tail lamps on every car, and the night lights sit on them.
 
 ## What's new in v2.33
 - **Clean pavements.** Wide sidewalks and lots were drawn in random light and dark 2 m squares that

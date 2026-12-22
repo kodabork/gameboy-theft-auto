@@ -196,12 +196,12 @@ static char *fmt_int(char *p, int v)
 
 static void blit_img(const Img *im, int x0, int y0)     /* palette-index image, 0 = transparent */
 {
-    if (x0 == 0 && y0 == 0 && im->w == 240 && im->h == 160 && !((u32)im->px & 3)) {   /* a whole opaque screen: one block copy */
+    if (x0 == 0 && y0 == 0 && im->w == 240 && im->h >= 98 && !((u32)im->px & 3)) {   /* opaque and the full width (a room above its menu, or a whole screen): one block copy */
 #ifdef HOST
-        for (int i = 0; i < 120 * 160; i++) FBH[i] = (u16)(im->px[2 * i] | (im->px[2 * i + 1] << 8));
+        for (int i = 0; i < 120 * im->h; i++) FBH[i] = (u16)(im->px[2 * i] | (im->px[2 * i + 1] << 8));
 #else
         *(volatile u32 *)0x040000D4 = (u32)im->px; *(volatile u32 *)0x040000D8 = (u32)FBH;
-        *(volatile u32 *)0x040000DC = (240 * 160 / 4) | 0x84000000u;      /* DMA3, 32-bit words, start now */
+        *(volatile u32 *)0x040000DC = (u32)(60 * im->h) | 0x84000000u;      /* DMA3, 32-bit words, start now */
 #endif
         return;
     }
@@ -610,7 +610,10 @@ static const char *const garage_names[CAR_NSETS] = {
     "PONY COUPE", "MINIVAN", "TWO-TONE GT", "WIDEBODY COUPE", "CLASSIC COUPE", "DELIVERY VAN",
     "TACTICAL VAN", "CLASSIC MUSCLE", "AMBULANCE", "SPORT HARDTOP", "TOURING COUPE",
     "MID-ENGINE SPORT", "CLASSIC WEDGE", "PANEL VAN", "TRACK SUPERCAR", "ROADSTER",
-    "HYBRID HATCH", "REAR-ENGINE GT", "BOX AMBULANCE", "TOURING GT", "RETRO PATROL", "HIGHWAY PATROL"
+    "HYBRID HATCH", "REAR-ENGINE GT", "BOX AMBULANCE", "TOURING GT", "RETRO PATROL", "HIGHWAY PATROL",
+#define VEHICLE(id, name, ...) [id / CAR_SET_FRAMES] = name,
+#include "borough.inc"
+#undef VEHICLE
 };
 
 /* The garage uses the fleet's full-resolution column data, including the
@@ -625,7 +628,7 @@ static void garage_car(int frame)
     int id = frame & 0x7fff;
     const SprFrame *f = &spr_frames[id];
     const u32 *cols = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[id]);
-    const u8 *pix = custom_pixels(id, g_hud.tune, spr_pack + cols[0]);
+    const u8 *pix = custom_pixels(id, g_hud.tune, cols[0]);
     for (int x = 0; x < f->w; x++) {
         u32 span = cols[x+1];
         int top = (span >> 16) & 255, end = span >> 24;

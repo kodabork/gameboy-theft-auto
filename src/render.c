@@ -1733,18 +1733,67 @@ u8 mod_data[4 << 20] __attribute__((aligned(4)));
 #else
 extern const u8 mod_data[];
 #endif
-__attribute__((noinline,section(".romcode")))
-const u8 *custom_pixels(int id, unsigned mods, const u8 *src)
+/* Byte-aligned streams in ROM, decoded only on oblique near views.
+   Copies can overlap, including a distance of one for long solid runs. */
+static __attribute__((noinline, section(".romcode")))
+void decode_car(u8 *dst, const u8 *src)
 {
-    EWRAM_BSS static u8 pixels[15000];
-    static unsigned cached;
+    u8 *end = dst + (src[0] | (src[1] << 8));
+    src += 2;
+    while (dst < end) {
+        unsigned code = *src++;
+        if (code <= 120) {
+            *dst++ = code == 120 ? 0 : 104 + code;
+        } else if (code < 128) {
+            unsigned n = code - 119;
+            u8 color = dst[-1];
+            do { *dst++ = color; } while (--n);
+        } else {
+            unsigned n = 3 + ((code - 128) >> 2);
+            const u8 *ref = dst - (1 + ((code & 3) << 8) + *src++);
+            do { *dst++ = *ref++; } while (--n);
+        }
+    }
+}
+
+/* Unpacked near cars (v2.34). The arena is a ring: a new car goes after the last one and drops whatever it lands
+   on, so every car in view stays unpacked until its heading or paint changes. Golf keeps its overhead picture in
+   the same memory (golf.c) and calls car_cache_clear when it is done. */
+#define CAR_SLOTS 24
+#define CAR_ARENA (240 * 160)
+EWRAM_BSS u8 car_arena[CAR_ARENA] __attribute__((aligned(4)));
+EWRAM_BSS static struct { u32 key; u16 at, end; } car_slot[CAR_SLOTS];
+EWRAM_BSS static u16 car_head, car_next;
+__attribute__((section(".romcode"))) void car_cache_clear(void)
+{
+    for (int i = 0; i < CAR_SLOTS; i++) car_slot[i].key = 0;
+    car_head = car_next = 0;
+}
+__attribute__((noinline,section(".romcode")))
+const u8 *custom_pixels(int id, unsigned mods, u32 offset)
+{
+    const u8 *src = spr_pack + (offset & 0x7fffffff);
     mods &= 63;
-    if (!mods || id >= CAR_NSETS * CAR_SET_FRAMES) return src;
 #ifdef HOST
-    if (!mod_data[1]) return src;
+    if (!mod_data[1]) mods = 0;
 #endif
-    unsigned key = (id << 8) | mods;
-    if (cached == key) return pixels;
+    if (!mods && !(offset >> 31)) return src;
+    unsigned key = ((id+1) << 8) | mods;
+    for (int i = 0; i < CAR_SLOTS; i++) if (car_slot[i].key == key) return car_arena + car_slot[i].at;
+    if (id >= CAR_NSETS * CAR_SET_FRAMES) return src;             /* wrecks: never packed, never tuned */
+    /* the pixel count: packed strips start with it, other frames take at most their whole box */
+    unsigned need = (offset >> 31) ? src[0] | (src[1] << 8) : spr_frames[id].w * spr_frames[id].h;
+    unsigned at = car_head;
+    if (at + need > CAR_ARENA) at = 0;
+    for (int i = 0; i < CAR_SLOTS; i++) if (car_slot[i].at < at + need && car_slot[i].end > at) car_slot[i].key = 0;
+    int slot = car_next; car_next = slot + 1 == CAR_SLOTS ? 0 : slot + 1;
+    car_slot[slot].key = key; car_slot[slot].at = at; car_slot[slot].end = car_head = at + need;
+    u8 *pixels = car_arena + at;
+    if (offset >> 31) {
+        decode_car(pixels, src);
+        src = pixels;
+        if (!mods) return pixels;
+    }
     const u8 *ramps = mod_data + CAR_NSETS*CAR_SET_FRAMES*4;
     const u16 *meta = (const u16 *)(mod_data + ((const u32 *)mod_data)[id]);
     /* Unpack only on a cosmetic cache miss. Distance copies may overlap. */
@@ -1776,7 +1825,6 @@ const u8 *custom_pixels(int id, unsigned mods, const u8 *src)
         if (map) { do { *dst++ = map[*src++]; } while (--n); }
         else { do { *dst++ = *src++; } while (--n); }
     }
-    cached = key;
     return pixels;
 }
 
@@ -1930,8 +1978,8 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned 
 #endif
     /* packed pixels (tools/make_pack.py): column x holds rows top..end-1 at pix + rel */
     const u32 *cent = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[f - spr_frames]);
-    const u8 *pix = spr_pack + cent[0];
-    if (mods & 63) pix = custom_pixels(f-spr_frames, mods, pix);
+    const u8 *pix = ((mods & 63) | (cent[0] >> 31))
+        ? custom_pixels(f-spr_frames, mods, cent[0]) : spr_pack + cent[0];
     cent++;
     /* source columns of the pair: ((((px << 8) + 128 - xl) * i4) >> 4) >> 16, stepped by an exact add */
     u32 xhalf = 256u * i4;
@@ -2172,31 +2220,22 @@ static __attribute__((noinline)) void prepare_sprites(const Sprite *spr, int n)
 #if defined(NEWMAP) && !defined(HOST) && !defined(NO_CHASE_CACHE)
 extern const u8 chase_data[];
 extern void chase_copy(u16 *dst, const u8 *runs);
+#define CHASE_H 36     /* these three: tools/chase_views.py */
+#define CHASE_Z0 118
+#define CHASE_NZ 23
 static FAST_CODE(2) __attribute__((THUMB_FN)) const u8 *chase_pose(int frame, int z, int height)
 {
     const u32 *index = (const u32 *)chase_data;
     const u8 *p;
+    /* The starter car in the Close camera: five near-rear headings (two are mirrored) at the distances the
+       camera moves through with speed (tools/chase_views.py). The height is relative to the car's own ground. */
     unsigned angle = (frame & 0x7fff) - 33;
-    if (angle < 3 && (unsigned)(height-32) < 8 && (unsigned)(z-112) < 14) {
-        /* Five near-rear headings per height, including mirrored turns.
-           The camera's height is relative to the car's own ground. */
-        if (frame & 0x8000) {
-            if (!angle) return 0;
-            angle += 2;
-        }
-        unsigned k = ((height-32)*5 + angle)*14 + (z-112);
-        p = chase_data + index[CAR_NSETS+k];
-    } else {
-        if ((unsigned)frame >= CAR_NSETS*CAR_SET_FRAMES) return 0;
-        /* Exact division by 100 for frame indices 0..3899. */
-        unsigned set = (unsigned)frame * 41944 >> 22;
-        const u8 *poses = chase_data + index[set];
-        unsigned k = z - poses[0];
-        if (k >= poses[2] || height != poses[1]) return 0;
-        u32 entry = ((const u32 *)poses)[1+k];
-        if (frame - set*CAR_SET_FRAMES != entry >> 24) return 0;
-        p = chase_data + (entry & 0xffffff);
+    if (angle >= 3 || height != CHASE_H || (unsigned)(z - CHASE_Z0) >= CHASE_NZ) return 0;
+    if (frame & 0x8000) {
+        if (!angle) return 0;
+        angle += 2;
     }
+    p = chase_data + index[angle * CHASE_NZ + (z - CHASE_Z0)];
     int iz = recip_z[z];
 #ifdef HILLS
     if (p[2] > spr_ylim) return 0;

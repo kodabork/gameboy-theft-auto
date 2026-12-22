@@ -13,3 +13,11 @@ mod_data:
     .global chase_data
 chase_data:
     .incbin "build/chase.bin"
+
+    .align 2
+    .global vehicle_credits
+vehicle_credits:
+    .incbin "art/fleet/CREDITS.md"
+    .byte 10
+    .incbin "art/borough/CREDITS.md"
+    .byte 0

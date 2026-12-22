@@ -30,7 +30,8 @@ def read(path):
         bufs = [open(os.path.join(d, os.path.basename(bf['uri'])), 'rb').read() for bf in g['buffers']]
     return g, bufs, d
 
-def load(path):
+def load(path, extra=None):
+    """extra: a dict that gets 'uv' (per corner), 'tex' (image number per triangle, -1 = none) and 'images' (uint8, at most 1024 px)"""
     from PIL import Image
     g, bufs, d = read(path)
     def view(i):
@@ -55,6 +56,7 @@ def load(path):
             imgs[src] = np.asarray(Image.open(io.BytesIO(data)).convert('RGBA'), np.float32) / 255
         return imgs[src]
     T, C, A, N, MI, CR = [], [], [], [], [], []
+    XU, XT, XI = [], [], {}
     def walk(ni, M):
         n = g['nodes'][ni]
         L = np.eye(4)
@@ -104,10 +106,18 @@ def load(path):
                     vc = acc(at['COLOR_0'])
                     if vc.shape[1] == 3: vc = np.concatenate([vc, np.ones((len(vc), 1))], 1)
                     col = col * vc[I].mean(1); craw = craw * vc[I].mean(1)
+                if extra is not None:
+                    has = t is not None and uvk in at
+                    XU.append(UV[I] if has else np.zeros((len(I), 3, 2)))
+                    k = g['textures'][t['index']]['source'] if has else -1
+                    XT.append(np.full(len(I), k))
+                    if has and k not in XI:
+                        q = Image.fromarray((tex[..., :3] * 255).astype(np.uint8)); q.thumbnail((1024, 1024), Image.BOX); XI[k] = np.asarray(q)
                 T.append(Pw[I]); C.append(col[:, :3]); A.append(col[:, 3]); CR.append(craw[:, :3])
                 N.append(Nm[I] if Nm is not None else np.full((len(I), 3, 3), np.nan))
                 MI.append(np.full(len(I), mi))
         for c in n.get('children', []): walk(c, W)
     for ni in g['scenes'][g.get('scene', 0)]['nodes']: walk(ni, np.eye(4))
     T = np.concatenate(T)[..., [2, 0, 1]]; N = np.concatenate(N)[..., [2, 0, 1]]
+    if extra is not None: extra.update(uv=np.concatenate(XU), tex=np.concatenate(XT), images=XI)
     return T, np.concatenate(C), np.concatenate(A), N, np.concatenate(MI), g['materials'], np.concatenate(CR)

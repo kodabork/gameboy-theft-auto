@@ -4,7 +4,7 @@
 #   REGEN_ASSETS=1 ./build.sh                                  (re-render all sprites, ~40 min; cached per frame in build/cache)
 set -e
 cd "$(dirname "$0")"
-mkdir -p build
+mkdir -p build/base
 python3 tools/gen_tables.py src/tables.c build/skyturn.bin
 [ -f build/terrain.bin ] && [ build/terrain.bin -nt tools/gen_terrain.py ] || python3 tools/gen_terrain.py build/terrain.bin src/terrain.c src/terrain.h
 # The new map is the default since v1.4; NEWMAP=0 ./build.sh builds the old grid map. gen_map.py writes the data and src/newmap_gen.h.
@@ -21,25 +21,27 @@ export NEXT_ASSETS=1 CAR_PR=1 PEOPLE_PR=1 CAR_HDRI="${CAR_HDRI:-$PWD/art/hdri/wi
 [ -x tools/raster ] && [ tools/raster -nt tools/raster.c ] || cc -O2 -o tools/raster tools/raster.c -lm
 [ -f build/textures.bin ] && [ build/textures.bin -nt tools/make_photo_textures.py ] && [ build/textures.bin -nt tools/signs.py ] && [ build/textures.bin -nt tools/sky_palette.py ] || \
     python3 tools/make_photo_textures.py art/cc0 src/textures.c src/textures.h build/textures_prev.png > /dev/null
-if [ -n "$REGEN_ASSETS" ] || [ ! -f build/assets.bin ] || [ tools/fleet.py -nt build/assets.bin ] || [ tools/mh_street.py -nt build/assets.bin ] || [ tools/make_assets.py -nt build/assets.bin ] || [ tools/tree_light.py -nt build/assets.bin ]; then
-    python3 tools/make_assets.py src/assets.c build/assets.bin
-    python3 tools/append_props.py src/assets.c src/assets.h build/assets.bin
-    python3 tools/append_fx.py src/assets.c src/assets.h build/assets.bin
-    python3 tools/tree_light.py src/assets.c src/assets.h build/assets.bin
+if [ ! -f build/base/assets.c ] || [ ! -f build/base/assets.h ] || [ -n "$REGEN_ASSETS" ] || [ ! -f build/assets.bin ] || [ tools/fleet.py -nt build/assets.bin ] || [ tools/mh_street.py -nt build/assets.bin ] || [ tools/make_assets.py -nt build/assets.bin ] || [ tools/tree_light.py -nt build/assets.bin ]; then
+    python3 tools/make_assets.py build/base/assets.c build/assets.bin
+    python3 tools/append_props.py build/base/assets.c build/base/assets.h build/assets.bin
+    python3 tools/append_fx.py build/base/assets.c build/base/assets.h build/assets.bin
+    python3 tools/tree_light.py build/base/assets.c build/base/assets.h build/assets.bin
 fi
-# Keep scratch files separate: material masks refer to unshared columns.
-if [ ! -f build/finished.raw ] || [ ! -f build/sprpack.bin ] || [ ! -f build/mods.bin ] || [ ! -f build/packed.stamp ] ||
-   [ build/assets.bin -nt build/packed.stamp ] || [ tools/make_pack.py -nt build/packed.stamp ] ||
-   [ tools/car_finish.py -nt build/packed.stamp ] || [ tools/make_mods.py -nt build/packed.stamp ] || [ tools/share_columns.py -nt build/packed.stamp ] ||
-   [ tools/pack_masks.py -nt build/packed.stamp ]; then
-    python3 tools/make_pack.py src/assets.c build/assets.bin build/columns.raw
-    python3 tools/make_mods.py src/assets.c build/columns.raw build/masks.raw build/finished.raw
-    python3 tools/share_columns.py src/assets.h build/finished.raw build/masks.raw build/sprpack.bin build/masks.shared
-    python3 tools/pack_masks.py build/masks.shared build/mods.bin
+# Everything but the cars: packed and shared first.
+if [ ! -f build/base/sprpack.bin ] || [ ! -f build/packed.stamp ] || [ build/assets.bin -nt build/packed.stamp ] ||
+   [ tools/make_pack.py -nt build/packed.stamp ] || [ tools/share_columns.py -nt build/packed.stamp ]; then
+    python3 tools/make_pack.py build/base/assets.c build/assets.bin build/columns.raw
+    python3 tools/share_columns.py build/base/assets.h build/columns.raw build/base/sprpack.bin
     touch build/packed.stamp
 fi
-if [ ! -f build/chase.bin ] || [ build/finished.raw -nt build/chase.bin ] || [ tools/chase_views.py -nt build/chase.bin ]; then
-    python3 tools/chase_views.py src/assets.c build/finished.raw build/chase.bin
+# Then all 69 cars (rendered by tools/bake_fleet.py), their garage masks and the starter car's ready-made views.
+if [ ! -f build/sprpack.bin ] || [ ! -f build/mods.bin ] || [ ! -f build/chase.bin ] || [ ! -f src/borough.inc ] ||
+   [ ! -f build/borough.stamp ] || [ build/packed.stamp -nt build/borough.stamp ] || [ tools/borough.py -nt build/borough.stamp ] ||
+   [ tools/car_pack.py -nt build/borough.stamp ] || [ tools/car_pack.c -nt build/borough.stamp ] ||
+   [ tools/chase_views.py -nt build/borough.stamp ] || [ tools/pack_masks.py -nt build/borough.stamp ] ||
+   [ -n "$(find art/borough art/fleet/views -newer build/borough.stamp -print -quit)" ]; then
+    python3 tools/borough.py
+    touch build/borough.stamp
 fi
 NM_O=
 if [ -n "$NEWMAP" ]; then
@@ -58,7 +60,7 @@ fi
 CF="$EXTRA_CF -g --target=arm-none-eabi -mcpu=arm7tdmi -mfloat-abi=soft -O2 -fomit-frame-pointer -ffreestanding -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-stack-protector -Wall -Wno-unused-function"
 python3 tools/make_logo.py src/assets.c src/logo.c build/logo_preview.png > /dev/null
 python3 tools/make_portraits.py src/assets.c src/portraits.c > /dev/null
-[ src/interiors.c -nt tools/golf_sprite.py ] && [ src/interiors.c -nt tools/make_interiors.py ] && [ src/interiors.c -nt src/assets.c ] || python3 tools/make_interiors.py src/assets.c src/interiors.c build/interiors_preview.png > /dev/null
+[ src/interiors.c -nt tools/golf_sprite.py ] && [ src/interiors.c -nt tools/make_interiors.py ] && [ src/interiors.c -nt build/base/assets.c ] || python3 tools/make_interiors.py src/assets.c src/interiors.c build/interiors_preview.png > /dev/null
 [ src/hudart.c -nt tools/make_hudart.py ] || python3 tools/make_hudart.py src/hudart.c src/hudart.h build/hudart_prev.png > /dev/null
 for f in game world tables gba_main libc assets hud terrain logo portraits interiors minigames minigame_art club_art textures hudart; do clang $CF $ROMOPT -mthumb -c src/$f.c -o build/$f.o; done
 [ -n "$NEWMAP" ] && clang $CF $ROMOPT -mthumb -c src/newmap.c -o build/newmap.o && clang -g --target=arm-none-eabi -mcpu=arm7tdmi -c src/newmap.s -o build/newmap_bin.o && clang -g --target=arm-none-eabi -mcpu=arm7tdmi -x assembler-with-cpp -include src/newmap_gen.h -c src/nmrun.s -o build/nmrun.o && clang -g --target=arm-none-eabi -mcpu=arm7tdmi -x assembler-with-cpp -include src/newmap_gen.h -c src/nmxw.s -o build/nmxw.o

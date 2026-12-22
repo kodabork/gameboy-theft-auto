@@ -1,0 +1,283 @@
+"""Pack the pre-rendered views of all 69 cars (tools/bake_fleet.py) into the game's sprite format.
+
+Every car takes exactly the same steps, so they look like one set: the same light sharpening, the same
+match to the shared sprite palette, the same clean-up of stray pixels, the same plates and shadows.
+Cars 1-39 are read from art/fleet/views, 40-69 from art/borough. The sprite palette and every other sprite
+come from the base build (build/base)."""
+
+from pathlib import Path
+import json, os, re, struct
+import numpy as np
+import car_pack
+import chase_views
+import fleet
+from pack_masks import compress
+from share_columns import compact
+
+folder = Path("art/borough")
+first = Path("art/fleet/views")
+models = json.loads((folder / "catalog.json").read_text())
+slots = fleet.load("art/fleet")["slots"]
+SHARP = float(os.environ.get("SHARP_CAR", "0.30"))
+
+# Height of the rear plate's centre above ground, in metres, by vehicle id. Cars that are missing keep
+# their own plate, badge, spare wheel or exhausts.
+PLATES = {
+    1: 0.68, 2: 0.52, 3: 0.69, 7: 0.52, 8: 0.65, 9: 0.64, 10: 0.48, 11: 0.51, 12: 0.50, 13: 0.57, 14: 0.56,
+    15: 0.55, 16: 0.50, 17: 0.51, 18: 0.48, 19: 0.43, 20: 0.43, 21: 0.45, 22: 0.44, 24: 0.50, 25: 0.51,
+    26: 0.49, 27: 0.46, 28: 0.49, 29: 0.48, 30: 0.66, 31: 0.63, 32: 0.65, 33: 0.59, 34: 0.70, 35: 0.48,
+    36: 0.62, 39: 0.62,
+    40: 0.55, 41: 0.64, 43: 0.59, 44: 0.53, 45: 0.89, 46: 0.40, 47: 0.66, 48: 0.63, 49: 0.82, 50: 0.55,
+    51: 0.70, 52: 0.48, 53: 0.46, 54: 0.69, 56: 0.48, 57: 0.64, 60: 0.46, 61: 0.76, 62: 0.48, 63: 0.49,
+    64: 0.50, 65: 0.62, 66: 0.48, 67: 0.66, 68: 0.53, 69: 0.47,
+}
+
+
+# ------------------------------------------------------------------ the shared palette
+def lab(c):
+    c = np.clip(c, 0, 1)
+    c = np.where(c <= 0.04045, c / 12.92, ((c + 0.055) / 1.055) ** 2.4)
+    m = np.array([[0.4124, 0.3576, 0.1805], [0.2126, 0.7152, 0.0722], [0.0193, 0.1192, 0.9505]])
+    x = c @ m.T / np.array((0.9505, 1.0, 1.089))
+    f = np.where(x > 0.008856, np.cbrt(x), 7.787 * x + 16 / 116)
+    return np.stack([116 * f[..., 1] - 16, 500 * (f[..., 0] - f[..., 1]), 200 * (f[..., 1] - f[..., 2])], -1)
+
+
+def lookup(pal):
+    """nearest palette entry for every colour, 6 bits a channel. A wrong hue costs three times as much as a
+    wrong brightness and a wrong saturation less, so a panel that gets darker stays in its own ramp.
+    Greys only ever become greys."""
+    P = lab(pal / 31.0)
+    chroma = np.hypot(P[:, 1], P[:, 2])
+    grid = np.stack(np.meshgrid(*[np.arange(64)] * 3, indexing="ij"), -1).reshape(-1, 3)
+    out = np.empty(len(grid), np.uint8)
+    for k in range(0, len(grid), 16384):
+        q = lab((grid[k : k + 16384] + 0.5) / 64)
+        c = np.hypot(q[:, 1], q[:, 2])
+        light = (q[:, None, 0] - P[None, :, 0]) ** 2
+        rich = (c[:, None] - chroma[None]) ** 2
+        hue = np.maximum(((q[:, None, 1:] - P[None, :, 1:]) ** 2).sum(-1) - rich, 0)
+        d = light + 0.6 * rich + 3 * hue + 400.0 * ((c < 5)[:, None] & (chroma > 7.5)[None])
+        out[k : k + 16384] = 104 + d.argmin(1)
+    return out.reshape(64, 64, 64)
+
+
+def sharpen(rgb, solid):
+    """an unsharp mask on brightness, inside the silhouette: panel gaps and window frames stay crisp"""
+    l = rgb.mean(-1) * solid
+    P, Q = np.pad(l, 1), np.pad(solid.astype(float), 1)
+    h, w = solid.shape
+    W = ((1, 2, 1), (2, 4, 2), (1, 2, 1))
+    s = sum(W[i][j] * P[i : i + h, j : j + w] for i in range(3) for j in range(3))
+    n = sum(W[i][j] * Q[i : i + h, j : j + w] for i in range(3) for j in range(3))
+    g = np.clip((l + SHARP * (l - s / np.maximum(n, 1))) / np.maximum(l, 0.02), 0.6, 1.4)
+    return np.clip(rgb * g[..., None], 0, 1)
+
+
+def calm(idx, paint):
+    """a lone pixel inside the paint takes the colour that three of its four neighbours share"""
+    p = np.pad(idx, 1)
+    q = np.pad(paint, 1)
+    near = np.stack([p[:-2, 1:-1], p[2:, 1:-1], p[1:-1, :-2], p[1:-1, 2:]])
+    inside = q[:-2, 1:-1] & q[2:, 1:-1] & q[1:-1, :-2] & q[1:-1, 2:] & paint
+    out = idx.copy()
+    for a in near:
+        same = (near == a).sum(0) >= 3
+        out = np.where(inside & same, a, out)
+    return out
+
+
+def view(views, level, i, num, length):
+    key = f"v{level}_{i}"
+    pixels = views[key]
+    tag, mask = pixels[:, :, 3].copy(), pixels[:, :, 4]
+    ox, oy, upx = map(int, views[key + "_pivot"])
+    if num < 40:                       # part numbers to the garage's tags: 1 paint, 4 hub, 5 rim
+        tag = np.array([0, 1, 0, 0, 5] + [0] * 251, np.uint8)[tag]
+    solid = mask == 1
+    rgb = sharpen(pixels[:, :, :3] / 255.0, solid)
+    idx = lut[tuple(np.minimum(rgb * 64, 63).astype(int).transpose(2, 0, 1))]
+    idx = calm(idx, solid & (tag == 1))
+    height = PLATES.get(num, 0)
+    if height and level < 2 and i <= 10:
+        # Drawn at sprite resolution so that the border survives.
+        yaw = i * np.pi / 32
+        scale = 4096 / upx
+        el = np.radians(fleet.ELEV[level][0])
+        along = 0.481 * length
+        u = round(along * np.sin(yaw) * scale - ox)
+        v = round((along * np.cos(yaw) * np.sin(el) - height * np.cos(el)) * scale - oy)
+        half = max(1, round(0.169 * scale * np.cos(yaw)))
+        for y in range(max(v - 2, 0), min(v + 2, len(mask))):
+            for x in range(max(u - half - 1, 0), min(u + half + 1, mask.shape[1])):
+                if solid[y, x]:
+                    edge = y in (v - 2, v + 1) or x in (u - half - 1, u + half)
+                    idx[y, x] = PLATE[0 if edge else 1]
+                    tag[y, x] = 0
+    idx[mask == 0] = 0
+    idx[mask == 2] = 223
+    tag[~solid] = 0
+    return idx, tag, ox, oy, upx
+
+
+def store(frame):
+    img, tags, x0, y0, upx = frame
+    h, w = img.shape
+    assert h <= 255 and w <= 255 and max(-x0, x0 + w) * upx <= 60 * 256
+    cols = bytearray()
+    runs = bytearray()
+    # Equal and overlapping columns (pixel and material alike) are stored once.
+    spans = []
+    for x in range(w):
+        ys = np.nonzero(img[:, max(x - 2, 0) : x + 3])[0]
+        t, e = (ys.min(), ys.max() + 1) if len(ys) else (0, 0)
+        pair = np.stack((img[t:e, x], tags[t:e, x]), 1).astype("u1").tobytes()
+        spans.append((t, e, pair))
+    blob, offset = compact([p for t, e, p in spans if e > t], 2)
+    pixels = blob[::2]
+    for t, e, pair in spans:
+        cols.extend(struct.pack("<HBB", offset[pair] if e > t else 0, t, e))
+    for tag in blob[1::2]:
+        if runs and runs[-1] >> 5 == tag and runs[-1] & 31 != 31:
+            runs[-1] += 1
+        else:
+            runs.append(tag << 5)
+    assert len(runs) <= 2048 and len(pixels) < 15000
+    table = len(pack)
+    pack.extend(struct.pack("<I", table + 4 + 4 * w) + cols + pixels + bytes(8))
+    pack.extend(bytes(-len(pack) % 4))
+    mask = len(mods)
+    mods.extend(struct.pack("<HH", len(runs), 0) + compress(runs))
+    mods.extend(bytes(len(mods) % 2))
+    return table, mask, "  {%d,%d,%d,%d,%d,0}," % (w, h, x0, y0, upx)
+
+
+def paint_ramps(rgb):
+    """The garage's shared paint ramps and satin, alloy and bronze finishes: the shaded value of the original
+    pixel selects the tone, so panel light and reflections stay."""
+    out = bytearray()
+    for target in [(215, 43, 40), (45, 92, 219), (237, 170, 38), (34, 142, 83), (44, 48, 58), (228, 231, 230),
+                   (50, 142, 163), (224, 96, 39), (90, 96, 108), (208, 216, 226), (195, 134, 54)]:
+        ramp = np.arange(256, dtype=np.uint8)
+        shade = np.clip(0.27 + rgb @ [0.30, 0.59, 0.11] / 183, 0.26, 1.23)
+        col = np.minimum(248, shade[:, None] * target)
+        ramp[104:223] = 104 + ((col[:, None] - rgb) ** 2).sum(-1).argmin(-1)
+        out.extend(ramp.tobytes())
+    return out
+
+
+def put(path, content):
+    path = Path(path)
+    if not path.exists() or path.read_bytes() != content:
+        path.write_bytes(content)
+
+
+if __name__ == "__main__":
+    base = Path("build/base")
+    src = (base / "assets.c").read_text()
+    header = (base / "assets.h").read_text()
+    old = int(re.search(r"#define SPR_NFRAMES (\d+)", header)[1])
+    assert len(slots) == 39 and len(models) == 30
+    count = 100 * len(models)
+    cars = 3900 + count
+    total = old + count
+    assert total <= 16384
+    for field in ("name", "path", "sha256"):
+        assert len({m[field] for m in models}) == len(models)
+    original = Path("art/fleet/CREDITS.md").read_text()
+    assert all(Path(m["path"]).stem not in original for m in models)
+
+    pal = np.array(list(map(int, re.findall(r"\d+", src.split("spr_palette")[1].split("};")[0].split("{")[1]))))
+    pal = (pal[:, None] >> np.array([0, 5, 10])) & 31
+    lut = lookup(pal[:-1])
+    PLATE = [int(lut[tuple(np.array(c) >> 2)]) for c in ((42, 43, 48), (211, 198, 153))]
+
+    # A table for all frames; the base build's sprites after its own 3900 car frames; then every car.
+    given = (base / "sprpack.bin").read_bytes()
+    tables = struct.unpack_from(f"<{old}I", given)[3900:]
+    start = tables[0]
+    pack = bytearray(4 * total)
+    shift = len(pack) - start
+    # Skip the pixel offsets of the base cars: only the column tables and pixels of the others are copied.
+    pack.extend(given[start:])
+    for t in dict.fromkeys(tables):
+        struct.pack_into("<I", pack, t + shift, struct.unpack_from("<I", given, t)[0] + shift)
+    struct.pack_into(f"<{len(tables)}I", pack, 4 * cars, *[t + shift for t in tables])
+    pack.extend(bytes(-len(pack) % 4))
+    mods = bytearray(4 * cars) + paint_ramps(pal[:-1] * 8)
+
+    lamp = json.loads((folder / "lamps.json").read_text()) if (folder / "lamps.json").exists() else {}
+    desc, dims, lamps, names, handling, ids = [], [], [], [], [], []
+
+    def add(num, length, where):
+        with np.load(where) as atlas:
+            for level, angles in enumerate(fleet.CAR_ANGLES):
+                for i in range(angles // 2 + 1):
+                    table, mask, line = store(view(atlas, level, i, num, length))
+                    struct.pack_into("<I", pack, 4 * len(desc), table)
+                    struct.pack_into("<I", mods, 4 * len(desc), mask)
+                    desc.append(line)
+
+    for slot in slots:
+        add(slot["id"], slot["dims_m"][2], first / ("%02d.npz" % slot["id"]))
+        lamps.append(lamp.get(str(slot["id"]), fleet.lamps(slot)))
+        dims.append(fleet.dims(slot))
+    for m, model in enumerate(models):
+        assert model["id"] == 40 + m
+        name, top = model["name"], model["speed"]
+        L, W, H, wb = model["size"]
+        B = 0.50 * H + 0.16
+        token = "CAR_" + re.sub("[^A-Z0-9]+", "_", name.upper())
+        ids.append("#define %s %d" % (token, 3900 + 100 * m))
+        dims.append((round((L - 0.1) * 8), round(W * 8)))
+        lamps.append(lamp.get(str(model["id"]), (round((B - 0.23) * 16), round((B - 0.19) * 16), round(W * 5.5), round(W * 5.5), round(H * 16))))
+        names.append('"' + name.upper() + '"')
+        mass = round(L * W * H * 1.34)
+        grip = 12 if top >= 60 else 9 if H > 1.6 else 10
+        handling.append(
+            (
+                top,
+                round(3 * top - 53),
+                round(top / 2),
+                grip,
+                grip - 3,
+                round(wb * 17),
+                13 + mass // 5,
+                mass,
+                round(24 - mass / 2),
+            )
+        )
+        add(model["id"], L, folder / f"{model['id']}.npz")
+    assert len(desc) == cars
+    lines = src.splitlines()
+    assert lines[2].startswith("const SprFrame spr_frames")
+    lines[3:3903] = desc
+    src = "\n".join(lines) + "\n"
+    src = src.replace("spr_frames[%d]" % old, "spr_frames[%d]" % total)
+    for table, rows in [("car_lamps", lamps), ("car_dims", dims)]:
+        src = src.replace(table + "[39]", table + "[69]")
+        at = src.index("{", src.index(table)) + 1
+        end = src.index("};", at)
+        src = src[:at] + "\n  " + "".join("{" + ",".join(map(str, row)) + "}," for row in rows) + "\n" + src[end:]
+    header = re.sub(
+        r"(#define \w+ )(\d+)",
+        lambda m: m[1] + str(int(m[2]) + count) if int(m[2]) >= 3900 else m[0],
+        header,
+    )
+    header = header.replace("CAR_NSETS 39", "CAR_NSETS 69").replace(
+        "#define PED_PLAYER", "\n".join(ids) + "\n#define PED_PLAYER"
+    )
+    put("src/assets.c", src.encode())
+    put("src/assets.h", header.encode())
+    put(
+        "src/borough.inc",
+        (
+            "".join(
+                "VEHICLE(%s,%s,%s)\n" % (line.split()[1], name, ",".join(map(str, row)))
+                for line, name, row in zip(ids, names, handling)
+            )
+        ).encode(),
+    )
+    chase_views.generate(src, pack, "build/chase.bin")
+    put("build/sprpack.bin", car_pack.repack(pack, total, cars))
+    put("build/mods.bin", mods)

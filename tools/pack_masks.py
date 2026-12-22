@@ -1,8 +1,4 @@
 """Pack repeated garage material runs independently per view, for random access."""
-import struct
-import sys
-from pathlib import Path
-
 
 def compress(runs):
     # Codes 0..191 are literal (six materials x 32 lengths).
@@ -34,23 +30,3 @@ def compress(runs):
                 check.append(check[-distance])
     assert check == runs
     return out
-
-
-def pack_masks(source, dest):
-    data = Path(source).read_bytes()
-    first, = struct.unpack_from('<I', data)
-    out = bytearray(data[:first])
-    for i in range(0,first-11*256,4):
-        pos, = struct.unpack_from('<I', data, i)
-        size, wing = struct.unpack_from('<HH', data, pos)
-        start = pos+4+wing*2
-        assert size <= 2048
-        enc = compress(data[start:start+size])
-        struct.pack_into('<I', out, i, len(out))
-        out += data[pos:start] + enc + bytes(len(enc)%2)
-    Path(dest).write_bytes(out)
-    print('Garage masks saved',len(data)-len(out),'bytes')
-
-
-if __name__ == '__main__':
-    pack_masks(*sys.argv[1:])

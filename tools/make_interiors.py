@@ -645,7 +645,8 @@ if __name__ == '__main__':
         h, w = a.shape
         ys, xs = np.nonzero(a)
         if name.startswith('front'):                   # crop the counter layer to its pixels
-            y0c = ys.min(); a = a[y0c:]; pos[name] = y0c; h = a.shape[0]
+            y0c = ys.min(); a = a[y0c:98]; pos[name] = y0c; h = a.shape[0]     # rows 98.. lie under the menu panel (hud.c)
+        if name.startswith('room'): a = a[:98]; h = 98
         L.append('static const u8 %s_px[%d] __attribute__((aligned(4))) = {' % (name, w * h))
         flat = a.reshape(-1)
         for k in range(0, len(flat), 40): L.append('  ' + ','.join(str(int(v)) for v in flat[k:k + 40]) + ',')

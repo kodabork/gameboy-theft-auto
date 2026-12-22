@@ -76,19 +76,18 @@ def verify(encoded, image, x, y):
     assert pos == len(encoded) and actual == expected.tobytes()
 
 
-def generate(src,raw,dest):
-    text = Path(src).read_text()
+def generate(text,data,dest):
     def table(name):
         return [tuple(map(int,v.split(','))) for v in re.findall(r'\{([-0-9,]+)\}',text.split(name)[1].split('};')[0])]
     frames = table('spr_frames')
-    data = Path(raw).read_bytes()
     cars = list(zip(table('car_lamps'),table('car_dims')))
-    assert len(cars) == 39
-    # The starter car gets an extended grid for hills and near-rear
-    # steering angles. Layout matches chase_pose in render.c.
+    assert len(cars) == 69
+    # Only the starter car, at the height and distances the Close camera uses (measured over the test
+    # drives: always 36 units up, 118 to 139 away). Layout matches chase_pose in render.c.
     angles = (33,34,35,34|0x8000,35|0x8000)
-    grid = len(cars)*4
-    blob = bytearray(grid + 8*len(angles)*14*4)
+    HEIGHT, Z0, NZ = 36, 118, 23
+    grid = 0
+    blob = bytearray(len(angles)*NZ*4)
     offsets = {}
 
     def add(index, z, height, flip=False):
@@ -111,31 +110,14 @@ def generate(src,raw,dest):
         blob.extend(encoded)
         return offsets[key]
 
-    for i,(lamps,dims) in enumerate(cars):
-        extra = max(0,lamps[4]-24)
-        ht = 33 + extra*5//4
-        z0 = 112 + extra*3//2 + max(0,dims[0]-38)
-        count = 28 if i == 0 else 6
-        base = len(blob)
-        struct.pack_into('<I',blob,4*i,base)
-        blob += bytes((z0,ht,count,0)) + bytes(count*4)
-        for k in range(count):
-            z = z0+k
-            dh = ht-8
-            pose = 0 if dh*100>z*24 else 33 if dh*1000>z*158 else 66
-            address = add(i*100+pose,z,ht)
-            struct.pack_into('<I',blob,base+4+k*4,address | (pose<<24))
-
-    for height in range(32,40):
-        for pose in angles:
-            for z in range(112,126):
-                address = add(pose & 0x7fff,z,height,bool(pose & 0x8000))
-                struct.pack_into('<I',blob,grid,address)
-                grid += 4
+    for pose in angles:
+        for z in range(Z0,Z0+NZ):
+            struct.pack_into('<I',blob,grid,add(pose & 0x7fff,z,HEIGHT,bool(pose & 0x8000)))
+            grid += 4
     print(len(offsets),'unique projections')
     print('Chase views',len(blob),'bytes')
     Path(dest).write_bytes(blob)
 
 
 if __name__ == '__main__':
-    generate(*sys.argv[1:])
+    generate(Path(sys.argv[1]).read_text(), Path(sys.argv[2]).read_bytes(), sys.argv[3])

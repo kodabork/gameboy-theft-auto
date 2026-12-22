@@ -8,7 +8,9 @@
 #include "interiors.h"
 
 extern u16 ol_buf[];                            /* render.c: a whole-screen buffer, free while a minigame runs */
-EWRAM_BSS static u8 govh[240 * 160] __attribute__((aligned(4)));   /* the overhead view, drawn once per shot */
+extern u8 car_arena[240 * 160];                 /* render.c: the city's unpacked cars, free while golf runs */
+void car_cache_clear(void);
+#define govh car_arena                          /* the overhead view, drawn once per shot */
 static const Img govh_img = { 240, 160, govh };
 static const Img g3d_img = { 240, 160, (const u8 *)ol_buf };
 

@@ -703,7 +703,7 @@ void mini_start(int kind)
     if (kind == MINI_BOWL) bowl_start(); else if (kind == MINI_GOLF) golf_start(); else pool_start();
 }
 void mini_resume(void) { input_lock = 1; }
-void mini_end(void) { mini_pal_n = 0; }
+void mini_end(void) { mini_pal_n = 0; car_cache_clear(); }
 int mini_update(u16 keys, u16 pressed, int dt)
 {
     if (banner_t > 0) banner_t -= dt;
