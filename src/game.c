@@ -5035,13 +5035,13 @@ FAST_CODE(1) static void step_cars(const u16 *mdt)
     int n = 1, used = 0, k = 0;
     near_cars[n_near] = MAX_CARS;  /* sentinel beyond the last possible slot */
     for (int i = 0; i < ncars; i++) {
+        int ticks = mdt[i];
+        int near = near_cars[k] == i;
+        k += near;
+        if (!ticks) continue;                   /* an empty slot, or a far car between its half-rate steps */
         Car *c = &cars[i];
         int cur = c->speed, drop = brk_prev[i] - cur;
         brk_prev[i] = cur;
-        int near = near_cars[k] == i;
-        k += near;
-        int ticks = mdt[i];
-        if (!ticks) continue;
         if (c->active) {
             if (cur > 0 && drop > ((Q8(M(2.5)) >> 6) * (ticks >> 2) >> 6)) brk_t[i] = 6;
             else if (c->ai != AI_NONE && i != pl.in_car && cur >= 0 && cur < Q8(M(0.5))) brk_t[i] = 2;

@@ -560,12 +560,14 @@ static void mix(s8 *out)
         v->ec = ec; v->eb = eb; v->ebo = ebo; v->et = et; v->lb = lb; v->lt = lt; v->ph = ph; v->f = f;
     }
     if (siren_vol > 0) {                                   /* two-tone wail */
-        for (i = 0; i < SAMPLES; i++) {
-            siren_lfo += 7;
-            int f = 650 + ((sin_tab[(siren_lfo >> 4) & 4095] + 16384) * 600 >> 15);
-            siren_ph += (u32)f * 408568u;
-            acc[i] += (sin_tab[siren_ph >> 20] * siren_vol) >> 15;
+        u32 ph = siren_ph; const int vol = siren_vol; s16 *o = acc;
+        for (i = 0; i < SAMPLES; i += 8) {                 /* the pitch moves every 8 samples (0.8 ms, v2.30) */
+            siren_lfo += 7 * 8;
+            const u32 f = (u32)(650 + ((sin_tab[(siren_lfo >> 4) & 4095] + 16384) * 600 >> 15)) * 408568u;
+            #pragma clang loop unroll_count(2)
+            for (int q = 8; q; q--) { ph += f; *o++ += (sin_tab[ph >> 20] * vol) >> 15; }
         }
+        siren_ph = ph;
     }
     if (nit) mix_nitro();
     if (hit_env > 0) mix_hit();

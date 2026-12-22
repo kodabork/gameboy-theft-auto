@@ -344,6 +344,18 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.30
+
+- **Smoother.** On two scripted test runs (one driving, one mixed driving and walking) the game now averages 27.0 and 28.1 frames a second
+  (v2.29: 25.6 and 27.1), and frames that drop to 20 fps are about 40% rarer. The heaviest downtown streets
+  still dip below 30.
+- **Quicker recovery.** After a heavy street the game used to stay at an even 24 fps for a while, even when the
+  view was easy again. It now goes back to 30 fps within a few frames.
+- **Chases, gunfights and nights gain too:** five-star chase 22.0 -> 22.8, gunfight 24.9 -> 26.3, night drive 24.7 -> 25.9.
+- **Same picture.** The city is drawn pixel for pixel as before. The speed comes from cheaper road, wall and
+  distant-sprite drawing, a cheaper sound mixer and less game bookkeeping. Memory timing is still stock.
+- Sun glints on the water start a little less often.
+
 ## What's new in v2.29
 - Lane lines look like lane lines: the dashed lines across the road used to break into scattered dots. They are now joined-up dashes, twice as long, and no fatter up close.
 - People down the street are people: faces, shirts, jeans and shoes show from further away. The dark outline now goes around a distant person instead of covering them.

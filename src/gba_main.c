@@ -71,6 +71,9 @@ volatile u32 pace_work;
 #ifndef PACE_CALM
 #define PACE_CALM 15     /* frames that fit 30 fps with room to spare before going back (v2.17: 15, was 30) */
 #endif
+#ifndef PACE_EASY
+#define PACE_EASY 60     /* scanlines of room that count as an easy frame (five calm ones) */
+#endif
 #ifndef PACE_ROOM
 #define PACE_ROOM 12     /* scanlines of room */
 #endif
@@ -495,7 +498,8 @@ int main(void)
                 int k = 0; for (u32 h = slow_hist; h; h &= h - 1) k++;
                 if (!lock3 && k >= PACE_LOCK) { lock3 = 1; calm = 0; alt = n >= 3; }
                 if (lock3) {
-                    if (n == 2 && fin + PACE_ROOM <= tk + 2 * 228) calm++; else calm = 0;
+                    /* plenty of room (v2.30): back to 30 fps after a few frames instead of a quarter of a second or more */
+                    if (n == 2 && fin + PACE_ROOM <= tk + 2 * 228) calm += fin + PACE_EASY <= tk + 2 * 228 ? 5 : 1; else calm = 0;
                     if (calm >= PACE_CALM) { lock3 = 0; slow_hist = 0; }
                     else {
                         alt ^= 1;                      /* 2, 3, 2, 3 ... */
