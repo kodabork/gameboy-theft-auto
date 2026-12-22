@@ -4,7 +4,7 @@
 # the sun side; trunks become grey-brown bark, lit on one side. Colours are matched to the existing sprite
 # palette, so nothing else changes. Run once, after append_fx.py, on a freshly generated build/assets.bin.
 #   python3 tools/tree_light.py src/assets.c src/assets.h build/assets.bin
-import sys, re, numpy as np
+import sys, os, re, numpy as np
 cfile, hfile, bfile = sys.argv[1:4]
 csrc, hsrc = open(cfile).read(), open(hfile).read()
 table = [tuple(int(v) for v in r) for r in re.findall(r'\{(-?\d+),(-?\d+),(-?\d+),(-?\d+),(-?\d+),(-?\d+)\}', csrc.split('spr_frames')[1].split('};')[0])]
@@ -55,10 +55,10 @@ def relight(fi):
     canopy = solid & ~trunk
     # inside the canopy just above the trunk: darker, under the leaves
     out[canopy & (yn > 0.85)] *= 0.8
-    # keep the dark outline ring of the silhouette
+    # with outlines on (SPR_OUTLINE=1), keep the dark ring of the silhouette
     m = np.pad(solid, 1)
     inner = m[1:-1, 1:-1] & m[:-2, 1:-1] & m[2:, 1:-1] & m[1:-1, :-2] & m[1:-1, 2:]
-    edge = solid & ~inner
+    edge = solid & ~inner & (os.environ.get('SPR_OUTLINE', '0') != '0')
     out[edge] = rgb[edge] * 0.9
     out[edge & trunk] = out[edge & trunk] * 0.6           # bark keeps a darker rim, not black
     cd = np.clip(out + (BAYER[yy.astype(int) & 1, xx.astype(int) & 1] * 0.04)[..., None], 0, 1)

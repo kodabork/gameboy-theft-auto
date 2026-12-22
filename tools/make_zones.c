@@ -47,6 +47,19 @@ int main(int argc, char **argv)
                 if (i >= 2 * lo * scale && i < 2 * hi * scale) e = nm_zone_shade(e, shadow);
                 out[pos + half + i] = (u8)e;
             }
+#if NM_SHARP
+            /* the shadow's own edges sample every pixel, like the edges nmzones.h flags (bit 7) */
+            if (!un && ln) {
+                u8 *t = out + pos + half;
+                int w = ln >= 2 ? NM_DW : 1;
+                for (int e = 0; e < 2; e++) {
+                    int b = (e ? hi : lo) * 2 * scale;
+                    if (b - w < -half || b + w > half) continue;
+                    if (t[b - 1] >= 0xF0 || t[b] >= 0xF0 || (t[b - 1] & 127) == (t[b] & 127)) continue;
+                    for (int i = b - w; i < b + w; i++) if (t[i] < 0xF0) t[i] |= 128;
+                }
+            }
+#endif
             pos += 2 * half;
             if (ln >= 2) {
                 /* v2.30: 1024 bytes on, the number of the zone each entry lies in (it changes wherever the code

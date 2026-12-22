@@ -120,6 +120,7 @@ int main(int argc, char **argv)
                     int shade = ((x >> 5) * 0x9E3779B1u ^ (y >> 5) * 0x85EBCA77u) >> 31;
                     if (k == 4) shade = ((x + y) >> 6) & 1;
                     if (k == 6) shade = 1;
+                    if (k == 1) shade = 0;            /* water is one even colour since v2.32 */
                     assert(word == (c << 8) + 8 + mat[k] * 8 + shade);
                 }
                 if (c < NM_JUNCTION) {

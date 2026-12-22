@@ -410,8 +410,9 @@ nm_run_wide:
     mov     r3, r3, lsr #31
     ldr     lr, =nm_pal8
     and     r12, r6, #7
+    cmp     r12, #1                     @ water is even
     ldrb    r12, [lr, r12]
-    add     r12, r12, r3
+    addne   r12, r12, r3
     strb    r12, [sp, #24+RS_SB+1]
     mov     r12, r6, lsr #8
     and     r12, r12, #7
@@ -419,8 +420,9 @@ nm_run_wide:
     addeq   r3, r7, r8
     moveq   r3, r3, lsr #22
     andeq   r3, r3, #1
+    cmp     r12, #1
     ldrb    r12, [lr, r12]
-    add     r12, r12, r3
+    addne   r12, r12, r3
     strb    r12, [sp, #24+RS_SB]
     sub     r7, r7, r0, lsl #16
     mov     r0, r0, lsr #16
@@ -530,16 +532,8 @@ nm_run_wide:
     b       1b
 
 .Lwater:
-    ldr     lr, =nm_pal8
+    ldr     lr, =nm_pal8                @ one even colour (v2.32: two shades in 2 m cells flickered as you moved)
     ldrb    r7, [lr, #1]
-    ldr     lr, =0x9E3779B1             @ per-cell shade: ((u >> 21) * K1 ^ (v >> 21) * K2) >> 31
-    mov     r12, r2, lsr #21
-    mul     r8, lr, r12
-    ldr     lr, =0x85EBCA77
-    mov     r12, r3, lsr #21
-    mul     r9, lr, r12
-    eor     r8, r8, r9
-    add     r7, r7, r8, lsr #31
     b       .Lbgc
 .Lbg:
     and     r7, r12, #255

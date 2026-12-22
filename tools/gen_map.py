@@ -1523,6 +1523,8 @@ def ground_tiles(chunks, table):
             grid[mask] += (colour + (((axis[:, None] + axis) >> 1) & 1)[mask]).astype(np.uint16)
         elif k == 6:
             grid[mask] += colour + 1
+        elif k == 1:  # water is even (v2.32): two shades in 2 m cells flickered in the distance as you moved
+            grid[mask] += colour
         else:
             grid[mask] += (colour + shade[mask]).astype(np.uint16)
     if JSHADE is not None:                     # a junction cell in a building's shadow: the asphalt shade colour

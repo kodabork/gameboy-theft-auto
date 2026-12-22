@@ -1030,6 +1030,7 @@ static __attribute__((noinline)) NM_FAST3 u32 nm_bg(int c, u32 u, u32 v)   /* ex
     c &= 7;
     if (c == 4) return nm_pal8[4] + (((u + v) >> 22) & 1);    /* golf fairway: diagonal mowing stripes, 4 m */
     if (c == 6) return nm_pal8[6];                            /* golf green and tee: even */
+    if (c == 1) return nm_pal8[1];                            /* water: even (two shades in 2 m cells flickered) */
     return nm_pal8[c] + nm_shade(u, v);
 }
 /* the zone table of a segment for a row's detail level: the class's table, or (a street in a building's
@@ -1081,8 +1082,8 @@ static inline __attribute__((always_inline)) void nm_seg_setup(NmSegRun *R, cons
     int a = s->side1, b = s->side0;
     if ((unsigned)(a - 128) < 4 && (unsigned)(b - 128) < 4) {
         int shade = nm_shade(u, v);
-        R->sb[0] = nm_pal8[a - 128] + shade;
-        R->sb[1] = nm_pal8[b - 128] + shade;
+        R->sb[0] = nm_pal8[a - 128] + (a == 129 ? 0 : shade);
+        R->sb[1] = nm_pal8[b - 128] + (b == 129 ? 0 : shade);
     } else {
         R->sb[0] = (u8)nm_bg(a, u, v); R->sb[1] = (u8)nm_bg(b, u, v);
     }   /* [0]: lat >= 0, [1]: lat < 0 (side0) */
@@ -2149,14 +2150,6 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) int render_ground_hidde
     if ((unsigned)px >= SCR_W * 2 || (unsigned)y >= SCR_H) return 0;
     int c = px >> 1, izs = recip_z[z > 4095 ? 4095 : z];
     return WALL_Z(c) > izs && y >= WALL_TOP(c);
-}
-/* v2.23: does screen pixel (px 0..239, y) show the ground, not a wall or the sky? (water glints: building
-   glass and signs share the water colours) */
-__attribute__((noinline, section(".romcode"), THUMB_FN)) int render_shows_ground(int px, int y)
-{
-    if ((unsigned)px >= SCR_W * 2 || (unsigned)y >= SCR_H || y < ytop) return 0;
-    int c = px >> 1, z = row_z[y];
-    return !(WALL_Z(c) > recip_z[z > 4095 ? 4095 : z] && y >= WALL_TOP(c));
 }
 #define IS_DECAL(f) ((unsigned)(((f) & 0x7FFF) - BLOOD_POOL) < 12u)
 static int sprite_count;

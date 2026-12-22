@@ -284,13 +284,35 @@ def outline_out(f, c=0.09):
     g &= ~m; r2[g] = c
     return (r2, m | g, s & ~g, ox - 1, oy - 1, upx)
 
+# ----------------------------------------------------------- crisper sprites (v2.32)
+# Averaging a render down to a game pixel softens faces, collars, belts, panel gaps and window frames. Give each
+# pixel back the difference from its neighbours inside the silhouette (an unsharp mask on brightness, so hues
+# stay). SHARP_PED / SHARP_CAR set the strength, 0 = off. Applied after the cache and after the palette samples.
+SHARP_PED = float(os.environ.get('SHARP_PED', '0.7')); SHARP_CAR = float(os.environ.get('SHARP_CAR', '0.45'))
+def sharpen(f, k):
+    rgb, mask, smask, ox, oy, upx = f
+    if mask.size < 25 or not mask.any(): return f
+    l = rgb.mean(-1) * mask
+    P, Q = np.pad(l, 1), np.pad(mask.astype(np.float32), 1)
+    h, w = mask.shape
+    W3 = ((1, 2, 1), (2, 4, 2), (1, 2, 1))
+    s = sum(W3[i][j] * P[i:i + h, j:j + w] for i in range(3) for j in range(3))
+    n = sum(W3[i][j] * Q[i:i + h, j:j + w] for i in range(3) for j in range(3))
+    b = s / np.maximum(n, 1)
+    g = np.clip((l + k * (l - b)) / np.maximum(l, 0.02), 0.55, 1.6)
+    return (np.clip(np.where(mask[..., None], rgb * g[..., None], rgb), 0, 1), mask, smask, ox, oy, upx)
+for (name, a), b in zip(sets, [s for _, s in sets[1:]] + [len(frames)]):
+    k = SHARP_PED if name.startswith('PED_') else SHARP_CAR if name.startswith('CAR_') else 0
+    if k:
+        for i in range(a, b): frames[i] = sharpen(frames[i], k)
+
 # ----------------------------------------------------------- outlines
 # A dark line along the inside of each silhouette (the sprite keeps its size, so drawing costs nothing
 # extra): cars and people read better against the busy facades and streets. Applied after the render
-# cache, so changing it never re-renders. SPR_OUTLINE=0 turns it off; OUTLINE_CAR / OUTLINE_PED are the
+# cache, so changing it never re-renders. Off since v2.32 (owner: it covers detail); SPR_OUTLINE=1 brings it back; OUTLINE_CAR / OUTLINE_PED are the
 # brightness kept on the edge pixels (0 = black, 1 = no outline); OUTLINE_SETS picks the sets by prefix
 # (trees and lamps use OUTLINE_CAR; the street props in append_props.py use OUTLINE_PROP).
-SPR_OUTLINE = os.environ.get('SPR_OUTLINE', '1') != '0'
+SPR_OUTLINE = os.environ.get('SPR_OUTLINE', '0') != '0'
 def outline_frame(f, k):
     rgb, mask, smask, ox, oy, upx = f
     if mask.size < 4 or not mask.any(): return f
@@ -365,13 +387,13 @@ SH_IDX = NCOL                                                # index of shadow c
 
 # ------------------------------------------------------------------- write
 BAYER2 = (np.array([[0, 2], [3, 1]], np.float32) + 0.5) / 4 - 0.5
-DITHER_AMP = 0.05
+DITHER_AMP = float(os.environ.get('DITHER_AMP', '0.015'))
 blob = bytearray(); table = []
 for col, mask, smask, ox, oy, upx in frames:
     h, w = mask.shape
     lab = np.zeros((h, w), np.uint8)
     if mask.any():
-        yy, xx = np.mgrid[0:h, 0:w]                          # light 2x2 ordered dither: smoother paint and skin shading
+        yy, xx = np.mgrid[0:h, 0:w]                          # a trace of 2x2 dither (0.05 until v2.32: its dots read as low resolution)
         cd = np.clip(col + (BAYER2[yy & 1, xx & 1] * DITHER_AMP)[..., None], 0, 1)
         L_ = tolab(cd[mask])
         idx = np.empty(len(L_), np.int32)

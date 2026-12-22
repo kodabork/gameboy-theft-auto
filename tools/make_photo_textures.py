@@ -23,6 +23,23 @@ SIGN_BASE = TEX_PAL_BASE + NATURAL
 TEX_PAD = 6                                # copies of each column's last texel: rows that sample a little past
                                            # the end of a section (rounding at storey edges) get the edge colour
 
+# Real bricks (6.5 cm high) are smaller than a texel (5 cm close up, 10 cm further off), so a brick photo shrinks
+# to random speckle that reads as low resolution. Draw larger courses in the photo's own colours instead:
+# 20 cm high, 50 cm long, a 5 cm joint, each brick one even tone. CLEAN_BRICK=0 brings the photo speckle back.
+CLEAN_BRICK = os.environ.get('CLEAN_BRICK', '1') == '1'
+def clean_brick(p, seed):
+    m = 2                                                    # the pattern covers 2 m, then repeats
+    n = int(m * RES); r = np.random.default_rng(seed)
+    y, x = np.mgrid[:n, :n] / RES + 1e-4
+    row = (y / 0.2).astype(int); xs = x + (row & 1) * 0.25
+    col = (xs / 0.5).astype(int) % 4
+    flat = p.reshape(-1, 3); lum = flat.mean(1); o = np.argsort(lum)
+    mid = flat[o[len(o) * 35 // 100: len(o) * 90 // 100]].mean(0)   # the brick faces, without joints and shine
+    tone = r.choice([0.90, 0.97, 1.0, 1.04, 1.12], (10, 4))[row, col]
+    out = mid[None, None] * tone[..., None]
+    joint = ((y % 0.2) >= 0.15) | ((xs % 0.5) >= 0.45)
+    out[joint] = mid * 0.72
+    return np.clip(out, 0, 1).astype(np.float32)
 _cache = {}
 def photo(name, metres):
     """the photo resized so one repeat covers `metres` at RES samples per metre (linear light colours)"""
@@ -31,6 +48,7 @@ def photo(name, metres):
         im = Image.open(os.path.join(SRC, name + '.png')).convert('RGB')
         w = int(metres * RES); h = int(w * im.size[1] / im.size[0])
         _cache[k] = np.asarray(im.resize((w, h), Image.LANCZOS)).astype(np.float32) / 255
+        if CLEAN_BRICK and name.startswith('Bricks'): _cache[k] = clean_brick(_cache[k], len(_cache))
     return _cache[k]
 
 def surf(f, x0, y0, x1, y1, name, metres, tint=None, z=0.0, ox=0, oy=0):

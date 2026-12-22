@@ -487,6 +487,16 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
 - Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
 
+## Sharper ground and brick (v2.32, owner: "the ground look nasty", "can we not increase the res")
+- What is already at the full 240x160: sprites (cars, people, props), and wall textures since v2.28 (texel pairs). What is not: wall tops and sides step in 2-pixel columns, and ground away from flagged edges is 2x2 blocks (near) or 2-pixel columns (far), which only shows at edges, because the surfaces are flat colours.
+- `NM_SHARP` (nmzones.h, make_zones.c; 0 = as before, byte-identical zones.bin): gutter and kerb-face edges and the shadow's own edges now carry the edge flag (bit 7) in near and mid rows, so `.Ldetail` / `.Ldet1` sample every pixel there. Busy cycles drive 500.8k -> 509.9k, downtown 591.6k -> 605.6k, foot 522.7k -> 533.6k. `NM_DW` 5 (wider band) costs twice that for little gain. This replaces the "soft edges are left blocky" notes in v2.5 and v2.6.
+- `clean_brick` (make_photo_textures.py, `CLEAN_BRICK=0` for the old photos): real bricks are smaller than a texel, so the photo became speckle. Now 20 x 50 cm bricks in the photo's median colour, 5 cm joints. Same size, no cost.
+- **Outlines are off (owner: "just get rid of the outline then")**: `SPR_OUTLINE` defaults to 0 in make_assets.py, append_props.py and tree_light.py. The criminal's red ring (`blit_outline`) is a gameplay marker and stays. This replaces the outline notes in v2.2 and v2.29.
+- `sharpen` (make_assets.py, `SHARP_PED` 0.7, `SHARP_CAR` 0.45): brightness unsharp mask inside the silhouette. `DITHER_AMP` 0.05 -> 0.015. Both come after the render cache and the palette samples: no re-render, the palette is unchanged, so no other art changes.
+- **No water shimmer (owner: "a no go")**: the sun glints of v2.19 are removed, and water cells have one shade (gen_map.py, `.Lwater` and the verge shades in nmrun.s, `nm_bg`): two shades in 2 m cells flickered with distance. Don't bring either back.
+- Total cost against v2.31 (busy cycles): drive 500.8k -> 505.7k, downtown 591.6k -> 601.1k, foot 522.7k -> 528.9k. IWRAM `__bss_end` 0x7694.
+- Mock-ups made on the PC build: asphalt specks looked like noise (rejected); paving joints across the sidewalk looked good but need a distance-along-the-road test per sidewalk pixel (not built).
+
 ## Head start (v2.31, owner: "Keep working at it")
 - Why: with a queued frame waiting for its flip there is no free page, so only the game logic (about 130 scanlines) could run ahead. On streets a little over 30 fps every 3-VBlank frame then threw away about 90 of the 228 scanlines it gained.
 - `fb_early` (gba_main.c, `HEAD_START` 0 turns it off): `render_frame` starts while the page is still on screen. In the last refresh before a certain flip, rows above VCOUNT are never shown again, so `draw_wall` calls `fb_row_wait(lowest row)` before `wall_span`; everything after `draw_buildings` waits for the flip (`fb_flip_wait`). Not used on 2D screens, scene fades, or for a cached city (`reuse_city` waits first).
@@ -500,7 +510,7 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - IWRAM `__bss_end` 0x76C8 (`isqrt`, `load_wave`, `psg_silence` moved to ROM); deepest stack in three 40-minute soaks 0x7884.
 
 ## Full detail stays (owner, after v2.30)
-- Asked whether the game should drop detail (hazy walls, road-edge smoothing) only while a street is too heavy for 30 fps, the owner chose **keep full detail**. Don't build adaptive detail. v2.30.1 also put back the water glints v2.30 had thinned out.
+- Asked whether the game should drop detail (hazy walls, road-edge smoothing) only while a street is too heavy for 30 fps, the owner chose **keep full detail**. Don't build adaptive detail.
 
 ## Speed and pacing (v2.30, owner: "the whole game to 30fps", "don't be afraid to make big changes")
 - Busy cycles (FIXDT 819; drive 60-520 / downtown 313-520): v2.29 516k / 613k, v2.30 502k / 593k; both drives' frame hashes are identical (glints are OBJ and not in the hash). At a realistic step (FIXDT 546, longer drive): 25.64 -> 27.00 and 27.06 -> 28.12 fps, 3-VBlank frames 203 -> 128 and 110 -> 64 of about 600. Same step, 300 to 320 frames: five-star chase 22.0 -> 22.8 fps, gunfight 24.9 -> 26.3, night 24.7 -> 25.9. Downtown needs 455-540 scanlines a frame against 456 for 30 fps.

@@ -344,6 +344,16 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.32
+- **Sharper streets.** The edges of building shadows, gutters and kerbs near you are now drawn pixel by pixel.
+  They used to be 2x2 blocks, which showed as big stair-steps. Everything new in this version together
+  costs 1 to 1.6% of the frame time.
+- **No more black outlines** on people, cars, trees and street props. The line covered real detail. People and
+  cars are also sharpened a little (collars, belts, badges, panel gaps), and the fine dot pattern on paint and
+  clothes is nearly gone.
+- **Calm water.** The sparkles are gone, and the sea no longer flickers in the distance as you drive.
+- **Cleaner brick.** Brick walls have clear courses of bricks instead of photo speckle. No cost in speed or size.
+
 ## What's new in v2.31
 - **Fewer slow frames, same picture.** The game now starts drawing the next frame a little before the
   current one has finished showing, in the part of the screen the display has already passed. In the test

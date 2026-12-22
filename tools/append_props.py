@@ -18,7 +18,7 @@ def tolab(c): return np.sqrt(np.clip(c, 0, 1)) * np.array((1.0, 1.25, 0.8), np.f
 pal_lab = tolab(pal)
 blob = bytearray(open(bfile, 'rb').read())
 
-K_OUT = float(os.environ.get('OUTLINE_PROP', '0.15')) if os.environ.get('SPR_OUTLINE', '1') != '0' else 1.0
+K_OUT = float(os.environ.get('OUTLINE_PROP', '0.15')) if os.environ.get('SPR_OUTLINE', '0') != '0' else 1.0
 def add(model, yaw, elev, s, w, up, dn, ss=2):
     rgb, a, sh = render(model, yaw, np.radians(elev), s / ss, w * ss, up * ss, dn * ss, True)
     H0, W0 = a.shape
