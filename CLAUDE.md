@@ -487,6 +487,18 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
 - Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
 
+## Head start (v2.31, owner: "Keep working at it")
+- Why: with a queued frame waiting for its flip there is no free page, so only the game logic (about 130 scanlines) could run ahead. On streets a little over 30 fps every 3-VBlank frame then threw away about 90 of the 228 scanlines it gained.
+- `fb_early` (gba_main.c, `HEAD_START` 0 turns it off): `render_frame` starts while the page is still on screen. In the last refresh before a certain flip, rows above VCOUNT are never shown again, so `draw_wall` calls `fb_row_wait(lowest row)` before `wall_span`; everything after `draw_buildings` waits for the flip (`fb_flip_wait`). Not used on 2D screens, scene fades, or for a cached city (`reuse_city` waits first).
+- `idle_work`: waiting builds the radar's next eighths, up to part 6 (part 7 reads its own frame's icon lists). Same picture on the same frame.
+- Prediction: `r_ln` is work without waiting, `e_ln` the work done before the flip in the last two frames that waited (35 to 60 lines on most streets, 0 beside a near wall), `rad_ln` the radar's part.
+- Result (realistic step, v2.30.1 -> v2.31): 26.96 -> 27.42 and 27.98 -> 28.26 fps, 3-VBlank frames 130 -> 106 and 70 -> 58; five-star chase 24.39 -> 24.66 on the long drive. Rhythm breaks hardly change (152 -> 156, 85 -> 89).
+- gbaprof: `CHECK_BEAM=1` fails on any write to a row still to be shown (checked: it catches a broken `fb_row_wait`). Use it in every soak. `WAITFN=lo-hi` counts the two wait functions as waiting; without it busy cycles read too high.
+- Hand-written ARM routines end in `pop {.., pc}`, which cannot return to Thumb on this CPU: call them only from ARM code. Moving `prepare_columns` (calls `reset_columns`) to Thumb broke the picture.
+- Other savings (busy cycles drive 502.9k -> 500.8k, downtown 594.6k -> 591.6k): mixer packs four samples at a time, `world_collide` tests the collision grid first, `game_tod` divides once a second.
+- Looked at and left: the wall loops (texel loops are 83k of the 133k cycles and near the minimum per row; runs average 17 rows, so wider loads lose in set-up), `PACE_LOCK` 8/10 (+0.1 fps).
+- IWRAM `__bss_end` 0x76C8 (`isqrt`, `load_wave`, `psg_silence` moved to ROM); deepest stack in three 40-minute soaks 0x7884.
+
 ## Full detail stays (owner, after v2.30)
 - Asked whether the game should drop detail (hazy walls, road-edge smoothing) only while a street is too heavy for 30 fps, the owner chose **keep full detail**. Don't build adaptive detail. v2.30.1 also put back the water glints v2.30 had thinned out.
 

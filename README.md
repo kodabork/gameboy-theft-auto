@@ -344,6 +344,14 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.31
+- **Fewer slow frames, same picture.** The game now starts drawing the next frame a little before the
+  current one has finished showing, in the part of the screen the display has already passed. In the test
+  drives 16 to 18% fewer frames miss 30 fps, and none are shown late.
+- Time that used to be spent waiting now goes into the radar's next slices. The radar looks and refreshes
+  exactly as before.
+- Small savings in the sound mixer, streets, building list, collisions and cats.
+
 ## What's new in v2.30.1
 
 - Sun glints on the water are back to their full number (v2.30 had thinned them out slightly). This costs about 0.1 fps: 27.0 and 28.0 on the two test runs.
