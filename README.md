@@ -344,6 +344,16 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.33
+- **Clean pavements.** Wide sidewalks and lots were drawn in random light and dark 2 m squares that
+  showed up as stripes. Each surface is now one even colour. Grass and sand too.
+- **Shop signs you can read.** Every shop has one big bold word (DINER, PIZZA, MARKET, CAFE, TOOLS ..)
+  in place of thin script and small print that broke into specks.
+- **Real-looking glass.** Shop and house windows have clean slanting glints instead of a dark blob.
+- **Guard rails** are smooth concrete with a light cap. No more strip of water between the highway and
+  the rail, and no gaps in the rail where two roads join.
+- No speed cost: it measures very slightly faster than v2.32.
+
 ## What's new in v2.32
 - **Sharper streets.** The edges of building shadows, gutters and kerbs near you are now drawn pixel by pixel.
   They used to be 2x2 blocks, which showed as big stair-steps. Everything new in this version together

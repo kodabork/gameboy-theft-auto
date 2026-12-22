@@ -981,7 +981,7 @@ def place_lamps(M):
             side = -side
     return out
 
-RAIL_H, RAIL_T, RAIL_MAX, RAIL_STYLE = 1.0, 1.2, 48.0, 3     # guard rails: height, depth (toward the water, so fast cars can't pass through), longest piece (m)
+RAIL_H, RAIL_T, RAIL_MAX, RAIL_STYLE = 1.0, 1.2, 48.0, 6     # guard rails: height, depth (toward the water, so fast cars can't pass through), longest piece (m)
 def place_rails(M):
     """guard rails wherever a road runs beside water (bridges, quays): at the outer edge of the sidewalk
     (highways: the edge of the asphalt), in straight pieces of at most RAIL_MAX m. Each piece is a thin
@@ -994,10 +994,11 @@ def place_rails(M):
     for pts, cls in roads:
         w = W[cls] / 2
         hw = cls == 'highway'
-        off = w + 0.1 if hw else w + 3.0
+        off = w - 0.3 if hw else w + 2.7                      # a little inside the edge: no strip of water shows in front of the rail
+        so = w + 0.1 if hw else w + 3.0                         # where the ground is tested for water
         P = np.array(pts, float); seg = np.hypot(*(P[1:] - P[:-1]).T); cum = np.concatenate([[0], np.cumsum(seg)])
         if cum[-1] < 8: continue
-        ss = np.arange(3.0, cum[-1] - 3.0 + 1e-6, 2.0)
+        ss = np.linspace(0.0, cum[-1], max(2, int(cum[-1] / 2) + 1))      # to the very ends (v2.33: there were gaps where two roads join)
         for side in (1, -1):
             pts_, oks = [], []
             for s_ in ss:
@@ -1006,8 +1007,8 @@ def place_rails(M):
                 a = P[i] + (P[i + 1] - P[i]) * t; tx, ty = (P[i + 1] - P[i]) / max(seg[i], 1e-6)
                 nx, ny = -ty * side, tx * side
                 def at(d): return mat(a[0] + nx * d, a[1] + ny * d)
-                ok = at(off + 1.0) == WATER and at(off + 2.0) == WATER
-                if ok and not hw: ok = at(off - 1.0) in (SIDEWALK, WATER) and at(off - 2.5) in (SIDEWALK, WATER)
+                ok = at(so + 1.0) == WATER and at(so + 2.0) == WATER
+                if ok and not hw: ok = at(so - 1.0) in (SIDEWALK, WATER) and at(so - 2.5) in (SIDEWALK, WATER)
                 pts_.append((a[0] + nx * off, a[1] + ny * off, nx, ny)); oks.append(ok)
             for k in range(1, len(oks) - 1):             # one odd sample (1 m cell rounding) does not break a rail
                 if not oks[k] and oks[k - 1] and oks[k + 1]: oks[k] = 2
@@ -1514,19 +1515,16 @@ def ground_tiles(chunks, table):
     size = NC * 32
     grid = planes[table].reshape(NC, NC, 32, 32).transpose(0, 2, 1, 3).reshape(size, size)
     axis = np.arange(size, dtype=np.uint32)
-    shade = ((axis * 0x9E3779B1) ^ (axis[:, None] * 0x85EBCA77)) >> 31
     materials = ('CONCRETE', 'WATER', 'GRASS', 'SAND', 'GRASS', 'SIDEWALK', 'GRASS')
     for k, material in enumerate(materials):
         mask = grid == ((128 + k) << 8)
         colour = 8 + MATN[material] * 8
         if k == 4:  # nmrun.s uses the 2 m cell floor for golf stripes
             grid[mask] += (colour + (((axis[:, None] + axis) >> 1) & 1)[mask]).astype(np.uint16)
-        elif k == 6:
+        elif k in (0, 5, 6):   # lots, sidewalk: the shade of the strip along the street (nmzones.h)
             grid[mask] += colour + 1
-        elif k == 1:  # water is even (v2.32): two shades in 2 m cells flickered in the distance as you moved
+        else:         # one even colour each (water since v2.32, the rest v2.33): two shades in 2 m cells read as stripes and paving
             grid[mask] += colour
-        else:
-            grid[mask] += (colour + shade[mask]).astype(np.uint16)
     if JSHADE is not None:                     # a junction cell in a building's shadow: the asphalt shade colour
         grid[(grid == 0xff00) & JSHADE] += 9 + MATN['TRIM'] * 8
     grid[grid == 0xff00] += 9 + MATN['ASPHALT'] * 8

@@ -144,6 +144,15 @@ def cornice(wall, metres, tint=None, stone=C(206, 196, 176)):
     f.weather(3, 0.12)
     return f
 
+def rail_tile():
+    """guard rail: smooth concrete with a light cap, a shadow line under it and a joint every 2 m (the balusters turned to specks)"""
+    f = Facade(2.0, 1.0)
+    f.ledge(0, 0.0, 2, 1.0, C(150, 154, 160), 0.0)
+    f.ledge(0, 0.0, 2, 0.2, C(206, 208, 210), 0.0)
+    f.ledge(0, 0.2, 2, 0.3, C(96, 100, 110), 0.0)
+    f.ledge(0, 0.8, 2, 1.0, C(118, 122, 130), 0.0)
+    return f
+
 BRICK_R, BRICK_O, BRICK_D, BRICK_W = 'Bricks059', 'Bricks092', 'Bricks074', 'Bricks101'
 PASTEL = {'mint': C(150, 204, 184), 'peach': C(236, 192, 158), 'cream': C(232, 222, 190), 'sky': C(168, 200, 222), 'rose': C(222, 160, 160)}
 STOREY = [storey(BRICK_R, 1.0, seed=1), fire_escape(storey(BRICK_R, 1.0, seed=2)), storey(BRICK_O, 1.1, seed=3),
@@ -163,7 +172,7 @@ GROUND = [ground_shop(None, BRICK_R, 1.0, None, C(36, 120, 64)), ground_shop(Non
           ground_lobby(), ground_garage(), ground_shop(None, 'Concrete034', 2.0, None, None, seed=16)]
 GSIGN = ['deli', 'pizza', 'bodega', 'laundry', None, 'bar', 'diner', 'nails', 'grocery', 'cafe', 'lobby', 'garage', 'hardware']
 CORNICE = [cornice(BRICK_R, 1.0), cornice(BRICK_D, 1.4, stone=C(170, 150, 120)), cornice('Plaster001', 1.5, PASTEL['cream'], C(244, 242, 236)),
-           cornice('Concrete034', 2.0, None, C(190, 192, 194)), cornice('CorrugatedSteel005', 2.0, None, C(130, 134, 138))]
+           cornice('Concrete034', 2.0, None, C(190, 192, 194)), cornice('CorrugatedSteel005', 2.0, None, C(130, 134, 138)), rail_tile()]
 
 def tower(name):                                                # the photo-scanned towers, used as they are (8 m x 7 m per repeat)
     im = Image.open(os.path.join(SRC, name + '.png')).convert('RGB').resize((8 * TEX, 8 * TEX), Image.LANCZOS)
@@ -233,7 +242,8 @@ STYLES = [((0, 0, 1, 2), (0, 1, 2, 3), 0),          # 0 brick tenement
           ((NS + NG + NC - NS - NG - NC,), (10,), 3),  # 2 office: tower tile (set below)
           ((8,), (10, 12), 3),                      # 3 modern
           ((4, 5, 6, 7), (6, 7, 8, 9), 2),          # 4 pastel stucco
-          ((8,), (11,), 4)]                         # 5 warehouse
+          ((8,), (11,), 4),                         # 5 warehouse
+          ((8,), (11,), 5)]                         # 6 guard rail (all parapet)
 
 # ------------------------------------------------------------------ variants, palette, data
 haze = np.array((209, 225, 232), np.float32) / 255
@@ -274,7 +284,8 @@ W_ = np.array((1.0, 1.25, 0.8), np.float32)
 def lab(c): return np.sqrt(np.clip(c, 0, 1)) * W_
 samp = []
 rng = np.random.default_rng(3)
-for t in tiles:
+for ti, t in enumerate(tiles):
+    if ti == NS + NG + NC - 1: continue                     # the guard rail takes what the buildings use
     px = t.reshape(-1, 3)
     for l in (0, 1):
         for fg in range(3):

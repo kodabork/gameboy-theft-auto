@@ -399,30 +399,21 @@ nm_run_wide:
     add     r8, r3, r11
     push    {r0-r3,r6,lr}
     ldmia   r12, {r0-r2,r6}             @ midpoint, direction, class, sides and chainage
-    @ The two verges share a shade, except on the golf course.
-    mov     r12, r7, lsr #21
-    ldr     lr, =0x9E3779B1
-    mul     r3, lr, r12
-    mov     r12, r8, lsr #21
-    ldr     lr, =0x85EBCA77
-    mul     r12, lr, r12
-    eor     r3, r3, r12
-    mov     r3, r3, lsr #31
+    @ The verges are even colours, but for the golf fairway's 4 m mowing stripes (code 4).
+    add     r3, r7, r8
+    mov     r3, r3, lsr #22
+    and     r3, r3, #1
     ldr     lr, =nm_pal8
     and     r12, r6, #7
-    cmp     r12, #1                     @ water is even
+    cmp     r12, #4
     ldrb    r12, [lr, r12]
-    addne   r12, r12, r3
+    addeq   r12, r12, r3
     strb    r12, [sp, #24+RS_SB+1]
     mov     r12, r6, lsr #8
     and     r12, r12, #7
     cmp     r12, #4
-    addeq   r3, r7, r8
-    moveq   r3, r3, lsr #22
-    andeq   r3, r3, #1
-    cmp     r12, #1
     ldrb    r12, [lr, r12]
-    addne   r12, r12, r3
+    addeq   r12, r12, r3
     strb    r12, [sp, #24+RS_SB]
     sub     r7, r7, r0, lsl #16
     mov     r0, r0, lsr #16

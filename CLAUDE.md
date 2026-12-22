@@ -487,6 +487,13 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
 - Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
 
+## Clean surfaces, signs and glass (v2.33, owner: "No paving lines on sidewalk. Make it look better, higher resolution")
+- Background cells have one shade each (gen_map.py `ground_tiles`, `nm_bg` in render.c, `.Lsegnew` in nmrun.s; only the golf fairway keeps its stripes). The random two shades in 2 m cells read as paving lines. Lots, sidewalk and golf green use the lighter shade (+1; `bg8` in nmzones.h must agree with gen_map.py). Don't bring per-cell shades back on any surface.
+- Signs (signs.py): one word per shop in 'black' at size 9-11, strokes at least 2 texels. Script faces and words under size 8 break up at 240x160.
+- Glass (make_facades.py `render`): slanting glints replace the sine "skyline" reflection.
+- Rails: own style 6 (`RAIL_STYLE`, `rail_tile` in make_photo_textures.py, left out of the palette fit), 0.3-0.4 m further in than before (the water test still uses the old offset `so`), and running to the very ends of each road piece.
+- Busy cycles against v2.32: drive 505.7k -> 504.8k, downtown 601.1k -> 599.8k, foot 528.9k -> 527.3k. `-DNM_C` drive and golf-island frames identical.
+
 ## Sharper ground and brick (v2.32, owner: "the ground look nasty", "can we not increase the res")
 - What is already at the full 240x160: sprites (cars, people, props), and wall textures since v2.28 (texel pairs). What is not: wall tops and sides step in 2-pixel columns, and ground away from flagged edges is 2x2 blocks (near) or 2-pixel columns (far), which only shows at edges, because the surfaces are flat colours.
 - `NM_SHARP` (nmzones.h, make_zones.c; 0 = as before, byte-identical zones.bin): gutter and kerb-face edges and the shadow's own edges now carry the edge flag (bit 7) in near and mid rows, so `.Ldetail` / `.Ldet1` sample every pixel there. Busy cycles drive 500.8k -> 509.9k, downtown 591.6k -> 605.6k, foot 522.7k -> 533.6k. `NM_DW` 5 (wider band) costs twice that for little gain. This replaces the "soft edges are left blocky" notes in v2.5 and v2.6.
@@ -495,7 +502,7 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - `sharpen` (make_assets.py, `SHARP_PED` 0.7, `SHARP_CAR` 0.45): brightness unsharp mask inside the silhouette. `DITHER_AMP` 0.05 -> 0.015. Both come after the render cache and the palette samples: no re-render, the palette is unchanged, so no other art changes.
 - **No water shimmer (owner: "a no go")**: the sun glints of v2.19 are removed, and water cells have one shade (gen_map.py, `.Lwater` and the verge shades in nmrun.s, `nm_bg`): two shades in 2 m cells flickered with distance. Don't bring either back.
 - Total cost against v2.31 (busy cycles): drive 500.8k -> 505.7k, downtown 591.6k -> 601.1k, foot 522.7k -> 528.9k. IWRAM `__bss_end` 0x7694.
-- Mock-ups made on the PC build: asphalt specks looked like noise (rejected); paving joints across the sidewalk looked good but need a distance-along-the-road test per sidewalk pixel (not built).
+- Mock-ups made on the PC build: asphalt specks looked like noise (rejected); paving joints across the sidewalk: **the owner said no. Keep sidewalks plain.**
 
 ## Head start (v2.31, owner: "Keep working at it")
 - Why: with a queued frame waiting for its flip there is no free page, so only the game logic (about 130 scanlines) could run ahead. On streets a little over 30 fps every 3-VBlank frame then threw away about 90 of the 228 scanlines it gained.

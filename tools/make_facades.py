@@ -123,12 +123,15 @@ class Facade:
         up = np.clip(n[..., 1], -1, 1)
         amb = sky[None, None] * (0.45 + 0.25 * up)[..., None] + bounce[None, None] * 0.12
         col = alb * (sun * (ndl * sh)[..., None] * 0.95 + amb * ao[..., None])
-        # glass: sky reflection gradient (bright at top) + a building silhouette reflected low down
+        # glass: sky reflection gradient (bright at top) + slanting glints
         yy = np.mgrid[0:H, 0:W][0].astype(np.float32) / RES
         xx = np.mgrid[0:H, 0:W][1].astype(np.float32) / RES
         refl = (np.array((0.55, 0.68, 0.86))[None, None] * (1.05 - 0.25 * ((yy % 1.6) / 1.6))[..., None])
-        skyline = (np.sin(xx * 2.3) + np.sin(xx * 5.1 + 1) * 0.5) * 0.25 + 0.55 > ((yy % 1.6) / 1.6)
-        refl = np.where(skyline[..., None], refl * 0.55, refl)
+        # panes: darker toward the bottom, with two clean slanting glints (a skyline silhouette read as a blob, v2.33)
+        slant = (xx + yy * 0.7) % 2.6
+        glint = (slant < 0.42) | ((slant > 0.62) & (slant < 0.78))
+        refl = refl * (0.72 - 0.10 * (yy % 1.6))[..., None]
+        refl = np.where(glint[..., None], refl * 1.75, refl)
         g = self.glass[..., None]
         col = np.where(g, col * 0.55 + refl * 0.45 * ao[..., None] * (0.6 + 0.4 * sh[..., None]), col)
         return np.clip(col, 0, 1)

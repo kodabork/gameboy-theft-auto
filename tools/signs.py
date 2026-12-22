@@ -105,57 +105,50 @@ def blade(t, x0, y0, letters, face, ink, rim=C(30, 30, 34), font='bold', size=7)
 # ------------------------------------------------------------------ the shops
 def sals_pizza(t):
     lightbox(t, 3, 1, 57, 12, C(176, 28, 30))
-    put(t, "Sal's", 'script', 10, 15, 6, C(255, 250, 236), outline=C(90, 10, 10), maxw=22)
-    put(t, 'PIZZA', 'black', 8, 41, 6, C(255, 214, 90), outline=C(90, 10, 10), maxw=26)
+    put(t, 'PIZZA', 'black', 11, 30, 6, C(255, 214, 90), maxw=46)
     for x in range(3, 57): t[12, x] = C(30, 140, 60) if x < 21 else (C(240, 240, 236) if x < 39 else C(200, 30, 36))
 def lucky_deli(t):
     box(t, 2, 16, 58, 19, C(26, 100, 52))                              # awning valance with the name painted on
-    put(t, 'LUCKY DELI', 'cond', 6, 30, 17, C(248, 244, 228), maxw=52)
-    lightbox(t, 3, 2, 48, 11, C(250, 244, 222), C(30, 80, 44))
-    put(t, 'DELI', 'black', 8, 25, 6, C(26, 100, 52), maxw=40)
+    lightbox(t, 3, 1, 48, 12, C(250, 244, 222), C(30, 80, 44))
+    put(t, 'DELI', 'black', 9, 25, 6, C(26, 100, 52), maxw=40)
     blade(t, 51, 2, 'DELI', C(250, 222, 70), C(170, 30, 30))
 def bodega(t):
     lightbox(t, 2, 1, 58, 12, C(252, 214, 56), C(60, 40, 10))
-    put(t, 'BODEGA', 'black', 9, 22, 6, C(196, 22, 28), maxw=38)
+    put(t, 'BODEGA', 'black', 10, 23, 6, C(196, 22, 28), maxw=40)
     box(t, 44, 3, 56, 10, C(196, 22, 28)); put(t, '24H', 'bold', 6, 50, 6, C(255, 255, 255), maxw=11)
     put(t, 'OPEN', 'bold', 6, 14, 26, C(255, 60, 60), glow=C(255, 40, 60))          # neon in the window
 def suds(t):
     lightbox(t, 4, 1, 56, 12, C(36, 110, 196), C(20, 50, 100))
-    put(t, 'SUDS', 'black', 10, 23, 6, C(255, 255, 255), outline=C(20, 60, 120), maxw=34)
+    put(t, 'SUDS', 'black', 11, 23, 6, C(255, 255, 255), maxw=34)
     yy, xx = np.mgrid[0:40, 0:60]
     for x, y, r in ((46, 5, 2.2), (51, 8, 1.4), (52, 3, 1.2)):
         ring = np.abs(np.hypot(xx - x, yy - y) - r) < 0.6; t[ring] = C(190, 236, 255)
 def rusty_nail(t):
-    put(t, 'Rusty Nail', 'script', 10, 30, 6, C(255, 150, 210), glow=C(255, 60, 170), maxw=54)
+    put(t, 'RUSTY NAIL', 'black', 9, 30, 6, C(255, 150, 210), maxw=56)
     put(t, 'BAR', 'bold', 6, 49, 22, C(120, 230, 255), glow=C(40, 180, 255))
     for i in range(4): t[30 - i, 47 + i] = t[30 - i, 53 - i] = C(120, 230, 255)    # neon martini glass
     t[30:33, 50] = C(120, 230, 255)
 def rosas_diner(t):
     box(t, 1, 1, 59, 13, C(210, 214, 220)); frame(t, 1, 1, 59, 13, C(130, 134, 140))
     for x in range(2, 58, 2): t[12, x] = C(240, 242, 246)
-    put(t, "Rosa's", 'script', 8, 14, 7, C(30, 120, 140), maxw=22)
-    put(t, 'DINER', 'black', 9, 41, 7, C(214, 30, 36), maxw=30)    # no red glow: it smeared into a blob
+    put(t, 'DINER', 'black', 11, 30, 7, C(214, 30, 36), maxw=50)    # no red glow: it smeared into a blob
 def nails(t):
     lightbox(t, 6, 2, 54, 12, C(244, 170, 200), C(150, 60, 100))
-    put(t, 'NAILS', 'bold', 9, 22, 7, C(120, 20, 70), maxw=28)
-    put(t, 'by Kim', 'script', 7, 42, 7, C(255, 255, 255), maxw=18)
+    put(t, 'NAILS', 'black', 10, 30, 7, C(120, 20, 70), maxw=42)
 def fresh_market(t):
-    for i, ch in enumerate('FRESH'):                                   # channel letters straight on the wall
-        put(t, ch, 'black', 8, 6 + i * 7, 6, C(60, 170, 70), outline=C(20, 60, 24))
-    put(t, 'MARKET', 'cond', 6, 48, 6, C(250, 250, 240), outline=C(30, 30, 30), maxw=20)
+    lightbox(t, 2, 1, 58, 12, C(26, 100, 52), C(16, 50, 26))
+    put(t, 'MARKET', 'black', 11, 30, 6, C(250, 244, 222), maxw=52)
     for k, col in enumerate((C(220, 60, 40), C(250, 170, 30), C(110, 180, 50), C(240, 220, 60))):   # fruit crates out front
         x = 4 + k * 7; box(t, x, 33, x + 6, 37, C(140, 100, 60))
         for j in range(3): t[32, x + 1 + j * 2] = col; t[33, x + j * 2] = col
 def cafe_luna(t):
     lightbox(t, 6, 1, 54, 12, C(20, 22, 26), C(150, 120, 60))
-    put(t, 'Cafe Luna', 'serif', 7, 34, 6, C(232, 196, 110), maxw=36)
+    put(t, 'CAFE', 'black', 10, 34, 6, C(232, 196, 110), maxw=34)
     yy, xx = np.mgrid[0:40, 0:60]
     moon = (np.hypot(xx - 11, yy - 6) < 3.2) & ~(np.hypot(xx - 12.6, yy - 5) < 2.6); t[moon] = C(250, 230, 150)
 def bolt_hardware(t):
     lightbox(t, 2, 1, 58, 12, C(236, 120, 30), C(80, 40, 10))
-    put(t, 'BOLT', 'black', 9, 15, 6, C(20, 20, 24), maxw=22)
-    put(t, 'HARDWARE', 'cond', 6, 37, 6, C(255, 255, 255), maxw=30)
-    for (x, y) in ((54, 2), (53, 4), (55, 4), (54, 6), (53, 8), (54, 10)): t[y:y + 2, x] = C(255, 240, 60)
+    put(t, 'TOOLS', 'black', 11, 30, 6, C(20, 20, 24), maxw=50)
 def lobby_number(t):
     put(t, '1200', 'serif', 8, 30, 3, C(220, 180, 90), outline=C(60, 44, 20))
 def garage(t):

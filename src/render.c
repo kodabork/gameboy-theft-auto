@@ -1015,7 +1015,6 @@ _Static_assert(NM_NC == 48 && NM_OFF_GROUND_DATA - NM_OFF_GROUND_INDEX == 0x4800
 #endif
 #include "nmzones.h"
 __attribute__((section(".romcode"))) static void nm_zones_init(void) { nm_zone_build(nm_zs, road_detail, nm_pal8, nm_shadow, 0); }
-static inline __attribute__((always_inline)) u32 nm_shade(u32 u, u32 v) { return ((u >> 21) * 0x9E3779B1u ^ (v >> 21) * 0x85EBCA77u) >> 31; }
 /* the palette base of a background or junction cell code */
 #ifdef HOST
 #define NM_ROM_THUMB
@@ -1029,9 +1028,7 @@ static __attribute__((noinline)) NM_FAST3 u32 nm_bg(int c, u32 u, u32 v)   /* ex
     if (c == NM_JUNCTION) return nm_cell_pal(u >> 16, v >> 16);    /* asphalt, or its shade colour in a building's shadow */
     c &= 7;
     if (c == 4) return nm_pal8[4] + (((u + v) >> 22) & 1);    /* golf fairway: diagonal mowing stripes, 4 m */
-    if (c == 6) return nm_pal8[6];                            /* golf green and tee: even */
-    if (c == 1) return nm_pal8[1];                            /* water: even (two shades in 2 m cells flickered) */
-    return nm_pal8[c] + nm_shade(u, v);
+    return nm_pal8[c];                                        /* even: two shades in 2 m cells read as stripes and paving */
 }
 /* the zone table of a segment for a row's detail level: the class's table, or (a street in a building's
    shadow) its shaded copy from zones.bin (tools/make_zones.c) */
@@ -1077,16 +1074,7 @@ static inline __attribute__((always_inline)) void nm_seg_setup(NmSegRun *R, cons
         R->shlo = 0x7fffffff; R->shhi = -0x7fffffff;
         if (x->var) { const NmZVar *z = &nm_zvar[x->var - 1]; R->shlo = z->lo << 18; R->shhi = z->hi << 18; }
     }
-    /* Both sides share the same cell shade. Golf surfaces and junctions
-       have their own shading rules, handled by the reference path. */
-    int a = s->side1, b = s->side0;
-    if ((unsigned)(a - 128) < 4 && (unsigned)(b - 128) < 4) {
-        int shade = nm_shade(u, v);
-        R->sb[0] = nm_pal8[a - 128] + (a == 129 ? 0 : shade);
-        R->sb[1] = nm_pal8[b - 128] + (b == 129 ? 0 : shade);
-    } else {
-        R->sb[0] = (u8)nm_bg(a, u, v); R->sb[1] = (u8)nm_bg(b, u, v);
-    }   /* [0]: lat >= 0, [1]: lat < 0 (side0) */
+    R->sb[0] = (u8)nm_bg(s->side1, u, v); R->sb[1] = (u8)nm_bg(s->side0, u, v);   /* [0]: lat >= 0, [1]: lat < 0 (side0) */
 }
 static inline __attribute__((always_inline)) u32 nm_seg_px(const NmSegRun *R, int z, const u16 *p)
 {
