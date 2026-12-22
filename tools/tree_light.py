@@ -27,8 +27,8 @@ def relight(fi):
     rgb = np.zeros((h, w, 3), np.float32); rgb[solid] = pal[a[solid] - 1]
     lum = rgb.mean(2)
     yy, xx = np.mgrid[0:h, 0:w].astype(np.float32)
-    # local texture: brightness against a 5x5 average of the canopy
-    k = 2; pad = np.pad(lum * solid, k); cnt = np.pad(solid.astype(np.float32), k)
+    # local texture: brightness against a 5x5 average of the canopy (as many centimetres in near_sprites.py's finer picture)
+    k = max(2, round(2 * 164 / upx)); pad = np.pad(lum * solid, k); cnt = np.pad(solid.astype(np.float32), k)
     s = sum(pad[k + i:k + i + h, k + j:k + j + w] for i in range(-k, k + 1) for j in range(-k, k + 1))
     n = sum(cnt[k + i:k + i + h, k + j:k + j + w] for i in range(-k, k + 1) for j in range(-k, k + 1))
     tex = np.clip(lum / np.maximum(s / np.maximum(n, 1), 1e-3), 0.4, 1.8)

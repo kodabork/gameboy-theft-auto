@@ -11,6 +11,7 @@ import numpy as np
 import car_pack
 import chase_views
 import fleet
+import sprite_lods
 from pack_masks import compress
 from share_columns import compact
 
@@ -285,6 +286,12 @@ if __name__ == "__main__":
     header = header.replace("CAR_NSETS 39", "CAR_NSETS 69").replace(
         "#define PED_PLAYER", "\n".join(ids) + "\n#define PED_PLAYER"
     )
+    chase_views.generate(src, pack, "build/chase.bin")
+    finished = car_pack.repack(pack, total, cars)
+    head, rows = src.split("const SprFrame spr_frames[%d] = {\n" % total, 1)
+    rows, tail = rows.split("\n};", 1)
+    finished, rows = sprite_lods.append(finished, rows.split("\n"), header, pal[:-1], lut)
+    src = head + "const SprFrame spr_frames[%d] = {\n" % len(rows) + "\n".join(rows) + "\n};" + tail
     put("src/assets.c", src.encode())
     put("src/assets.h", header.encode())
     put(
@@ -296,6 +303,5 @@ if __name__ == "__main__":
             )
         ).encode(),
     )
-    chase_views.generate(src, pack, "build/chase.bin")
-    put("build/sprpack.bin", car_pack.repack(pack, total, cars))
+    put("build/sprpack.bin", finished)
     put("build/mods.bin", mods)

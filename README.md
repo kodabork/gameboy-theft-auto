@@ -344,6 +344,17 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.39
+
+**Every kind of sprite now has the right size of picture for its distance.** The game picks it by itself while drawing.
+
+- **Close up:** street trees, lamps, traffic lights, fire, explosions and the player have a finer picture, with up to
+  twice the detail in each direction. They used to be stretched into blocks.
+- **Far away:** trees, lamps, traffic lights, water towers, benches, umbrellas, cats, other street furniture and cars
+  have properly shrunk pictures. Distant trees and cars are calmer, and lamp posts, traffic light poles and tree trunks no
+  longer blink out in the distance.
+- The frame rate is unchanged. The ROM is 28.1 MB.
+
 ## What's new in v2.38
 
 **Sharper cars up close.** The view used within a few metres of the camera is redrawn from the 3D models for all 69

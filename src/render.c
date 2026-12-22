@@ -2059,7 +2059,7 @@ __attribute__((noinline, section(".romcode"))) u32 upx_recip(u32 d, int *sh)   /
 }
 static inline u32 upx_div(u32 n, u32 d)
 {
-    if (d >= 512) return n / d;
+    while (d >= 512) { n >>= 1; d >>= 1; }             /* only the half sizes: exact doubles, so the quotient is the same */
     UpxRecip *c = &upx_rc[d];
     if (!c->m) { int sh; c->m = upx_recip(d, &sh); c->sh = (u32)sh; }
     return (u32)(((unsigned long long)n * c->m) >> c->sh);
@@ -2145,6 +2145,17 @@ static inline int spr_ground(int z)               /* hills: ground height at dep
 #endif
 #include "body.h"
 
+/* Other sizes of this picture (tools/sprite_lods.py, v2.39): the finer one when it is stretched by more than 1.15,
+   the averaged half size when it is shrunk by more than 1.8. Source pixels a screen pixel = z / upx * 64 / 43. */
+#define LOD_FINE 150                               /* z / upx, 24.8 */
+#define LOD_COARSE 310
+static __attribute__((noinline, section(".romcode"), THUMB_FN)) const SprFrame *sized(const SprFrame *f, int z)
+{
+    unsigned to;
+    while ((to = z * 256 < f->upx * LOD_FINE ? f->off & 0xFFFF : z * 256 > f->upx * LOD_COARSE ? f->off >> 16 : 0))
+        f = spr_frames + SPR_NFRAMES - 1 + to;
+    return f;
+}
 static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned mods)
 {
     int izs = recip_z[z > 4095 ? 4095 : z];
@@ -2395,7 +2406,7 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) static void blit_outlin
             ta = tb; ea = eb; tb = tc; eb = ec;
         }
     }
-    blit(f, sx8, sb8, z, flip, 0);
+    blit(mods & 63 ? f : sized(f, z), sx8, sb8, z, flip, 0);
 }
 
 /* game_lights: is the ground point at physical column px, row y, depth z hidden by a nearer wall? */
@@ -2501,7 +2512,20 @@ static void draw_sprites(const Sprite *spr)
         if (pose) chase_copy(FB, pose);
         else
 #endif
-            blit(&spr_frames[s->frame & 0x7FFF], sx8, sb8, z, s->frame >> 15, s->mods);
+        {
+            const SprFrame *f = &spr_frames[s->frame & 0x7FFF];
+            if (!(s->mods & 63)) {                     /* sized(), written out */
+                const u32 k = (u32)z * 256;
+                for (u32 to; (to = f->off); f = spr_frames + SPR_NFRAMES - 1 + to) {
+                    const u32 u = f->upx;
+                    if (k > u * LOD_COARSE) to >>= 16;
+                    else if (k < u * LOD_FINE) to &= 0xFFFF;
+                    else break;
+                    if (!to) break;
+                }
+            }
+            blit(f, sx8, sb8, z, s->frame >> 15, s->mods);
+        }
         if (s->mods & 192) draw_body(FB, s->frame, s->mods, (sx8+64)>>7, (sb8+128)>>8, z);
     }
 }

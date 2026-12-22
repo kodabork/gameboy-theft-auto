@@ -488,13 +488,22 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
 - Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
 
+## Sizes for every sprite (v2.39, owner: "Continue on LOD scaling across all assets")
+- **How it works:** `spr_frames` has extra records behind the `SPR_NFRAMES` numbered ones, so they use no frame numbers. `SprFrame.off` links them: low half = finer version, high half = coarser, as record - `SPR_NFRAMES` + 1. `draw_sprites` (render.c; `sized()` is the same thing for the outlined criminal) follows the links by `z / upx`: finer when stretched over 1.15 (`LOD_FINE`), half size when shrunk over 1.8 (`LOD_COARSE`). Skipped for cars with garage paint (`mods & 63`), whose masks go by frame number. Kept inline: as a ROM call it cost 2,500 cycles a frame.
+- **Finer art:** `tools/near_sprites.py` (build.sh, after the sprites; 15 s, the player comes from `build/cache`) writes `build/base/near_*.npz`: PROP_STREETTREE 0.0245 m/px, LAMP 0.0285, PROP_TLIGHT 0.0276, FX_FIRE and FX_EXPL 0.025 (same shapes as append_fx.py, same random numbers), standing, walking, running and aiming player 0.022. Limits: 255 rows, `ox >= -128`.
+- **Shrunk art:** `tools/sprite_lods.py` (called by borough.py on the finished pack) halves pictures up to three times (`FAR` table), car level 3 once. `half` moves its grid one pixel when that keeps the area, so a 2-pixel pole becomes 1 block, not 2. The finer lamp pole is drawn thinner (`NearLamp`) to match the normal one's width: check widths across a switch, a jump shows as a pop.
+- Extra `upx` values over 511 must halve exactly to under 512 (`upx_div`; asserted).
+- Measured with PC-build statistics (share of its drawn area stretched over 2x, driving): street tree 31% -> 0%, lamp 12% -> 3%, traffic light 10% -> 0%, fire 19% -> 0%. Speed: drive 28.27 -> 28.21 fps, mixed 28.99 -> 28.94, random drives 27.08 -> 27.01.
+- Still stretched: passers-by within about 3 m. A finer set at the player's scale would be roughly 9 MB; there is 1.85 MB left. Far people are drawn smaller than their art, not stretched (this corrects the v2.38 note).
+- ROM 28,144,064 bytes. IWRAM `__bss_end` 0x76D4; deepest stack in four 40-minute soaks 0x7868 (404 bytes apart).
+
 ## Sharper cars up close (v2.38, owner: "LOD on close objects")
 - `STEP` in bake_fleet.py: level 0 at 0.030 m/px (was 0.040, 0.035 for the views from behind and in front), level 1 at 0.040 (was 0.050 from the sides). Same frame numbers, heading steps and look. 23.94 -> 26.77 MB. 0.025 was previewed: little more to see at 240x160 for much more ROM. `BAKE_STEP0`/`BAKE_STEP1` override.
 - Only level 0 and the side views of level 1 were rebaked and merged into the npz files. The full set of 69 models is needed (`<model dir>/NN.glb`); about 25 min on 4 cores.
 - Speed: six random drives 27.14 -> 27.08 fps, drive 28.36 -> 28.27, mixed 28.99 -> 28.99. Sprites cost by screen pixel, so finer sources are nearly free once unpacked.
 - Limits raised with it: one view may have 32,000 bytes (car_pack.c/.py, borough.py), `CAR_ARENA` 240 x 192 (largest view 34 KB by its box, the box ambulance from the side; less once stored). EWRAM 258,292 of 262,144 bytes used: under 4 KB left.
 - Garage: `garage_frame` takes the nearest level that fits the room (79 rows, 184 pixels between the posts) for the whole turn. The room and car are put together in `ol_buf` when something changes (`GARAGE_KEY`) and copied each frame: 20 -> about 50 fps standing, 21 turning.
-- **People and props** were left alone: at 0.032 and 0.024-0.040 m/px they are 1:1 at 4 to 7 m, about where the cameras show them. The far people (0.080, past 13 m) are the next candidate.
+- **People and props** were left alone: at 0.032 and 0.024-0.040 m/px they are 1:1 at 4 to 7 m, about where the cameras show them.
 - IWRAM `__bss_end` 0x7678; deepest stack in five 40-minute soaks 0x7868 (496 bytes apart). A sixth (soakscript seed 39) sat in a menu at 59 fps: use another seed.
 
 ## Compression (v2.37, owner: "Compress the game")

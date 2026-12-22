@@ -29,6 +29,10 @@ if [ ! -f build/base/assets.c ] || [ ! -f build/base/assets.h ] || [ -n "$REGEN_
     [ -d build/dl/ph/modular_street_seating ] || python3 tools/fetch_cc0.py
     python3 tools/street_props.py build/base/assets.c build/base/assets.h build/assets.bin
 fi
+# Finer pictures of what gets stretched close to the camera (tools/sprite_lods.py links them).
+if [ ! -f build/base/near_player.npz ] || [ build/assets.bin -nt build/base/near_player.npz ] || [ tools/near_sprites.py -nt build/base/near_player.npz ]; then
+    python3 tools/near_sprites.py build/base
+fi
 # Everything but the cars: packed and shared first.
 if [ ! -f build/base/sprpack.bin ] || [ ! -f build/packed.stamp ] || [ build/assets.bin -nt build/packed.stamp ] ||
    [ tools/make_pack.py -nt build/packed.stamp ] || [ tools/share_columns.py -nt build/packed.stamp ]; then
@@ -40,6 +44,7 @@ fi
 if [ ! -f build/sprpack.bin ] || [ ! -f build/mods.bin ] || [ ! -f build/chase.bin ] || [ ! -f src/borough.inc ] ||
    [ ! -f build/borough.stamp ] || [ build/packed.stamp -nt build/borough.stamp ] || [ tools/borough.py -nt build/borough.stamp ] ||
    [ tools/car_pack.py -nt build/borough.stamp ] || [ tools/car_pack.c -nt build/borough.stamp ] ||
+   [ tools/sprite_lods.py -nt build/borough.stamp ] || [ -n "$(find build/base -name "near_*.npz" -newer build/borough.stamp -print -quit)" ] ||
    [ tools/chase_views.py -nt build/borough.stamp ] || [ tools/pack_masks.py -nt build/borough.stamp ] ||
    [ -n "$(find art/borough art/fleet/views -newer build/borough.stamp -print -quit)" ]; then
     python3 tools/borough.py
