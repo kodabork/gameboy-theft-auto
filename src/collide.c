@@ -144,7 +144,10 @@ static __attribute__((noinline)) int collision_flags(int x0, int y0, int x1, int
 ROM_THUMB int world_collide(int *px, int *py, int rad)
 {
     int x = *px, y = *py, hit = 0;
-    NM_NEAR_BLDS(x, y, rad < 0 ? 0 : rad, {
+    const int r = rad < 0 ? 0 : rad;
+    int flags = collision_flags(x - r - 1, y - r - 1, x + r + 1, y + r + 1);   /* open ground: nothing to look for (v2.31) */
+    if (!flags) return 0;
+    if (flags & 2) NM_NEAR_BLDS(x, y, r, {
         if (x < b->x0 - rad || x > b->x1 + rad || y < b->y0 - rad || y > b->y1 + rad) continue;
         int nx, ny, d = quad_dist(b, x, y, &nx, &ny);
         if (d < rad) { x += ((rad - d) * nx) >> 14; y += ((rad - d) * ny) >> 14; hit = 1; }
