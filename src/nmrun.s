@@ -484,37 +484,30 @@ nm_run_wide:
     ldmia   lr, {r7, r8}
 2:
     ldrb    r0, [sp, #24+RS_LANES]
-    mov     r2, r2, lsr #24
-    cmp     r0, #2
-    ldrhs   r12, =nm_zones+(NM_N_ZVAR+1)*16     @ near rows: this class's table in zones.bin
-    addhs   r12, r12, r2, lsl #4
-    ldrhs   r9, [r12, r0, lsl #2]
-    ldrhs   r12, =nm_zones
-    addhs   r9, r9, r12
-    ldrlo   r9, =nm_zs+256
-    addlo   r3, r2, r0
-    addlo   r3, r3, r0, lsl #2
-    addlo   r9, r9, r3, lsl #9
     @ street details (gen_map.py street_details): a street in a building's shadow reads a shaded copy of
-    @ its zone table (zones.bin); a crosswalk piece goes on to nm_xwgo (nmxw.s), which sets up its bands
+    @ its zone table (zones.bin); a crosswalk piece goes on to nm_xwgo (nmxw.s), which sets up its bands.
+    @ Nearly every street in view has a shadow variant, so that is looked up first (v2.31)
     ldr     r12, [sp, #24+RS_SEG]
     ldr     lr, =nm_blob+NM_OFF_SEGS
     sub     r3, r12, lr
     ldr     lr, =nm_blob+NM_OFF_SEG_X
     ldr     r3, [lr, r3, lsr #2]        @ variant | xwa << 16 | xwb << 24
     movs    lr, r3, lsl #16
-    beq     1f
-    mov     lr, lr, lsr #16             @ variant
+    beq     3f
     ldr     r12, =nm_zones
-    add     lr, r12, lr, lsl #4
+    mov     lr, lr, lsr #16             @ variant
+2:  add     lr, r12, lr, lsl #4
     ldr     r9, [lr, r0, lsl #2]        @ middle of the table for this row's detail level
     add     r9, r9, r12
-1:  mov     r1, #0
+1:
+#if NM_XWALK
+    mov     r1, #0
     tst     r3, #0x00FF0000
     orrne   r1, r1, #1
     tst     r3, #0xFF000000
     orrne   r1, r1, #2
     strb    r1, [sp, #24+RS_XW]
+#endif
     pop     {r0-r3,r6,lr}
     add     lr, sp, #RS_LAT0
     stmia   lr, {r7,r8}
@@ -525,6 +518,16 @@ nm_run_wide:
     ldrne   pc, =nm_xwgo
 #endif
     b       .Lwide
+3:  mov     r2, r2, lsr #24             @ no shadow: the class's own table (near rows: zones.bin, the rest: EWRAM)
+    cmp     r0, #2
+    addhs   lr, r2, #(NM_N_ZVAR+1)
+    ldrhs   r12, =nm_zones
+    bhs     2b
+    ldr     r9, =nm_zs+256
+    add     r12, r2, r0
+    add     r12, r12, r0, lsl #2
+    add     r9, r9, r12, lsl #9
+    b       1b
 
 .Lwater:
     ldr     lr, =nm_pal8

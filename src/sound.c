@@ -343,7 +343,7 @@ __attribute__((noinline, section(".romcode"))) static void gun_trigger(int type,
     v->f = (u32)r->f0 * 408568u; v->f1 = (u32)r->f1 * 408568u; v->ph = 0;   /* Hz -> 32-bit phase step */
 }
 
-static s16 acc[SAMPLES];
+static s16 acc[SAMPLES] __attribute__((aligned(4)));
 /* ------------------------------------------------------------ effect synth */
 /* Each effect is a few notes: waveform, start -> end pitch (exponential glide), volume and an
    exponential decay (time constant 2^decay samples). Notes can start a few frames apart. */
@@ -603,8 +603,21 @@ static void mix(s8 *out)
         v->ph = ph; v->f = f; v->env = env; v->lp = lp;
     }
     /* Index with the raw halfword so negative samples wrap exactly. */
-    #pragma clang loop unroll_count(4)
-    for (i = 0; i < SAMPLES; i++) out[i] = mix_limited[(u16)acc[i]];
+    /* Four samples at a time (v2.31): the limiter leaves -96..96 alone, so a quiet group is only packed.
+       The low half of a pair can carry one into the high half, so the test keeps two units of margin. */
+    {   typedef u32 __attribute__((may_alias)) au32;
+        const au32 *p = (const au32 *)acc; u32 *o = (u32 *)out;
+        #pragma clang loop unroll(disable)
+        for (i = SAMPLES / 4; i; i--) {
+            const u32 a = *p++, b = *p++;
+            const u32 x = a + 0x005E005Eu, y = b + 0x005E005Eu;
+            if (!(((x | y) | (x + 0x00440044u) | (y + 0x00440044u)) & 0xFF00FF00u))
+                *o++ = (a & 255) | ((a >> 8) & 0xFF00) | ((b & 255) << 16) | ((b << 8) & 0xFF000000u);
+            else
+                *o++ = (u8)mix_limited[(u16)a] | (u32)(u8)mix_limited[a >> 16] << 8 |
+                       (u32)(u8)mix_limited[(u16)b] << 16 | (u32)(u8)mix_limited[b >> 16] << 24;
+        }
+    }
 }
 
 void sound_vblank(void)

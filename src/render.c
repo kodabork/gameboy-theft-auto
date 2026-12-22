@@ -655,10 +655,10 @@ static __attribute__((noinline)) int bld_list(void)
         int d = ax > ay ? ax + (ay >> 1) : ay + (ax >> 1);
         if (d > FARZ) continue;
         if (nv >= MAX_BUILDINGS) goto listed;
-        int j = ++nv;                                   /* visk[0] is the zero sentinel */
+        u32 *q = visk + ++nv, k1;                        /* visk[0] is the zero sentinel */
         const u32 key = ((u32)d << 20) | (u32)i;
-        while (visk[j - 1] > key) { visk[j] = visk[j - 1]; j--; }
-        visk[j] = key;
+        while ((k1 = q[-1]) > key) { *q = k1; q--; }
+        *q = key;
     }
     }
 listed:
