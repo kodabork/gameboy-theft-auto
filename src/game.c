@@ -2626,7 +2626,7 @@ static void cat_spawn(StreetCat *c)
 
 /* The proximity grid already covers 4.5 m on either side of each car.
    Expand the cat's query by the remaining 3.5 m on each axis. */
-FAST_CODE(0) static int cat_car(int x, int y)
+FAST_CODE(2) static int cat_car(int x, int y)
 {
     unsigned mask = (1u << (((x-M(3.5))>>8)&15)) | (1u << (((x+M(3.5))>>8)&15));
     if (!((car_cells[((y-M(3.5))>>8)&15] | car_cells[((y+M(3.5))>>8)&15]) & mask)) return -1;

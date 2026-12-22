@@ -2,7 +2,7 @@
 @ as the C tex_column (kept in render.c for the PC build). Hand-written so the per-run work (row of the
 @ storey edge, first texel, which loop) costs a few instructions and the texel loops run inline.
 @ void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt0, int mv, int tu)
-@ WallK: TS 0, H 4, camh 8, seed 12, bay 16, shu 20, kmax 24, Tst 28, gb 32, Tgr 36 (pinned in render.c)
+@ WallK: TS 0, H 4, camh 8, seed 12, bay 16, shu 20, kmax 24, Tst 28, gb 32, Tgr 36, hint 40 (pinned in render.c)
 @ WallTile: shu 0, columns 4, pixel pointers 8. WallStyle: st[4] 0, gr[8] 16, co 48.
     .syntax unified
     .section .iwram, "ax", %progbits
@@ -17,11 +17,10 @@
 
 @ ---- first texel pair of column x of tile r0: r1 x, r12 MV -> r2 (clobbers r1, r3)
 @ MV: pointer's offset in WallTile | column table row << 20
-    .macro tile_addr
+    .macro tile_addr tab                @ tab: the column table of the tile's width (tex_cols[w / 20 - 1])
     mov     r2, r12, lsl #20
-    ldr     r3, [r0, #4]
     ldr     r2, [r0, r2, lsr #20]
-    add     r3, r3, r12, lsr #12
+    add     r3, \tab, r12, lsr #12
     bic     r1, r1, r1, asr #31
     add     r3, r3, r1, lsl #1
     ldrh    r1, [r3]
@@ -121,6 +120,7 @@ tex_interpolate:
     mov     r1, r1, lsr #20
     add     r1, r1, r1, lsl #2
     sub     r1, r8, r1, lsl #2
+    ldr     r3, =tex_cols
     bl      .Ltile_run
 @ ---- storeys from 4 m up, one tile per bay
 .Lstoreys:
@@ -139,14 +139,18 @@ tex_interpolate:
     moveq   r2, r3
     beq     .Lclip
     str     r1, [r7, #16]
-    ldr     r2, [r7, #12]               @ seed
-    add     r1, r1, r2
-    ldr     r2, =2654435761
-    mul     r3, r2, r1
-    ldr     r0, [r7]
-    mov     r3, r3, lsr #30
-    ldr     r0, [r0, r3, lsl #2]        @ TS->st
+    cmp     r0, #0                      @ the wall's first bay? (every storey tile of a style has one height)
+    ldr     r0, [r7, #12]               @ seed
+    add     r1, r1, r0
+    ldr     r12, =2654435761
+    mul     r0, r12, r1
+    ldr     r12, [r7]
+    mov     r0, r0, lsr #30
+    ldr     r0, [r12, r0, lsl #2]       @ TS->st
     str     r0, [r7, #28]
+    mov     r1, r2
+    mov     r2, r3
+    bge     .Lclip
     ldr     r1, [r0]                    @ shu
     str     r1, [r7, #20]
     ldr     r2, [r7, #4]
@@ -157,47 +161,76 @@ tex_interpolate:
     mul     r12, r2, r3
     mov     r2, r12, asr #16
     str     r2, [r7, #24]               @ kmax
+@ The highest storey in sight: its lower edge is below row cr. The column before found one (r7[40] = that
+@ storey + 1, -1 at the wall's first column). If the storey over it still ends above cr, go down from there,
+@ else work it out from the height at row cr (v2.30: that was done for every column).
 .Lclip:
-    cmp     r2, #1                      @ clipping can only reduce k to >= 1
-    ble     1f
-    rsb     r3, r10, #80                @ height at row cr: camh + ((80 - cr) * dvt0 * 26215) >> 30
-    ldr     r12, =26215
-    mul     r4, r3, r12
-    ldr     r12, [sp, #DVT0]
-    smull   r3, lr, r4, r12
-    mov     r3, r3, lsr #30
-    orr     r3, r3, lr, lsl #2
-    ldr     r12, [r7, #8]
-    add     r3, r3, r12                 @ hcr
-    subs    r3, r3, #64
-    blt     1f
-    cmp     r1, #56
-    movne   r3, r3, asr #1
-    ldr     r12, =1171
-    mul     lr, r3, r12
-    mov     r3, lr, asr #16
-    add     r3, r3, #1                  @ k1 + 1
-    cmp     r3, r2
-    movlt   r2, r3
-1:  cmp     r2, #0
-    blt     .Lground
-    mov     r4, r2                      @ r4 k
     mul     r9, r5, r1                  @ r9 step = shu * izc
-    mul     r3, r2, r1
-    add     r3, r3, #64
-    ldr     r12, [r7, #8]
-    sub     r3, r3, r12
-    mul     r12, r5, r3
-    mov     r5, r12                     @ r5 pb = (64 + k * shu - camh) * izc
+    ldr     r3, [r7, #8]
+    rsb     r3, r3, #64
+    ldr     r12, [r7, #40]
+    cmp     r12, #0
+    blt     .Lfull
+    cmp     r12, r2
+    bgt     .Ltop                       @ nothing above it at all
+    mla     lr, r12, r1, r3
+    mul     r4, r5, lr                  @ pb = (64 + k * shu - camh) * izc
+    mov     lr, #80
+    sub     lr, lr, r4, asr #16
+    cmp     lr, r10
+    bgt     .Lfull
+    mov     r5, r4
+    mov     r4, r12
+    b       .Llower
+.Lfull:
+    rsb     r12, r10, #80               @ height at row cr: camh + ((80 - cr) * dvt0 * 26215) >> 30
+    ldr     lr, =26215
+    mul     r4, r12, lr
+    ldr     r12, [sp, #DVT0]
+    smull   lr, r12, r4, r12
+    mov     lr, lr, lsr #30
+    orr     lr, lr, r12, lsl #2
+    subs    lr, lr, r3                  @ hcr - 64
+    blt     .Ltop
+    cmp     r1, #56
+    movne   lr, lr, asr #1
+    ldr     r12, =1171
+    mul     r4, lr, r12
+    mov     r12, r4, asr #16
+    add     r12, r12, #1                @ k1 + 1
+    cmp     r12, r2
+    movlt   r2, r12
+.Ltop:
+    cmp     r2, #0
+    blt     .Lground
+    mov     r4, r2
+    mla     lr, r4, r1, r3
+    mul     r12, r5, lr
+    mov     r5, r12
+    b       2f
+.Llower:
+    sub     r5, r5, r9
+    subs    r4, r4, #1
+    movlt   r4, #0
+    strlt   r4, [r7, #40]
+    blt     .Lground
+2:  mov     lr, #80
+    sub     lr, lr, r5, asr #16
+    cmp     lr, r10
+    ble     .Llower
+    add     r12, r4, #1
+    str     r12, [r7, #40]
     @ A 40-texel storey spans one bay, an 80-texel tower two.
     cmp     r1, #56
     ldr     r1, [r7, #16]
+    ldreq   lr, =tex_cols+4096
+    ldrne   lr, =tex_cols+3*4096
     bicne   r1, r1, #1
     add     r1, r1, r1, lsl #2
     sub     r1, r8, r1, lsl #3
     ldr     r12, [sp,#MV]
     str     r7, [sp,#4]
-    tile_addr
+    tile_addr lr
     mov     r7, r2
     ldr     r8, [sp, #RE1]
 .Lnear:
@@ -333,6 +366,7 @@ tex_interpolate:
     mul     r9, r12, r9                 @ same height product as the parapet
     rsb     r2, r1, r1, lsl #4
     sub     r1, r8, r2, lsl #2
+    ldr     r3, =tex_cols+2*4096
     bl      .Ltile_run
 .Ldone:
     add     sp, sp, #8
@@ -343,7 +377,7 @@ tex_interpolate:
 @ r4 = exclusive end, r9 = (section top - camera height) * izc.
 .Ltile_run:
     ldr     r12, [sp,#MV]
-    tile_addr
+    tile_addr r3
     add     r1, r9, r10, lsl #16
     sub     r1, r1, #0x500000
     adds    r1, r1, #32768

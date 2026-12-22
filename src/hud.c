@@ -1021,7 +1021,7 @@ void radar_init(void)
 #define IWRAM_ARM __attribute__((section(".iwram"), target("arm"), noinline))
 #endif
 /* pickups, shops and blips on the finished disc: runs once every 4 frames, so it lives in ROM */
-static void radar_icons(u32 *t, int c, int s, int px0, int py0)
+static __attribute__((noinline)) void radar_icons(u32 *t, int c, int s, int px0, int py0)
 {
     const int R = 28, SCALE = M(2.5);
     /* pickups: a pistol (cyan, white outline) for guns, a first-aid box (red cross on white) for
@@ -1162,7 +1162,7 @@ _Static_assert(NM_RADAR_W == 1536 && NM_LEN_RADAR_PIXELS == 1536*768, "wallcol.s
 void radar_px_row(u32 *row, int radius, u32 u, u32 v, int sxx, int sxy, const u8 *map);
 #endif
 #endif
-IWRAM_ARM void radar_build(u32 *t, int part)
+FAST_CODE(0) __attribute__((minsize)) void radar_build(u32 *t, int part)
 {
     static int c, s, ox, oy, px0, py0;
     const int SCALE = M(2.5);                      /* 2.5 m per radar pixel (disc radius 28) */

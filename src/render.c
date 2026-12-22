@@ -25,7 +25,13 @@
 typedef long long s64;
 
 /* Exclusive visible limit. Zero also represents all negative roof edges. */
+#ifdef NEWMAP
+static struct { u8 ymax[SCR_W], gfl[SCR_W]; } cols_ __attribute__((aligned(4)));   /* together: vfill.s wall_span reaches both from one register */
+#define col_ymax cols_.ymax
+#define col_gfl cols_.gfl                       /* first row of ground below the nearest wall, 255 = none recorded yet */
+#else
 static u8 col_ymax[SCR_W] __attribute__((aligned(4)));
+#endif
 /* Inverse depth (bits 9..31), guard rail present (8), first
    visible wall row (0..7). An ordinary sprite column needs just one
    load. The nearest projected depth is below 2^21 at NEARZ = 8. */
@@ -140,9 +146,7 @@ static inline int band(u16 *col, int cr, int re, int until, u16 c0, u16 c1)
 
 /* First row of ground below the nearest wall. On the city map
    255 means no visible ground boundary has been recorded yet. */
-#ifdef NEWMAP
-static u8 col_gfl[SCR_W] __attribute__((aligned(4)));
-#else
+#ifndef NEWMAP
 static s16 col_gfl[SCR_W] __attribute__((aligned(4)));
 #endif
 #ifdef HILLS
@@ -362,9 +366,9 @@ static EWRAM_BSS WallStyle wall_styles[sizeof tex_styles / sizeof tex_styles[0]]
 _Static_assert(offsetof(WallTile, columns) == 4 && offsetof(WallTile, shu) == 0 && offsetof(WallTile, pixels) == 8, "wallcol.s tile layout");
 _Static_assert(offsetof(WallStyle, gr) == 16 && offsetof(WallStyle, co) == 48, "wallcol.s style layout");
 #endif
-typedef struct { const WallStyle *TS; int H, camh, seed; int bay, shu, kmax; const WallTile *Tst; int gb; const WallTile *Tgr; } WallK;   /* bay..Tst: storey tile of the last bay */
+typedef struct { const WallStyle *TS; int H, camh, seed; int bay, shu, kmax; const WallTile *Tst; int gb; const WallTile *Tgr; int hint; } WallK;   /* bay..Tst: storey tile of the last bay */
 #ifndef HOST
-_Static_assert(offsetof(WallK, H) == 4 && offsetof(WallK, bay) == 16 && offsetof(WallK, Tst) == 28 && offsetof(WallK, Tgr) == 36
+_Static_assert(offsetof(WallK, H) == 4 && offsetof(WallK, bay) == 16 && offsetof(WallK, Tst) == 28 && offsetof(WallK, Tgr) == 36 && offsetof(WallK, hint) == 40
                && HORIZON == 80, "wallcol.s");
 void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt0, int mv, int tu);   /* wallcol.s */
 #else
@@ -494,7 +498,7 @@ static __attribute__((noinline)) void draw_wall(int x0, int z0, int u0, int x1, 
 #define OC_STEP
 #endif
 #if defined(NEWMAP) && !defined(HOST)
-    WallK K = { &wall_styles[style], H, camh, seed, -1, 0, 0, 0, -1, 0 };
+    WallK K = { &wall_styles[style], H, camh, seed, -1, 0, 0, 0, -1, 0, -1 };
     _Static_assert(WALL_FOG_COUNT == 68, "wall_span fog limit");
     extern void wall_span(int,int,int,int,int,int,int,WallK *,int,int,int,int,int,
                           u8 *,u8 *,u32 *,const u16 *,u16 *,int,s32 *,s16 *);
@@ -504,7 +508,7 @@ static __attribute__((noinline)) void draw_wall(int x0, int z0, int u0, int x1, 
     int ua = 0, ub = 0, blk = -1, cstart = 0;
     u32 dva = 0, dvb = 0; int izb_last = -1;             /* dvb = K / izb_last: reused when the next block starts there */
 
-    WallK K = { &wall_styles[style], H, camh, seed, -1, 0, 0, 0, -1, 0 };
+    WallK K = { &wall_styles[style], H, camh, seed, -1, 0, 0, 0, -1, 0, -1 };
     for (int c = c0; c < c1; c++, iz += izstep, uz += uzstep OC_STEP) {
         int ym = col_ymax[c]-1;
         if (ym < 0) continue;
@@ -2175,7 +2179,7 @@ static __attribute__((noinline)) void prepare_sprites(const Sprite *spr, int n)
 #if defined(NEWMAP) && !defined(HOST) && !defined(NO_CHASE_CACHE)
 extern const u8 chase_data[];
 extern void chase_copy(u16 *dst, const u8 *runs);
-static FAST_CODE(1) __attribute__((THUMB_FN)) const u8 *chase_pose(int frame, int z, int height)
+static FAST_CODE(2) __attribute__((THUMB_FN)) const u8 *chase_pose(int frame, int z, int height)
 {
     const u32 *index = (const u32 *)chase_data;
     const u8 *p;

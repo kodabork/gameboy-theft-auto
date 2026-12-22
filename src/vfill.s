@@ -621,6 +621,103 @@ sprcol2c:
     mov     r11, lr, lsr #16
     and     r11, r11, #255              @ tb
     mov     r12, lr, lsr #24
+    @ v2.30: up to three stretches (one column, both, one column) instead of two range tests a row
+    sub     sp, sp, #12
+    cmp     r10, #0
+    beq     .Lconlyb                    @ (the caller passes 0..0 for an empty column)
+    cmp     r12, r11
+    beq     .Lconlya
+    add     r8, r9, r10                 @ ea
+    cmp     r9, r11
+    movhi   r4, r9
+    movls   r4, r11                     @ first row both store
+    cmp     r8, r12
+    movlo   r5, r8
+    movhs   r5, r12                     @ ... and the end of those
+    cmp     r4, r5
+    bhs     .Lcapart
+    stmia   sp, {r8, r12}               @ ea, eb
+    mov     r5, r5, lsl #16
+    str     r5, [sp, #8]
+    cmp     r9, r11
+    beq     .Lcboth
+    mov     r9, r4, lsl #16
+    movlo   r8, r2
+    movlo   r10, #0xff00
+    movlo   r11, #0
+    movhi   r8, r3
+    movhi   r10, #0xff
+    movhi   r11, #8
+    cmp     r6, r9
+    bllo    .Lcone
+.Lcboth:
+    ldr     r9, [sp, #8]
+    cmp     r6, r9
+    bhs     .Lctail
+1:  ldrb    r4, [r2, r6, lsr #16]
+    ldrb    r5, [r3, r6, lsr #16]
+    add     r6, r6, r7
+    cmp     r4, #0
+    cmpne   r5, #0
+    orrne   r4, r4, r5, lsl #8
+    strhne  r4, [r0]
+    beq     3f
+2:  add     r0, r0, #240
+    subs    r1, r1, #1
+    beq     4f
+    cmp     r6, r9
+    blo     1b
+.Lctail:
+    ldmia   sp, {r8, r12}
+    cmp     r8, r12
+    mvn     r9, #0
+    movhi   r8, r2
+    movhi   r10, #0xff00
+    movhi   r11, #0
+    movls   r8, r3
+    movls   r10, #0xff
+    movls   r11, #8
+    bl      .Lcone
+3:  orrs    r5, r4, r5, lsl #8
+    beq     2b
+    ldrh    lr, [r0]
+    cmp     r4, #0
+    andeq   lr, lr, #255
+    andne   lr, lr, #0xff00
+    orr     lr, lr, r5
+    strh    lr, [r0]
+    b       2b
+.Lcend:
+4:  add     sp, sp, #12
+    pop     {r4-r11, pc}
+.Lconlyb:
+    mov     r8, r3
+    mov     r10, #0xff
+    mov     r11, #8
+    mvn     r9, #0
+    b       .Lcone
+.Lconlya:
+    mov     r8, r2
+    mov     r10, #0xff00
+    mov     r11, #0
+    mvn     r9, #0
+@ one column (r8) down to source row r9 >> 16: returns at that row, leaves sprcol2c after the last row
+.Lcone:
+    ldrb    r4, [r8, r6, lsr #16]
+    add     r6, r6, r7
+    cmp     r4, #0
+    ldrhne  r5, [r0]
+    andne   r5, r5, r10
+    orrne   r5, r5, r4, lsl r11
+    strhne  r5, [r0]
+    add     r0, r0, #240
+    subs    r1, r1, #1
+    beq     .Lcend
+    cmp     r6, r9
+    blo     .Lcone
+    bx      lr
+.Lcapart:
+    add     sp, sp, #12
     sub     r12, r12, r11               @ lb = eb - tb
 1:  mov     r8, r6, lsr #16             @ source row
     add     r6, r6, r7
@@ -1070,6 +1167,17 @@ wall_span:
     mov     r7, r3
     add     r0, sp, #WA
     ldmia   r0, {r8-r11}
+    @ r4 = the column's address in col_ymax (4-aligned, col_gfl 120 bytes on); the other tables are biased to match
+    ldr     lr, [sp,#WA+36]
+    add     r4, r4, lr
+    add     r12, sp, #WA+44
+    ldmia   r12, {r0-r3}               @ col_wiz, fog, FB, hc
+    sub     r0, r0, lr, lsl #2
+    sub     r2, r2, lr, lsl #1
+    stmia   r12, {r0-r3}
+    ldr     r0, [sp,#WA+16]
+    add     r0, r0, lr
+    str     r0, [sp,#WA+16]
     mvn     r0, #7
     str     r0, [sp,#32]              @ previous block start
     str     r0, [sp,#36]              @ previous end depth
@@ -1083,8 +1191,7 @@ wall_span:
     cmp     r4, lr
     bge     .Lwend
 .Lwcol:
-    ldr     r0, [sp,#WA+36]
-    ldrb    r3, [r0,r4]
+    ldrb    r3, [r4]
     cmp     r3, #0
     beq     .Lwstep
     ldr     r1, [sp,#WA+56]
@@ -1097,20 +1204,19 @@ wall_span:
     cmp     r2, r3
     bge     .Lwstep
     bic     r2, r2, r2, asr #31
-    strb    r2, [r0,r4]
+    strb    r2, [r4]
     str     r12, [sp]
     ldr     r0, [r11,#8]
     mul     r1, r12, r0
     add     r1, lr, r1, asr #16
     cmp     r1, r7, asr #16
     movgt   r1, r7, asr #16
-    ldr     r0, [sp,#WA+40]
-    ldrb    lr, [r0,r4]
+    ldrb    lr, [r4,#120]
     cmp     lr, #160
     bls     .Lwold
     bic     lr, r1, r1, asr #31
     cmp     lr, #160
-    strbls  lr, [r0,r4]
+    strbls  lr, [r4,#120]
 .Lwdepth:
     cmp     r3, r1
     movgt   r3, r1
@@ -1196,7 +1302,8 @@ wall_span:
     cmp     r1, r2
     movlt   r1, r2
     mov     r2, r3
-    mov     r0, r4
+    ldr     r0, [sp,#WA+36]
+    sub     r0, r4, r0
     bl      wall_gap
     ldr     r12, [sp]
     add     r0, sp, #40
@@ -1207,10 +1314,12 @@ wall_span:
     bne     .Lwdraw
     mov     lr, #256
     str     lr, [r0,r4,lsl #2]
+    ldr     r0, [sp,#WA+36]
+    sub     lr, r4, r0
     ldr     r0, [sp,#WA+60]
-    str     r12, [r0,r4,lsl #2]
+    str     r12, [r0,lr,lsl #2]
     ldr     r0, [sp,#WA+64]
-    add     r0, r0, r4, lsl #1
+    add     r0, r0, lr, lsl #1
     strh    r2, [r0]
     b       .Lwdraw
 .Lwfog:

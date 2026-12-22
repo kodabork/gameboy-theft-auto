@@ -75,9 +75,24 @@ static inline void busy(int k)       /* cycles where the prefetcher can work */
     while (pfacc >= romS16 && pf < 8) { pf++; pfacc -= romS16; }
     if (pf >= 8) pfacc = 0;
 }
+/* DATAPROF=file: data access cycles beyond 1 per access over flips DATAF=a-b. "A addr cycles" by 4-byte address
+   (EWRAM, or ROM in 256-byte steps), "P pc ewram rom" by instruction */
+static FILE *dp_f; static long dp_f0, dp_f1; static u32 dp_pc; static int dp_on;
+static u32 dp_ew[0x10000], dp_rom[0x20000]; static u32 dp_iw[0x4000][2], dp_vr[0xC000][2], (*dp_ro)[2];
+static void dp_add(u32 a, int k)
+{
+    int rom = (a >> 24) >= 8; u32 *q;
+    if (!rom && (a >> 24) != 2) return;
+    if (rom) dp_rom[(a & 0x1FFFFFF) >> 8] += k; else dp_ew[(a & 0x3FFFF) >> 2] += k;
+    if ((dp_pc >> 24) == 3) q = dp_iw[(dp_pc & 0x7FFF) >> 1];
+    else if ((dp_pc >> 24) == 6) q = dp_vr[(dp_pc & 0x17FFF) >> 1];
+    else q = dp_ro[(dp_pc & 0x1FFFFFF) >> 1];
+    q[rom] += k;
+}
 static inline void data_cyc(u32 a, int w32, int seq)
 {
     int k = wait_of(a, w32, seq);
+    if (dp_on) dp_add(a, k);
     cycles += k;
     if ((a >> 24) >= 8 && (a >> 24) <= 0xD) { pf = 0; pfacc = 0; } else busy(k);
 }
@@ -825,6 +840,7 @@ int main(int argc, char **argv)
     prof_count = getenv("PROFN") != 0; if (getenv("REGHIST")) rh_pc = (u32)strtoul(getenv("REGHIST"), 0, 16); incl_log = getenv("INCLLOG") != 0;
     if (getenv("INCLF")) sscanf(getenv("INCLF"), "%ld-%ld", &incl_f0, &incl_f1);
     if (getenv("INCL")) { char *q = getenv("INCL"); while (*q && incl_n < 8) { incl_pc[incl_n++] = (u32)strtoul(q, &q, 16) & ~1u; if (*q == ',') q++; } }
+    if (getenv("DATAPROF") && getenv("DATAF")) { dp_f = fopen(getenv("DATAPROF"), "w"); sscanf(getenv("DATAF"), "%ld-%ld", &dp_f0, &dp_f1); dp_ro = calloc(0x1000000, 8); if (!dp_f || !dp_ro) return 1; }
     if (getenv("WORKADDR")) work_addr = (u32)strtoul(getenv("WORKADDR"), 0, 16);
     if (getenv("FLIPMIN")) flipmin_addr = (u32)strtoul(getenv("FLIPMIN"), 0, 16);
     if (getenv("COUNTPC")) count_pc = (u32)strtoul(getenv("COUNTPC"), 0, 16) & ~1u;
@@ -852,6 +868,7 @@ int main(int argc, char **argv)
         u32 pc = r[15];
         long frame = flips;
         u64 c0 = cycles;
+        if (dp_f) { dp_pc = pc; dp_on = flips > dp_f0 && flips <= dp_f1; }
         if (mode == 0x1F && r[13] < min_sp && r[13] > 0x03000000) { min_sp = r[13]; min_sp_pc = pc; min_sp_lr = r[14]; memcpy(min_stack, &iwram[0x7E00 - 0x800], 0x800); }
         if (mode == 0x12 && r[13] < min_isp && r[13] > 0x03000000) min_isp = r[13];
         if (callee_addr && (pc & ~1u) == callee_addr && ncall_hist < 1000000) call_hist[ncall_hist++] = r[14];
@@ -998,6 +1015,14 @@ int main(int argc, char **argv)
         long nf = 0; for (int i = 1; i < 16; i++) nf += h[i];
         printf("vblanks per frame:"); for (int i = 1; i < 16; i++) if (h[i]) printf(" %d:%ld", i, h[i]);
         printf("   -> %.2f fps over %ld frames\n", nf && c1 > c0 ? nf * 16777216.0 / (double)(c1 - c0) : 0.0, nf);
+    }
+    if (dp_f) {
+        for (u32 i = 0; i < 0x10000; i++) if (dp_ew[i]) fprintf(dp_f, "A %08x %u\n", 0x02000000 + i * 4, dp_ew[i]);
+        for (u32 i = 0; i < 0x20000; i++) if (dp_rom[i]) fprintf(dp_f, "A %08x %u\n", 0x08000000 + i * 256, dp_rom[i]);
+        for (u32 i = 0; i < 0x4000; i++) if (dp_iw[i][0] | dp_iw[i][1]) fprintf(dp_f, "P %08x %u %u\n", 0x03000000 + i * 2, dp_iw[i][0], dp_iw[i][1]);
+        for (u32 i = 0; i < 0xC000; i++) if (dp_vr[i][0] | dp_vr[i][1]) fprintf(dp_f, "P %08x %u %u\n", 0x06000000 + i * 2, dp_vr[i][0], dp_vr[i][1]);
+        for (u32 i = 0; i < 0x1000000; i++) if (dp_ro[i][0] | dp_ro[i][1]) fprintf(dp_f, "P %08x %u %u\n", 0x08000000 + i * 2, dp_ro[i][0], dp_ro[i][1]);
+        fclose(dp_f);
     }
     if (sramf) { FILE *sf = fopen(sramf, "wb"); if (sf) { fwrite(sram, 1, sizeof sram, sf); fclose(sf); } }
     return 0;
