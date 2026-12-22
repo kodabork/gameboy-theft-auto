@@ -492,10 +492,11 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Ground: `zones.bin` near tables have, 1024 bytes on, the number of the zone each entry lies in. Two samples 8 pairs apart with the same number have one colour between them: `.Lrun` (nmrun.s) fills 8 columns x 2 rows with words. Words need an even column pair (`5:` draws one pair first).
 - Walls: `WallK.hint` / `r7[40]` = highest visible storey of the previous column. `wall_span` keeps the column's address in `col_ymax`; `col_gfl` must lie exactly 120 bytes after it (`cols_`, render.c).
 - `sprcol2c`: three stretches (one column, both, one column) instead of two range tests a row. `radar_build` is Thumb in GAP0 (freed 1 KB of IWRAM), `update_damage` and `push_h` in GAP2.
-- Sound: effect voices step fade and slide every 4 samples (`MIX_VOICE`), the siren's pitch every 8 (in a five-star chase the mixer took 43k cycles a frame, now about 34k); loudness of every effect within about 6% of the old mixer (`sfx_wav`).
+- Sound: effect voices step fade and slide every 4 samples (`MIX_VOICE`), the siren's pitch every 8 (in a five-star chase the mixer took 43k cycles a frame, now 36k); loudness of every effect within about 6% of the old mixer (`sfx_wav`).
 - Pacing: `PACE_EASY` 60: in the 2-3 rhythm a frame with that many scanlines to spare counts as five calm ones. Tried: `PACE_LOCK` 8..21 (+0.4 to 0.8 fps, more rhythm breaks); `WALL_FLAT` 20 (+0.07 fps) and 16 (+0.2 fps): not worth the look.
 - Tried and dropped: profile-guided compiling (no gain, breaks the fixed clock in gba_main.c). Ruled out from measurements, not built: overdraw (7%), copying texture columns to IWRAM, precomputed building visibility. Memory waits are only 124k of 600k cycles; the rest is computation spread thin, so nothing big is left without changing the picture.
 - gbaprof: `OVERDRAW`, `DATAPROF=file DATAF=a-b` (memory-wait cycles by address and instruction), `WORKLIST=1` with `WORKADDR` and `FLIPMIN` (per-frame work, planned and actual VBlanks). Assembly is built with `-g`, so profiles map to source lines.
+- IWRAM `__bss_end` 0x76D4, deepest stack in three 40-minute soaks 0x788C (440 bytes apart: free some before adding more).
 
 ## Lane dashes and faraway people (v2.29, owner: "fix the lane dashes and faraway people")
 - Dashes are 8 m on, 8 m off (lon bit 23; was 4 m). They broke into dots because a line at lateral distance X moves X/2.5 px sideways per screen row (double that for near row pairs), more than its own width.
