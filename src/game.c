@@ -2647,18 +2647,19 @@ static __attribute__((noinline)) void update_cats(int dt)
 #else
     const int in_town = plx() > 0 && ply() > 0 && plx() < NB * 1024 && ply() < NB * 1024;
 #endif
+    const int px = plx(), py = ply();
     for (int i = 0; i < MAX_CATS; i++) {
         StreetCat *c = &street_cats[i];
-        if (!c->active || dist_approx(c->x - plx(), c->y - ply()) > M(90)) {
+        const int pd = dist_approx(c->x - px, c->y - py);
+        if (!c->active || pd > M(90)) {
             if (in_town) cat_spawn(c); else c->active = 0;
             continue;
         }
         int ticks = dt >> 8;                                    /* timers count 1/64 s */
         if (c->meow_cd > 0) c->meow_cd -= ticks;
         /* threats: a car moving nearby, or the player running at it */
-        int pd = dist_approx(c->x - plx(), c->y - ply());
         int threat = 0, tx = 0, ty = 0;
-        if (pl.in_car < 0 && pd < M(4) && pl.running) { threat = 1; tx = plx(); ty = ply(); }
+        if (pl.in_car < 0 && pd < M(4) && pl.running) { threat = 1; tx = px; ty = py; }
         if (!threat && c->state != CAT_RUN) {
             int car = cat_car(c->x, c->y);
             if (car >= 0) { threat = 1; tx = cars[car].x >> 8; ty = cars[car].y >> 8; }
@@ -2675,7 +2676,7 @@ static __attribute__((noinline)) void update_cats(int dt)
         } else if (!threat && pl.in_car < 0 && pd < M(2.5) && !pl.running && c->state != CAT_RUN) {
             if (c->meow_cd <= 0) { g_snd.sfx |= SFX_MEOW; c->meow_cd = 64 * 6; }   /* friendly mew, then sits and looks at you */
             c->state = CAT_SIT; c->timer = 64 * 3;
-            c->head = iatan2(ply() - c->y, plx() - c->x);
+            c->head = iatan2(py - c->y, px - c->x);
         }
         c->timer -= ticks;
         if (c->timer <= 0) {
@@ -5015,7 +5016,12 @@ static __attribute__((noinline)) void meta_update(u16 keys, u16 pressed, int dt)
 
 int game_title_active(void) { return gstate == GS_TITLE; }
 /* time of day in minutes (0..1439): one game minute per real second of play, starting at 9:00 */
-int game_tod(void) { return (9 * 60 + st.play_s) % 1440; }
+int game_tod(void)
+{
+    static u32 last = ~0u; static int tod;                      /* asked for several times a frame: divide once a second (v2.31) */
+    if ((u32)st.play_s != last) { last = (u32)st.play_s; tod = (9 * 60 + st.play_s) % 1440; }
+    return tod;
+}
 int game_daylight_screen(void) { return gstate == GS_TITLE || gstate == GS_SHOP || gstate == GS_MINI || (gstate == GS_PAUSE && (map_page || g_hud.garage_open)); }
 
 /* back to the title's minigames list after a game played from the title */
