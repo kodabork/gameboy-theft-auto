@@ -487,6 +487,9 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
 - Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
 
+## Full detail stays (owner, after v2.30)
+- Asked whether the game should drop detail (hazy walls, road-edge smoothing) only while a street is too heavy for 30 fps, the owner chose **keep full detail**. Don't build adaptive detail. v2.30.1 also put back the water glints v2.30 had thinned out.
+
 ## Speed and pacing (v2.30, owner: "the whole game to 30fps", "don't be afraid to make big changes")
 - Busy cycles (FIXDT 819; drive 60-520 / downtown 313-520): v2.29 516k / 613k, v2.30 502k / 593k; both drives' frame hashes are identical (glints are OBJ and not in the hash). At a realistic step (FIXDT 546, longer drive): 25.64 -> 27.00 and 27.06 -> 28.12 fps, 3-VBlank frames 203 -> 128 and 110 -> 64 of about 600. Same step, 300 to 320 frames: five-star chase 22.0 -> 22.8 fps, gunfight 24.9 -> 26.3, night 24.7 -> 25.9. Downtown needs 455-540 scanlines a frame against 456 for 30 fps.
 - Ground: `zones.bin` near tables have, 1024 bytes on, the number of the zone each entry lies in. Two samples 8 pairs apart with the same number have one colour between them: `.Lrun` (nmrun.s) fills 8 columns x 2 rows with words. Words need an even column pair (`5:` draws one pair first).

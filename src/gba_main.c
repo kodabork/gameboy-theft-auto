@@ -195,12 +195,12 @@ static void water_glints(const u8 *page, int on)
         volatile u16 *o = OAM + (120 + i) * 4;
         if (!on) g[i].t = 0;
         if (g[i].t == 0 && on) {
-            for (int k = 0; k < 2; k++) {                   /* two tries per free slot (v2.30, was four: the search cost more than the glints) */
+            for (int k = 0; k < 4; k++) {                   /* four tries per free slot */
                 seed = seed * 1664525u + 1013904223u;
                 int x = 8 + (int)((((seed >> 8) & 0xFFF) * 224u) >> 12), y = 24 + (int)(((seed >> 20) * 126u) >> 12);   /* no division */
                 if (x < 74 && y > 88) continue;             /* not under the radar */
                 unsigned c = page[y * 240 + x] - W0;
-                if (c < 8 && render_shows_ground(x, y)) { g[i].x = (u8)x; g[i].y = (u8)y; g[i].t = 6 + (seed >> 30); break; }   /* water (any of the 4 fog levels) */
+                if (c < 8 && render_shows_ground(x, y)) { g[i].x = (u8)x; g[i].y = (u8)y; g[i].t = 6 + (seed >> 29); break; }   /* water (any of the 4 fog levels) */
             }
         }
         if (g[i].t == 0 || g[i].t > 6) { if (g[i].t > 6) g[i].t--; o[0] = 0x0200; continue; }   /* a random short delay first */

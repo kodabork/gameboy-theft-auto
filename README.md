@@ -344,6 +344,10 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.30.1
+
+- Sun glints on the water are back to their full number (v2.30 had thinned them out slightly). This costs about 0.1 fps: 27.0 and 28.0 on the two test runs.
+
 ## What's new in v2.30
 
 - **Smoother.** On two scripted test runs (one driving, one mixed driving and walking) the game now averages 27.0 and 28.1 frames a second
@@ -354,7 +358,6 @@ for fps. Rebuild without those flags for normal play.
 - **Chases, gunfights and nights gain too:** five-star chase 22.0 -> 22.8, gunfight 24.9 -> 26.3, night drive 24.7 -> 25.9.
 - **Same picture.** The city is drawn pixel for pixel as before. The speed comes from cheaper road, wall and
   distant-sprite drawing, a cheaper sound mixer and less game bookkeeping. Memory timing is still stock.
-- Sun glints on the water start a little less often.
 
 ## What's new in v2.29
 - Lane lines look like lane lines: the dashed lines across the road used to break into scattered dots. They are now joined-up dashes, twice as long, and no fatter up close.
