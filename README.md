@@ -352,6 +352,7 @@ for fps. Rebuild without those flags for normal play.
 - **Real-looking glass.** Shop and house windows have clean slanting glints instead of a dark blob.
 - **Guard rails** are smooth concrete with a light cap. No more strip of water between the highway and
   the rail, and no gaps in the rail where two roads join.
+- Fixed a rare one-frame flicker on a line of a building seen edge-on (since v2.31).
 - No speed cost: it measures very slightly faster than v2.32.
 
 ## What's new in v2.32

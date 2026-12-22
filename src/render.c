@@ -508,7 +508,10 @@ static __attribute__((noinline)) void draw_wall(int x0, int z0, int u0, int x1, 
     extern void wall_span(int,int,int,int,int,int,int,WallK *,int,int,int,int,int,
                           u8 *,u8 *,u32 *,const u16 *,u16 *,int,s32 *,s16 *);
     if (fb_early) {                                  /* the last frame's page is still on screen: only rows the beam has passed */
-        int m = iz0 > iz1 ? iz0 : iz1; if (m < 64) m = 64;
+        /* the largest iz of any column: the ends, and the first and last column as wall_span steps them (a wall seen
+           edge-on has a rounded step that overshoots its own end by up to 2x; found by a soak test, v2.33) */
+        int m = iz0 > iz1 ? iz0 : iz1, e = iz + (c1 - 1 - c0) * izstep; if (m < 64) m = 64;
+        if (m < iz) m = iz; if (m < e) m = e;
         fb_row_wait(HORIZON + ((camh * m) >> 16));
     }
     wall_span(c0,iz,uz,oc16,izstep,uzstep,doc,&K,c1,L,light*0x10100,WPAL(mat,0,light),

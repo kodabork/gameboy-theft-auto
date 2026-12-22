@@ -492,6 +492,7 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Signs (signs.py): one word per shop in 'black' at size 9-11, strokes at least 2 texels. Script faces and words under size 8 break up at 240x160.
 - Glass (make_facades.py `render`): slanting glints replace the sine "skyline" reflection.
 - Rails: own style 6 (`RAIL_STYLE`, `rail_tile` in make_photo_textures.py, left out of the palette fit), 0.3-0.4 m further in than before (the water test still uses the old offset `so`), and running to the very ends of each road piece.
+- Head start fix: `draw_wall`'s `fb_row_wait` row now also uses the first and last column's stepped iz (the rounded step of an edge-on wall overshoots the wall's end by up to 2x; soak seed 28 with `CHECK_BEAM=1` caught a write to a row being shown).
 - Busy cycles against v2.32: drive 505.7k -> 504.8k, downtown 601.1k -> 599.8k, foot 528.9k -> 527.3k. `-DNM_C` drive and golf-island frames identical.
 
 ## Sharper ground and brick (v2.32, owner: "the ground look nasty", "can we not increase the res")
