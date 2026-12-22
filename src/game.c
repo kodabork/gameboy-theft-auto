@@ -1166,10 +1166,9 @@ static void car_explode(Car *c)
     }
 }
 
-static void update_damage(int dt)                 /* ROM: its VRAM room went to the crosswalk code (nmxw.s) */
+FAST_CODE(2) static void update_damage(int dt)    /* back in VRAM (v2.30): there is room since the crosswalks went */
 {
-    for (int i = 0; i < ncars; i++) {
-        Car *c = &cars[i];
+    for (Car *c = cars, *e = cars + ncars; c < e; c++) {
         if (!c->active) continue;
         if (IS_WRECK(c)) { if (c->burn > 0) c->burn -= dt; continue; }
         if (c->dmg >= CAR_FIRE) { c->burn -= dt; if (c->burn <= 0) car_explode(c); }
@@ -5474,7 +5473,7 @@ static void add_glow(int x, int y, int r, int lv)
 {
     if (GROUND_LIGHTS && nglow < MAX_GLOW && lv > 0) { Glow *g = &glow[nglow++]; g->x = x; g->y = y; g->r = r; g->lv = lv; }
 }
-static void push_h(int x, int y, int frame, int h)
+FAST_CODE(2) static void push_h(int x, int y, int frame, int h)
 {
     if (nsp >= MAX_SPRITES) return;
     h = h == SPR_DECAL ? 0 : h;                    /* over the sprite's own ground: the renderer stands it on the drawn ground */

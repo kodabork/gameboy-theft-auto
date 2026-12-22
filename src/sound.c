@@ -578,21 +578,22 @@ static void mix(s8 *out)
         const int w = v->wave, kd = v->decay, kg = v->glide;
         /* Dispatch once per voice. In particular, overlapping noise and
            sine effects used to run a jump table for every PCM sample. */
-#define MIX_VOICE(sample) do { \
-            for (i = 0; i < SAMPLES && env >= 256; i++) { \
-                ph += f; \
-                if (kg) f += (u32)((int)(f1 - f) >> kg); \
-                int x = (sample); \
-                acc[i] += (x * (env >> 8)) >> 7; \
-                env -= (env >> kd) | 1; \
+#define MIX_VOICE(sample, vol, un) do { \
+            for (i = 0; i < SAMPLES && env >= 256; i += 4) { \
+                const int e = (vol); \
+                _Pragma(un) for (int q = 4; q; q--) { ph += f; *o++ += (sample); } \
+                if (kg) f += (u32)(((int)(f1 - f) >> kg) << 2); \
+                env -= ((env >> kd) | 1) << 2; \
             } \
         } while (0)
+        /* v2.30: the fade and the pitch slide step every 4 samples (0.4 ms), as the guns' do */
+        s16 *o = acc;
         switch (w) {
-        case W_SINE: MIX_VOICE(sin_tab[ph >> 20] >> 7); break;
-        case W_SQUARE: MIX_VOICE((ph >> 31) ? 100 : -100); break;
-        case W_TRI: MIX_VOICE((int)((ph >> 31) ? 511 - (ph >> 23) : ph >> 23) - 128); break;
-        case W_NOISE_LO: MIX_VOICE((lp += (noise() - lp) >> 2) * 2); break;
-        default: MIX_VOICE(noise()); break;
+        case W_SINE: MIX_VOICE((sin_tab[ph >> 20] * e) >> 14, env >> 8, "clang loop unroll(full)"); break;
+        case W_SQUARE: MIX_VOICE((int)ph < 0 ? e : -e, (100 * (env >> 8)) >> 7, "clang loop unroll(full)"); break;
+        case W_TRI: MIX_VOICE((((int)((ph >> 31) ? 511 - (ph >> 23) : ph >> 23) - 128) * e) >> 7, env >> 8, "clang loop unroll(disable)"); break;
+        case W_NOISE_LO: MIX_VOICE(((lp += (noise() - lp) >> 2) * e) >> 6, env >> 8, "clang loop unroll(disable)"); break;
+        default: MIX_VOICE((noise() * e) >> 7, env >> 8, "clang loop unroll(disable)"); break;
         }
 #undef MIX_VOICE
         if (i < SAMPLES) env = 0;

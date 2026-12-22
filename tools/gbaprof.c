@@ -1003,6 +1003,7 @@ int main(int argc, char **argv)
             if (work_addr) {   /* the game's own work measure (scanlines), in tenths of a VBlank */
                 long h[64] = {0}; double sum = 0; long n = 0;
                 for (long i = f0 + 1; i <= f1 && i < flips; i++) { int b = work_at[i] * 10 / 228; if (b > 63) b = 63; h[b]++; sum += work_at[i]; n++; }
+                if (getenv("WORKLIST")) for (long i = f0 + 1; i <= f1 && i < flips; i++) printf("W %ld %d %d %ld\n", i, work_at[i], flipmin_at[i], (long)((flip_cyc[i] - flip_cyc[i - 1] + FRAME_CYC / 2) / FRAME_CYC));
                 printf("work per frame (VBlanks):"); for (int b = 0; b < 64; b++) if (h[b]) printf(" %d.%d:%ld", b / 10, b % 10, h[b]);
                 printf("  mean %.3f\n", n ? sum / n / 228 : 0);
             }
