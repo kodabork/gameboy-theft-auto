@@ -27,7 +27,7 @@ static inline int nm_zone_shade(int e, const u8 *nm_shadow)
 static void nm_zone_build(u8 nm_zs[2][5][512], u8 road_detail[5][2048], u8 nm_pal8[16], u8 nm_shadow[256], int fringe)   /* fringe: near table with NZ_FRW (make_zones only) */
 {
     static const u8 w8s[5] = NM_CLS_W8;
-    static const u8 bg8[7] = { 8 + MAT_CONCRETE * 8 + 1, 8 + MAT_WATER * 8, 8 + MAT_GRASS * 8, 8 + MAT_SAND * 8, 8 + MAT_GRASS * 8, 8 + MAT_SIDEWALK * 8 + 1,
+    static const u8 bg8[7] = { 8 + MAT_CONCRETE * 8 + 1, 8 + MAT_WATER * 8, 8 + MAT_GRASS * 8, 8 + MAT_SAND * 8 + 1, 8 + MAT_GRASS * 8, 8 + MAT_SIDEWALK * 8 + 1,
                                8 + MAT_GRASS * 8 + 1 };   /* 4 fairway, 6 green (lit grass) */
     for (int i = 0; i < 7; i++) nm_pal8[i] = bg8[i];
     nm_pal8[7] = NB_ASPH;

@@ -1,7 +1,7 @@
 [
   {
     "id": 40,
-    "name": "Toyota Supra",
+    "name": "Toyota Supra", "garage": "TWIN-TURBO GT",
     "size": [
       4.52,
       1.81,
@@ -28,7 +28,7 @@
   },
   {
     "id": 41,
-    "name": "BMW M3 E30",
+    "name": "BMW M3 E30", "garage": "BOXY SPORT COUPE",
     "size": [
       4.35,
       1.68,
@@ -58,7 +58,7 @@
   },
   {
     "id": 42,
-    "name": "VW Golf R32",
+    "name": "VW Golf R32", "garage": "SPORT HATCH",
     "size": [
       4.15,
       1.74,
@@ -87,7 +87,7 @@
   },
   {
     "id": 43,
-    "name": "Ford F-150",
+    "name": "Ford F-150", "garage": "FULL-SIZE PICKUP",
     "size": [
       5.55,
       2.03,
@@ -114,7 +114,7 @@
   },
   {
     "id": 44,
-    "name": "Lancer Evo IX",
+    "name": "Lancer Evo IX", "garage": "RALLY SEDAN",
     "size": [
       4.49,
       1.77,
@@ -141,7 +141,7 @@
   },
   {
     "id": 45,
-    "name": "Cadillac Escalade",
+    "name": "Cadillac Escalade", "garage": "LUXURY SUV",
     "size": [
       5.05,
       2.0,
@@ -171,7 +171,7 @@
   },
   {
     "id": 46,
-    "name": "Mercedes 300 SL",
+    "name": "Mercedes 300 SL", "garage": "GULLWING CLASSIC",
     "size": [
       4.52,
       1.79,
@@ -198,7 +198,7 @@
   },
   {
     "id": 47,
-    "name": "Mercedes W124",
+    "name": "Mercedes W124", "garage": "EXECUTIVE SEDAN",
     "size": [
       4.74,
       1.74,
@@ -225,7 +225,7 @@
   },
   {
     "id": 48,
-    "name": "Datsun 240Z",
+    "name": "Datsun 240Z", "garage": "LONG-HOOD SPORT",
     "size": [
       4.14,
       1.63,
@@ -254,7 +254,7 @@
   },
   {
     "id": 49,
-    "name": "Mini Cooper S",
+    "name": "Mini Cooper S", "garage": "RETRO HATCH",
     "size": [
       3.71,
       1.69,
@@ -279,7 +279,7 @@
   },
   {
     "id": 50,
-    "name": "Impreza WRX STI",
+    "name": "Impreza WRX STI", "garage": "TURBO SEDAN",
     "size": [
       4.47,
       1.74,
@@ -307,7 +307,7 @@
   },
   {
     "id": 51,
-    "name": "Chevy C10",
+    "name": "Chevy C10", "garage": "VINTAGE PICKUP",
     "size": [
       4.91,
       2.0,
@@ -344,7 +344,7 @@
   },
   {
     "id": 52,
-    "name": "Fiat 500",
+    "name": "Fiat 500", "garage": "BUBBLE COMPACT",
     "size": [
       3.0,
       1.32,
@@ -374,7 +374,7 @@
   },
   {
     "id": 53,
-    "name": "Nissan Silvia S15",
+    "name": "Nissan Silvia S15", "garage": "DRIFT COUPE",
     "size": [
       4.44,
       1.76,
@@ -402,7 +402,7 @@
   },
   {
     "id": 54,
-    "name": "Range Rover Evoque",
+    "name": "Range Rover Evoque", "garage": "CITY CROSSOVER",
     "size": [
       4.37,
       1.9,
@@ -429,7 +429,7 @@
   },
   {
     "id": 55,
-    "name": "Pagani Zonda",
+    "name": "Pagani Zonda", "garage": "TRACK HYPERCAR",
     "size": [
       4.89,
       2.01,
@@ -457,7 +457,7 @@
   },
   {
     "id": 56,
-    "name": "Toyota Celica",
+    "name": "Toyota Celica", "garage": "LIFTBACK COUPE",
     "size": [
       4.34,
       1.74,
@@ -484,7 +484,7 @@
   },
   {
     "id": 57,
-    "name": "Honda Integra SJ",
+    "name": "Honda Integra SJ", "garage": "COMPACT SEDAN",
     "size": [
       4.45,
       1.7,
@@ -513,7 +513,7 @@
   },
   {
     "id": 58,
-    "name": "Audi Ur-Quattro",
+    "name": "Audi Ur-Quattro", "garage": "RALLY COUPE",
     "size": [
       4.4,
       1.72,
@@ -540,7 +540,7 @@
   },
   {
     "id": 59,
-    "name": "Lancia Delta",
+    "name": "Lancia Delta", "garage": "RALLY HATCH",
     "size": [
       3.9,
       1.77,
@@ -567,7 +567,7 @@
   },
   {
     "id": 60,
-    "name": "Jaguar E-Type",
+    "name": "Jaguar E-Type", "garage": "VINTAGE GT",
     "size": [
       4.45,
       1.66,
@@ -594,7 +594,7 @@
   },
   {
     "id": 61,
-    "name": "Mercedes 190E Evo",
+    "name": "Mercedes 190E Evo", "garage": "WINGED SEDAN",
     "size": [
       4.54,
       1.72,
@@ -622,7 +622,7 @@
   },
   {
     "id": 62,
-    "name": "Renault 5 Turbo",
+    "name": "Renault 5 Turbo", "garage": "MID-ENGINE HATCH",
     "size": [
       3.66,
       1.75,
@@ -650,7 +650,7 @@
   },
   {
     "id": 63,
-    "name": "Mercedes-AMG GT",
+    "name": "Mercedes-AMG GT", "garage": "MODERN GT",
     "size": [
       4.55,
       1.94,
@@ -679,7 +679,7 @@
   },
   {
     "id": 64,
-    "name": "Toyota Hilux",
+    "name": "Toyota Hilux", "garage": "WORK PICKUP",
     "size": [
       5.24,
       1.83,
@@ -707,7 +707,7 @@
   },
   {
     "id": 65,
-    "name": "VW Passat",
+    "name": "VW Passat", "garage": "MIDSIZE SEDAN",
     "size": [
       4.7,
       1.75,
@@ -734,7 +734,7 @@
   },
   {
     "id": 66,
-    "name": "Pontiac GTO",
+    "name": "Pontiac GTO", "garage": "BIG-BLOCK COUPE",
     "size": [
       5.23,
       1.89,
@@ -761,7 +761,7 @@
   },
   {
     "id": 67,
-    "name": "Jaguar XJ8",
+    "name": "Jaguar XJ8", "garage": "LUXURY SEDAN",
     "size": [
       5.02,
       1.8,
@@ -788,7 +788,7 @@
   },
   {
     "id": 68,
-    "name": "Suzuki Swift",
+    "name": "Suzuki Swift", "garage": "SPORT SUPERMINI",
     "size": [
       3.85,
       1.7,
@@ -829,7 +829,7 @@
   },
   {
     "id": 69,
-    "name": "Citroen 2CV",
+    "name": "Citroen 2CV", "garage": "COUNTRY CLASSIC",
     "size": [
       3.83,
       1.48,

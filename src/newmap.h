@@ -69,6 +69,8 @@ extern const u8 nm_zones[];            /* nmzones.s */
 #define nm_tkind  NM_T(u8, TREE_KIND)
 #define nm_lstart NM_T(u16, LAMP_START)
 #define nm_lamps  NM_T(NmLamp, LAMPS)
+#define nm_fstart NM_T(u16, FURN_START)          /* street, park and beach furniture: an NmLamp whose pad is the kind */
+#define nm_furn   NM_T(NmLamp, FURN)
 #define nm_hmap   NM_T(u8, HMAP)
 #define nm_radar_pixels NM_T(u8, RADAR_PIXELS)
 #define nm_nnodes NM_T(NmNode, NAV_NODES)

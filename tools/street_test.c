@@ -117,7 +117,7 @@ int main(int argc, char **argv)
                                                MAT_GRASS, MAT_SIDEWALK, MAT_GRASS };
                     int k = c - NM_LOT;
                     assert(k >= 0 && k < 7);
-                    int shade = k == 4 ? ((x + y) >> 6) & 1 : k >= 5 || k == 0;   /* even colours since v2.33 but for the fairway's stripes */
+                    int shade = k == 4 ? ((x + y) >> 6) & 1 : k >= 5 || k == 0 || k == 3;   /* even colours since v2.33 but for the fairway's stripes */
                     assert(word == (c << 8) + 8 + mat[k] * 8 + shade);
                 }
                 if (c < NM_JUNCTION) {

@@ -26,6 +26,8 @@ if [ ! -f build/base/assets.c ] || [ ! -f build/base/assets.h ] || [ -n "$REGEN_
     python3 tools/append_props.py build/base/assets.c build/base/assets.h build/assets.bin
     python3 tools/append_fx.py build/base/assets.c build/base/assets.h build/assets.bin
     python3 tools/tree_light.py build/base/assets.c build/base/assets.h build/assets.bin
+    [ -d build/dl/ph/modular_street_seating ] || python3 tools/fetch_cc0.py
+    python3 tools/street_props.py build/base/assets.c build/base/assets.h build/assets.bin
 fi
 # Everything but the cars: packed and shared first.
 if [ ! -f build/base/sprpack.bin ] || [ ! -f build/packed.stamp ] || [ build/assets.bin -nt build/packed.stamp ] ||

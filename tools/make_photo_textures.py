@@ -147,10 +147,10 @@ def cornice(wall, metres, tint=None, stone=C(206, 196, 176)):
 def rail_tile():
     """guard rail: smooth concrete with a light cap, a shadow line under it and a joint every 2 m (the balusters turned to specks)"""
     f = Facade(2.0, 1.0)
-    f.ledge(0, 0.0, 2, 1.0, C(150, 154, 160), 0.0)
-    f.ledge(0, 0.0, 2, 0.2, C(206, 208, 210), 0.0)
-    f.ledge(0, 0.2, 2, 0.3, C(96, 100, 110), 0.0)
-    f.ledge(0, 0.8, 2, 1.0, C(118, 122, 130), 0.0)
+    f.ledge(0, 0.0, 2, 1.0, C(136, 135, 132), 0.0)                 # the ground's own concrete and pavement colours: they never shift
+    f.ledge(0, 0.0, 2, 0.2, C(184, 176, 161), 0.0)
+    f.ledge(0, 0.2, 2, 0.3, C(106, 105, 103), 0.0)
+    f.ledge(0, 0.8, 2, 1.0, C(106, 105, 103), 0.0)
     return f
 
 BRICK_R, BRICK_O, BRICK_D, BRICK_W = 'Bricks059', 'Bricks092', 'Bricks074', 'Bricks101'
@@ -268,7 +268,7 @@ def mips(t):
         out.append(small)
     return out
 
-base_rgb = [(64,72,88),(184,176,161),(255,194,51),(72,138,83),(124,62,48),(98,72,58),(136,135,132),(176,156,122),(80,103,126),(26,113,145),(239,236,218),(56,52,50)]
+base_rgb = [(64,72,88),(184,176,161),(255,194,51),(90,156,72),(124,62,48),(98,72,58),(136,135,132),(204,180,134),(80,103,126),(26,113,145),(239,236,218),(56,52,50)]
 dark_pct = (85, 81, 80, 86, 74, 74, 78, 76, 70, 83, 82, 74)
 hz = (209, 225, 232)
 fixed = {}

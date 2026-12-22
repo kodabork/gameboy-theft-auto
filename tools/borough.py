@@ -231,7 +231,7 @@ if __name__ == "__main__":
         ids.append("#define %s %d" % (token, 3900 + 100 * m))
         dims.append((round((L - 0.1) * 8), round(W * 8)))
         lamps.append(lamp.get(str(model["id"]), (round((B - 0.23) * 16), round((B - 0.19) * 16), round(W * 5.5), round(W * 5.5), round(H * 16))))
-        names.append('"' + name.upper() + '"')
+        names.append('"' + model["garage"] + '"')  # made-up; "name" only makes the CAR_ token
         mass = round(L * W * H * 1.34)
         grip = 12 if top >= 60 else 9 if H > 1.6 else 10
         handling.append(

@@ -429,6 +429,7 @@ FAST_CODE(3) static int ped_ahead(const Car *c)
 }
 
 static void car_vel(const Car *c, int *vx, int *vy);
+static void furn_bump(Car *c), furn_update(int dt);
 static void dims_of(int model, int *hl, int *hw);
 /* one car within 16 m of c (dx, dy from c): does it block? Few calls a frame: ROM Thumb */
 __attribute__((noinline)) static int obs_one(const Car *c, int i, int dx, int dy, int *shift, int *lead)
@@ -1935,6 +1936,9 @@ FAST_CODE(2) static void update_peds(int dt0)
         }
     }
     update_drops(dt0);
+#ifdef NEWMAP
+    furn_update(dt0);
+#endif
 }
 
 static void crew_exit(Car *c)
@@ -5386,6 +5390,9 @@ void game_update(u16 keys, int dt)
         if (dv > 5 && !(keys & KEY_B)) g_snd.crash = dv > 20 ? 64 : dv * 3;
         if (dv > 16) g_snd.sfx |= SFX_GLASS;                    /* hard hit: breaking glass */
         if (dv > 7) { int amp = dv * M(0.012); jolt(amp > M(0.3) ? M(0.3) : amp); }
+#ifdef NEWMAP
+        if (frame_no & 1) furn_bump(c);                         /* a car length is 4 m, a frame at most 2 */
+#endif
     } else {
         g_hud.speed_mph = 0; g_hud.in_car = 0; g_snd.horn = 0; g_snd.skid = 0; g_snd.nitro = 0;
         tyre_smoke(0, 0, dt); steer_q = 0;
@@ -5521,23 +5528,117 @@ static void push(int x, int y, int frame) { push_h(x, y, frame, 0); }
 static void lamp_glow(int x, int y, int head);
 /* All three chunk tables begin with a pair of world coordinates. Walk
    the selected range in ARM code and only load detail for visible props. */
-enum { TREES, LAMPS, TOWERS };
+enum { TREES, LAMPS, TOWERS, FURN };
+/* Furniture kinds in gen_map.py's order (F_SIGNAL..): first frame, stored views, how far it is drawn.
+   Views: 8 all round; 5 half a turn (the rest mirrored); 4 = 0, 45 and 90 degrees of something that looks the
+   same from behind; 3 = back, side, front; 1 the same picture from everywhere. */
+static const struct { u16 frame; u8 views, range; } furn_kind[16] = {
+    { PROP_TLIGHT, 8, 80 }, { PROP_HYDRANT, 1, 36 }, { PROP_TRASH, 1, 42 }, { ST_UTIL, 1, 48 }, { ST_BAGS, 1, 38 },
+    { ST_BENCH, 5, 44 }, { ST_MAIL, 5, 46 }, { ST_NEWS, 5, 42 }, { ST_PLANTER, 4, 46 }, { ST_BUSH, 1, 56 }, { ST_FLOWER, 1, 56 },
+    { ST_PICNIC, 4, 56 }, { ST_GUARD, 3, 80 }, { ST_UMBRELLA, 1, 80 }, { ST_UMBRELLA1, 1, 80 }, { ST_UMBRELLA2, 1, 80 },
+};
+/* Furniture the player's car has knocked over: it flies off, bounces, lies for a moment and is gone until
+   you have been away (the oldest of 8 comes back first). Signals, lamps and utility boxes stand firm. */
+typedef struct { u16 id, t; int n, x, y, h, vx, vy, vh; } FurnHit;     /* t: ticks since the hit, 0 = free; x, y, h in 1/256 units */
+enum { NFURNHIT = 8, FURN_LIFE = TICKS * 5 / 2 };
+EWRAM_BSS static FurnHit furn_hit[NFURNHIT];
+static int furn_no;
+static u8 furn_hits;                                 /* anything knocked over at all? */
+static __attribute__((noinline)) int furn_gone(int id)
+{
+    for (int i = 0; i < NFURNHIT; i++) if (furn_hit[i].t && furn_hit[i].id == id) return 1;
+    return 0;
+}
+/* does the player's car touch anything loose? Looks through the chunks (64 m) its nose and tail are in */
+static __attribute__((noinline)) void furn_bump(Car *c)
+{
+    static const u8 rad[16] = { 0, M(0.3), M(0.4), 0, M(0.6), M(0.8), M(0.35), M(0.35), M(0.7), M(0.6), M(0.6), M(0.9), M(0.8), M(0.6), M(0.6), M(0.6) };
+#ifdef NOBUMP
+    return;
+#endif
+    if (iabs(c->speed) < Q8(M(2))) return;
+    int hl, hw, a = c->head >> 8, ca = icos(a), sa = isin(a), px = c->x >> 8, py = c->y >> 8;
+    dims_of(c->model, &hl, &hw);
+    int x0 = clampi((px - M(4)) >> 10, 0, NM_NC-1), x1 = clampi((px + M(4)) >> 10, 0, NM_NC-1);
+    for (int cy = clampi((py - M(4)) >> 10, 0, NM_NC-1); cy <= clampi((py + M(4)) >> 10, 0, NM_NC-1); cy++)
+    for (int i = nm_fstart[cy*NM_NC+x0], e = nm_fstart[cy*NM_NC+x1+1]; i < e; i++) {
+        const NmLamp *f = &nm_furn[i];
+        int dx = f->x - px, dy = f->y - py;
+        if ((unsigned)(dx + M(4)) > (unsigned)M(8) || (unsigned)(dy + M(4)) > (unsigned)M(8)) continue;
+        int r = rad[f->pad], lx = (dx * ca + dy * sa) >> 14, ly = (dy * ca - dx * sa) >> 14;
+        if (!r || iabs(lx) > hl + r || iabs(ly) > hw + r || furn_gone(i)) continue;
+        int k = 0;
+        for (int j = 1; j < NFURNHIT; j++) if (!furn_hit[j].t || (furn_hit[k].t && furn_hit[j].n < furn_hit[k].n)) k = j;
+        FurnHit *h = &furn_hit[k];
+        int vx, vy, v = iabs(c->speed) >> 12;                /* m/s */
+        car_vel(c, &vx, &vy);
+        h->id = i; h->t = 1; h->n = ++furn_no; h->x = Q8(f->x); h->y = Q8(f->y); h->h = 0;
+        h->vx = vx + vx / 8 - Q8(ly) * 2 * sa / 16384 + (int)(rnd() % Q8(M(2))) - Q8(M(1));      /* on ahead and to its side */
+        h->vy = vy + vy / 8 + Q8(ly) * 2 * ca / 16384 + (int)(rnd() % Q8(M(2))) - Q8(M(1));
+        h->vh = Q8(M(2)) + Q8(M(1)) * (v > 24 ? 24 : v) / 5;
+        if (f->pad >= 8) h->vh /= 3;                         /* the big ones (planters on) skid more than they fly */
+        furn_hits = 1;
+        c->speed -= c->speed >> 5;
+        if (g_snd.crash < 22) g_snd.crash = v > 10 ? 22 : 14;
+        jolt(M(0.05));
+    }
+}
+static __attribute__((noinline)) void furn_update(int dt)
+{
+    if (!furn_hits) return;
+    furn_hits = 0;
+    for (int i = 0; i < NFURNHIT; i++) {
+        FurnHit *h = &furn_hit[i];
+        if (!h->t) continue;
+        furn_hits = 1;
+        if (h->t >= FURN_LIFE) {                             /* gone; back on its spot once you are well away */
+            const NmLamp *f = &nm_furn[h->id];
+            if (dist_approx(f->x - plx(), f->y - ply()) > M(130)) h->t = 0;
+            continue;
+        }
+        h->t = (u16)(h->t + dt > FURN_LIFE ? FURN_LIFE : h->t + dt);
+        int s = dt >> 6;                                     /* 1/256 s */
+        h->x += (h->vx >> 8) * s; h->y += (h->vy >> 8) * s; h->h += (h->vh >> 8) * s;
+        h->vh -= (Q8(M(9.8)) >> 8) * s;
+        if (h->h <= 0) {
+            h->h = 0; h->vh = h->vh < -Q8(M(2)) ? -h->vh / 3 : 0;
+            h->vx -= h->vx >> 2; h->vy -= h->vy >> 2;
+        }
+    }
+}
+static __attribute__((noinline)) int furn_frame(int kind, int rel)
+{
+    int f = furn_kind[kind].frame, i = ((rel + 256) >> 9) & 7;
+    switch (furn_kind[kind].views) {
+    case 8: return f + i;
+    case 5: return i > 4 ? (f + 8 - i) | 0x8000 : f + i;
+    case 4: i &= 3; return i == 3 ? (f + 1) | 0x8000 : f + i;
+    case 3: i = ((rel + 512) >> 10) & 3; return i == 3 ? (f + 1) | 0x8000 : f + i;
+    }
+    return f;
+}
 enum { PROP_LIMIT = 640 };
 EWRAM_BSS static u16 prop_ids[PROP_LIMIT];
-static int prop_end[3];
+static int prop_end[4];
+
+/* where each table starts and how far it is looked at */
+static const struct { int off, limit; } prop_tab[4] = {
+    { NM_OFF_TREES, M(120) }, { NM_OFF_LAMPS, M(70) }, { NM_OFF_TOWERS, M(170) }, { NM_OFF_FURN, M(80) },
+};
 
 static VIEW_CODE int gather_props(int kind, int first, int end, int n)
 {
     const Camera *cam = cm;
-    int radius = kind == TREES ? M(120) : kind == LAMPS ? M(70) : M(170);
-    const u8 *base = kind == TREES ? (const u8 *)nm_trees :
-                     kind == LAMPS ? (const u8 *)nm_lamps : (const u8 *)nm_towers;
+    int radius = prop_tab[kind].limit;
+    const u8 *base = (const u8 *)NM_BLOB + prop_tab[kind].off;
     int stride = kind == TREES ? sizeof(NmTree) : sizeof(NmLamp);
     for (int i = first; i < end && n < PROP_LIMIT; i++) {
         u32 xy;
         __builtin_memcpy(&xy, __builtin_assume_aligned(base+i*stride,4), 4);
         int dx = (int)(xy & 65535) - cam->x, dy = (int)(xy >> 16) - cam->y;
-        int range = kind == TREES && nm_tkind[i] == 1 ? M(55) : radius;
+        int range = radius;
+        if (kind == TREES) { if (nm_tkind[i] == 1) range = M(55); }
+        else if (kind == FURN) range = furn_kind[nm_furn[i].pad].range << 4;
         int ax = __builtin_abs(dx), ay = __builtin_abs(dy);
         if ((ax > ay ? ax+(ay>>1) : ay+(ax>>1)) > range+288) continue;
         int z = (dx*cam->c + dy*cam->s) >> 14;
@@ -5548,12 +5649,21 @@ static VIEW_CODE int gather_props(int kind, int first, int end, int n)
     return n;
 }
 
+static __attribute__((noinline)) void push_furn(int i, int d)
+{
+    const NmLamp *f = &nm_furn[i];
+#ifdef NOKIND
+    if ((NOKIND >> f->pad) & 1) return;
+#endif
+    if (d > M(1) * furn_kind[f->pad].range || (furn_hits && furn_gone(i))) return;
+    push(f->x, f->y, furn_kind[f->pad].views == 1 ? furn_kind[f->pad].frame : furn_frame(f->pad, (f->head - iatan2(f->y - cm->y, f->x - cm->x)) & 4095));
+}
+
 static VIEW_CODE void scene_props(int first, int end, int kind, int lights, int indexed)
 {
     const Camera *cam = cm;
-    int limit = kind == TREES ? M(120) : kind == LAMPS ? M(70) : M(170);
-    const u8 *base = kind == TREES ? (const u8 *)nm_trees :
-                     kind == LAMPS ? (const u8 *)nm_lamps : (const u8 *)nm_towers;
+    int limit = prop_tab[kind].limit;
+    const u8 *base = (const u8 *)NM_BLOB + prop_tab[kind].off;
     int stride = kind == TREES ? sizeof(NmTree) : sizeof(NmLamp);
     _Static_assert(sizeof(NmLamp)==sizeof(NmTower), "prop stride");
     for (int k = first; k < end; k++) {
@@ -5574,9 +5684,8 @@ static VIEW_CODE void scene_props(int first, int end, int kind, int lights, int 
             int rel = (head - iatan2(dy, dx)) & 4095;
             push(x, y, LAMP + (((rel + 256) >> 9) & 7));
             if (lights) lamp_glow(x, y, head);
-        } else {
-            push_h(x,y,PROP_WATERTOWER,((const NmTower *)p)->bld);
-        }
+        } else if (kind == FURN) push_furn(i, d);
+        else push_h(x,y,PROP_WATERTOWER,((const NmTower *)p)->bld);
     }
 }
 #endif
@@ -6186,6 +6295,14 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         push_h(x, y, FX_ROCKET, r->h);
         push_h(x - (r->vx >> 13), y - (r->vy >> 13), FX_SMOKE, r->h - M(0.3));   /* smoke trail, ~1.3 m behind */
     }
+#ifdef NEWMAP
+    if (furn_hits) for (int i = 0; i < NFURNHIT; i++) {      /* furniture knocked over, turning as it flies */
+        const FurnHit *h = &furn_hit[i];
+        if (!h->t || h->t >= FURN_LIFE || (h->t > FURN_LIFE - TICKS / 2 && (frame_no & 2))) continue;
+        int x = h->x >> 8, y = h->y >> 8;
+        if (view_dist(x, y, 0) >= 0) push_h(x, y, furn_frame(nm_furn[h->id].pad, h->n * 700 + (h->h ? h->t >> 2 : 0)), h->h >> 8);
+    }
+#endif
     for (int i = 0; i < drop_limit; i++)
         if (drops[i].life > 0) push_h(drops[i].x >> 8, drops[i].y >> 8, BLOOD_DROP, drops[i].h >> 8);
     for (int i = 0; i < MAX_FLASH; i++)
@@ -6246,17 +6363,17 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
             iabs(last.y-cm->y) > 192 || iabs(last.c-cm->c) > 1024 ||
             iabs(last.s-cm->s) > 1024;
         if (rebuild) { last = *cm; valid = 1; }
-        for (int kind = TREES; kind <= TOWERS; kind++) {
+        for (int kind = TREES; kind <= FURN; kind++) {
             if (!rebuild) {
                 if (prop_end[kind] > n) scene_props(n,prop_end[kind],kind,lights,1);
                 n = prop_end[kind];
                 continue;
             }
-            int radius = kind == TREES ? 2 : kind == LAMPS ? 1 : 3;
+            int radius = kind == TREES || kind == FURN ? 2 : kind == LAMPS ? 1 : 3;
             int cx = cm->x >> 10, cy = cm->y >> 10;
             int x0 = clampi(cx-radius,0,NM_NC-1), x1 = clampi(cx+radius,0,NM_NC-1);
             int y0 = clampi(cy-radius,0,NM_NC-1), y1 = clampi(cy+radius,0,NM_NC-1);
-            const u16 *start = kind == TREES ? nm_tstart : kind == LAMPS ? nm_lstart : nm_wstart;
+            const u16 *start = kind == TREES ? nm_tstart : kind == FURN ? nm_fstart : kind == LAMPS ? nm_lstart : nm_wstart;
             int begin = n;
             for (int j = y0; j <= y1; j++) {
                 int first = start[j*NM_NC+x0], end = start[j*NM_NC+x1+1];

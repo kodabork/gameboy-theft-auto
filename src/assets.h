@@ -109,7 +109,7 @@ extern const unsigned char car_lamps[][5];  /* front/rear lamp height, front/rea
 #define FX_ROCKET 16085
 #define TREE 16086
 #define LAMP 16087
-#define SPR_NFRAMES 16351
+#define SPR_NFRAMES 16382
 #define PROP_TLIGHT 16095
 #define PROP_HYDRANT 16103
 #define PROP_TRASH 16104
@@ -125,4 +125,17 @@ extern const unsigned char car_lamps[][5];  /* front/rear lamp height, front/rea
 #define FX_EXPL 16339
 #define FX_BEAM 16345
 #define FX_TSMOKE 16347
+#define ST_UTIL 16351
+#define ST_BAGS 16352
+#define ST_BENCH 16353
+#define ST_MAIL 16358
+#define ST_NEWS 16363
+#define ST_PLANTER 16368
+#define ST_BUSH 16371
+#define ST_FLOWER 16372
+#define ST_PICNIC 16373
+#define ST_GUARD 16376
+#define ST_UMBRELLA 16379
+#define ST_UMBRELLA1 16380
+#define ST_UMBRELLA2 16381
 #endif

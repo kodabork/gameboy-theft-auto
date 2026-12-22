@@ -130,8 +130,8 @@ void world_generate(void)
 #include "textures.h"
 static const u8 base_rgb[NUM_MATS][3] = {
     {64,72,88},    /* asphalt  */ {184,176,161}, /* sidewalk */ {255,194,51},  /* yellow */
-    {72,138,83},    /* grass    */ {124,62,48},   /* brick    */ {98,72,58},    /* brownstone */
-    {136,135,132}, /* concrete */ {176,156,122}, /* sandstone*/ {80,103,126},  /* glass */
+    {90,156,72},    /* grass    */ {124,62,48},   /* brick    */ {98,72,58},    /* brownstone */
+    {136,135,132}, /* concrete */ {204,180,134}, /* sandstone*/ {80,103,126},  /* glass */
     {26,113,145},    /* water    */ {239,236,218}, /* white paint / frames */ {50,52,60}, /* trim (also the asphalt shade in building shadows: keep it cool) */
 };
 static const u8 dark_pct[NUM_MATS] = { 85, 81, 80, 86, 74, 74, 78, 76, 70, 83, 82, 74 };

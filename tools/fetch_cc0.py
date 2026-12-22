@@ -10,7 +10,8 @@ MH_FILES = ['3dobjs/base.obj', 'rigs/default.mhskel', 'rigs/default_weights.mhw'
     'caucasian-female-young', 'caucasian-male-young', 'african-female-young', 'african-male-young', 'asian-female-young', 'asian-male-young',
     'universal-male-young-maxmuscle-averageweight', 'universal-male-young-averagemuscle-maxweight', 'universal-female-young-averagemuscle-minweight',
     'universal-female-young-averagemuscle-maxweight', 'universal-female-young-minmuscle-averageweight')]
-PROPS = ['fire_hydrant', 'metal_trash_can', 'concrete_road_barrier', 'utility_box_01', 'exterior_aircon_unit']
+PROPS = ['fire_hydrant', 'metal_trash_can', 'concrete_road_barrier', 'utility_box_01', 'exterior_aircon_unit',
+         'modular_street_seating', 'trashbag', 'wooden_picnic_table']
 
 def get(url, path):
     if os.path.exists(path): return

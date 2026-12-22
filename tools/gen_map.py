@@ -981,6 +981,87 @@ def place_lamps(M):
             side = -side
     return out
 
+# street, park and beach furniture (v2.35): kinds in the order of game.c's furn_kind[]
+F_SIGNAL, F_HYDRANT, F_TRASH, F_UTIL, F_BAGS, F_BENCH, F_MAIL, F_NEWS, F_PLANTER, F_BUSH, F_FLOWER, F_PICNIC, F_GUARD, F_UMB = range(14)
+def place_furniture(M, trees, lamps, shops, on_asphalt):
+    """(x, y, facing, kind). Pavements: kerb side (hydrants, mail and news boxes, cans) and house side (benches,
+    planters, utility boxes, bags), never in a junction, a doorway or on top of a tree or a lamp. Signals where
+    an avenue meets another street. Parks: benches on the paths, bushes, flowers, picnic tables. The beach:
+    rows of umbrellas and lifeguard chairs. Has its own random numbers, so nothing else on the map moves."""
+    r = random.Random(235); out = []; near = {}
+    def mark(x, y, rad): near.setdefault((int(x) >> 3, int(y) >> 3), []).append((x, y, rad))
+    for x, y, k in trees: mark(x, y, 1.1)
+    for x, y, h in lamps: mark(x, y, 0.8)
+    for s in shops: mark(s[0], s[1], 4.5); mark(s[0] + s[2], s[1] + s[3], 3.0)
+    def mat(x, y): return int(M[int(y), int(x)]) if 0 <= x < MW and 0 <= y < MW else WATER
+    def put(x, y, hd, kind, rad, on):
+        i, j = int(x) >> 3, int(y) >> 3
+        if mat(x, y) not in on or on_asphalt(x, y): return False
+        for a in range(i - 1, i + 2):
+            for b in range(j - 1, j + 2):
+                for px, py, pr in near.get((a, b), ()):
+                    if math.hypot(px - x, py - y) < pr + rad: return False
+        mark(x, y, rad); out.append((x, y, hd, kind)); return True
+    # signals
+    ends = {}
+    for pts, cls in roads:
+        for a, b in ((pts[0], pts[1]), (pts[-1], pts[-2])): ends.setdefault((round(a[0]), round(a[1])), []).append((a, b, cls))
+    for arms in ends.values():
+        if len(arms) < 3 or not any(c == 'avenue' for _, _, c in arms) or any(c == 'highway' for _, _, c in arms): continue
+        for a, b, cls in arms:
+            if cls != 'avenue': continue                       # one for each way along the avenue
+            L = math.hypot(a[0] - b[0], a[1] - b[1]); dx, dy = (a[0] - b[0]) / L, (a[1] - b[1]) / L     # the way its traffic goes
+            wx = max(W[c] for _, _, c in arms if c) / 2
+            for f, g in ((wx + 0.9, W[cls] / 2 + 0.9), (wx + 1.6, W[cls] / 2 + 1.6), (wx + 2.4, W[cls] / 2 + 2.2)):
+                if put(a[0] + dx * f + dy * g, a[1] + dy * f - dx * g, math.atan2(dx, -dy), F_SIGNAL, 0.6, (SIDEWALK,)): break
+    # pavements
+    kerb = {'downtown': ((F_HYDRANT, 3), (F_TRASH, 4), (F_MAIL, 3), (F_NEWS, 5)), 'industrial': ((F_HYDRANT, 3), (F_TRASH, 3), (F_BAGS, 3)),
+            'oldtown': ((F_HYDRANT, 3), (F_TRASH, 4), (F_NEWS, 2), (F_MAIL, 2), (F_BAGS, 3))}
+    wall = {'downtown': ((F_PLANTER, 5), (F_BENCH, 4), (F_UTIL, 2)), 'industrial': ((F_UTIL, 4), (F_BAGS, 4), (F_TRASH, 2)),
+            'oldtown': ((F_UTIL, 2), (F_BENCH, 3), (F_BAGS, 4), (F_PLANTER, 2))}
+    kerb0 = ((F_HYDRANT, 4), (F_TRASH, 4), (F_MAIL, 3), (F_NEWS, 1)); wall0 = ((F_BENCH, 4), (F_PLANTER, 4), (F_UTIL, 2), (F_BUSH, 2))
+    rad = {F_BENCH: 1.3, F_PLANTER: 1.2, F_PICNIC: 1.8, F_BUSH: 1.0, F_FLOWER: 1.0, F_BAGS: 0.8, F_UMB: 2.0, F_GUARD: 2.5}
+    def pick(tab): return r.choices([k for k, _ in tab], [n for _, n in tab])[0]
+    for pts, cls in roads:
+        if cls == 'highway': continue
+        w = W[cls] / 2
+        for (ax, ay), (bx, by) in zip(pts[:-1], pts[1:]):
+            L = math.hypot(bx - ax, by - ay)
+            if L < 16: continue
+            tx, ty = (bx - ax) / L, (by - ay) / L
+            for sg in (-1, 1):
+                nx, ny = -ty * sg, tx * sg; lon = r.uniform(6, 20)
+                while lon < L - 6:
+                    px, py = ax + tx * lon, ay + ty * lon; d = district_at(px, py)
+                    if r.random() < 0.58:                             # facing the pavement's middle: people use them from there
+                        k = pick(kerb.get(d, kerb0)); put(px + nx * (w + 0.75), py + ny * (w + 0.75), math.atan2(ny, nx), k, rad.get(k, 0.6), (SIDEWALK,))
+                    else:
+                        k = pick(wall.get(d, wall0)); put(px + nx * (w + 2.45), py + ny * (w + 2.45), math.atan2(-ny, -nx), k, rad.get(k, 0.6), (SIDEWALK,))
+                    lon += r.uniform(17, 31) * (1.4 if d == 'downtown' else 1)
+    # parks
+    ys, xs = np.nonzero(M[::3, ::3] == PARK); gx0, gy0, gx1, gy1 = GOLF['box']
+    for j in r.sample(range(len(xs)), len(xs)):
+        x, y = xs[j] * 3 + r.uniform(0, 3), ys[j] * 3 + r.uniform(0, 3)
+        if gx0 <= x < gx1 and gy0 <= y < gy1 and point_in(x, y, PARKS['golf']): continue
+        path = [(dx, dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1)) if mat(x + dx * 3, y + dy * 3) in (SIDEWALK, PATH, ROAD)]
+        q = r.random()
+        if path:
+            if q < 0.10: put(x, y, math.atan2(path[0][1], path[0][0]), F_BENCH, 5.0, (PARK,))
+            elif q < 0.22: put(x, y, 0, r.choice((F_FLOWER, F_FLOWER, F_BUSH)), 1.5, (PARK,))
+        elif q < 0.025: put(x, y, r.uniform(0, 6.28), F_BUSH, 2.0, (PARK,))
+        elif q < 0.045: put(x, y, r.uniform(0, 6.28), F_FLOWER, 2.0, (PARK,))
+        elif q < 0.050: put(x, y, r.uniform(0, 6.28), F_PICNIC, 6.0, (PARK,))
+    # beach
+    ys, xs = np.nonzero(M[::4, ::4] == SAND)
+    for j in r.sample(range(len(xs)), len(xs)):
+        x, y = xs[j] * 4 + 2, ys[j] * 4 + 2
+        if gx0 <= x < gx1 and gy0 <= y < gy1 and point_in(x, y, PARKS['golf']): continue
+        if any(mat(x + dx, y + dy) != SAND for dx in (-4, 0, 4) for dy in (-4, 0, 4)): continue
+        q = r.random()
+        if q < 0.02: put(x, y, r.uniform(0, 6.28), F_GUARD, 18.0, (SAND,))
+        elif q < 0.45: put(x + r.uniform(-1, 1), y + r.uniform(-1, 1), 0, F_UMB + r.randrange(3), 4.0, (SAND,))
+    return out
+
 RAIL_H, RAIL_T, RAIL_MAX, RAIL_STYLE = 1.0, 1.2, 48.0, 6     # guard rails: height, depth (toward the water, so fast cars can't pass through), longest piece (m)
 def place_rails(M):
     """guard rails wherever a road runs beside water (bridges, quays): at the outer edge of the sidewalk
@@ -1521,7 +1602,7 @@ def ground_tiles(chunks, table):
         colour = 8 + MATN[material] * 8
         if k == 4:  # nmrun.s uses the 2 m cell floor for golf stripes
             grid[mask] += (colour + (((axis[:, None] + axis) >> 1) & 1)[mask]).astype(np.uint16)
-        elif k in (0, 5, 6):   # lots, sidewalk: the shade of the strip along the street (nmzones.h)
+        elif k in (0, 3, 5, 6):   # lots, sand, sidewalk: the shade of the strip along the street (nmzones.h)
             grid[mask] += colour + 1
         else:         # one even colour each (water since v2.32, the rest v2.33): two shades in 2 m cells read as stripes and paving
             grid[mask] += colour
@@ -1674,7 +1755,7 @@ def street_details(segs, sid, inside_n, blds):
     print('street details: shaded segments', nsh, 'of', len(segs), 'shadow variants', len(ZVAR), 'crosswalks', nxw, 'of', sum(bin(f).count('1') for f in SEG_XW))
     return b''.join(out), zb
 
-def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs=(), navcounts=None, shops=(), dist=(b'', []), segx=b'', zvar=b''):
+def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs=(), navcounts=None, shops=(), dist=(b'', []), segx=b'', zvar=b'', furn=()):
     import struct
     r = random.Random(5)
     parts = []                                            # (name, bytes)
@@ -1765,6 +1846,8 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
     tk = bytes(k for x, y, k in tflat) + b'\0' * ((-len(tflat)) % 4)
     lflat, lstart = bucket(lamps, lambda l: (l[0], l[1]))
     lb = b''.join(struct.pack('<HHhH', int(round(x * U)), int(round(y * U)), int(round(hd / (2 * math.pi) * 4096)) & 4095, 0) for x, y, hd in lflat)
+    fflat, fstart = bucket(furn, lambda f: (f[0], f[1]))
+    fb = b''.join(struct.pack('<HHhH', int(round(x * U)), int(round(y * U)), int(round(hd / (2 * math.pi) * 4096)) & 4095, k) for x, y, hd, k in fflat)
     # Packed pairs in scanline order. A rotated sample now needs one
     # ROM access, even when a row straddles several map districts.
     assert radar.max() < 16 and radar.shape == (1536,1536)
@@ -1773,6 +1856,7 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
     secs = [('chunk_tab', ct), ('chunk_rec', bytes(cb)), ('ground_index', ground_index), ('ground_data', ground_data), ('seg_refs', bytes(refs)), ('segs', bytes(sb)), ('seg_x', segx), ('zvar', zvar),
             ('bld_start', bstart), ('blds', bytes(bb)), ('tree_start', tstart), ('trees', tb), ('tree_kind', tk),
             ('lamp_start', lstart), ('lamps', lb), ('hmap', HC.tobytes()), ('radar_pixels', radar_px), ('shops', shb), ('dist_chunk', dist[0]), ('tower_start', wstart), ('towers', bytes(wb))] + list(navsecs)
+    secs += [('furn_start', fstart), ('furn', fb)]
     secs.append(('collision', collision_grid(chunks, table, side, bb)))
     HDR = 8 + 8 * len(secs)
     out = bytearray(); offs = []
@@ -1784,7 +1868,7 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
     for (name, data), (o, n) in zip(secs, offs):
         out += b'\0' * (o - len(out)); out += data
     open(path, 'wb').write(out)
-    counts = dict(segs=len(segs), chunks=len(chunks), blds=len(bflat), trees=len(tflat), lamps=len(lflat), shops=len(shops))
+    counts = dict(segs=len(segs), chunks=len(chunks), blds=len(bflat), trees=len(tflat), lamps=len(lflat), shops=len(shops), furn=len(fflat))
     if navcounts: counts.update(navcounts)
     print('blob', path, len(out), 'bytes', counts)
     # the header the game reads: section order and counts
@@ -1876,9 +1960,11 @@ if __name__ == '__main__':
     shops = place_shops(M, blds, trees, lamps)
     shops.insert(len(SHOP_TAB), club_door + (SHOP_GOLF,))                # shop 36: the golf clubhouse
     print('shops', len(shops))
+    furn = place_furniture(M, trees, lamps, shops, on_asphalt)
+    print('furniture', len(furn), [sum(1 for f in furn if f[3] == k) for k in range(16)])
     segx, zvar = street_details(segs, sid, inside_n, blds)
     blds = blds + rails
-    write_blob(os.path.join(out, 'newmap.bin'), sys.argv[2] if len(sys.argv) > 2 else os.path.join(out, 'newmap_gen.h'), chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs, navcounts, shops, district_chunks(M), segx, zvar)
+    write_blob(os.path.join(out, 'newmap.bin'), sys.argv[2] if len(sys.argv) > 2 else os.path.join(out, 'newmap_gen.h'), chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs, navcounts, shops, district_chunks(M), segx, zvar, furn)
     Image.fromarray((HC.astype(np.float32) * 2).clip(0, 255).astype(np.uint8)).save(os.path.join(out, 'heights.png'))
     for name, (x0, y0) in (('oldtown', (1000, 1950)), ('downtown', (1050, 1150)), ('brook', (1900, 1500)), ('hills', (1150, 380)), ('shore', (850, 1300))):
         decode_preview(chunks, table, segs, side, x0 + OFS - 64, y0 + OFS - 64, 128, 4).save(os.path.join(out, 'dec_%s.png' % name))

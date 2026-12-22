@@ -344,6 +344,18 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.35
+- **The streets are furnished.** Traffic lights on the avenues, fire hydrants, trash cans, blue mailboxes, newspaper
+  boxes, benches, flower planters, utility boxes and trash bags, about 8,200 pieces in all. They had been missing
+  since the city was rebuilt in v1.4.
+- **Drive into them and they fly.** Everything small gets knocked over, bounces and tumbles. Traffic lights and
+  utility boxes stand firm.
+- **A real beach at Seaside:** golden sand, striped umbrellas with loungers, lifeguard chairs.
+- **Greener parks** with bushes, flowers, benches and picnic tables.
+- **Shop signs you can read from down the street** (DINER, NAILS, PIZZA, CAFE). They used to be blank bars.
+- **Made-up names for the 30 new cars** in the garage.
+- Costs about a third of a frame per second on busy streets; the beach holds a steady 30.
+
 ## What's new in v2.34
 - **30 more cars on the road: 69 in all.** From a Mini Cooper and a Fiat 500 to an F-150 pickup, a Jaguar
   E-Type and a Lancia Delta. They turn up in traffic and parked at the kerb, drive differently, and fit in

@@ -24,7 +24,7 @@ for index, (w, h, ox, oy, upx, off) in enumerate(fr):
         raise ValueError(f"Frame {index} exceeds draw_sprites reach. Increase the culling margin in render.c.")
 d = np.fromfile(binf, np.uint8)
 n = len(fr)
-hdr = open('src/assets.h').read()
+hdr = open(src.replace('.c', '.h')).read()     # the frame numbers of this table (src/assets.h has 30 more cars in it)
 fx = lambda name: int(re.search(r'#define %s (\d+)' % name, hdr).group(1))
 FX = range(fx('FX_SIREN'), fx('FX_ROCKET') + 1), range(fx('FX_SMOKE'), fx('FX_BEAM') + 2), range(fx('FX_TSMOKE'), fx('FX_TSMOKE') + 4)
 FX = set().union(*FX)                                # effects: their dither is on purpose
