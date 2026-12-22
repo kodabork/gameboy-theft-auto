@@ -498,7 +498,7 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - **Guns:** once a shot's crack, body and boom are over, only the tail is mixed (all 24 `sfx_wav` files identical).
 - **Pacing:** `PACE_R` = the last frame's drawing time (was the larger of two), `PACE_MARGIN` -4 lines (was +1.5% + 2). Tried on top: other margins, `PACE_LOCK` 8/21, average head start: no difference. What is left is work per frame.
 - Still slow: police chases and standing close to buildings downtown (2.2 to 2.5 VBlanks of work, about 25 fps).
-- IWRAM `__bss_end` 0x7618; soaks: see below.
+- IWRAM `__bss_end` 0x7618; deepest stack in four 40-minute soaks 0x7884 (620 bytes apart).
 
 ## Street furniture and readable signs (v2.35, owner: "Work on making the game look better too")
 - The new map had no street props at all (the old map's `PROP_*` were never placed). `place_furniture` (gen_map.py) places 16 kinds, `F_*`, with its own random numbers: kerb side, house side, avenue junctions (signals), parks, beach. Blob sections `furn_start` / `furn` (`NmLamp` records, `pad` = kind); game.c `furn_kind[]` has the frame, stored views and draw distance per kind, in the same order.
