@@ -12,12 +12,12 @@ import struct
 import subprocess
 
 
-PACKED = int(os.environ.get("CAR_PACKED", "66"))
+PACKED = int(os.environ.get("CAR_PACKED", "83"))
 
 
 def packed(frame):
-    """The two near levels (33 views each). Farther views stay readable in place: there are many of them on the
-    street, and unpacking those too cost frame rate (83: 1 MB smaller, 27.14 to 27.09 fps; 100: 26.79)."""
+    """All but the farthest level (v2.42; the two near ones since v2.37). Farthest views stay readable in place:
+    there are many of them on the street, and unpacking those too cost frame rate (100: 26.79 fps, not 27.14)."""
     return frame % 100 < PACKED
 
 

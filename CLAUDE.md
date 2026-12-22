@@ -488,8 +488,13 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
 - Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
 
+## Sharper mid-distance cars (v2.42)
+- Car level 2 (poses 66-82) baked at 0.050 m/px instead of 0.065 (`STEP` in bake_fleet.py) and packed (`CAR_PACKED` 83 is the default). 29.57 -> 29.01 MB: packed, the finer pictures take less room than the old raw ones. About 0.98 MB is free under 30,000,000 bytes. Every other picture is unchanged (all 22,204 compared).
+- Baking one level: `BAKE_POSES="[(2,i) for i in range(17)]" BAKE_OUT=dir`, 1 thread a process, 4 at once, 4 minutes for 69 cars; then merge the keys into the npz files.
+- Speed: random drives 26.92 -> 26.89 fps, walks 29.86 -> 29.84. `car_hint` remembers which slot each view was in, and `car_alloc` picks its slot in one pass. 24 slots are enough: 32 and 40 were slightly slower.
+
 ## Under 30 MB (v2.41, owner: "we need to compress more. Let's try and be under 30mb")
-- 30,941,120 -> about 29.57 MB, lossless (all 22,204 pictures compared, 1,280 frames identical). **The owner's limit is now 30,000,000 bytes** (fixrom.py); about 0.43 MB is free.
+- 30,941,120 -> about 29.57 MB, lossless (all 22,204 pictures compared, 1,280 frames identical). **The owner's limit is now 30,000,000 bytes** (fixrom.py).
 - **Garage masks** (`pack_masks.py`, `car_tune`): 2.20 -> 1.33 MB. A pixel's material is guessed from its colour and the material above it (120 bytes a car); a view stores only the wrong guesses. `step` (EWRAM, 2 KB, the old unpacking buffer) joins guess and paint ramp in one lookup, rebuilt when the car or its paint changes. Old and new code compared on 324,300 view and paint combinations. A painted car drives as fast as before (26.39 -> 26.37 fps).
   Mask bytes can spell 0x04000800 by chance and trip build.sh's crash guard; borough.py then moves that view by 2 bytes. Never loosen the guard for it.
 - **Story characters'** near pictures are packed (share_columns.py) and their next step is unpacked ahead (`fine_shown`). Their far pictures are not: little to gain, and Marta walks near the start of every new game.

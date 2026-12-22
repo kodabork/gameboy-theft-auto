@@ -344,6 +344,11 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.42
+
+- **Sharper cars at mid distance.** All 69 cars have finer pictures at the size you see across the street, up to about 30% more detail each way: grilles, wheels, lamps and roof racks read clearly instead of turning into blocks.
+- **Still smaller.** Those pictures are packed now, so the game went down from 29.6 MB to 29.0 MB.
+
 ## What's new in v2.41
 
 - **Smaller again.** The game is 29.6 MB, down from 30.9 MB, and looks exactly the same: every picture and every frame of the test drives is identical. The garage's paint masks take 40% less room, and the story characters are packed.

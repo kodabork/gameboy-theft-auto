@@ -1854,25 +1854,32 @@ extern void car_unpack_to(CarStream *cs, const u8 *stop);      /* wallcol.s */
    last frames (v2.36), and drops whatever it lands on. Golf keeps its overhead picture in the same memory
    (golf.c) and calls car_cache_clear when it is done. */
 #define CAR_ROM __attribute__((noinline, section(".romcode")))
-#define CAR_SLOTS 24
+#define CAR_SLOTS 24                                /* 32 or 40 only make the searches longer */
 #define CAR_ARENA (240 * 192)
 #define CAR_JOB 0x80000000u                         /* slot key flag: still being unpacked */
 EWRAM_BSS u8 car_arena[CAR_ARENA] __attribute__((aligned(4)));
 EWRAM_BSS static struct { u32 key; u16 at, end; u32 used; } car_slot[CAR_SLOTS];
-EWRAM_BSS static u16 car_head, car_next;
+EWRAM_BSS static u16 car_head;
 EWRAM_BSS static u32 car_tick;                      /* frames, for car_slot.used */
 /* One view at a time is unpacked ahead, a piece a frame and in spare time (car_view, car_unpack) */
 EWRAM_BSS static struct { u32 key; int slot, id; unsigned mods; CarStream s; u8 *pixels, *end; } car_job;
 CAR_ROM void car_cache_clear(void)
 {
     for (int i = 0; i < CAR_SLOTS; i++) car_slot[i].key = 0;
-    car_head = car_next = 0;
+    car_head = 0;
     car_job.key = 0;
 }
+EWRAM_BSS static u8 car_hint[128];                  /* where each view was last found: saves most of the search (v2.42) */
 CAR_ROM static int car_find(u32 key)
 {
-    for (int i = 0; i < CAR_SLOTS; i++) if (car_slot[i].key == key) { car_slot[i].used = car_tick; return i; }
-    return -1;
+    u8 *hint = &car_hint[(key >> 8) & 127];
+    int i = *hint;
+    if (car_slot[i].key != key) {
+        for (i = 0; car_slot[i].key != key; ) if (++i == CAR_SLOTS) return -1;
+        *hint = i;
+    }
+    car_slot[i].used = car_tick;
+    return i;
 }
 CAR_ROM static int car_alloc(u32 key, unsigned need)
 {
@@ -1882,11 +1889,13 @@ CAR_ROM static int car_alloc(u32 key, unsigned need)
         if (car_slot[i].key && car_tick - car_slot[i].used < 3 && car_slot[i].at < at + need && car_slot[i].end > at) { at = car_slot[i].end; i = -1; }
     }
     if (at + need > CAR_ARENA) at = 0;
-    for (int i = 0; i < CAR_SLOTS; i++) if (car_slot[i].at < at + need && car_slot[i].end > at) car_slot[i].key = 0;
-    int slot = car_next;
-    for (int i = 0; i < CAR_SLOTS && car_slot[slot].key; i++) slot = slot + 1 == CAR_SLOTS ? 0 : slot + 1;   /* a free one if there is any, */
-    if (car_slot[slot].key) for (int i = 0; i < CAR_SLOTS; i++) if (car_slot[i].used < car_slot[slot].used) slot = i;   /* else the one longest unused */
-    car_next = slot + 1 == CAR_SLOTS ? 0 : slot + 1;
+    /* what lay there is gone; then a free slot if there is any, else the one longest unused */
+    int slot = 0; u32 best = ~0u;
+    for (int i = 0; i < CAR_SLOTS; i++) {
+        if (car_slot[i].at < at + need && car_slot[i].end > at) car_slot[i].key = 0;
+        const u32 used = car_slot[i].key ? car_slot[i].used + 1 : 0;
+        if (used < best) { best = used; slot = i; }
+    }
     car_slot[slot].key = key; car_slot[slot].at = at; car_slot[slot].end = car_head = at + need; car_slot[slot].used = car_tick;
     return slot;
 }
