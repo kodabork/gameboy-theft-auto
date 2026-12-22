@@ -36,6 +36,9 @@ int iatan2(int y, int x)
     return a & 4095;
 }
 
+#ifndef HOST
+__attribute__((section(".romcode"), target("thumb")))   /* rare: ROM (v2.31) */
+#endif
 int isqrt(u32 v)
 {
     u32 r = 0, b = 1u << 30;

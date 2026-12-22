@@ -62,6 +62,51 @@ static u32 now_lines(void)
     return v * 228 + (l >= 160 ? l - 160 : l + 68);
 }
 volatile u32 pace_work;
+/* Head start (v2.31). The back page is on screen until the queued frame flips, so drawing used to wait for
+   the flip. In the last refresh before it, the rows the beam has passed are never shown again, though:
+   draw_buildings starts then and waits, wall by wall, until the beam is below the wall's lowest row. The
+   picture is the same (gbaprof CHECK_BEAM=1 rejects any write to a row still to be shown). It banks about
+   50 scanlines more of the time a light frame leaves over, so fewer heavy ones need a third VBlank. */
+#ifndef HEAD_START
+#define HEAD_START 1
+#endif
+#define ROM_CODE __attribute__((noinline, section(".romcode")))
+u8 fb_early;
+EWRAM_BSS static int fb_city;                 /* the radar is in use (3D view) */
+EWRAM_BSS static u32 fb_idle;                 /* scanlines spent waiting this frame */
+/* The radar is built in eighths (part 0..7 on frame 0..7) and shown on the eighth frame. Waiting time goes into
+   the next eighths up to part 6 (part 7 reads that frame's icon lists): the same picture on the same frame. */
+EWRAM_BSS static u32 radar_buf[64 * 8];
+EWRAM_BSS static int rad_next;                /* first part of this round still to build */
+EWRAM_BSS static u32 rad_ln[2];               /* scanlines a part took: parts 0..6, part 7 */
+static int idle_work(void)
+{
+    if (rad_next >= 7 || !fb_city) return 0;
+    if (vbl_n - flip_vbl + 1 >= flip_min) { int v = REG_VCOUNT; if (v < 160 && v > 148) return 0; }   /* the flip is near */
+    radar_build(radar_buf, rad_next++);
+    return 1;
+}
+ROM_CODE void fb_flip_wait(void)
+{
+    u32 t = now_lines();
+    while (flip_req) idle_work();
+    fb_early = 0;
+    fb_idle += now_lines() - t;
+}
+ROM_CODE void fb_row_wait(int row)
+{
+    u32 t = 0;
+    for (;;) {
+        if (!flip_req) { fb_early = 0; break; }
+        if (vbl_n - flip_vbl + 1 >= flip_min) {   /* the next VBlank flips for certain */
+            int v = REG_VCOUNT;
+            if (v < 160 && v > row + 3) break;
+        }
+        if (!t) t = now_lines();
+        idle_work();
+    }
+    if (t) fb_idle += now_lines() - t;
+}
 #ifndef PACE_WIN
 #define PACE_WIN 20      /* frames looked back over */
 #endif
@@ -445,11 +490,10 @@ int main(void)
     int fixed_clock = (u16)(tm_b - tm_a) > 100;   /* a real timer moves at most 1 tick here */
     g_hud.dlg_all = (u8)fixed_clock;
     last = REG_TM2D;
-    u32 g_ln[2] = { 0, 0 }, r_ln[2] = { 0, 0 }, t_wait = 0;
+    u32 g_ln[2] = { 0, 0 }, r_ln[2] = { 0, 0 }, e_ln[2] = { 0, 0 }, t_wait = 0;
     int pace_n = 2, city_prev = 0;
     int fps_acc = 0, fps_frames = 0, fps = 0, show_fps = 0;
     u16 prev = 0;
-    EWRAM_BSS static u32 radar_buf[64 * 8];
     u32 frame_n = 0;
     /* 13 gun pickup (cyan), 14 health cross (red), 15 gun outline (white) */
     static const u16 radar_pal[16] = { 0, 0x2082, 0x7399, 0x55C1, 0x7FFC, 0x7EBA, 0x13FF, 0x13E4, 0x033F, 0x7D08, 0x4569, 0x3644, 0x3ED8, 0x7FE4, 0x0C7F, 0x7C1F };
@@ -482,8 +526,12 @@ int main(void)
             u32 tk = !flip_req ? flip_vbl * 228 :
                      vbl_n - flip_vbl >= flip_min ? (vbl_n + 1) * 228 : (flip_vbl + flip_min) * 228;
             u32 g = (g_ln[0] + g_ln[1]) >> 1;
+            const int next = frame_n & 7;
+            if (city_prev && (!next || rad_next <= next)) g += rad_ln[next == 7];   /* this frame builds a radar eighth */
             u32 rr = r_ln[0] > r_ln[1] ? r_ln[0] : r_ln[1];
-            u32 start = t_top + g > tk ? t_top + g : tk;
+            /* waiting for the flip, a frame still gets this much done before it (head start) */
+            u32 e = !city_prev ? 0 : e_ln[0] < e_ln[1] ? e_ln[0] : e_ln[1];
+            u32 start = t_top + g > tk - e ? t_top + g : tk - e;
             u32 fin = start + rr + (rr >> 6) + 2;      /* 1.5% and 2 lines of margin */
             int n = fin <= tk ? 1 : (int)((fin - tk + 227) / 228);
             int lo = city_prev ? 2 : 1;
@@ -568,20 +616,33 @@ int main(void)
         /* the radar picture goes to its own buffer, so it is built while the last frame may still be
            waiting for its flip (time that would otherwise be spent idle) */
         int part = frame_n++ & 7, radar_new = part == 7;   /* the radar in eighths (v2.16, owner's choice for speed) */
-        if (city) { radar_build(radar_buf, part); render_prep(&cam, sprs, nobj); }   /* hidden on the 2D screens */
-        t_wait = now_lines();
-        while (flip_req) ;
-        u32 t_go = now_lines();
-        g_ln[1] = g_ln[0]; g_ln[0] = t_wait - t_top;
+        u32 rad_t = 0;
+        fb_city = city;
+        if (!part) rad_next = 0;
+        if (city) {
+            if (rad_next <= part) {              /* not built ahead while waiting (idle_work) */
+                u32 t0 = now_lines();
+                radar_build(radar_buf, part); rad_next = part + 1;
+                rad_ln[radar_new] = rad_t = now_lines() - t0;
+            }
+            render_prep(&cam, sprs, nobj);       /* hidden on the 2D screens */
+        }
         /* semi-transparent OBJs (the radar) blend over BG2: BLDCNT 2nd target BG2, no other effect */
         enum { BLD_BASE = 0x0400, BLD_ALPHA = 13 | (4 << 8) };
-        {   /* retail-style screen changes: the shown frame fades to black, the new one fades in
-               (hardware brightness, no drawing cost; only when the headlight windows are off) */
-            static int scene_last = -1, fade_lv;
-            int sk = g_hud.title ? 1 : g_hud.shop ? 2 : g_hud.mini ? 3 : g_hud.garage_open ? 4 :
-                     (g_hud.cutscene && g_hud.dlg_l1) ? 5 : 0;
-            if ((g_hud.map || g_hud.stats_n || g_hud.menu_n) && scene_last >= 0) sk = scene_last >> 8;   /* menus cut, as before */
-            sk = sk << 8 | (g_hud.scene & 0xFF);
+        /* retail-style screen changes: the shown frame fades to black, the new one fades in
+           (hardware brightness, no drawing cost; only when the headlight windows are off) */
+        static int scene_last = -1, fade_lv;
+        int sk = g_hud.title ? 1 : g_hud.shop ? 2 : g_hud.mini ? 3 : g_hud.garage_open ? 4 :
+                 (g_hud.cutscene && g_hud.dlg_l1) ? 5 : 0;
+        if ((g_hud.map || g_hud.stats_n || g_hud.menu_n) && scene_last >= 0) sk = scene_last >> 8;   /* menus cut, as before */
+        sk = sk << 8 | (g_hud.scene & 0xFF);
+        t_wait = now_lines();
+        g_ln[1] = g_ln[0]; g_ln[0] = t_wait - t_top - rad_t;
+        fb_idle = 0;
+        fb_early = HEAD_START && !GROUND_LIGHTS && city && city_prev && sk == scene_last && fade_lv <= 0 && !(REG_DISPCNT & 0x6000);
+        if (!fb_early) fb_flip_wait();
+        const int early = fb_early;
+        {
             if (scene_last >= 0 && sk != scene_last && !(REG_DISPCNT & 0x6000)) {
                 REG16(0x04000050) = 0x00F4;                  /* darken BG2, OBJ, backdrop */
                 for (int y = 2; y <= 16; y += 2) {           /* 8 VBlanks */
@@ -589,7 +650,7 @@ int main(void)
                     while (REG_VCOUNT < 160) ;
                     REG16(0x04000054) = (u16)y;
                 }
-                t_go = now_lines();                          /* the fade is not drawing work */
+                fb_idle = now_lines() - t_wait;              /* the fade is not drawing work */
                 fade_lv = 16;
             } else if (fade_lv > 0 && !(REG_DISPCNT & 0x6000)) {
                 if (fade_lv == 16 && city) {                 /* first frame of the new scene: the whole radar, not a quarter */
@@ -602,7 +663,9 @@ int main(void)
             }
             scene_last = sk;
         }
-        u16 *back = (REG_DISPCNT & 0x0010) ? PAGE0 : PAGE1;
+        int pend, dc;                                    /* the page to draw: the hidden one, or the shown one if a flip is due */
+        do { pend = flip_req; dc = REG_DISPCNT; } while (pend != flip_req);
+        u16 *back = ((dc >> 4 ^ pend) & 1) ? PAGE0 : PAGE1;
         int hide = g_hud.title || g_hud.dlg_l1 || g_hud.menu_n || g_hud.shop || g_hud.mini || g_hud.stats_n || g_hud.map || g_hud.garage_open;
         int pitch = !hide && !g_hud.in_car;
         {   int pg = back == PAGE0 ? 0 : 1;              /* this page shows with frame-select = pg */
@@ -648,7 +711,14 @@ int main(void)
            at least three full scanlines for the display to restart safely. */
         flip_min = (u8)(city && pace_n < 2 ? 2 : pace_n);   /* 3D play at most 30 fps; 2D screens up to 60 */
         city_prev = city;
-        r_ln[1] = r_ln[0]; r_ln[0] = now_lines() - t_go; pace_work = g_ln[0] + r_ln[0];
+        {   u32 end = now_lines();
+            r_ln[1] = r_ln[0]; r_ln[0] = end - t_wait - fb_idle;
+            if (early && fb_idle > 2) {                  /* it did wait: how much was done before the flip? */
+                int e = (int)(r_ln[0] - (end - flip_vbl * 228)) - 2;
+                e_ln[1] = e_ln[0]; e_ln[0] = e < 0 ? 0 : e > 100 ? 100 : (u32)e;
+            }
+        }
+        pace_work = g_ln[0] + r_ln[0];
         flip_req = 1;
         unsigned line = REG_VCOUNT;
         if (line >= 161 && line <= 224 && flip_req && !flipped_this_blank && vbl_n - flip_vbl >= flip_min) {

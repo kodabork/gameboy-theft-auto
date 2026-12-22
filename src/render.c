@@ -431,6 +431,11 @@ static __attribute__((noinline)) void tex_column(WallK *K, u16 *p, int rs, int r
 }
 #endif
 #if defined(NEWMAP) && !defined(HOST)
+/* Head start (gba_main.c, v2.31): the buildings may be drawn while the page still waits for its flip */
+extern u8 fb_early;
+void fb_row_wait(int row), fb_flip_wait(void);
+#endif
+#if defined(NEWMAP) && !defined(HOST)
 /* Ground between a low foreground wall and the next one. */
 void wall_gap(int c, int start, int end)
 {
@@ -502,6 +507,10 @@ static __attribute__((noinline)) void draw_wall(int x0, int z0, int u0, int x1, 
     _Static_assert(WALL_FOG_COUNT == 68, "wall_span fog limit");
     extern void wall_span(int,int,int,int,int,int,int,WallK *,int,int,int,int,int,
                           u8 *,u8 *,u32 *,const u16 *,u16 *,int,s32 *,s16 *);
+    if (fb_early) {                                  /* the last frame's page is still on screen: only rows the beam has passed */
+        int m = iz0 > iz1 ? iz0 : iz1; if (m < 64) m = 64;
+        fb_row_wait(HORIZON + ((camh * m) >> 16));
+    }
     wall_span(c0,iz,uz,oc16,izstep,uzstep,doc,&K,c1,L,light*0x10100,WPAL(mat,0,light),
               wall_low,col_ymax,col_gfl,col_wiz,&wall_fog[0][0],FB,hc,col_liz,col_ltop);
 #else
@@ -2416,6 +2425,11 @@ __attribute__((section(".romcode"))) void render_prep(const Camera *cam, const S
     prepare_columns();
     prepare_sprites(spr, nspr);
 }
+#if defined(NEWMAP) && !defined(HOST)
+#define FB_FLIP_WAIT() do { if (fb_early) fb_flip_wait(); } while (0)
+#else
+#define FB_FLIP_WAIT() do { } while (0)
+#endif
 void render_frame(u16 *fb, const Camera *cam, const Sprite *spr, int nspr)
 {
 #ifndef HILL_RENDERONLY
@@ -2424,6 +2438,7 @@ void render_frame(u16 *fb, const Camera *cam, const Sprite *spr, int nspr)
     FB = fb;
 #ifdef CACHE_CITY
     if (reuse_city) {
+        FB_FLIP_WAIT();
         sky_rows = clear_sky[sky_page()];
         sky_heading[sky_page()] = 0;
         copy_city(ol_buf, fb);
@@ -2432,6 +2447,7 @@ void render_frame(u16 *fb, const Camera *cam, const Sprite *spr, int nspr)
     }
 #endif
     draw_buildings();
+    FB_FLIP_WAIT();
     draw_ground();
     draw_sky();
 #ifdef CACHE_CITY

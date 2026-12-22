@@ -10,6 +10,8 @@
    FRAME_HASH=1 prints a checksum of each displayed Mode 4 page before
    hardware sprites are composited. Use with FIXDT to compare motion.
    CHECK_FLIPS=1 rejects active-display page changes and duplicate flips in one VBlank.
+   WAITFN=lo-hi (hex) counts a code range as waiting too (fb_flip_wait, fb_row_wait).
+   CHECK_BEAM=1 rejects a write to the page on screen in a row the beam has not passed yet.
    CHECK_GAPS=1 checks that the Mode 4 code regions from gba.ld remain
    unchanged after the first flip.
    prints flips, fps, and per-second fps. */
@@ -42,8 +44,8 @@ static int vblank_done;
 static u32 trace_car;
 static int car_state[100000][4];
 static int od_on; static u8 od_last[0x14000 / 2];
-static int frame_hash, check_gaps, check_flips;
-static long flips; static u64 flip_cyc[100000], wait_cyc[100000]; static u64 wait_acc; static u32 wait_lo, wait_hi; static u32 count_pc, count_n, count_at[100000]; static u32 flipmin_addr; static int prof_count; static u32 rh_pc; static u64 rh[64]; static int incl_log; static int ncall; static u32 call_lr[256], call_n[256]; static long incl_f0, incl_f1 = 1L << 30; static int incl_n, incl_on[8]; static u32 incl_pc[8], incl_ret[8]; static u64 incl_c0[8], incl_acc[8], incl_calls[8]; static u8 flipmin_at[100000]; static u32 work_addr; static u16 work_at[100000];
+static int frame_hash, check_gaps, check_flips, check_beam;
+static long flips; static u64 flip_cyc[100000], wait_cyc[100000]; static u64 wait_acc; static u32 wait_lo, wait_hi, wfn_lo, wfn_hi; static u32 count_pc, count_n, count_at[100000]; static u32 flipmin_addr; static int prof_count; static u32 rh_pc; static u64 rh[64]; static int incl_log; static int ncall; static u32 call_lr[256], call_n[256]; static long incl_f0, incl_f1 = 1L << 30; static int incl_n, incl_on[8]; static u32 incl_pc[8], incl_ret[8]; static u64 incl_c0[8], incl_acc[8], incl_calls[8]; static u8 flipmin_at[100000]; static u32 work_addr; static u16 work_at[100000];
 static u32 rd8n(u32 a);
 static u32 min_sp = 0xFFFFFFFF, min_isp = 0xFFFFFFFF, min_sp_pc, min_sp_lr; static u8 min_stack[0x800];
 static u32 callee_addr; static u32 call_hist[1000000]; static long ncall_hist;
@@ -163,6 +165,7 @@ static void do_dma(int n)
     cycles += 2;
     *(u16 *)&io[base + 10] &= 0x7FFF;
 }
+static void beam_blank(void);
 static void io_wr16(u32 a, u16 v)
 {
     if ((a & 0xFFFC) == 0x800) { if (a & 2) ew_fast = ((v >> 8) & 0xF) == 0xE; return; }   /* memory control: EWRAM wait states */
@@ -172,6 +175,7 @@ static void io_wr16(u32 a, u16 v)
         u16 old = *(u16 *)&io[0];
         *(u16 *)&io[0] = v;
         if ((old ^ v) & 0x10) {
+            if (check_beam) beam_blank();
             if (check_flips) {
                 static u64 previous;
                 u32 line = (cycles % FRAME_CYC) / LINE_CYC;
@@ -216,6 +220,22 @@ static void io_wr16(u32 a, u16 v)
 }
 
 /* ---------------------------------------------------------------- memory */
+/* a write in the blanking period is fine if the page flips before the next refresh */
+static long bw_flips = -1; static u64 bw_frame;
+static void beam_blank(void)
+{
+    if (bw_flips == flips && cycles / FRAME_CYC != bw_frame) fatal("write to a page that was shown again, frame", (u32)bw_frame);
+}
+static void beam_check(u32 a)
+{
+    beam_blank();
+    a &= 0x1FFFF;
+    if (flips < 2 || a >= 0x13600 || (a >= 0x9600 && a < 0xA000)) return;
+    if ((a >= 0xA000) != ((*(u16 *)&io[0] >> 4) & 1)) return;
+    u32 line = (cycles % FRAME_CYC) / LINE_CYC, row = (a >= 0xA000 ? a - 0xA000 : a) / 240;
+    if (line >= 160) { bw_flips = flips; bw_frame = cycles / FRAME_CYC; return; }
+    if (row >= line) { fprintf(stderr, "row %u ", row); fatal("write to a shown row, beam line", line); }
+}
 static inline u8 *vptr(u32 a) { a &= 0x1FFFF; if (a >= 0x18000) a -= 0x8000; return &vram[a]; }
 static u32 rd8n(u32 a)
 {
@@ -280,7 +300,7 @@ static void wr8n(u32 a, u8 v)
     case 0x03: iwram[a & 0x7FFF] = v; return;
     case 0x04: { u16 h = *(u16 *)&io[a & 0x3FE]; if (a & 1) h = (h & 0xFF) | (v << 8); else h = (h & 0xFF00) | v; io_wr16(a & ~1, h); return; }
     case 0x05: *(u16 *)&pal[a & 0x3FE] = v | (v << 8); return;
-    case 0x06: if (od_on) od_write(a & ~1, 2); *(u16 *)vptr(a & ~1) = v | (v << 8); return;
+    case 0x06: if (check_beam) beam_check(a); if (od_on) od_write(a & ~1, 2); *(u16 *)vptr(a & ~1) = v | (v << 8); return;
     case 0x0E: sram[a & 0x7FFF] = v; return;
     }
 }
@@ -292,7 +312,7 @@ void wr16n(u32 a, u16 v)
     case 0x03: *(u16 *)&iwram[a & 0x7FFF] = v; return;
     case 0x04: io_wr16(a, v); return;
     case 0x05: *(u16 *)&pal[a & 0x3FF] = v; return;
-    case 0x06: if (od_on) od_write(a, 2); *(u16 *)vptr(a) = v; return;
+    case 0x06: if (check_beam) beam_check(a); if (od_on) od_write(a, 2); *(u16 *)vptr(a) = v; return;
     case 0x07: *(u16 *)&oam[a & 0x3FF] = v; return;
     }
 }
@@ -801,6 +821,7 @@ int main(int argc, char **argv)
     }
     check_flips = getenv("CHECK_FLIPS") != NULL;
     check_gaps = getenv("CHECK_GAPS") != NULL;
+    check_beam = getenv("CHECK_BEAM") != NULL;
     frame_hash = getenv("FRAME_HASH") != NULL;
     if (getenv("FIXDT")) fixdt = atoi(getenv("FIXDT"));
     for (char *p = argv[3]; *p && nscript < 4096; ) {
@@ -828,6 +849,7 @@ int main(int argc, char **argv)
         sscanf(getenv("OVERF"), "%ld-%ld", &od_f0, &od_f1); od_on = 1;
     }
     if (getenv("WAITPC")) { wait_lo = (u32)strtoul(getenv("WAITPC"), 0, 16); wait_hi = wait_lo + 16; }
+    if (getenv("WAITFN")) sscanf(getenv("WAITFN"), "%x-%x", &wfn_lo, &wfn_hi);
     if (getenv("CALLEE")) callee_addr = (u32)strtoul(getenv("CALLEE"), 0, 16) & ~1u;
     const char *profp = getenv("PROF");
     u64 *hrom = profp ? calloc(romsize / 2 + 1, 8) : 0, *hiw = profp ? calloc(0x4000, 8) : 0;
@@ -889,7 +911,7 @@ int main(int argc, char **argv)
             r[15] = pc + 4; seqfetch = 1;
             arm_step(op, pc);
         }
-        if (wait_hi && pc >= wait_lo && pc < wait_hi) wait_acc += cycles - c0;
+        if (wait_hi && ((pc >= wait_lo && pc < wait_hi) || (pc >= wfn_lo && pc < wfn_hi))) wait_acc += cycles - c0;
         if (rh_pc && pc == rh_pc && flips > incl_f0 && flips <= incl_f1) {   /* REGHIST=pc: r7 (scale) weighted by r1 (rows) */
             u32 v = r[7] >> 12; if (v > 63) v = 63; rh[v] += r[1];
         }
