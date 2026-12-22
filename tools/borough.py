@@ -160,7 +160,7 @@ def store(frame, number):
             runs[-1] += 1
         else:
             runs.append(tag << 5)
-    assert len(runs) <= 2048 and len(pixels) < 15000
+    assert len(runs) <= 2048 and len(pixels) < 32000
     table = len(pack)
     pack.extend(struct.pack("<I", table + 4 + 4 * w) + cols + pixels + bytes(8))
     pack.extend(bytes(-len(pack) % 4))

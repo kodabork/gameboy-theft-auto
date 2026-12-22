@@ -488,6 +488,15 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
 - Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
 
+## Sharper cars up close (v2.38, owner: "LOD on close objects")
+- `STEP` in bake_fleet.py: level 0 at 0.030 m/px (was 0.040, 0.035 for the views from behind and in front), level 1 at 0.040 (was 0.050 from the sides). Same frame numbers, heading steps and look. 23.94 -> 26.77 MB. 0.025 was previewed: little more to see at 240x160 for much more ROM. `BAKE_STEP0`/`BAKE_STEP1` override.
+- Only level 0 and the side views of level 1 were rebaked and merged into the npz files. The full set of 69 models is needed (`<model dir>/NN.glb`); about 25 min on 4 cores.
+- Speed: six random drives 27.14 -> 27.08 fps, drive 28.36 -> 28.27, mixed 28.99 -> 28.99. Sprites cost by screen pixel, so finer sources are nearly free once unpacked.
+- Limits raised with it: one view may have 32,000 bytes (car_pack.c/.py, borough.py), `CAR_ARENA` 240 x 192 (largest view 34 KB by its box, the box ambulance from the side; less once stored). EWRAM 258,292 of 262,144 bytes used: under 4 KB left.
+- Garage: `garage_frame` takes the nearest level that fits the room (79 rows, 184 pixels between the posts) for the whole turn. The room and car are put together in `ol_buf` when something changes (`GARAGE_KEY`) and copied each frame: 20 -> about 50 fps standing, 21 turning.
+- **People and props** were left alone: at 0.032 and 0.024-0.040 m/px they are 1:1 at 4 to 7 m, about where the cameras show them. The far people (0.080, past 13 m) are the next candidate.
+- IWRAM `__bss_end` 0x7678; deepest stack in five 40-minute soaks 0x7868 (496 bytes apart). A sixth (soakscript seed 39) sat in a menu at 59 fps: use another seed.
+
 ## Compression (v2.37, owner: "Compress the game")
 - 29,001,012 -> 23,939,140 bytes, lossless, same fps (random drives 27.16 -> 27.14). Freed for sharper close-up detail (the owner's next step).
 - **Cars** (`car_pack.py`, `borough.py`; format at the top of car_pack.py): both near levels (poses 0-65) are packed from every side (was 52 of 66), with the column table inside the stream, a byte a column; `car_columns` (wallcol.s, ARM; C in render.c) writes it out in front of the pixels in `car_arena`. In packed views columns are not shared (the packing finds repeats), so offsets are implicit. `car_pixels` replaces `custom_pixels` and returns the columns too: never read a car's column table straight from `spr_pack`. `car_pack.view()` reads any view on the PC.

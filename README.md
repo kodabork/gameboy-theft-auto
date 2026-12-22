@@ -344,6 +344,15 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.38
+
+**Sharper cars up close.** The view used within a few metres of the camera is redrawn from the 3D models for all 69
+cars, with about a third more detail in each direction from the sides. Wheel spokes, door lettering, light bars,
+grilles and number plates are crisper. The frame rate is unchanged, and the ROM is 26.8 MB.
+
+- The garage shows cars larger and sharper, and it runs at about 50 fps while the car stands still (it was 20).
+- The next view, a little further away, is finer from the sides too.
+
 ## What's new in v2.37
 
 **A smaller game: 29.0 MB is now 23.9 MB.** Nothing was taken out. Every car view, street, map and colour is

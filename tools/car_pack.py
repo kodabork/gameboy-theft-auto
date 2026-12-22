@@ -90,7 +90,7 @@ def repack(pack, count, cars):
     subprocess.run(["cc", "-O3", "-shared", "-fPIC", "tools/car_pack.c",
                     "-o", "build/car_pack.so"], check=True)
     encode = ctypes.CDLL("./build/car_pack.so").encode
-    buf = ctypes.create_string_buffer(15000)
+    buf = ctypes.create_string_buffer(32000)
     tables = struct.unpack_from(f"<{count}I", pack)
     saved = 0
     dst = bytearray(4 * count)
@@ -113,7 +113,7 @@ def repack(pack, count, cars):
         cols = pack[table + 4:start]
         stop = start + max(off + b - a for off, a, b in struct.iter_unpack("<HBB", cols))
         raw = bytes(pack[start:stop])
-        assert 0 < len(raw) <= 15000
+        assert 0 < len(raw) <= 32000
         size = encode(raw, len(raw), buf)
         assert decode(buf[:size], 0, len(raw)) == raw, i
         struct.pack_into("<I", dst, 4 * i, len(dst))

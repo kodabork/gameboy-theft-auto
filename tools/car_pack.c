@@ -3,8 +3,9 @@
 #include <stdint.h>
 #include <string.h>
 typedef uint8_t byte;
+enum { MAX = 32000 };                          // pixels of one view
 int encode(const byte *p, int size, byte *out) {
-    int head[16384] = {0}, prev[15000], cost[15001], distance[15000], span[15000];
+    int head[16384] = {0}, prev[MAX], cost[MAX+1], distance[MAX], span[MAX];
     for (int i = 0; i+2 < size; i++) {
         int hash = (p[i]*307 + p[i+1]*103 + p[i+2]) & 16383;
         prev[i] = head[hash]-1;

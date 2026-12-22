@@ -225,6 +225,7 @@ static void blit_img(const Img *im, int x0, int y0)     /* palette-index image, 
     }
 }
 extern u16 ol_buf[];                            /* render.c: a whole-screen buffer, free on the 2D screens */
+#define GARAGE_KEY 0x7f000000
 static int shop_key = -1;                       /* what ol_buf holds for the shop screen (-1: nothing) */
 static void copy_screen(const u16 *src, u16 *dst)
 {
@@ -630,10 +631,13 @@ static void garage_car(int frame)
         u32 span = cols[x];
         int top = (span >> 16) & 255, end = span >> 24;
         int sx = (240-f->w)/2 + (frame & 0x8000 ? f->w-1-x : x);
-        for (int y = top; y < end; y++) {
-            int c = pix[(span & 65535) + y-top];
-            int sy = 99-f->h+y;
-            if (c && sy >= 20) put_px(sx, sy, c == SPR_PAL_BASE + SPR_NCOL ? COL_BLACK : c);
+        int y = 99-f->h+top, n = end-top;
+        const u8 *p = pix + (span & 65535);
+        if ((unsigned)sx >= 240) continue;
+        if (y < 20) { p += 20-y; n -= 20-y; y = 20; }
+        for (u8 *d = (u8 *)FBH + y*240 + sx; n > 0; n--, d += 240) {     /* ol_buf is EWRAM: bytes are fine */
+            int c = *p++;
+            if (c) *d = c == SPR_PAL_BASE + SPR_NCOL ? COL_BLACK : c;
         }
     }
     int origin = frame & 0x8000 ? f->w + f->ox : -f->ox;
@@ -646,23 +650,31 @@ static void garage_draw(void)
     int preview = set < 0 ? h->current_set : set;
     char label[] = "BAY 01 / 06";
     label[5] += bay;
-    rect(0, 0, 240, 160, COL_BLACK);
+    /* The room and the car are put together in ol_buf when the view, the car or its parts change (v2.38). */
+    static int held_car; static unsigned held_tune;
+    int car = preview < 0 ? -1 : h->preview;
+    if (shop_key != GARAGE_KEY || car != held_car || h->tune != held_tune) {
+        u16 *keep = FBH; FBH = ol_buf;
+        rect(0, 0, 240, 160, COL_BLACK);
+        /* Roller shutter, strip lights, steel posts and painted parking lines. */
+        rect(0, 20, 240, 60, 72);
+        for (int y = 24; y < 80; y += 5) rect(0, y, 240, 1, 73);
+        rect(0, 80, 240, 26, 8);
+        for (int i = 0; i < 2; i++) {
+            int x = i ? 213 : 14;
+            rect(x, 20, 13, 63, COL_BLACK);
+            rect(x+2, 20, 9, 62, 9);
+            for (int k = 0; k < 21; k++) if ((k & 7) < 4) rect(x+2, 59+k, 9, 1, COL_YELLOW);
+            rect(i ? 139 : 43, 22, 58, 5, 77);
+            rect(i ? 141 : 45, 23, 54, 2, COL_WHITE);
+            for (int y = 0; y < 23; y++) rect(i ? 191+y : 45-y, 83+y, 4, 1, 89);
+        }
+        if (car >= 0) garage_car(car);
+        FBH = keep; shop_key = GARAGE_KEY; held_car = car; held_tune = h->tune;
+    }
+    copy_screen(ol_buf, FBH);
     text(7, 3, h->tuning ? "CUSTOMS" : "GARAGE", COL_WHITE, 2);
     text(166, 7, label, COL_YELLOW, 1);
-    /* Roller shutter, strip lights, steel posts and painted parking lines. */
-    rect(0, 20, 240, 60, 72);
-    for (int y = 24; y < 80; y += 5) rect(0, y, 240, 1, 73);
-    rect(0, 80, 240, 26, 8);
-    for (int i = 0; i < 2; i++) {
-        int x = i ? 213 : 14;
-        rect(x, 20, 13, 63, COL_BLACK);
-        rect(x+2, 20, 9, 62, 9);
-        for (int k = 0; k < 21; k++) if ((k & 7) < 4) rect(x+2, 59+k, 9, 1, COL_YELLOW);
-        rect(i ? 139 : 43, 22, 58, 5, 77);
-        rect(i ? 141 : 45, 23, 54, 2, COL_WHITE);
-        for (int y = 0; y < 23; y++) rect(i ? 191+y : 45-y, 83+y, 4, 1, 89);
-    }
-    if (preview >= 0) garage_car(h->preview);
     if (h->tuning) {
         rect(0, 106, 240, 54, COL_BLACK);
         rect(0, 106, 240, 1, COL_YELLOW);
@@ -739,7 +751,7 @@ void hud_draw(u16 *fb)
 {
     FBH = fb;
     if (!g_hud.map) map_forget();                /* other screens draw over both pages */
-    if (!g_hud.shop || g_hud.club_booth || g_hud.mini) shop_key = -1;   /* golf and the city reuse ol_buf */
+    if (g_hud.garage_open ? shop_key != GARAGE_KEY : (!g_hud.shop || g_hud.club_booth || g_hud.mini)) shop_key = -1;   /* golf and the city reuse ol_buf */
     g_face = -1;
 #ifndef HOST
     g_ntxt = 0;

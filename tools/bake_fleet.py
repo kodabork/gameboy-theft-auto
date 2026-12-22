@@ -592,6 +592,9 @@ def render(model, geo, angle, elevation, step):
     return pixels[t:b, i:j], (i + low[0], t + low[1], round(step * 4096))
 
 
+# Metres a pixel of the two near levels (v2.38; the others: fleet.detail_scale). The nearest is only drawn within
+# about 7 m of the camera, where a screen pixel is 0.04 m down to 0.015 m: it was 0.035 to 0.040 and looked blocky.
+STEP = [float(os.environ.get("BAKE_STEP0", "0.030")), float(os.environ.get("BAKE_STEP1", "0.040")), None, None]
 out_dir = Path(os.environ["BAKE_OUT"]) if "BAKE_OUT" in os.environ else None
 only = eval(os.environ.get("BAKE_POSES", "None"))      # previews: (level, heading) pairs
 jobs = [(c["id"], c["name"], c, None) for c in cars]
@@ -611,7 +614,7 @@ for num, name, car, slot in jobs:
         for i in range(count + 1):
             if only and (level, i) not in only:
                 continue
-            resolution = fleet.detail_scale(level, i)
+            resolution = STEP[level] or fleet.detail_scale(level, i)
             pixels, meta = render(car, geo, -pi * i / count, el, resolution)      # heading i has the nose to the left
             key = f"v{level}_{i}"
             views[key] = pixels

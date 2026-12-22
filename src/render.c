@@ -1855,7 +1855,7 @@ extern void car_unpack_to(CarStream *cs, const u8 *stop);      /* wallcol.s */
    (golf.c) and calls car_cache_clear when it is done. */
 #define CAR_ROM __attribute__((noinline, section(".romcode")))
 #define CAR_SLOTS 24
-#define CAR_ARENA (240 * 160)
+#define CAR_ARENA (240 * 192)
 #define CAR_JOB 0x80000000u                         /* slot key flag: still being unpacked */
 EWRAM_BSS u8 car_arena[CAR_ARENA] __attribute__((aligned(4)));
 EWRAM_BSS static struct { u32 key; u16 at, end; u32 used; } car_slot[CAR_SLOTS];

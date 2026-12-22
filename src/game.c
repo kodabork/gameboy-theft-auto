@@ -4771,7 +4771,7 @@ static int garage_frame(int set, int angle)
         int first = car_frame(model, level, 0);
         int last = car_frame(model, level, 2048);
         int i = first;
-        while (i <= last && spr_frames[i].h <= 79) i++;
+        while (i <= last && spr_frames[i].h <= 79 && spr_frames[i].w <= 184) i++;   /* between the posts, under the lights */
         if (i > last) return car_frame(model, level, angle);
     }
     return car_frame(model, 3, angle);
