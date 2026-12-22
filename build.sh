@@ -30,7 +30,7 @@ if [ ! -f build/base/assets.c ] || [ ! -f build/base/assets.h ] || [ -n "$REGEN_
     python3 tools/street_props.py build/base/assets.c build/base/assets.h build/assets.bin
 fi
 # Finer pictures of what gets stretched close to the camera (tools/sprite_lods.py links them).
-if [ ! -f build/base/near_player.npz ] || [ build/assets.bin -nt build/base/near_player.npz ] || [ tools/near_sprites.py -nt build/base/near_player.npz ]; then
+if [ ! -f build/base/near_people.npz ] || [ build/assets.bin -nt build/base/near_people.npz ] || [ tools/near_sprites.py -nt build/base/near_people.npz ]; then
     python3 tools/near_sprites.py build/base
 fi
 # Everything but the cars: packed and shared first.

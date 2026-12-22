@@ -58,8 +58,8 @@ def halved(img, ox, oy, upx, pal, lut, keep, px):
     return out[y : ys.max() + 1, x : xs.max() + 1].astype(np.uint8), (ox - px) // 2 + int(x), (oy - py) // 2 + int(y), upx * 2
 
 
-def record(img):
-    """a pack block: pixel base (to be filled in), columns, pixels. As make_pack.py: rows cover both neighbours."""
+def record(img, packed=False):
+    """a pack block: columns and pixels, or a packed stream. As make_pack.py: rows cover both neighbours."""
     h, w = img.shape
     assert h <= 255 and w <= 255, img.shape
     spans = []
@@ -67,6 +67,8 @@ def record(img):
         ys = np.nonzero(img[:, max(x - 1, 0) : x + 2])[0]
         t, e = (int(ys.min()), int(ys.max()) + 1) if len(ys) else (255, 0)
         spans.append((t, e, img[t:e, x].tobytes() if e > t else b""))
+    if packed:
+        return None, car_pack.stream([(t, e) if e > t else (0, 0) for t, e, p in spans], b"".join(p for _, _, p in spans))
     blob, at = compact([p for t, e, p in spans if e > t], 1)
     return b"".join(struct.pack("<HBB", at[p] if e > t else 0, t, e) for t, e, p in spans), bytes(blob)
 
@@ -80,19 +82,20 @@ FAR = [("TREE", 1, 3, 3), ("LAMP", 8, 3, 2), ("PROP_TLIGHT", 8, 3, 2), ("PROP_ST
 
 
 def append(pack, lines, header, pal, lut):
-    """pack: the finished sprite pack; lines: the frame table's rows. Returns both with the extra records."""
+    """pack: the finished sprite pack; lines: the frame table's rows. Returns both with the extra records, and the first of people's."""
     number = lambda name: int(re.search(r"#define %s (\d+)" % name, header)[1])
     count = len(lines)
     rows = [list(map(int, re.findall(r"-?\d+", l))) for l in lines]
     for r in rows:
         r[5] = 0
-    extra, size = [], {"near": 0, "far": 0}
+    fine = 0
+    extra, size = [], {"near": 0, "people": 0, "far": 0}
 
-    def add(img, ox, oy, upx, kind):
+    def add(img, ox, oy, upx, kind, packed=False):
         assert -128 <= ox and max(-ox, ox + img.shape[1]) * upx <= 60 * 256, (kind, ox, img.shape, upx)
         rows.append([img.shape[1], img.shape[0], ox, oy, upx, 0])
-        extra.append(record(img))
-        size[kind] += len(extra[-1][0]) + len(extra[-1][1]) + 20
+        extra.append(record(img, packed))
+        size[kind] += len(extra[-1][0] or b"") + len(extra[-1][1]) + 20
         assert len(extra) < 65535
         assert upx < 512 or upx % (1 << max(0, upx.bit_length() - 9)) == 0, upx       # render.c upx_div halves these
         return len(extra)
@@ -113,6 +116,8 @@ def append(pack, lines, header, pal, lut):
     if os.environ.get("LOD_NEAR", "1") != "0":
         for path in sorted(Path("build/base").glob("near_*.npz")):
             with np.load(path) as z:
+                if "people" in path.name:         # SPR_FINE_PEOPLE.. in assets.h: 37 poses x 9 views x 12 people, in order
+                    fine = count + len(extra)
                 for key in z.files:
                     if key.endswith("_at"):
                         continue
@@ -120,7 +125,8 @@ def append(pack, lines, header, pal, lut):
                     frame = number(name) + int(i)
                     ox, oy, upx = map(int, z[key + "_at"])
                     assert upx < rows[frame][4], key
-                    rows[frame][5] |= add(z[key], ox, oy, upx, "near")
+                    people = "people" in path.name         # packed: only the one or two beside the camera are unpacked
+                    rows[frame][5] |= add(z[key], ox, oy, upx, "people" if people else "near", people)
     # a longer offset table moves everything behind it
     shift = 4 * len(extra)
     tables = struct.unpack_from("<%dI" % count, pack)
@@ -131,7 +137,10 @@ def append(pack, lines, header, pal, lut):
     for i, (cols, pixels) in enumerate(extra):
         out += bytes(-len(out) % 4)
         struct.pack_into("<I", out, 4 * (count + i), len(out))
-        out += struct.pack("<I", len(out) + 4 + len(cols)) + cols + pixels
+        if cols is None:
+            out += struct.pack("<I", (len(out) + 4) | 1 << 31) + pixels
+        else:
+            out += struct.pack("<I", len(out) + 4 + len(cols)) + cols + pixels
     out += bytes(8 + -len(out) % 4)
-    print("sizes: %d extra records, near %d bytes, far %d bytes" % (len(extra), size["near"], size["far"]))
-    return out, ["  {%d,%d,%d,%d,%d,%d}," % tuple(r) for r in rows]
+    print("sizes: %d extra records," % len(extra), ", ".join("%s %d bytes" % i for i in size.items()))
+    return out, ["  {%d,%d,%d,%d,%d,%d}," % tuple(r) for r in rows], fine

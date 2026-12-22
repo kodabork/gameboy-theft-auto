@@ -344,6 +344,11 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.40
+
+- **People beside you are sharper.** All twelve kinds of passers-by, police and story characters have finer pictures for when they stand, walk, run or aim close to the camera: clearer faces, hands and clothing edges. The game switches to them by itself, at the same size and colours.
+- **More compression to make room.** People on the ground and wrecks are packed without losing a pixel. The game is 30.9 MB with all the new art in it.
+
 ## What's new in v2.39
 
 **Every kind of sprite now has the right size of picture for its distance.** The game picks it by itself while drawing.

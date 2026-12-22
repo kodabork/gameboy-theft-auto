@@ -5,9 +5,11 @@ Cars have private windows because customization writes to a frame-sized buffer:
 tools/borough.py packs them, with the material in the matching key.
 """
 from pathlib import Path
-from struct import unpack_from, pack_into
+from struct import iter_unpack, unpack_from, pack_into
 import re
 import sys
+
+import car_pack
 
 
 def compact(columns, step):
@@ -69,27 +71,40 @@ def share(header, source, dest):
     count = unpack_from('<I',src)[0]//4
     tables = unpack_from('<%dI'%count,src)
     bases = [unpack_from('<I',src,t)[0] for t in tables] + [len(src)-8]
-    out = bytearray(src[:bases[0]])
-    i = cars
-    while i < count:
-        start = i
-        i += 1
-        while i<count and bases[i+1]-bases[start]<=65535:
-            i += 1
-        columns = {}
-        for j in range(start,i):
-            data = src[bases[j]:bases[j+1]]
-            end = tables[j+1] if j+1<count else bases[0]
-            for p in range(tables[j]+4,end,4):
-                rel,top,bottom = unpack_from('<HBB',src,p)
-                if bottom>top:
-                    columns[p] = data[rel:rel+bottom-top]
-        blob, offsets = compact(columns.values(), 1)
-        assert len(blob) <= bases[i]-bases[start]
-        for j in range(start,i):
-            pack_into('<I',out,tables[j],len(out))
-        for p,s in columns.items():
-            pack_into('<H',out,p,offsets[s])
+    # Rarely changing pictures are packed like close cars: people lying or tumbling, the burnt-out car up close.
+    down, block = constant('PED_DOWN'), constant('PED_BLOCK')
+    packed = set(range(constant('CAR_WRECK'), constant('CAR_WRECK') + 66))
+    for name, first in re.findall(r'#define (PED_[A-Z_]+) (\d+)', h):
+        if int(first) >= cars:
+            packed.update(range(int(first) + down, int(first) + block))
+    entry = [None]*count                    # columns [(pixels, top, bottom)] of each frame
+    for j in range(cars,count):
+        end = tables[j+1] if j+1<count else bases[0]
+        entry[j] = [(src[bases[j]+rel:bases[j]+rel+bottom-top] if bottom>top else b'',top,bottom)
+                    for rel,top,bottom in iter_unpack('<HBB',src[tables[j]+4:end])]
+    out = bytearray(4*count)
+    at = [0]*count                          # each frame's table
+    for j in range(cars,count):
+        at[j] = len(out)
+        pack_into('<I',out,4*j,len(out))
+        out += bytes(4 if j in packed else 4+4*len(entry[j]))
+    for j in sorted(packed):
+        pack_into('<I',out,at[j],len(out) | 1<<31)
+        columns = [(t,b) if b>t else (0,0) for _,t,b in entry[j]]
+        out += car_pack.stream(columns,b''.join(p for p,_,_ in entry[j]))
+    rest = [j for j in range(cars,count) if j not in packed]
+    size = {j: sum(len(p) for p,_,_ in entry[j]) for j in rest}
+    while rest:
+        n = total = 0
+        while n<len(rest) and total+size[rest[n]]<=65535:
+            total += size[rest[n]]
+            n += 1
+        window, rest = rest[:n], rest[n:]
+        blob, offsets = compact([p for j in window for p,_,_ in entry[j] if p], 1)
+        for j in window:
+            pack_into('<I',out,at[j],len(out))
+            for x,(p,top,bottom) in enumerate(entry[j]):
+                pack_into('<HBB',out,at[j]+4+4*x,offsets[p] if p else 0,top,bottom)
         out += blob
     out += bytes(8)
     Path(dest).write_bytes(out)

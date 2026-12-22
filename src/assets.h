@@ -110,6 +110,8 @@ extern const unsigned char car_lamps[][5];  /* front/rear lamp height, front/rea
 #define TREE 16086
 #define LAMP 16087
 #define SPR_NFRAMES 16382
+#define SPR_FINE_PEOPLE 17812
+#define SPR_RECORDS 22204
 #define PROP_TLIGHT 16095
 #define PROP_HYDRANT 16103
 #define PROP_TRASH 16104

@@ -290,7 +290,8 @@ if __name__ == "__main__":
     finished = car_pack.repack(pack, total, cars)
     head, rows = src.split("const SprFrame spr_frames[%d] = {\n" % total, 1)
     rows, tail = rows.split("\n};", 1)
-    finished, rows = sprite_lods.append(finished, rows.split("\n"), header, pal[:-1], lut)
+    finished, rows, fine = sprite_lods.append(finished, rows.split("\n"), header, pal[:-1], lut)
+    header = re.sub(r"(#define SPR_NFRAMES \d+\n)", r"\g<1>#define SPR_FINE_PEOPLE %d\n#define SPR_RECORDS %d\n" % (fine or len(rows), len(rows)), header)
     src = head + "const SprFrame spr_frames[%d] = {\n" % len(rows) + "\n".join(rows) + "\n};" + tail
     put("src/assets.c", src.encode())
     put("src/assets.h", header.encode())

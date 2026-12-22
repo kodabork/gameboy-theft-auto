@@ -5,6 +5,8 @@ from pathlib import Path
 import struct
 import sys
 
+import car_pack
+
 
 def verify(folder):
     raw = (folder/'columns.raw').read_bytes()
@@ -12,10 +14,11 @@ def verify(folder):
     n = struct.unpack_from('<I', raw)[0]//4
     tables = struct.unpack_from('<%dI' % n, raw) + struct.unpack_from('<I', raw, struct.unpack_from('<I', raw)[0])
     for i in range(3900, n):
-        a, b = struct.unpack_from('<I', raw, tables[i])[0], struct.unpack_from('<I', packed, tables[i])[0]
-        for p in range(tables[i]+4, tables[i+1], 4):
-            (x, t, e), (y, u, v) = struct.unpack_from('<HBB', raw, p), struct.unpack_from('<HBB', packed, p)
-            assert (t, e) == (u, v) and (e <= t or raw[a+x:a+x+e-t] == packed[b+y:b+y+v-u]), (i, p)
+        a = struct.unpack_from('<I', raw, tables[i])[0]
+        old = list(struct.iter_unpack('<HBB', raw[tables[i]+4:tables[i+1]]))
+        new, pixels = car_pack.view(packed, i, len(old))
+        for (x, t, e), (y, u, v) in zip(old, new):
+            assert (e <= t and v <= u) or ((t, e) == (u, v) and raw[a+x:a+x+e-t] == pixels[y:y+v-u]), i
     print('Verified', n-3900, 'sprites')
 
 

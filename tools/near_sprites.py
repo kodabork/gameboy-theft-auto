@@ -1,7 +1,7 @@
 """Finer pictures for the sprites that get stretched close to the camera (v2.39): street trees, lamps, traffic
 lights, fire, explosions and the player. Same models, views, light and palette as the normal ones; tools/sprite_lods.py
 links them and the renderer picks them. A picture can be at most 255 rows high, which sets the scale of the tall ones.
-   python3 tools/near_sprites.py build/base        writes near_props.npz and near_player.npz there
+   python3 tools/near_sprites.py build/base        writes near_props.npz, near_player.npz and near_people.npz there
 """
 import os
 import re
@@ -173,24 +173,36 @@ def props():
     print("near props:", len(got) // 2, "pictures")
 
 
-def player():
-    """from make_assets.py's cached 0.016 m renders: walking, running, idle, aiming and the weapon stances"""
+PEOPLE = (("PED_GREY", "grey"), ("PED_RED", "red"), ("PED_NAVY", "navy"), ("PED_SUIT", "suit"), ("PED_GREEN", "green"),
+          ("PED_WHITE", "white"), ("PED_COP", "cop"), ("PED_BOHDAN", "bohdan"), ("PED_DEE", "dee"), ("PED_MARTA", "marta"),
+          ("PED_WOMAN_A", "woman_a"), ("PED_WOMAN_B", "woman_b"))
+
+
+def poses():
+    """standing, walking, running and aiming, in frame order"""
+    return ([dict(phase=f * 2 * np.pi / 4, mode="idle") for f in range(4)]
+            + [dict(phase=f * 2 * np.pi / 16, mode=m) for m in ("walk", "run") for f in range(16)] + [dict(phase=0, mode="aim")])
+
+
+def render(jobs):
     from frame_render import run_all
+    return run_all(jobs, "build/cache", procs=min(4, os.cpu_count() or 1))
+
+
+def player():
+    """from make_assets.py's cached 0.016 m renders; also the two-handed weapon stances"""
     import mh_street
 
     H, el = mh_street.StreetMH, np.radians(21)
+    first = int(re.search(r"#define PED_STANCE (\d+)", open(out + "/assets.h").read())[1])
     jobs = []
     for d in range(9):
         yaw = d * 2 * np.pi / 16
-        kw = [dict(phase=f * 2 * np.pi / 4, mode="idle") for f in range(4)]
-        kw += [dict(phase=f * 2 * np.pi / 16, mode=m) for m in ("walk", "run") for f in range(16)] + [dict(phase=0, mode="aim")]
-        jobs += [(37 * d + i, H("player", k["phase"], mode=k["mode"]), yaw, 128) for i, k in enumerate(kw)]
-        first = int(re.search(r"#define PED_STANCE (\d+)", open(out + "/assets.h").read())[1])
+        jobs += [(37 * d + i, H("player", k["phase"], mode=k["mode"]), yaw, 128) for i, k in enumerate(poses())]
         jobs += [(first + 4 * d + i, H("player", 0, mode="aim", weapon=w), yaw, 156)
                  for i, w in enumerate(("smg", "shotgun", "rifle", "rocket"))]
     got = {}
-    done = run_all([(m, (yaw, el, 0.016, w, 132, 24), dict(shadow=True, ss=2, outline=False)) for _, m, yaw, w in jobs],
-                   "build/cache", procs=min(4, os.cpu_count() or 1))
+    done = render([(m, (yaw, el, 0.016, w, 132, 24), dict(shadow=True, ss=2, outline=False)) for _, m, yaw, w in jobs])
     for (i, *_), f in zip(jobs, done):
         rgb, a, sh, ox, oy, upx = resample(f, PLAYER)
         got["PED_PLAYER_%d" % i] = match(crisp(rgb, a, 0.6), a, sh, cie_lab)
@@ -199,7 +211,25 @@ def player():
     print("near player:", len(got) // 2, "pictures")
 
 
+def people():
+    """everybody else, rendered at PLAYER metres a pixel (v2.40; 4,000 renders the first time, about 20 minutes)"""
+    import mh_street
+
+    got = {}
+    for name, outfit in PEOPLE:
+        jobs = [(mh_street.StreetMH(outfit, k["phase"], mode=k["mode"]),
+                 (d * 2 * np.pi / 16, np.radians(15), PLAYER, 106, 100, 21), dict(shadow=True, ss=2, outline=False))
+                for d in range(9) for k in poses()]
+        for i, (rgb, a, sh, ox, oy, upx) in enumerate(render(jobs)):
+            got["%s_%d" % (name, i)] = match(crisp(rgb, a, 0.7), a, sh, cie_lab)
+            got["%s_%d_at" % (name, i)] = np.array((ox, oy, upx))
+        print(name, flush=True)
+    np.savez_compressed(out + "/near_people.npz", **got)
+    print("near people:", len(got) // 2, "pictures")
+
+
 PLAYER = float(os.environ.get("PLAYER_NEAR", "0.022"))
 if __name__ == "__main__":
     props()
     player()
+    people()
