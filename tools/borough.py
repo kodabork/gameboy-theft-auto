@@ -120,24 +120,42 @@ def view(views, level, i, num, length):
     return idx, tag, ox, oy, upx
 
 
-def store(frame):
+TAGS = (0, 1, 1, 1, 4, 5)
+
+
+def store(frame, number):
     img, tags, x0, y0, upx = frame
     h, w = img.shape
     assert h <= 255 and w <= 255 and max(-x0, x0 + w) * upx <= 60 * 256
     cols = bytearray()
     runs = bytearray()
-    # Equal and overlapping columns (pixel and material alike) are stored once.
+    # Equal and overlapping columns (pixel and material alike) are stored once, except in the packed views
+    # (car_pack.py): there the packing finds them, and the columns simply follow each other.
     spans = []
     for x in range(w):
         ys = np.nonzero(img[:, max(x - 2, 0) : x + 3])[0]
         t, e = (ys.min(), ys.max() + 1) if len(ys) else (0, 0)
         pair = np.stack((img[t:e, x], tags[t:e, x]), 1).astype("u1").tobytes()
         spans.append((t, e, pair))
-    blob, offset = compact([p for t, e, p in spans if e > t], 2)
+    if car_pack.packed(number):
+        blob = b"".join(p for t, e, p in spans)
+        rel = 0
+        for t, e, pair in spans:
+            cols.extend(struct.pack("<HBB", rel, t, e))
+            rel += e - t
+    else:
+        blob, offset = compact([p for t, e, p in spans if e > t], 2)
+        for t, e, pair in spans:
+            cols.extend(struct.pack("<HBB", offset[pair] if e > t else 0, t, e))
     pixels = blob[::2]
-    for t, e, pair in spans:
-        cols.extend(struct.pack("<HBB", offset[pair] if e > t else 0, t, e))
-    for tag in blob[1::2]:
+    # The garage paints tags 1 to 3 alike, and leaves transparent pixels and the shadow alone whatever their
+    # tag: those carry on the tag before them (v2.37), which makes the runs longer.
+    last = 0
+    for colour, tag in zip(pixels, blob[1::2]):
+        tag = TAGS[tag]
+        if colour in (0, 223):
+            tag = last
+        last = tag
         if runs and runs[-1] >> 5 == tag and runs[-1] & 31 != 31:
             runs[-1] += 1
         else:
@@ -213,7 +231,7 @@ if __name__ == "__main__":
         with np.load(where) as atlas:
             for level, angles in enumerate(fleet.CAR_ANGLES):
                 for i in range(angles // 2 + 1):
-                    table, mask, line = store(view(atlas, level, i, num, length))
+                    table, mask, line = store(view(atlas, level, i, num, length), len(desc))
                     struct.pack_into("<I", pack, 4 * len(desc), table)
                     struct.pack_into("<I", mods, 4 * len(desc), mask)
                     desc.append(line)

@@ -344,6 +344,18 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.37
+
+**A smaller game: 29.0 MB is now 23.9 MB.** Nothing was taken out. Every car view, street, map and colour is
+the same as before, checked pixel for pixel, and the frame rate is unchanged. The space is meant for sharper
+close-up detail.
+
+- Cars seen from close by are stored packed from every side (they were packed only from an angle), together
+  with the tables that say where each column starts.
+- The city map and radar are stored as small tiles, each kept once. The radar now reads the few tiles round you
+  from memory.
+- The tables for streets in the shade, the police cars' route finder and the garage's paint masks are smaller.
+
 ## What's new in v2.36
 - **Steadier 30 fps.** On the two standard test drives, frames that miss 30 fps fell from 155 to 62 and from 80 to 28
   (of about 600 each): 26.4 -> 28.3 and 27.8 -> 29.0 fps, with about half as many breaks in the rhythm. Over six

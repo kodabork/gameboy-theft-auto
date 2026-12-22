@@ -1804,6 +1804,25 @@ u8 mod_data[4 << 20] __attribute__((aligned(4)));
 #else
 extern const u8 mod_data[];
 #endif
+/* A packed view's column table (v2.37), written out as draw code reads it: offset | top << 16 | end << 24. The
+   stream has a byte a column: how far its top and end move from the last column's, or 0xF0 and both. The columns'
+   pixels follow each other. Returns where the pixels' codes start. */
+#ifdef HOST
+static const u8 *car_columns(u32 *d, const u8 *src, int w)
+{
+    int t = 0, e = 0, rel = 0;
+    for (; w; w--) {
+        int c = *src++;
+        if (c < 0xF0) { t += (c >> 4) - 8; e += (c & 15) - 8; }
+        else { t = *src++; e = *src++; }
+        *d++ = (u32)(rel | t << 16) | (u32)e << 24;
+        if (e > t) rel += e - t;
+    }
+    return src;
+}
+#else
+extern const u8 *car_columns(u32 *d, const u8 *src, int w);    /* wallcol.s */
+#endif
 /* Unpack a near car's pixels (tools/car_pack.py; byte-aligned streams, copies can overlap) from src until dst
    reaches stop. Returns where the stream goes on; wallcol.s has the ARM version for the GBA. */
 typedef struct { u8 *dst; const u8 *src; } CarStream;
@@ -1828,7 +1847,7 @@ static void car_unpack_to(CarStream *cs, const u8 *stop)
     cs->dst = dst; cs->src = src;
 }
 #else
-extern void car_unpack_to(CarStream *cs, const u8 *stop);      /* carun.s */
+extern void car_unpack_to(CarStream *cs, const u8 *stop);      /* wallcol.s */
 #endif
 
 /* Unpacked near cars (v2.34). The arena is a ring: a new view goes after the last one, past views drawn in the
@@ -1906,30 +1925,43 @@ CAR_ROM static void car_tune(u8 *pixels, const u8 *src, int id, unsigned mods)
     }
 }
 static inline unsigned car_need(int id, u32 offset, const u8 *src)
-{   /* the pixel count: packed strips start with it, other frames take at most their whole box */
-    return (offset >> 31) ? src[0] | (src[1] << 8) : spr_frames[id].w * spr_frames[id].h;
+{   /* bytes in the arena: a packed view's column table and pixels (their count comes first in the stream), of
+       another view at most its whole box of pixels */
+    unsigned n = (offset >> 31) ? (src[0] | (src[1] << 8)) + 4 * spr_frames[id].w : spr_frames[id].w * spr_frames[id].h;
+    return (n + 3) & ~3;
 }
-CAR_ROM const u8 *custom_pixels(int id, unsigned mods, u32 offset)
+/* A sprite frame's columns, and its pixels in *pix. Packed and tuned cars come from the arena. */
+CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix)
 {
+    const u32 *cent = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[id]);
+    const u32 offset = *cent++;
     const u8 *src = spr_pack + (offset & 0x7fffffff);
+    const int cols = (offset >> 31) ? 4 * spr_frames[id].w : 0;
+    *pix = src;
     mods &= 63;
 #ifdef HOST
     if (!mod_data[1]) mods = 0;
 #endif
-    if (!mods && !(offset >> 31)) return src;
+    if (!mods && !(offset >> 31)) return cent;
     unsigned key = ((id+1) << 8) | mods;
     int slot = car_find(key);
-    if (slot >= 0) return car_arena + car_slot[slot].at;
-    if (id >= CAR_NSETS * CAR_SET_FRAMES) return src;             /* wrecks: never packed, never tuned */
+    if (slot >= 0) {
+        const u8 *at = car_arena + car_slot[slot].at;
+        *pix = at + cols;
+        return cols ? (const u32 *)at : cent;
+    }
+    if (id >= CAR_NSETS * CAR_SET_FRAMES) return cent;            /* wrecks: never packed, never tuned */
     unsigned need = car_need(id, offset, src);
-    u8 *pixels = car_arena + car_slot[car_alloc(key, need)].at;
-    if (offset >> 31) {
-        CarStream s = { pixels, src + 2 };
-        car_unpack_to(&s, pixels + need);
+    u8 *at = car_arena + car_slot[car_alloc(key, need)].at, *pixels = at + cols;
+    if (cols) {
+        CarStream s = { pixels, car_columns((u32 *)at, src + 2, cols >> 2) };
+        car_unpack_to(&s, pixels + (src[0] | (src[1] << 8)));
         src = pixels;
+        cent = (const u32 *)at;
     }
     if (mods) car_tune(pixels, src, id, mods);
-    return pixels;
+    *pix = pixels;
+    return cent;
 }
 CAR_ROM static int car_ready(int id, unsigned mods)
 {
@@ -1966,9 +1998,16 @@ CAR_ROM int car_view(int i, int frame, unsigned mods)
                 unsigned need = car_need(id, offset, src);
                 car_job.key = ((id+1) << 8) | mods; car_job.id = id; car_job.mods = mods;
                 car_job.slot = car_alloc(car_job.key | CAR_JOB, need);
-                car_job.pixels = car_arena + car_slot[car_job.slot].at; car_job.end = car_job.pixels + need;
-                car_job.s.dst = (offset >> 31) ? car_job.pixels : car_job.end;
-                car_job.s.src = (offset >> 31) ? src + 2 : src;
+                u8 *at = car_arena + car_slot[car_job.slot].at;
+                if (offset >> 31) {
+                    const int w = spr_frames[id].w;
+                    car_job.s.dst = car_job.pixels = at + 4 * w;
+                    car_job.end = car_job.pixels + (src[0] | (src[1] << 8));
+                    car_job.s.src = car_columns((u32 *)at, src + 2, w);
+                } else {
+                    car_job.pixels = at; car_job.s.dst = car_job.end = at + need;
+                    car_job.s.src = src;
+                }
             }
             return old;
         }
@@ -2153,9 +2192,9 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned 
 #endif
     /* packed pixels (tools/make_pack.py): column x holds rows top..end-1 at pix + rel */
     const u32 *cent = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[f - spr_frames]);
-    const u8 *pix = ((mods & 63) | (cent[0] >> 31))
-        ? custom_pixels(f-spr_frames, mods, cent[0]) : spr_pack + cent[0];
-    cent++;
+    const u8 *pix;
+    if ((mods & 63) | (cent[0] >> 31)) cent = car_pixels(f - spr_frames, mods, &pix);
+    else { pix = spr_pack + cent[0]; cent++; }
     /* source columns of the pair: ((((px << 8) + 128 - xl) * i4) >> 4) >> 16, stepped by an exact add */
     u32 xhalf = 256u * i4;
     int pad = (f - spr_frames < CAR_NSETS * CAR_SET_FRAMES) ? 2 : SPR_PAD_R;
@@ -2307,7 +2346,7 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) static void red_run(int
     if (px & 1) for (; a < b; a++, p += SCR_W) *p = (u16)((*p & 0x00FF) | 252 << 8);
     else for (; a < b; a++, p += SCR_W) *p = (u16)((*p & 0xFF00) | 252);
 }
-__attribute__((noinline, section(".romcode"), THUMB_FN)) static void blit_outline(const SprFrame *f, int sx8, int sb8, int z, int flip)
+__attribute__((noinline, section(".romcode"), THUMB_FN)) static void blit_outline(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned mods)
 {
     int izs = recip_z[z > 4095 ? 4095 : z];
     int inv = (int)(((u32)z << 16) / f->upx) * 64 / 43;
@@ -2319,7 +2358,8 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) static void blit_outlin
 #ifdef HILLS
     if (lim > spr_ylim) lim = spr_ylim;
 #endif
-    const u32 *cent = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[f - spr_frames]) + 1;
+    const u8 *pix;
+    const u32 *cent = car_pixels(f - spr_frames, mods, &pix);
     if (p0 < 1) p0 = 1;
     if (p1 > SCR_W * 2 - 1) p1 = SCR_W * 2 - 1;
     if (p0 < p1) {
@@ -2454,7 +2494,7 @@ static void draw_sprites(const Sprite *spr)
 #endif
         int sb8 = (HORIZON << 8) + (int)(((s64)height * recip_z[z]) >> 8);
         if ((s->frame & 0x7FFF) >= SPR_LIGHT) { lamp_dot(sx8, sb8, z, (s->frame & 0x7FFF) - SPR_LIGHT); continue; }
-        if (s->frame & SPR_OUTLINE) { blit_outline(&spr_frames[s->frame & 0x3FFF], sx8, sb8, z, s->frame >> 15); continue; }
+        if (s->frame & SPR_OUTLINE) { blit_outline(&spr_frames[s->frame & 0x3FFF], sx8, sb8, z, s->frame >> 15, s->mods); continue; }
 #if defined(NEWMAP) && !defined(HOST) && !defined(NO_CHASE_CACHE)
         const u8 *pose = i == C->focus && !x && !(s->mods & 63)
                          ? chase_pose(s->frame, z, height) : 0;

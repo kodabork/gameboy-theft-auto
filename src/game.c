@@ -618,7 +618,9 @@ static void crim_target(int *tx, int *ty, int *spd);
 static int hunt_e = -1, hunt_x, hunt_y;                  /* the target's road edge and position, renewed every 8 frames */
 static int nav_link(int from, int to)                    /* link to leave junction `from` by, or -1 */
 {
-    int q = from * NM_N_NAV_NODES + to, k = (nm_nnext[q >> 1] >> ((q & 1) * 4)) & 15;
+    const u8 *run = nm_nnext + nm_nnstart[from];
+    while ((to -= (*run & 15) + 1) >= 0) run++;
+    int k = *run >> 4;
     return k == 15 ? -1 : nm_nlinks[nm_nnodes[from].e0 + k];
 }
 static int hunt_leave(int node)                          /* the link to take at a junction to get to the target */
@@ -4415,7 +4417,7 @@ _Static_assert(CLUB_AT + sizeof cst <= GARAGE_AT && GARAGE_AT + sizeof(GarageDis
 _Static_assert(GARAGE_BAYS <= 6 && CAR_NSETS < 128 && CAR_FIRE < 1024, "garage encoding");
 EWRAM_BSS static Garage garage;
 /* Four paint bits followed by two bits per category. The same bit positions are used by
-   drive(), custom_pixels() and the independent tuning save record. */
+   drive(), car_pixels() and the independent tuning save record. */
 typedef struct {
     const char *name;
     int shift, count;

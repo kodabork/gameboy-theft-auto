@@ -72,10 +72,14 @@ extern const u8 nm_zones[];            /* nmzones.s */
 #define nm_fstart NM_T(u16, FURN_START)          /* street, park and beach furniture: an NmLamp whose pad is the kind */
 #define nm_furn   NM_T(NmLamp, FURN)
 #define nm_hmap   NM_T(u8, HMAP)
-#define nm_radar_pixels NM_T(u8, RADAR_PIXELS)
+#define nm_radar_index NM_T(u16, RADAR_INDEX)      /* tile number per 16 m square */
+#define nm_radar_tiles NM_T(u32, RADAR_TILES)      /* 8 x 8 texels, a word a row, low nibble first */
+#define NM_RADAR_T (NM_RADAR_W / 8)
 #define nm_nnodes NM_T(NmNode, NAV_NODES)
 #define nm_nlinks NM_T(u16, NAV_NEDGES)
-#define nm_nnext  NM_T(u8, NAV_NEXT)          /* nibbles: first link of the quickest way, [from * NM_N_NAV_NODES + to] (15 none) */
+#define nm_nnstart NM_T(u16, NAV_NSTART)
+#define nm_nnext  NM_T(u8, NAV_NEXT)          /* first link of the quickest way from a junction, runs over the target junctions
+                                                from nm_nnstart[from]: link << 4 | length - 1 (link 15: none) */
 #define nm_nedges NM_T(NmEdge, NAV_EDGES)
 #define nm_npts   NM_T(NmPt, NAV_PTS)
 #define nm_segref NM_T(NmSegRef, NAV_SEGREF)
@@ -119,7 +123,6 @@ int nm_surface(int x, int y);
 static inline int nm_radar(int tx, int ty)
 {
     if ((unsigned)tx >= NM_RADAR_W || (unsigned)ty >= NM_RADAR_W) return 3;
-    u8 pair = nm_radar_pixels[ty * (NM_RADAR_W / 2) + (tx >> 1)];
-    return (pair >> ((tx & 1) << 2)) & 15;
+    return (nm_radar_tiles[nm_radar_index[(ty >> 3) * NM_RADAR_T + (tx >> 3)] * 8 + (ty & 7)] >> ((tx & 7) * 4)) & 15;
 }
 #endif

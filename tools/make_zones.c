@@ -16,6 +16,30 @@
 
 static u8 zs[2][5][512], det[5][2048], detf[5][2048], pal8[16], shadow[256];
 
+/* v2.37: a table that is already there is used again (the classes without lane lines have the same near table
+   with and without the fringe), and a table may lie over bytes that happen to be the same, or in another
+   table's gap between its codes and its zone numbers. */
+enum { OUT_MAX = 1 << 20 };
+static u8 *out, used[OUT_MAX], tab[2048];
+static int pos;
+static int fits(int at, int n, const u8 *t)
+{
+    for (int i = 0; i < n; i++) if (used[at + i] && out[at + i] != t[i]) return 0;
+    return 1;
+}
+static int place(int n, int ids)
+{
+    int at = 0;
+    while (!(fits(at, n, tab) && (!ids || fits(at + 1024, n, tab + 1024)))) at++;
+    for (int i = 0; i < n; i++) {
+        out[at + i] = tab[i]; used[at + i] = 1;
+        if (ids) { out[at + 1024 + i] = tab[1024 + i]; used[at + 1024 + i] = 1; }
+    }
+    int end = at + n + (ids ? 1024 : 0);
+    if (end > pos) pos = end;
+    return at;
+}
+
 int main(int argc, char **argv)
 {
     if (argc < 3) { fprintf(stderr, "usage: make_zones newmap.bin zones.bin\n"); return 1; }
@@ -30,9 +54,10 @@ int main(int argc, char **argv)
     int nv = NM_N_ZVAR;
     const u8 *zv = blob + NM_OFF_ZVAR;
     int hdr = (nv + 6) * 16;
-    u8 *out = calloc(hdr + (nv + 5) * 5 * 1024, 1);
+    out = calloc(OUT_MAX, 1);
     u32 *idx = (u32 *)out;
-    int pos = hdr;
+    pos = hdr;
+    memset(used, 1, hdr);
     /* rows nv + 1 + class: the unshaded near tables (their far and mid tables stay in EWRAM) */
     for (int v = 1; v <= nv + 5; v++) {
         int un = v > nv, c = un ? v - nv - 1 : zv[(v - 1) * 4], lo = un ? 0 : (s8)zv[(v - 1) * 4 + 1], hi = un ? 0 : (s8)zv[(v - 1) * 4 + 2];
@@ -40,17 +65,17 @@ int main(int argc, char **argv)
         for (int ln = 0; ln < 4; ln++) {
             int scale = ln >= 2 ? 4 : 1, half = r8 * scale;
             const u8 *src = ln == 3 ? detf[c] + 1024 : ln == 2 ? det[c] + 1024 : zs[ln][c] + 256;
-            idx[v * 4 + ln] = pos + half;
+            memset(tab, 0, sizeof tab);
             /* bin i covers lat [i, i + 1) / (8 * scale) m; shaded when it lies inside lo..hi (1/4 m) */
             for (int i = -half; i < half; i++) {
                 int e = src[i];
                 if (i >= 2 * lo * scale && i < 2 * hi * scale) e = nm_zone_shade(e, shadow);
-                out[pos + half + i] = (u8)e;
+                tab[half + i] = (u8)e;
             }
 #if NM_SHARP
             /* the shadow's own edges sample every pixel, like the edges nmzones.h flags (bit 7) */
             if (!un && ln) {
-                u8 *t = out + pos + half;
+                u8 *t = tab + half;
                 int w = ln >= 2 ? NM_DWS : 1;
                 for (int e = 0; e < 2; e++) {
                     int b = (e ? hi : lo) * 2 * scale;
@@ -60,16 +85,14 @@ int main(int argc, char **argv)
                 }
             }
 #endif
-            pos += 2 * half;
             if (ln >= 2) {
                 /* v2.30: 1024 bytes on, the number of the zone each entry lies in (it changes wherever the code
                    does), so two entries with the same number have only that code between them: nmrun.s .Lrun */
-                u8 *z = out + pos - 2 * half, *id = z + 1024;
-                for (int i = 1; i < 2 * half; i++) id[i] = id[i - 1] + (z[i] != z[i - 1]);
-                pos += 2048 - 2 * half;
+                u8 *id = tab + 1024;
+                for (int i = 1; i < 2 * half; i++) id[i] = id[i - 1] + (tab[i] != tab[i - 1]);
             }
+            idx[v * 4 + ln] = place(2 * half, ln >= 2) + half;
         }
-        pos = (pos + 3) & ~3;
     }
     FILE *o = fopen(argv[2], "wb");
     if (!o || fwrite(out, 1, pos, o) != (size_t)pos) { perror(argv[2]); return 1; }

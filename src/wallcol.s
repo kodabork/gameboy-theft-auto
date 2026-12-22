@@ -391,8 +391,8 @@ tex_interpolate:
     b       .Lpaired
     .ltorg
 
-@ Inside-map row, 16.16 texels. Each 1536-pixel scanline is 768
-@ bytes. Offset = 3*y*256 + x/2, with bit 16 of u selecting the nibble.
+@ One row of the radar disc from the 128 x 128 texel window round the player (hud.c radar_window, v2.37):
+@ u and v are texels << 25, so they wrap round it on their own. Rows are 64 bytes, bit 25 of u is the nibble.
     .global radar_px_row
 radar_px_row:
     push    {r4-r9, lr}
@@ -407,17 +407,16 @@ radar_px_row:
     ldr     r7, [r0]                    @ preserve the left rim
     cmp     r1, #7
     blo     3f
-    @ Ten instructions per sample, jump past the initial rim.
-    add     r8, r8, r8, lsl #2
-    add     pc, pc, r8, lsl #3
+    @ Nine instructions per sample, jump past the initial rim.
+    add     r8, r8, r8, lsl #3
+    add     pc, pc, r8, lsl #2
     nop
 1:
     .irp shift,0,4,8,12,16,20,24,28
-    mov     r12, r3, lsr #16
-    add     r12, r12, r12, lsl #1
-    add     r12, r6, r12, lsl #8
-    ldrb    r12, [r12, r2, lsr #17]
-    tst     r2, #0x10000
+    mov     r12, r3, lsr #25
+    add     r12, r6, r12, lsl #6
+    ldrb    r12, [r12, r2, lsr #26]
+    tst     r2, #0x2000000
     movne   r12, r12, lsr #4
     andeq   r12, r12, #15
     orr     r7, r7, r12, lsl #\shift
@@ -434,11 +433,11 @@ radar_px_row:
     mov     r8, #0
 3:  mov     r8, r8, lsl #2
     mov     r1, r1, lsl #2
-4:  mov     r12, r3, lsr #16
-    add     r12, r12, r12, lsl #1
-    add     r12, r6, r12, lsl #8
-    ldrb    r12, [r12, r2, lsr #17]
-    tst     r2, #0x10000
+4:
+    mov     r12, r3, lsr #25
+    add     r12, r6, r12, lsl #6
+    ldrb    r12, [r12, r2, lsr #26]
+    tst     r2, #0x2000000
     movne   r12, r12, lsr #4
     andeq   r12, r12, #15
     orr     r7, r7, r12, lsl r8
@@ -449,6 +448,37 @@ radar_px_row:
     bls     4b
     str     r7, [r0]
 5:  pop     {r4-r9, lr}
+    bx      lr
+
+@ const u8 *car_columns(u32 *d, const u8 *src, int w): a packed car view's column table (v2.37, see render.c).
+    .section .iwram, "ax", %progbits
+    .arm
+    .align 2
+    .global car_columns
+    .type car_columns, %function
+car_columns:
+    push    {r4, r5, lr}
+    mov     r4, #0                      @ top
+    mov     r5, #0                      @ end
+    mov     lr, #0                      @ offset
+1:  ldrb    r3, [r1], #1
+    cmp     r3, #0xF0
+    ldrbhs  r4, [r1], #1
+    ldrbhs  r5, [r1], #1
+    addlo   r4, r4, r3, lsr #4
+    sublo   r4, r4, #8
+    andlo   r3, r3, #15
+    addlo   r5, r5, r3
+    sublo   r5, r5, #8
+    orr     r12, lr, r4, lsl #16
+    orr     r12, r12, r5, lsl #24
+    str     r12, [r0], #4
+    subs    r3, r5, r4
+    addgt   lr, lr, r3
+    subs    r2, r2, #1
+    bne     1b
+    mov     r0, r1
+    pop     {r4, r5, lr}
     bx      lr
 
 @ car_unpack_to(CarStream *cs, const u8 *stop): unpack a near car's pixels until dst reaches stop (v2.36).

@@ -3,7 +3,7 @@
 from pathlib import Path
 from struct import unpack_from
 import json
-from car_pack import decode
+from car_pack import view
 from PIL import Image, ImageDraw, ImageFont
 import subprocess
 
@@ -30,13 +30,9 @@ pal[223] = (101, 113, 122)
 
 def sprite(index):
     w, h = read("BB", symbols["spr_frames"] + 12 * index)
-    table = base + read("I", base + index * 4)[0]
-    address = read("I", table)[0]
-    start = base + (address & 0x7fffffff)
-    pixels = decode(rom, start) if address >> 31 else memoryview(rom)[start:]
+    cols, pixels = view(memoryview(rom)[base:], index, w)
     out = Image.new("RGBA", (w, h))
-    for x in range(w):
-        off, lo, hi = read("HBB", table + 4 + 4 * x)
+    for x, (off, lo, hi) in enumerate(cols):
         for y in range(lo, hi):
             pixel = pixels[off + y - lo]
             if pixel:

@@ -420,13 +420,13 @@ static void map_fill(int step, int tx0, int ya, int yb, int qa, int qb)
     if (ya < 0) ya = 0; if (yb > 160) yb = 160; if (qa < 0) qa = 0; if (qb > MAP_PX / 2) qb = MAP_PX / 2;
     if (ya >= yb || qa >= qb) return;
 #ifdef NEWMAP
-    /* per screen column: the texel's byte offset in a radar row and which nibble (0 or 8 = shift into
+    /* per screen column: the texel's column and which nibble (0 or 8 = shift into
        map_lutw); the columns on the map form one run xa..xb-1, the rest are sea */
     EWRAM_BSS static u16 coff[MAP_PX]; EWRAM_BSS static u8 csh[MAP_PX];
     int xa = MAP_PX, xb = 0;
     for (int x = 2 * qa, tx = tx0 + 2 * qa * step; x < 2 * qb; x++, tx += step) {
         int u = tx >> 16;
-        if ((unsigned)u < NM_RADAR_W) { coff[x] = (u16)(u >> 1); csh[x] = (u8)((u & 1) << 3); if (x < xa) xa = x; xb = x + 1; }
+        if ((unsigned)u < NM_RADAR_W) { coff[x] = (u16)u; csh[x] = (u8)((u & 1) << 3); if (x < xa) xa = x; xb = x + 1; }
     }
     const int sea = map_lut[3];
     const u16 seaw = (u16)(sea * 0x0101);
@@ -441,14 +441,16 @@ static void map_fill(int step, int tx0, int ya, int yb, int qa, int qb)
             for (int x = qa; x < qb; x++) d[x] = seaw;
             continue;
         }
-        const u8 *row = nm_radar_pixels + ty * (NM_RADAR_W / 2);
+        const u16 *row = nm_radar_index + (ty >> 3) * NM_RADAR_T;
+        const u8 *tl = (const u8 *)(nm_radar_tiles + (ty & 7));   /* this texel row of every tile */
         const u16 *lw = map_lutw;
-#define MAPC(c) ((c) >= xa && (c) < xb ? (lw[row[coff[c]]] >> csh[c]) & 255 : sea)
+#define MAPB(u) tl[row[(u) >> 3] * 32 + (((u) >> 1) & 3)]
+#define MAPC(c) ((c) >= xa && (c) < xb ? (lw[MAPB(coff[c])] >> csh[c]) & 255 : sea)
         for (int x = qa; x < pa; x++) d[x] = (u16)(MAPC(2 * x) | (MAPC(2 * x + 1) << 8));   /* west edge */
         {   const u16 *co = coff + 2 * pa; const u8 *cs = csh + 2 * pa;
             u16 *dd = d + pa, *de = d + pb;
             while (dd < de) {
-                unsigned c0 = (lw[row[co[0]]] >> cs[0]) & 255, c1 = (lw[row[co[1]]] >> cs[1]) & 255;
+                unsigned c0 = (lw[MAPB(co[0])] >> cs[0]) & 255, c1 = (lw[MAPB(co[1])] >> cs[1]) & 255;
                 *dd++ = (u16)(c0 | (c1 << 8));
                 co += 2; cs += 2;
             }
@@ -620,17 +622,12 @@ static const char *const garage_names[CAR_NSETS] = {
    mirrored views. Centre the whole sprite and leave room for the shadow. */
 static void garage_car(int frame)
 {
-#ifdef HOST
-    extern u8 spr_pack[];
-#else
-    extern const u8 spr_pack[];
-#endif
     int id = frame & 0x7fff;
     const SprFrame *f = &spr_frames[id];
-    const u32 *cols = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[id]);
-    const u8 *pix = custom_pixels(id, g_hud.tune, cols[0]);
+    const u8 *pix;
+    const u32 *cols = car_pixels(id, g_hud.tune, &pix);
     for (int x = 0; x < f->w; x++) {
-        u32 span = cols[x+1];
+        u32 span = cols[x];
         int top = (span >> 16) & 255, end = span >> 24;
         int sx = (240-f->w)/2 + (frame & 0x8000 ? f->w-1-x : x);
         for (int y = top; y < end; y++) {
@@ -1160,9 +1157,29 @@ FAST_CODE(0) static void radar_compass(u32 *t, int c, int s)
 /* Built an eighth of the disc per frame (part 0..7; quarters before v2.16) from values latched at part 0, so the cost is
    spread evenly instead of landing on one frame; the finished picture is shown after part 3. */
 #ifdef NEWMAP
-_Static_assert(NM_RADAR_W == 1536 && NM_LEN_RADAR_PIXELS == 1536*768, "wallcol.s radar stride");
+_Static_assert(NM_RADAR_W == 1536 && NM_LEN_RADAR_INDEX == 192*192*2, "radar tiles");
 #ifndef HOST
-void radar_px_row(u32 *row, int radius, u32 u, u32 v, int sxx, int sxy, const u8 *map);
+void radar_px_row(u32 *row, int radius, u32 u, u32 v, int sxx, int sxy, const u8 *window);   /* u, v: texels << 25 */
+/* v2.37: the map tiles round you, unpacked: 128 x 128 texels that wrap round, so a move only brings in the
+   tiles along one edge. The disc needs 36 texels each way. Off the map is sea. */
+EWRAM_BSS static u32 radar_win[128][16];
+EWRAM_BSS static u16 radar_tag[16][16];                       /* which tile a place holds, 0 = none yet */
+static __attribute__((noinline, section(".romcode"))) void radar_window(int mx, int my)
+{
+    static int at = -1;
+    int x0 = (mx - 36) >> 3, y0 = (my - 36) >> 3, key = ((y0 + 32) << 10) | (x0 + 32);
+    if (key == at) return;
+    at = key;
+    for (int y = y0; y <= y0 + 10; y++) for (int x = x0; x <= x0 + 10; x++) {
+        u16 *tag = &radar_tag[y & 15][x & 15];
+        int id = ((y + 16) << 8) | (x + 16);
+        if (*tag == id) continue;
+        *tag = (u16)id;
+        const u32 *s = (unsigned)x < NM_RADAR_T && (unsigned)y < NM_RADAR_T ? nm_radar_tiles + nm_radar_index[y * NM_RADAR_T + x] * 8 : 0;
+        u32 *d = &radar_win[(y & 15) * 8][(x & 15)];
+        for (int k = 0; k < 8; k++, d += 16) *d = s ? s[k] : 0x33333333u;
+    }
+}
 #endif
 #endif
 FAST_CODE(0) __attribute__((minsize)) void radar_build(u32 *t, int part)
@@ -1180,6 +1197,9 @@ FAST_CODE(0) __attribute__((minsize)) void radar_build(u32 *t, int part)
         px0 = g_hud.px; py0 = g_hud.py;
         /* minimap texel coordinates in 16.16, stepped incrementally */
         ox = (px0 - MM_ORIGIN) << 11; oy = (py0 - MM_ORIGIN) << 11;   /* units/32 << 16 */
+#if defined(NEWMAP) && !defined(HOST)
+        radar_window(px0 >> 5, py0 >> 5);
+#endif
     }
     const int sxx = (SCALE * s) >> 3, sxy = -(SCALE * c) >> 3;     /* per +x radar px (>>14, <<11) */
     const int syx = -(SCALE * c) >> 3, syy = -(SCALE * s) >> 3;    /* per +y radar px */
@@ -1192,13 +1212,8 @@ FAST_CODE(0) __attribute__((minsize)) void radar_build(u32 *t, int part)
         if (xi < 0) continue;
         u32 u = ox + y * syx - xi * sxx, v = oy + y * syy - xi * sxy;
 #if defined(NEWMAP) && !defined(HOST)
-        /* Linear span, including both endpoints. */
-        if ((u >> 16) < MM_W && (v >> 16) < MM_W &&
-            ((u + 2*xi*sxx) >> 16) < MM_W && ((v + 2*xi*sxy) >> 16) < MM_W) {
-            radar_px_row(trow, xi, u, v, sxx, sxy, nm_radar_pixels);
-            continue;
-        }
-#endif
+        radar_px_row(trow, xi, u << 9, v << 9, sxx << 9, sxy << 9, (const u8 *)radar_win);
+#else
         for (int x = 32-xi; x <= 32+xi; x++, u += sxx, v += sxy) {
             unsigned mx = u >> 16, my = v >> 16;
             u32 color = 3;
@@ -1209,6 +1224,7 @@ FAST_CODE(0) __attribute__((minsize)) void radar_build(u32 *t, int part)
 #endif
             trow[(x>>3)*8] |= color << ((x&7)*4);
         }
+#endif
     }
     if (part != 7) return;
     radar_compass(t, c, s);

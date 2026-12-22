@@ -1514,7 +1514,8 @@ def clean_roads(verbose=True):
 
 def nav_routes(nb, ne, eb):
     """v2.27, police routing: for every pair of junctions, which link (its place in the first junction's list) starts
-    the quickest way to the other: 4 bits each, row = from, column = to, low nibble first; 15 = no way."""
+    the quickest way to the other. A row (from) is runs over the target junctions, a byte each: link << 4 | length - 1,
+    link 15 = no way. Returns the rows' offsets (u16) and the runs."""
     import struct, heapq
     nodes = [struct.unpack_from('<HHHBB', nb, 8 * i) for i in range(len(nb) // 8)]
     links = struct.unpack('<%dH' % (len(ne) // 2), ne)
@@ -1537,8 +1538,15 @@ def nav_routes(nb, ne, eb):
             if i != d and nbr[i]:
                 w, k = min((w + dist[j], k) for j, w, k in nbr[i])
                 if w < 1e9: nxt[i][d] = k
-    flat = [v for row in nxt for v in row] + [0]
-    return bytes(flat[2 * i] | flat[2 * i + 1] << 4 for i in range(len(flat) // 2))
+    start, runs = [], bytearray()
+    for row in nxt:
+        start.append(len(runs)); j = 0
+        while j < N:
+            n = 1
+            while n < 16 and j + n < N and row[j + n] == row[j]: n += 1
+            runs.append(row[j] << 4 | n - 1); j += n
+    assert len(runs) < 65536
+    return struct.pack('<%dH' % N, *start), bytes(runs)
 
 def nav_pack(nodes, edges, adj, segref):
     import struct
@@ -1552,7 +1560,8 @@ def nav_pack(nodes, edges, adj, segref):
         for x, y in P: pb += struct.pack('<HH', int(round(x * U)), int(round(y * U)))
         npts += len(P)
     sr = b''.join(struct.pack('<HH', e, i) for e, i in segref)
-    return [('nav_nodes', bytes(nb)), ('nav_nedges', bytes(ne)), ('nav_edges', bytes(eb)), ('nav_pts', bytes(pb)), ('nav_segref', sr), ('nav_next', nav_routes(bytes(nb), bytes(ne), bytes(eb)))], \
+    nstart, nruns = nav_routes(bytes(nb), bytes(ne), bytes(eb))
+    return [('nav_nodes', bytes(nb)), ('nav_nedges', bytes(ne)), ('nav_edges', bytes(eb)), ('nav_pts', bytes(pb)), ('nav_segref', sr), ('nav_nstart', nstart), ('nav_next', nruns)], \
            dict(nav_nodes=len(nodes), nav_edges=len(edges), nav_pts=npts)
 
 def collision_grid(chunks, table, side, buildings):
@@ -1848,14 +1857,17 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
     lb = b''.join(struct.pack('<HHhH', int(round(x * U)), int(round(y * U)), int(round(hd / (2 * math.pi) * 4096)) & 4095, 0) for x, y, hd in lflat)
     fflat, fstart = bucket(furn, lambda f: (f[0], f[1]))
     fb = b''.join(struct.pack('<HHhH', int(round(x * U)), int(round(y * U)), int(round(hd / (2 * math.pi) * 4096)) & 4095, k) for x, y, hd, k in fflat)
-    # Packed pairs in scanline order. A rotated sample now needs one
-    # ROM access, even when a row straddles several map districts.
+    # 8 x 8 texel tiles, each stored once, and a u16 tile number per 16 m square (v2.37: a quarter of the size).
+    # hud.c keeps the tiles round the player in a small window in RAM and samples the radar from there.
     assert radar.max() < 16 and radar.shape == (1536,1536)
-    radar_px = (radar[:, ::2] | (radar[:, 1::2] << 4)).astype(np.uint8).tobytes()
+    px = (radar[:, ::2] | (radar[:, 1::2] << 4)).astype(np.uint8)
+    radar_tiles, radar_index = np.unique(px.reshape(192, 8, 192, 4).transpose(0, 2, 1, 3).reshape(-1, 32), axis=0, return_inverse=True)
+    assert len(radar_tiles) < 65536
+    radar_index = radar_index.reshape(-1).astype('<u2')
     shb = b''.join(struct.pack('<HHbbBB', int(round(x * U)), int(round(y * U)), int(round(ex * U)), int(round(ey * U)), t, 0) for x, y, ex, ey, t in shops)
     secs = [('chunk_tab', ct), ('chunk_rec', bytes(cb)), ('ground_index', ground_index), ('ground_data', ground_data), ('seg_refs', bytes(refs)), ('segs', bytes(sb)), ('seg_x', segx), ('zvar', zvar),
             ('bld_start', bstart), ('blds', bytes(bb)), ('tree_start', tstart), ('trees', tb), ('tree_kind', tk),
-            ('lamp_start', lstart), ('lamps', lb), ('hmap', HC.tobytes()), ('radar_pixels', radar_px), ('shops', shb), ('dist_chunk', dist[0]), ('tower_start', wstart), ('towers', bytes(wb))] + list(navsecs)
+            ('lamp_start', lstart), ('lamps', lb), ('hmap', HC.tobytes()), ('radar_index', radar_index.tobytes()), ('radar_tiles', radar_tiles.tobytes()), ('shops', shb), ('dist_chunk', dist[0]), ('tower_start', wstart), ('towers', bytes(wb))] + list(navsecs)
     secs += [('furn_start', fstart), ('furn', fb)]
     secs.append(('collision', collision_grid(chunks, table, side, bb)))
     HDR = 8 + 8 * len(secs)

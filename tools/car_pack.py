@@ -1,12 +1,67 @@
-"""Lossless frame compression for the fleet. High bit marks packed strips."""
+"""Lossless frame compression for the fleet.
+
+A packed view (v2.37) is one word, the offset of its stream with the high bit set. The stream: u16 pixel
+count; per column a byte (top - last top + 8) << 4 | (end - last end + 8), or 0xF0 and the new top and end;
+then the pixels. The columns' pixels follow each other, so their offsets need no storing. Other views keep
+their column table and pixels as they are, to be drawn straight from ROM.
+"""
 import ctypes
+import os
 import struct
 import subprocess
 
 
-def decode(data, pos):
-    length = struct.unpack_from("<H", data, pos)[0]
-    pos += 2
+PACKED = int(os.environ.get("CAR_PACKED", "66"))
+
+
+def packed(frame):
+    """The two near levels (33 views each). Farther views stay readable in place: there are many of them on the
+    street, and unpacking those too cost frame rate (83: 1 MB smaller, 27.14 to 27.09 fps; 100: 26.79)."""
+    return frame % 100 < PACKED
+
+
+def pack_columns(spans):
+    out = bytearray()
+    t0 = e0 = 0
+    for t, e in spans:
+        if -8 <= t - t0 < 7 and -8 <= e - e0 < 8:
+            out.append((t - t0 + 8) << 4 | (e - e0 + 8))
+        else:
+            out += bytes((0xF0, t, e))
+        t0, e0 = t, e
+    return out
+
+
+def unpack_columns(data, pos, w):
+    """[(offset, top, end)] and where the pixels' codes start"""
+    out, t, e, rel = [], 0, 0, 0
+    for _ in range(w):
+        c = data[pos]
+        pos += 1
+        if c < 0xF0:
+            t += (c >> 4) - 8
+            e += (c & 15) - 8
+        else:
+            t, e = data[pos : pos + 2]
+            pos += 2
+        out.append((rel, t, e))
+        rel += max(e - t, 0)
+    return out, pos
+
+
+def view(data, frame, w):
+    """a car view's columns [(offset, top, end)] and pixels, from the finished pack"""
+    table, = struct.unpack_from("<I", data, 4 * frame)
+    start, = struct.unpack_from("<I", data, table)
+    if start >> 31:
+        start &= 0x7FFFFFFF
+        cols, pos = unpack_columns(data, start + 2, w)
+        return cols, bytes(decode(data, pos, struct.unpack_from("<H", data, start)[0]))
+    cols = list(struct.iter_unpack("<HBB", data[table + 4 : table + 4 + 4 * w]))
+    return cols, data[start : start + max(r + e - t for r, t, e in cols)]
+
+
+def decode(data, pos, length):
     pixels = bytearray()
     while len(pixels) < length:
         code = data[pos]
@@ -23,8 +78,15 @@ def decode(data, pos):
     return pixels
 
 
+def starts(spans):
+    rel = 0
+    for _, t, e in spans:
+        yield rel
+        rel += max(e - t, 0)
+
+
 def repack(pack, count, cars):
-    """Pack the near, slanted views of the cars (frames 0..cars-1); the rest is stored as it is."""
+    """Pack the near views of the cars (frames 0..cars-1); the rest is stored as it is."""
     subprocess.run(["cc", "-O3", "-shared", "-fPIC", "tools/car_pack.c",
                     "-o", "build/car_pack.so"], check=True)
     encode = ctypes.CDLL("./build/car_pack.so").encode
@@ -53,17 +115,17 @@ def repack(pack, count, cars):
         raw = bytes(pack[start:stop])
         assert 0 < len(raw) <= 15000
         size = encode(raw, len(raw), buf)
-        compressed = struct.pack("<H", len(raw)) + buf[:size]
-        assert decode(compressed, 0) == raw, i
-        # Keep every distant sprite and common near straight/rear turns
-        # directly addressable in ROM to avoid decode time on the road.
-        pose = i % 100
-        flag = 1 << 31 if 5 <= pose < 31 or 38 <= pose < 63 else 0
-        if flag:
-            saved += len(raw) - len(compressed)
+        assert decode(buf[:size], 0, len(raw)) == raw, i
         struct.pack_into("<I", dst, 4 * i, len(dst))
-        dst.extend(struct.pack("<I", (len(dst) + 4 + len(cols)) | flag) + cols)
-        dst.extend(compressed if flag else raw)
+        if packed(i):
+            spans = list(struct.iter_unpack("<HBB", cols))
+            stream = struct.pack("<H", len(raw)) + pack_columns([(t, e) for _, t, e in spans])
+            assert unpack_columns(stream, 2, len(spans)) == ([(r if e > t else r0, t, e) for (r, t, e), r0 in
+                                                            zip(spans, starts(spans))], len(stream)), i
+            dst.extend(struct.pack("<I", (len(dst) + 4) | 1 << 31) + stream + buf[:size])
+            saved += len(raw) + len(cols) - len(stream) - size
+        else:
+            dst.extend(struct.pack("<I", len(dst) + 4 + len(cols)) + cols + raw)
         dst.extend(bytes(-len(dst) % 4))
     dst.extend(bytes(8))                                      # the sprite loops may read just past a column
     print("Lossless car strips saved", saved, "bytes")

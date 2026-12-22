@@ -63,7 +63,7 @@ typedef struct {
 
 /* A sprite to draw: world ground position + frame index into spr_frames */
 typedef struct { int x, y; u16 frame; s16 h; u16 mods; } Sprite;   /* h: absolute height of the sprite's base (units) */
-const u8 *custom_pixels(int id, unsigned mods, u32 offset);
+const u32 *car_pixels(int id, unsigned mods, const u8 **pix);
 int car_view(int i, int frame, unsigned mods);        /* the view of car i to draw while the wanted one is unpacked (v2.36) */
 int car_unpack(int n);                                /* spare time: n more pixels of it */
 void car_frame_begin(void);                           /* once a frame, before car_view */
