@@ -77,6 +77,10 @@ def share(header, source, dest):
     for name, first in re.findall(r'#define (PED_[A-Z_]+) (\d+)', h):
         if int(first) >= cars:
             packed.update(range(int(first) + down, int(first) + block))
+    # So are the three story characters' near pictures: they are never in a crowd (v2.41). Not the player: he is
+    # shown at this size while running, and unpacking every step cost 0.6 fps on foot.
+    for name in ('PED_BOHDAN', 'PED_DEE', 'PED_MARTA'):
+        packed.update(range(constant(name), constant(name) + block))
     entry = [None]*count                    # columns [(pixels, top, bottom)] of each frame
     for j in range(cars,count):
         end = tables[j+1] if j+1<count else bases[0]

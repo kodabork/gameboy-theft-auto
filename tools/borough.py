@@ -12,7 +12,7 @@ import car_pack
 import chase_views
 import fleet
 import sprite_lods
-from pack_masks import compress
+import pack_masks
 from share_columns import compact
 
 folder = Path("art/borough")
@@ -129,7 +129,7 @@ def store(frame, number):
     h, w = img.shape
     assert h <= 255 and w <= 255 and max(-x0, x0 + w) * upx <= 60 * 256
     cols = bytearray()
-    runs = bytearray()
+    mask = bytearray()
     # Equal and overlapping columns (pixel and material alike) are stored once, except in the packed views
     # (car_pack.py): there the packing finds them, and the columns simply follow each other.
     spans = []
@@ -150,25 +150,20 @@ def store(frame, number):
             cols.extend(struct.pack("<HBB", offset[pair] if e > t else 0, t, e))
     pixels = blob[::2]
     # The garage paints tags 1 to 3 alike, and leaves transparent pixels and the shadow alone whatever their
-    # tag: those carry on the tag before them (v2.37), which makes the runs longer.
+    # tag: those carry on the tag before them (v2.37).
     last = 0
     for colour, tag in zip(pixels, blob[1::2]):
         tag = TAGS[tag]
         if colour in (0, 223):
             tag = last
         last = tag
-        if runs and runs[-1] >> 5 == tag and runs[-1] & 31 != 31:
-            runs[-1] += 1
-        else:
-            runs.append(tag << 5)
-    assert len(runs) <= 2048 and len(pixels) < 32000
+        mask.append(tag)
+    assert len(pixels) < 32000
     table = len(pack)
     pack.extend(struct.pack("<I", table + 4 + 4 * w) + cols + pixels + bytes(8))
     pack.extend(bytes(-len(pack) % 4))
-    mask = len(mods)
-    mods.extend(struct.pack("<HH", len(runs), 0) + compress(runs))
-    mods.extend(bytes(len(mods) % 2))
-    return table, mask, "  {%d,%d,%d,%d,%d,0}," % (w, h, x0, y0, upx)
+    masks.append((pixels, bytes(mask)))
+    return table, "  {%d,%d,%d,%d,%d,0}," % (w, h, x0, y0, upx)
 
 
 def paint_ramps(rgb):
@@ -223,7 +218,7 @@ if __name__ == "__main__":
         struct.pack_into("<I", pack, t + shift, struct.unpack_from("<I", given, t)[0] + shift)
     struct.pack_into(f"<{len(tables)}I", pack, 4 * cars, *[t + shift for t in tables])
     pack.extend(bytes(-len(pack) % 4))
-    mods = bytearray(4 * cars) + paint_ramps(pal[:-1] * 8)
+    mods, masks = bytearray(4 * cars) + paint_ramps(pal[:-1] * 8), []
 
     lamp = json.loads((folder / "lamps.json").read_text()) if (folder / "lamps.json").exists() else {}
     desc, dims, lamps, names, handling, ids = [], [], [], [], [], []
@@ -232,9 +227,8 @@ if __name__ == "__main__":
         with np.load(where) as atlas:
             for level, angles in enumerate(fleet.CAR_ANGLES):
                 for i in range(angles // 2 + 1):
-                    table, mask, line = store(view(atlas, level, i, num, length), len(desc))
+                    table, line = store(view(atlas, level, i, num, length), len(desc))
                     struct.pack_into("<I", pack, 4 * len(desc), table)
-                    struct.pack_into("<I", mods, 4 * len(desc), mask)
                     desc.append(line)
 
     for slot in slots:
@@ -268,6 +262,22 @@ if __name__ == "__main__":
         )
         add(model["id"], L, folder / f"{model['id']}.npz")
     assert len(desc) == cars
+    # the garage's masks: a table of guesses per car after the ramps, then the views
+    sets = [pack_masks.pack(masks[i : i + 100]) for i in range(0, cars, 100)]
+    for table, _ in sets:
+        mods.extend(table)
+    for i, stream in enumerate(m for _, streams in sets for m in streams):
+        mods.extend(bytes(len(mods) % 2))
+        # build.sh's crash guard refuses any aligned word 0x04000800: a view that spells it by chance moves 2 bytes
+        for shift in 0, 2:
+            data = bytes((len(mods) + shift) % 4) + stream
+            if not any(data[k : k + 4] == b"\x00\x08\x00\x04" for k in range(0, len(data), 4)):
+                break
+        else:
+            raise SystemExit("mask %d spells the EWRAM timing register either way" % i)
+        mods.extend(bytes(shift))
+        struct.pack_into("<I", mods, 4 * i, len(mods))
+        mods.extend(stream)
     lines = src.splitlines()
     assert lines[2].startswith("const SprFrame spr_frames")
     lines[3:3903] = desc

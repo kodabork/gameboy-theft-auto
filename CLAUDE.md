@@ -488,11 +488,20 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
 - Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
 
+## Under 30 MB (v2.41, owner: "we need to compress more. Let's try and be under 30mb")
+- 30,941,120 -> about 29.57 MB, lossless (all 22,204 pictures compared, 1,280 frames identical). **The owner's limit is now 30,000,000 bytes** (fixrom.py); about 0.43 MB is free.
+- **Garage masks** (`pack_masks.py`, `car_tune`): 2.20 -> 1.33 MB. A pixel's material is guessed from its colour and the material above it (120 bytes a car); a view stores only the wrong guesses. `step` (EWRAM, 2 KB, the old unpacking buffer) joins guess and paint ramp in one lookup, rebuilt when the car or its paint changes. Old and new code compared on 324,300 view and paint combinations. A painted car drives as fast as before (26.39 -> 26.37 fps).
+  Mask bytes can spell 0x04000800 by chance and trip build.sh's crash guard; borough.py then moves that view by 2 bytes. Never loosen the guard for it.
+- **Story characters'** near pictures are packed (share_columns.py) and their next step is unpacked ahead (`fine_shown`). Their far pictures are not: little to gain, and Marta walks near the start of every new game.
+- **Not packed: the player's normal-size set.** He is shown at it while running: -0.6 fps on foot for 0.14 MB.
+- Speed v2.40 -> v2.41: random walks 29.91 -> 29.86, random drives 26.95 -> 26.92 fps.
+- What is left: sprites 21.3 MB (close cars 8.8, people and props 5.2, finer people 3.0, far cars 2.8), map 2.5, wall textures 1.9, masks 1.3.
+
 ## Finer passers-by, packed (v2.40, owner: "compress and implement LOD scaling. Don't compromise on visuals or go over 31mb")
 - `near_sprites.py` `people()` renders the 12 outfits' idle, walk, run and aim pictures (3,996) at 0.022 m/px into `build/base/near_people.npz` (4 minutes on 4 cores the first time, then cached; needs the MakeHuman files). Not finer: people lying or tumbling.
 - They are packed with the close cars' codec (`car_pack.stream`, checked by unpacking) and unpacked into `car_arena` by `car_pixels`: 7.8 -> 3.1 MB. `fine_shown` notes who was drawn, `fine_ahead` (called from `idle_work`) unpacks the next step of the walk in waiting time. A close car's job has priority. `SPR_FINE_PEOPLE` / `SPR_RECORDS` in assets.h: 37 poses x 9 views x 12 people, contiguous.
 - Also packed: `PED_DOWN`..`PED_BLOCK` of every set and the near wreck views (share_columns.py; `check_columns.py` compares all with the source). build/base/sprpack.bin 7.36 -> 5.73 MB.
-- ROM 30.94 MB; the cap in fixrom.py is 31,000,000 (owner's limit), so new art needs new savings first. Next candidate: finer level-2 cars (22% of their area on foot is stretched over 1.3x), about 1 MB; packing the far car levels would pay for it at a small fps cost.
+- ROM 30.94 MB; the cap was 31,000,000 (30,000,000 since v2.41), so new art needs new savings first. Next candidate: finer level-2 cars (22% of their area on foot is stretched over 1.3x), about 1 MB; packing the far car levels would pay for it at a small fps cost.
 - Speed v2.39 -> v2.40: six random walks 29.98 -> 29.91 fps, random drives 27.01 -> 26.95. Near people stretched over 1.3x on foot: 35% -> 13% (the rest is mostly poses without finer art).
 
 ## Sizes for every sprite (v2.39, owner: "Continue on LOD scaling across all assets")

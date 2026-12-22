@@ -1894,35 +1894,36 @@ CAR_ROM static int car_alloc(u32 key, unsigned need)
 CAR_ROM static void car_tune(u8 *pixels, const u8 *src, int id, unsigned mods)
 {
     const u8 *ramps = mod_data + CAR_NSETS*CAR_SET_FRAMES*4;
-    const u16 *meta = (const u16 *)(mod_data + ((const u32 *)mod_data)[id]);
-    /* Unpack only on a cosmetic cache miss. Distance copies may overlap. */
-    EWRAM_BSS static u8 decoded[2048];
-    const u8 *encoded = (const u8 *)(meta + 2 + meta[1]);
-    const u8 *runs = decoded, *end = decoded + meta[0];
-    u8 *write = decoded;
-    while (write < end) {
-        unsigned code = *encoded++;
-        if (code < 192) *write++ = code;
-        else {
-            const u8 *ref = write - (1 + *encoded++);
-            unsigned n = code - 192 + 3;
-            do { *write++ = *ref++; } while (--n);
+    /* tools/pack_masks.py: a pixel's material (bare, paint, hub, rim) is guessed from its colour and the material
+       above it; the view's codes say where the guess is wrong */
+    const u8 *guess = ramps + 11*256 + id / CAR_SET_FRAMES * 120 - 104;
+    const u16 *view = (const u16 *)(mod_data + ((const u32 *)mod_data)[id]);
+    const u8 *code = (const u8 *)(view + 1), *end = code + view[0];
+    const int paint = mods & 15, wheels = (mods >> 4) & 3;
+    const u8 *lut[4] = {0, paint ? ramps + (paint-1)*256 : 0, wheels ? ramps + 4*256 : 0, wheels ? ramps + (7+wheels)*256 : 0};
+    /* [material above << 8 | colour]: the pixel to write | its material << 8. Kept while the car and its paint stay. */
+    EWRAM_BSS static u16 step[1024], step_key;
+    const u16 key = (u16)((id / CAR_SET_FRAMES + 1) << 6 | (mods & 63));
+    if (step_key != key) {
+        step_key = key;
+        for (unsigned m = 0; m < 4; m++) {
+            step[m << 8] = (u16)(m << 8);
+            for (unsigned c = 104; c < 224; c++) {
+                unsigned now = (unsigned)guess[c] >> 2*m & 3;
+                step[m << 8 | c] = (u16)(now << 8 | (lut[now] ? lut[now][c] : c));
+            }
         }
     }
-    int paint = mods & 15, wheels = (mods >> 4) & 3;
-    const u8 *base = paint ? ramps + (paint-1)*256 : 0;
-    const u8 *dark = ramps + 4*256;
-    const u8 *lut[6] = {0,base,base,base,0,0};
-    if (wheels) {
-        lut[4] = dark;
-        lut[5] = ramps + (7+wheels)*256;
-    }
     u8 *dst = pixels;
-    while (runs < end) {
-        unsigned run = *runs++, n = (run & 31)+1;
-        const u8 *map = lut[run >> 5];
-        if (map) { do { *dst++ = map[*src++]; } while (--n); }
-        else { do { *dst++ = *src++; } while (--n); }
+    unsigned v = 0;
+    while (code < end) {
+        unsigned c = *code++, n = c & 63;
+        for (; n; n--) { v = step[(v & 0x300) | *src++]; *dst++ = (u8)v; }
+        if (c < 192) {
+            unsigned px = *src++, now = ((unsigned)guess[px] >> (v >> 8) * 2 & 3) ^ (1 + (c >> 6));
+            v = now << 8;
+            *dst++ = lut[now] ? lut[now][px] : px;
+        }
     }
 }
 static inline unsigned car_need(int id, u32 offset, const u8 *src)
@@ -1948,7 +1949,7 @@ CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix)
     if (id >= CAR_NSETS * CAR_SET_FRAMES) mods = 0;               /* people and wrecks (v2.40): packed, never tuned */
     if (!mods && !(offset >> 31)) return cent;
     unsigned key = ((id+1) << 8) | mods;
-    if (id >= SPR_FINE_PEOPLE) { fine_shown(id); while (car_job.key == key) car_unpack(32000); }
+    if (id >= SPR_FINE_PEOPLE || (id >= PED_BOHDAN && id < PED_WOMAN_A)) { fine_shown(id); while (car_job.key == key) car_unpack(32000); }
     int slot = car_find(key);
     if (slot >= 0) {
         const u8 *at = car_arena + car_slot[slot].at;
@@ -1986,6 +1987,7 @@ CAR_ROM static void car_start(int id, unsigned mods)
         car_job.s.src = src;
     }
 }
+_Static_assert(PED_WOMAN_A == PED_BOHDAN + 6 * PED_BLOCK, "story characters");
 /* People beside the camera (v2.40): their finest pictures are packed. A walker shows a new one about every second
    frame, so the next step's is unpacked ahead, in time spent waiting for the screen. */
 EWRAM_BSS static u16 fine_next[4];
@@ -1993,7 +1995,8 @@ EWRAM_BSS static u8 fine_n;                         /* people drawn from packed 
 CAR_ROM static void fine_shown(int id)
 {
     int i = id - SPR_FINE_PEOPLE;
-    if ((unsigned)i >= SPR_RECORDS - SPR_FINE_PEOPLE || fine_n >= 4) return;
+    if (i < 0) i = (id - PED_BOHDAN) % (2 * PED_BLOCK);    /* a story character (tools/share_columns.py) */
+    if ((i >= PED_DOWN && id < SPR_FINE_PEOPLE) || fine_n >= 4) return;
     int k = i % 37, step = k < PED_IDLE || k >= PED_IDLE + 2 * PED_CYCLE ? 0 : ((k - PED_IDLE) & (PED_CYCLE - 1)) == PED_CYCLE - 1 ? 1 - PED_CYCLE : 1;
     if (step) fine_next[fine_n++] = (u16)(id + step);
 }
