@@ -344,6 +344,18 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v2.36
+- **Steadier 30 fps.** On the two standard test drives, frames that miss 30 fps fell from 155 to 62 and from 80 to 28
+  (of about 600 each): 26.4 -> 28.3 and 27.8 -> 29.0 fps, with about half as many breaks in the rhythm. Over six
+  random drives with police and crashes: 26.4 -> 27.2 fps. Heavy chases between tall buildings still dip to about 25.
+- **No more stutter when a car turns right next to you.** The game used to stop for up to a frame and a half to
+  unpack each new view of a close car. It now does that a little at a time.
+- **No hitch when you come to a stop.**
+- **Smarter use of waiting time:** people, cats and the list of nearby buildings are worked out while the game waits for
+  the screen.
+- Nothing was removed: same draw distance, people, cars and detail. The one picture change is a few dozen pixels a
+  frame of smoothing at the edges of street lines and kerbs.
+
 ## What's new in v2.35
 - **The streets are furnished.** Traffic lights on the avenues, fire hydrants, trash cans, blue mailboxes, newspaper
   boxes, benches, flower planters, utility boxes and trash bags, about 8,200 pieces in all. They had been missing

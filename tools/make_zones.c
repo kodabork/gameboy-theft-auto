@@ -51,7 +51,7 @@ int main(int argc, char **argv)
             /* the shadow's own edges sample every pixel, like the edges nmzones.h flags (bit 7) */
             if (!un && ln) {
                 u8 *t = out + pos + half;
-                int w = ln >= 2 ? NM_DW : 1;
+                int w = ln >= 2 ? NM_DWS : 1;
                 for (int e = 0; e < 2; e++) {
                     int b = (e ? hi : lo) * 2 * scale;
                     if (b - w < -half || b + w > half) continue;

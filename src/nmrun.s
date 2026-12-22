@@ -357,9 +357,9 @@ nm_run_wide:
     bic     r12, r12, #0x8000
     bic     r12, r12, #0x80
     mov     r2, r0, lsr #1
-    ldr     r3, [sp, #8+RS_B]
-    ldr     r6, [sp, #8+RS_A]
-    mla     r6, r3, r2, r6
+    add     r3, sp, #8+RS_A
+    ldmia   r3, {r3, r6}                @ RS_A, RS_B
+    mla     r6, r2, r6, r3
     add     r6, r6, r7                  @ lat of the row below
     sub     r3, r6, r8, asr #2
     ldrb    r3, [r9, r3, asr #15]

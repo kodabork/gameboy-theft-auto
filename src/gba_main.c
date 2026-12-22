@@ -81,8 +81,9 @@ EWRAM_BSS static int rad_next;                /* first part of this round still 
 EWRAM_BSS static u32 rad_ln[2];               /* scanlines a part took: parts 0..6, part 7 */
 static int idle_work(void)
 {
-    if (rad_next >= 7 || !fb_city) return 0;
+    if (!fb_city) return 0;
     if (vbl_n - flip_vbl + 1 >= flip_min) { int v = REG_VCOUNT; if (v < 160 && v > 148) return 0; }   /* the flip is near */
+    if (rad_next >= 7) return car_unpack(400);     /* a close car's next view */
     radar_build(radar_buf, rad_next++);
     return 1;
 }
@@ -109,6 +110,21 @@ ROM_CODE void fb_row_wait(int row)
 }
 #ifndef PACE_WIN
 #define PACE_WIN 20      /* frames looked back over */
+#endif
+#ifndef CROWD_ROOM
+#define CROWD_ROOM 0
+#endif
+#ifndef NEAR_ROOM
+#define NEAR_ROOM 20     /* scanlines to go to the flip for render_near_ahead */
+#endif
+#ifndef PACE_R
+#define PACE_R r_ln[0]   /* scanlines the drawing will take: as the last frame (v2.36: was the larger of the last two) */
+#endif
+#ifndef PACE_E
+#define PACE_E (e_ln[0] < e_ln[1] ? e_ln[0] : e_ln[1])
+#endif
+#ifndef PACE_MARGIN
+#define PACE_MARGIN -4   /* the prediction runs a little high: plan 30 fps when it misses by this little (v2.36) */
 #endif
 #ifndef PACE_LOCK
 #define PACE_LOCK 6      /* this many 20 fps frames among them: switch to the 2-3 rhythm (v2.17: 6, was 4) */
@@ -454,7 +470,7 @@ int main(void)
     int fixed_clock = (u16)(tm_b - tm_a) > 100;   /* a real timer moves at most 1 tick here */
     g_hud.dlg_all = (u8)fixed_clock;
     last = REG_TM2D;
-    u32 g_ln[2] = { 0, 0 }, r_ln[2] = { 0, 0 }, e_ln[2] = { 0, 0 }, t_wait = 0;
+    u32 crowd_ln = 0, g_ln[2] = { 0, 0 }, r_ln[2] = { 0, 0 }, e_ln[2] = { 0, 0 }, t_wait = 0;
     int pace_n = 2, city_prev = 0;
     int fps_acc = 0, fps_frames = 0, fps = 0, show_fps = 0;
     u16 prev = 0;
@@ -492,11 +508,17 @@ int main(void)
             u32 g = (g_ln[0] + g_ln[1]) >> 1;
             const int next = frame_n & 7;
             if (city_prev && (!next || rad_next <= next)) g += rad_ln[next == 7];   /* this frame builds a radar eighth */
-            u32 rr = r_ln[0] > r_ln[1] ? r_ln[0] : r_ln[1];
+            if (game_crowd_due()) {                    /* nobody waited last frame: people and cats move now */
+                u32 c0 = now_lines();
+                game_crowd();
+                crowd_ln = now_lines() - c0;
+                t_top += crowd_ln;
+            }
+            u32 rr = PACE_R;
             /* waiting for the flip, a frame still gets this much done before it (head start) */
-            u32 e = !city_prev ? 0 : e_ln[0] < e_ln[1] ? e_ln[0] : e_ln[1];
+            u32 e = !city_prev ? 0 : PACE_E;
             u32 start = t_top + g > tk - e ? t_top + g : tk - e;
-            u32 fin = start + rr + (rr >> 6) + 2;      /* 1.5% and 2 lines of margin */
+            u32 fin = start + rr + (PACE_MARGIN);
             int n = fin <= tk ? 1 : (int)((fin - tk + 227) / 228);
             int lo = city_prev ? 2 : 1;
             if (n < lo) n = lo;
@@ -604,6 +626,13 @@ int main(void)
         g_ln[1] = g_ln[0]; g_ln[0] = t_wait - t_top - rad_t;
         fb_idle = 0;
         fb_early = HEAD_START && !GROUND_LIGHTS && city && city_prev && sk == scene_last && fade_lv <= 0 && !(REG_DISPCNT & 0x6000);
+        /* The picture can't start yet (the page is on screen until the beam has passed the nearest wall's foot,
+           usually about row 120 of its last refresh): move the people and cats of the next update meanwhile. */
+        if (city && city_prev && flip_req && t_wait + CROWD_ROOM < (flip_vbl + flip_min) * 228) {
+            game_crowd(); crowd_ln = now_lines() - t_wait;
+            if (now_lines() + NEAR_ROOM < (flip_vbl + flip_min) * 228) render_near_ahead();
+            fb_idle = now_lines() - t_wait;
+        }
         if (!fb_early) fb_flip_wait();
         const int early = fb_early;
         {
@@ -681,7 +710,7 @@ int main(void)
                 e_ln[1] = e_ln[0]; e_ln[0] = e < 0 ? 0 : e > 100 ? 100 : (u32)e;
             }
         }
-        pace_work = g_ln[0] + r_ln[0];
+        pace_work = g_ln[0] + r_ln[0] + crowd_ln;
         flip_req = 1;
         unsigned line = REG_VCOUNT;
         if (line >= 161 && line <= 224 && flip_req && !flipped_this_blank && vbl_n - flip_vbl >= flip_min) {

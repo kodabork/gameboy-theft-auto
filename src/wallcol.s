@@ -450,3 +450,80 @@ radar_px_row:
     str     r7, [r0]
 5:  pop     {r4-r9, lr}
     bx      lr
+
+@ car_unpack_to(CarStream *cs, const u8 *stop): unpack a near car's pixels until dst reaches stop (v2.36).
+@ The C version and the format are in render.c. Pixels go to EWRAM (16-bit bus), so copies whose two ends are
+@ equally aligned move halfwords; an offset of 2 or more is then safe.
+    .section .iwram, "ax", %progbits
+    .arm
+    .align 2
+    .global car_unpack_to
+    .type car_unpack_to, %function
+car_unpack_to:
+    push    {r0, r4, r5}
+    mov     r2, r1                      @ stop
+    ldmia   r0, {r0, r1}                @ dst, src
+    b       .Lnext
+.Lone:
+    moveq   r3, #0                      @ 120: transparent
+    addne   r3, r3, #224                @ code + 104
+    strb    r3, [r0], #1
+.Lnext:
+    cmp     r0, r2
+    bhs     .Lout
+.Lcode:
+    ldrb    r3, [r1], #1
+    subs    r3, r3, #120
+    bls     .Lone
+    subs    r4, r3, #8
+    bhs     .Lcopy
+    ldrb    r12, [r0, #-1]              @ 121..127: the last colour 2..8 times more
+1:  strb    r12, [r0], #1
+    subs    r3, r3, #1
+    bpl     1b
+    b       .Lnext
+.Lcopy:
+    ldrb    r12, [r1], #1
+    and     r3, r4, #3
+    add     r12, r12, r3, lsl #8        @ distance - 1
+    mov     r4, r4, lsr #2
+    add     r4, r4, #3                  @ length 3..34
+    mvn     r12, r12
+    add     r12, r0, r12                @ from
+    eor     r3, r0, r12
+    tst     r3, #1
+    bne     3f
+    tst     r0, #1
+    ldrbne  r3, [r12], #1
+    strbne  r3, [r0], #1
+    subne   r4, r4, #1
+    subs    r4, r4, #4
+    blo     2f
+1:  ldrh    r3, [r12], #2
+    strh    r3, [r0], #2
+    ldrh    r3, [r12], #2
+    strh    r3, [r0], #2
+    subs    r4, r4, #4
+    bhs     1b
+2:  tst     r4, #2
+    ldrhne  r3, [r12], #2
+    strhne  r3, [r0], #2
+    tst     r4, #1
+    ldrbne  r3, [r12]
+    strbne  r3, [r0], #1
+    b       .Lnext
+3:  tst     r4, #1
+    ldrbne  r3, [r12], #1
+    strbne  r3, [r0], #1
+    bic     r4, r4, #1
+4:  ldrb    r3, [r12], #1
+    strb    r3, [r0], #1
+    ldrb    r3, [r12], #1
+    strb    r3, [r0], #1
+    subs    r4, r4, #2
+    bne     4b
+    b       .Lnext
+.Lout:
+    pop     {r3, r4, r5}
+    stmia   r3, {r0, r1}
+    bx      lr

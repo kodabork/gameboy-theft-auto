@@ -543,6 +543,13 @@ static void mix(s8 *out)
         s16 *o = acc;
         for (int b = 0; b < SAMPLES / 4; b++) {
             const int A = (ec >> 8) << 7, B = (eb >> 8) << 8, C = ebo >> 8, D = (et >> 8) << 9;
+            /* v2.36: most of a shot's life is only its tail, and three of the four parts are multiplied by nought */
+            if (!(A | B | C)) {
+                #pragma clang loop unroll(disable)
+                for (i = 4; i; i--) { lt += (noise() - lt) >> lpt; *o++ += (lt * D) >> 14; }
+                ph += f << 2;
+            } else
+            #pragma clang loop unroll(disable)
             for (i = 0; i < 4; i++) {
                 int n = noise();
                 lb += (n - lb) >> lpb; lt += (n - lt) >> lpt;

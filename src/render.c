@@ -618,37 +618,84 @@ _Static_assert(FARZ < 4096, "visk keys");   /* how far any building reaches from
 /* new map: convex quads from ROM, near to far; a face is drawn when the camera is on its outer side */
 /* the buildings in view, near to far, into vis */
 static int visible_count;
-static __attribute__((noinline)) int bld_list(void)
+/* Two steps (v2.36). near_list walks the map for every building that could come into view while the camera stays
+   within LIST_MOVE of here on each axis and turns less than about 5.4 degrees: that takes a few frames at speed,
+   and longer on foot. bld_list then makes the exact list from those every frame: the same buildings in the same
+   order as a full search. */
+#ifdef HOST
+#define NEAR_CODE __attribute__((noinline))
+#else
+#define NEAR_CODE __attribute__((section(".fast3"), target("thumb"), noinline))
+#endif
+enum { LIST_MOVE = 128, LIST_FAR = LIST_MOVE * 3 / 2, LIST_OFF = 182, LIST_W = 76 };   /* 182 = 128 * sqrt 2, rounded up */
+EWRAM_BSS static struct { int x, y, c, s, n; u16 id[MAX_BUILDINGS]; } nearby;
+NEAR_CODE static void near_list(void)
 {
     int nv = 0;
     visk[0] = 0;
-    const int cx = C->x, cy = C->y;
-    int bx0 = (cx - FARZ) >> 10, bx1 = (cx + FARZ) >> 10, by0 = (cy - FARZ) >> 10, by1 = (cy + FARZ) >> 10;
+    const int cx = C->x, cy = C->y, far = FARZ + LIST_FAR + 2;
+    int bx0 = (cx - far) >> 10, bx1 = (cx + far) >> 10, by0 = (cy - far) >> 10, by1 = (cy + far) >> 10;
     if (bx0 < 0) bx0 = 0; if (by0 < 0) by0 = 0; if (bx1 > NM_NC - 1) bx1 = NM_NC - 1; if (by1 > NM_NC - 1) by1 = NM_NC - 1;
-    /* chunks near to far (rows and columns from the camera's side), so most entries go in at the end;
-       the order itself does not depend on it: keys are distance << 20 | building index (unique) */
+    /* chunks near to far (rows and columns from the camera's side), so most entries go in at the end */
     const int dj = C->s >= 0 ? 1 : -1, di = C->c >= 0 ? 1 : -1;
     const int bjs = dj > 0 ? by0 : by1, bje = dj > 0 ? by1 + 1 : by0 - 1;
     const int bis = di > 0 ? bx0 : bx1, bie = di > 0 ? bx1 + 1 : bx0 - 1;
-    /* Inward normals for the two side planes, scaled down so the
+    /* Inward normals of a view LIST_W/FX = tan 41.4 degrees to each side (62/86: 35.8), scaled down so the
        full chunk range fits in signed 32-bit products. */
-    const int lx = (62*C->c + FX*C->s) >> 4, ly = (62*C->s - FX*C->c) >> 4;
-    const int rx = (62*C->c - FX*C->s) >> 4, ry = (62*C->s + FX*C->c) >> 4;
+    const int lx = (LIST_W*C->c + FX*C->s) >> 4, ly = (LIST_W*C->s - FX*C->c) >> 4;
+    const int rx = (LIST_W*C->c - FX*C->s) >> 4, ry = (LIST_W*C->s + FX*C->c) >> 4;
     for (int bj = bjs; bj != bje; bj += dj)
     for (int bi_ = bis; bi_ != bie; bi_ += di) {
     int i = nm_bstart[bj * NM_NC + bi_], ie = nm_bstart[bj * NM_NC + bi_ + 1];
     if (i == ie) continue;
     {   /* the whole chunk out of view? Its buildings all lie within cr of its centre (chunk_reach, render_init) */
-        int xm, zm; const int cr = chunk_reach[bj * NM_NC + bi_];
+        int xm, zm; const int cr = chunk_reach[bj * NM_NC + bi_] + LIST_OFF;
         to_cam((bi_ << 10) + 512, (bj << 10) + 512, &xm, &zm);
-        if (zm + cr < NEARZ) continue;
-        /* Plane distance varies by at most radius * |(86,62)|.
-           Round the norm up to 107. The radius includes camera
-           rounding and every corner of every building in the chunk. */
-        _Static_assert(FX == 86, "chunk plane bound");
-        if (__builtin_abs(xm)*FX > zm*62 + cr*107) continue;
+        if (zm + cr < 0) continue;
+        _Static_assert(FX == 86, "chunk plane bound");           /* |(86,76)| < 115 */
+        if (__builtin_abs(xm)*FX > zm*LIST_W + cr*116) continue;
     }
     for (; i < ie; i++) {
+        const NmBld *b = &nm_blds[i];
+        /* Two aligned ROM reads cover the entire bounding box. */
+        u32 lo, hi;
+        __builtin_memcpy(&lo, __builtin_assume_aligned(&b->x0,4),4);
+        __builtin_memcpy(&hi, __builtin_assume_aligned(&b->x1,4),4);
+        int x0 = lo & 65535, y0 = lo >> 16, x1 = hi & 65535, y1 = hi >> 16;
+        x0 -= cx; x1 -= cx; y0 -= cy; y1 -= cy;
+        /* Maximum dot product of the whole AABB with each normal (length under 118000), less the camera's move */
+        enum { SLACK = 160000 + 118000 * LIST_OFF };
+        if (lx*(lx < 0 ? x0 : x1) + ly*(ly < 0 ? y0 : y1) < -SLACK ||
+            rx*(rx < 0 ? x0 : x1) + ry*(ry < 0 ? y0 : y1) < -SLACK) continue;
+        int ax = x0 > 0 ? x0 : x1 < 0 ? -x1 : 0;
+        int ay = y0 > 0 ? y0 : y1 < 0 ? -y1 : 0;
+        int d = ax > ay ? ax + (ay >> 1) : ay + (ax >> 1);
+        if (d > far) continue;
+        if (nv >= MAX_BUILDINGS) goto listed;
+        u32 *q = visk + ++nv, k1;                        /* visk[0] is the zero sentinel */
+        const u32 key = ((u32)d << 20) | (u32)i;
+        while ((k1 = q[-1]) > key) { *q = k1; q--; }
+        *q = key;
+    }
+    }
+listed:
+    for (int k = 0; k < nv; k++) nearby.id[k] = (u16)(visk[k + 1] & 0xFFFFF);
+    _Static_assert(NM_N_BLDS < 65536, "nearby.id");
+    nearby.n = nv; nearby.x = cx; nearby.y = cy; nearby.c = C->c; nearby.s = C->s;
+}
+static __attribute__((noinline)) int bld_list(void)
+{
+    const int cx = C->x, cy = C->y;
+    if ((unsigned)(cx - nearby.x + LIST_MOVE) > 2u * LIST_MOVE || (unsigned)(cy - nearby.y + LIST_MOVE) > 2u * LIST_MOVE ||
+        nearby.c * C->c + nearby.s * C->s < 16312 * 16384) near_list();      /* cos 5.4 degrees */
+    int nv = 0;
+    visk[0] = 0;
+    /* Inward normals for the two side planes */
+    const int lx = (62*C->c + FX*C->s) >> 4, ly = (62*C->s - FX*C->c) >> 4;
+    const int rx = (62*C->c - FX*C->s) >> 4, ry = (62*C->s + FX*C->c) >> 4;
+    const u16 *id = nearby.id, *end = id + nearby.n;
+    while (id < end) {
+        const int i = *id++;
         const NmBld *b = &nm_blds[i];
         /* Two aligned ROM reads cover the entire bounding box. Keep
            each axis in registers for both distance and projection. */
@@ -666,16 +713,40 @@ static __attribute__((noinline)) int bld_list(void)
         int ay = y0 > 0 ? y0 : y1 < 0 ? -y1 : 0;
         int d = ax > ay ? ax + (ay >> 1) : ay + (ax >> 1);
         if (d > FARZ) continue;
-        if (nv >= MAX_BUILDINGS) goto listed;
         u32 *q = visk + ++nv, k1;                        /* visk[0] is the zero sentinel */
         const u32 key = ((u32)d << 20) | (u32)i;
         while ((k1 = q[-1]) > key) { *q = k1; q--; }
         *q = key;
     }
+#ifdef CHECK_NEAR                                    /* PC tests: the same count as a search of the whole map */
+    {   int all = 0;
+        for (int i = 0; i < NM_N_BLDS; i++) {
+            const NmBld *b = &nm_blds[i];
+            const int x0 = b->x0 - cx, x1 = b->x1 - cx, y0 = b->y0 - cy, y1 = b->y1 - cy;
+            int ax = x0 > 0 ? x0 : x1 < 0 ? -x1 : 0, ay = y0 > 0 ? y0 : y1 < 0 ? -y1 : 0;
+            if ((ax > ay ? ax + (ay >> 1) : ay + (ax >> 1)) > FARZ) continue;
+            if (lx*(lx < 0 ? x0 : x1) + ly*(ly < 0 ? y0 : y1) < -160000 || rx*(rx < 0 ? x0 : x1) + ry*(ry < 0 ? y0 : y1) < -160000) continue;
+            all++;
+        }
+        static int bad; extern int printf(const char *, ...);
+        if (all != nv && bad++ < 20) printf("NEAR MISS %d of %d, move %d %d\n", nv, all, cx - nearby.x, cy - nearby.y);
     }
-listed:
+#endif
     return nv;
 }
+/* Called while main waits for the beam, between render_prep and render_frame: when nearby is more than half used up,
+   make it now rather than inside a busy frame. It shares visk with the exact list, so that is made again. */
+static int bld_list(void);
+#ifndef HOST
+__attribute__((section(".romcode"), target("thumb"), noinline)) void render_near_ahead(void)
+{
+    if ((unsigned)(C->x - nearby.x + LIST_MOVE / 2) > LIST_MOVE || (unsigned)(C->y - nearby.y + LIST_MOVE / 2) > LIST_MOVE ||
+        nearby.c * C->c + nearby.s * C->s < 16366 * 16384) {                  /* cos 2.7 degrees */
+        near_list();
+        visible_count = bld_list();
+    }
+}
+#endif
 static __attribute__((noinline)) void draw_buildings(void)
 {
     const int cx = C->x, cy = C->y;
@@ -1311,7 +1382,7 @@ __attribute__((noinline, section(".romcode"))) static void lots_init(void)
 #endif
 #ifdef NEWMAP
 int ground_bottom = SCR_H;
-int backdrop_valid;
+int backdrop_valid;                                  /* quarters of the standing picture kept in ol_buf: 4 = all of it */
 #if !defined(HOST) && !defined(HILL_RENDERONLY) && !GROUND_LIGHTS
 #define CACHE_CITY
 /* A stationary camera can reuse the exact city pixels AND wall depth buffers.
@@ -1325,18 +1396,18 @@ __attribute__((section(".romcode"))) static void check_city(void)
     int same = seen && C->x == last.x && C->y == last.y && C->c == last.c &&
                C->s == last.s && C->h == last.h && C->gh == last.gh &&
                bottom == ground_bottom;
-    reuse_city = same && backdrop_valid;
-    save_city = same && !backdrop_valid;
+    reuse_city = same && backdrop_valid >= 4;
+    save_city = same && backdrop_valid < 4;
     if (!same) {
         backdrop_valid = 0;
         seen = 1; last = *C; bottom = ground_bottom;
     }
 }
-static __attribute__((noinline, section(".romcode"))) void copy_city(const void *src, void *dst)
+static __attribute__((noinline, section(".romcode"))) void copy_city(const void *src, void *dst, unsigned off, unsigned end)
 {
     /* Short bursts let VBlank and the audio mixer run between transfers. */
 #pragma clang loop unroll(disable)
-    for (unsigned off = 0; off < SCR_W * SCR_H * 2; off += 2400) {
+    for (; off < end; off += 2400) {
         *(volatile u32 *)0x040000D4 = (u32)src + off;
         *(volatile u32 *)0x040000D8 = (u32)dst + off;
         *(volatile u32 *)0x040000DC = 0x84000000u | 600;
@@ -1733,14 +1804,14 @@ u8 mod_data[4 << 20] __attribute__((aligned(4)));
 #else
 extern const u8 mod_data[];
 #endif
-/* Byte-aligned streams in ROM, decoded only on oblique near views.
-   Copies can overlap, including a distance of one for long solid runs. */
-static __attribute__((noinline, section(".romcode")))
-void decode_car(u8 *dst, const u8 *src)
+/* Unpack a near car's pixels (tools/car_pack.py; byte-aligned streams, copies can overlap) from src until dst
+   reaches stop. Returns where the stream goes on; wallcol.s has the ARM version for the GBA. */
+typedef struct { u8 *dst; const u8 *src; } CarStream;
+#ifdef HOST
+static void car_unpack_to(CarStream *cs, const u8 *stop)
 {
-    u8 *end = dst + (src[0] | (src[1] << 8));
-    src += 2;
-    while (dst < end) {
+    u8 *dst = cs->dst; const u8 *src = cs->src;
+    while (dst < stop) {
         unsigned code = *src++;
         if (code <= 120) {
             *dst++ = code == 120 ? 0 : 104 + code;
@@ -1754,46 +1825,54 @@ void decode_car(u8 *dst, const u8 *src)
             do { *dst++ = *ref++; } while (--n);
         }
     }
+    cs->dst = dst; cs->src = src;
 }
+#else
+extern void car_unpack_to(CarStream *cs, const u8 *stop);      /* carun.s */
+#endif
 
-/* Unpacked near cars (v2.34). The arena is a ring: a new car goes after the last one and drops whatever it lands
-   on, so every car in view stays unpacked until its heading or paint changes. Golf keeps its overhead picture in
-   the same memory (golf.c) and calls car_cache_clear when it is done. */
+/* Unpacked near cars (v2.34). The arena is a ring: a new view goes after the last one, past views drawn in the
+   last frames (v2.36), and drops whatever it lands on. Golf keeps its overhead picture in the same memory
+   (golf.c) and calls car_cache_clear when it is done. */
+#define CAR_ROM __attribute__((noinline, section(".romcode")))
 #define CAR_SLOTS 24
 #define CAR_ARENA (240 * 160)
+#define CAR_JOB 0x80000000u                         /* slot key flag: still being unpacked */
 EWRAM_BSS u8 car_arena[CAR_ARENA] __attribute__((aligned(4)));
-EWRAM_BSS static struct { u32 key; u16 at, end; } car_slot[CAR_SLOTS];
+EWRAM_BSS static struct { u32 key; u16 at, end; u32 used; } car_slot[CAR_SLOTS];
 EWRAM_BSS static u16 car_head, car_next;
-__attribute__((section(".romcode"))) void car_cache_clear(void)
+EWRAM_BSS static u32 car_tick;                      /* frames, for car_slot.used */
+/* One view at a time is unpacked ahead, a piece a frame and in spare time (car_view, car_unpack) */
+EWRAM_BSS static struct { u32 key; int slot, id; unsigned mods; CarStream s; u8 *pixels, *end; } car_job;
+CAR_ROM void car_cache_clear(void)
 {
     for (int i = 0; i < CAR_SLOTS; i++) car_slot[i].key = 0;
     car_head = car_next = 0;
+    car_job.key = 0;
 }
-__attribute__((noinline,section(".romcode")))
-const u8 *custom_pixels(int id, unsigned mods, u32 offset)
+CAR_ROM static int car_find(u32 key)
 {
-    const u8 *src = spr_pack + (offset & 0x7fffffff);
-    mods &= 63;
-#ifdef HOST
-    if (!mod_data[1]) mods = 0;
-#endif
-    if (!mods && !(offset >> 31)) return src;
-    unsigned key = ((id+1) << 8) | mods;
-    for (int i = 0; i < CAR_SLOTS; i++) if (car_slot[i].key == key) return car_arena + car_slot[i].at;
-    if (id >= CAR_NSETS * CAR_SET_FRAMES) return src;             /* wrecks: never packed, never tuned */
-    /* the pixel count: packed strips start with it, other frames take at most their whole box */
-    unsigned need = (offset >> 31) ? src[0] | (src[1] << 8) : spr_frames[id].w * spr_frames[id].h;
-    unsigned at = car_head;
+    for (int i = 0; i < CAR_SLOTS; i++) if (car_slot[i].key == key) { car_slot[i].used = car_tick; return i; }
+    return -1;
+}
+CAR_ROM static int car_alloc(u32 key, unsigned need)
+{
+    unsigned at = car_head; int wrapped = 0;
+    for (int i = 0; i < CAR_SLOTS; i++) {
+        if (at + need > CAR_ARENA) { if (wrapped++) { at = 0; break; } at = 0; i = 0; }
+        if (car_slot[i].key && car_tick - car_slot[i].used < 3 && car_slot[i].at < at + need && car_slot[i].end > at) { at = car_slot[i].end; i = -1; }
+    }
     if (at + need > CAR_ARENA) at = 0;
     for (int i = 0; i < CAR_SLOTS; i++) if (car_slot[i].at < at + need && car_slot[i].end > at) car_slot[i].key = 0;
-    int slot = car_next; car_next = slot + 1 == CAR_SLOTS ? 0 : slot + 1;
-    car_slot[slot].key = key; car_slot[slot].at = at; car_slot[slot].end = car_head = at + need;
-    u8 *pixels = car_arena + at;
-    if (offset >> 31) {
-        decode_car(pixels, src);
-        src = pixels;
-        if (!mods) return pixels;
-    }
+    int slot = car_next;
+    for (int i = 0; i < CAR_SLOTS && car_slot[slot].key; i++) slot = slot + 1 == CAR_SLOTS ? 0 : slot + 1;   /* a free one if there is any */
+    car_next = slot + 1 == CAR_SLOTS ? 0 : slot + 1;
+    car_slot[slot].key = key; car_slot[slot].at = at; car_slot[slot].end = car_head = at + need; car_slot[slot].used = car_tick;
+    return slot;
+}
+/* garage paint and wheels (mods != 0): src to pixels, may be the same place */
+CAR_ROM static void car_tune(u8 *pixels, const u8 *src, int id, unsigned mods)
+{
     const u8 *ramps = mod_data + CAR_NSETS*CAR_SET_FRAMES*4;
     const u16 *meta = (const u16 *)(mod_data + ((const u32 *)mod_data)[id]);
     /* Unpack only on a cosmetic cache miss. Distance copies may overlap. */
@@ -1825,7 +1904,103 @@ const u8 *custom_pixels(int id, unsigned mods, u32 offset)
         if (map) { do { *dst++ = map[*src++]; } while (--n); }
         else { do { *dst++ = *src++; } while (--n); }
     }
+}
+static inline unsigned car_need(int id, u32 offset, const u8 *src)
+{   /* the pixel count: packed strips start with it, other frames take at most their whole box */
+    return (offset >> 31) ? src[0] | (src[1] << 8) : spr_frames[id].w * spr_frames[id].h;
+}
+CAR_ROM const u8 *custom_pixels(int id, unsigned mods, u32 offset)
+{
+    const u8 *src = spr_pack + (offset & 0x7fffffff);
+    mods &= 63;
+#ifdef HOST
+    if (!mod_data[1]) mods = 0;
+#endif
+    if (!mods && !(offset >> 31)) return src;
+    unsigned key = ((id+1) << 8) | mods;
+    int slot = car_find(key);
+    if (slot >= 0) return car_arena + car_slot[slot].at;
+    if (id >= CAR_NSETS * CAR_SET_FRAMES) return src;             /* wrecks: never packed, never tuned */
+    unsigned need = car_need(id, offset, src);
+    u8 *pixels = car_arena + car_slot[car_alloc(key, need)].at;
+    if (offset >> 31) {
+        CarStream s = { pixels, src + 2 };
+        car_unpack_to(&s, pixels + need);
+        src = pixels;
+    }
+    if (mods) car_tune(pixels, src, id, mods);
     return pixels;
+}
+CAR_ROM static int car_ready(int id, unsigned mods)
+{
+    u32 offset = *(const u32 *)(spr_pack + ((const u32 *)spr_pack)[id]);
+    return (!mods && !(offset >> 31)) || car_find(((id+1) << 8) | mods) >= 0;
+}
+/* a car frame's heading in 64ths of a turn (game.c car_frame) */
+static inline int car_heading64(int frame)
+{
+    int i = (frame & 0x3fff) % CAR_SET_FRAMES;
+    i = i < 33 ? i : i < 66 ? i - 33 : i < 83 ? (i - 66) * 2 : (i - 83) * 2;
+    return frame & 0x8000 ? 64 - i : i;
+}
+/* The view of car i to draw now (v2.36). Unpacking a new one takes 30 to 130 scanlines, a missed refresh each time
+   a car close by turned one step. So while the next view is unpacked over a few frames the car keeps the one it
+   shows, if that is within CAR_LAG steps of 5.6 degrees; else (a camera cut, a spin) it is unpacked at once. */
+#ifndef CAR_SHARE
+#define CAR_SHARE 1
+#endif
+#ifndef CAR_LAG
+#define CAR_LAG 2                                   /* -1: always at once (tests) */
+#endif
+EWRAM_BSS static u16 car_shown[64];
+CAR_ROM int car_view(int i, int frame, unsigned mods)
+{
+    const int id = frame & 0x3fff, old = car_shown[i], oid = old & 0x3fff;
+    mods &= 63;
+    if (old != frame && id < CAR_NSETS * CAR_SET_FRAMES && !car_ready(id, mods) && oid / CAR_SET_FRAMES == id / CAR_SET_FRAMES) {
+        int d = (car_heading64(old) - car_heading64(frame)) & 63;
+        if (CAR_LAG >= 0 && (d <= CAR_LAG || d >= 64 - CAR_LAG) && car_ready(oid, mods)) {
+            if (!car_job.key) {
+                u32 offset = *(const u32 *)(spr_pack + ((const u32 *)spr_pack)[id]);
+                const u8 *src = spr_pack + (offset & 0x7fffffff);
+                unsigned need = car_need(id, offset, src);
+                car_job.key = ((id+1) << 8) | mods; car_job.id = id; car_job.mods = mods;
+                car_job.slot = car_alloc(car_job.key | CAR_JOB, need);
+                car_job.pixels = car_arena + car_slot[car_job.slot].at; car_job.end = car_job.pixels + need;
+                car_job.s.dst = (offset >> 31) ? car_job.pixels : car_job.end;
+                car_job.s.src = (offset >> 31) ? src + 2 : src;
+            }
+            return old;
+        }
+    }
+    car_shown[i] = (u16)frame;
+    return frame;
+}
+/* unpack about n more pixels of the view being prepared; 0: nothing to do */
+CAR_ROM int car_unpack(int n)
+{
+    if (!car_job.key) return 0;
+    if (car_slot[car_job.slot].key != (car_job.key | CAR_JOB)) { car_job.key = 0; return 0; }   /* its place was taken */
+    car_slot[car_job.slot].used = car_tick;
+    if (car_job.s.dst < car_job.end) {
+        const u8 *stop = car_job.s.dst + n;
+        if (stop > car_job.end) stop = car_job.end;
+        car_unpack_to(&car_job.s, stop);
+        if (car_job.s.dst < car_job.end) return 1;
+        car_job.s.src = car_job.pixels;
+        if (car_job.mods) return 1;
+    }
+    if (car_job.mods) car_tune(car_job.pixels, car_job.s.src, car_job.id, car_job.mods);
+    car_slot[car_job.slot].key = car_job.key;
+    car_job.key = 0;
+    return 1;
+}
+CAR_ROM void car_frame_begin(void)
+{
+    car_tick++;
+    if (!car_job.key) return;
+    int n = (int)(car_job.end - car_job.pixels) >> CAR_SHARE;      /* trucks are up to 14,000 pixels: ready within 2 or 3 frames too */
+    car_unpack(n > CAR_STEP ? n : CAR_STEP);
 }
 
 /* n / d for the sprite scale divisors (15 distinct f->upx values): an exact multiply by a cached
@@ -2464,7 +2639,7 @@ void render_frame(u16 *fb, const Camera *cam, const Sprite *spr, int nspr)
         FB_FLIP_WAIT();
         sky_rows = clear_sky[sky_page()];
         sky_heading[sky_page()] = 0;
-        copy_city(ol_buf, fb);
+        copy_city(ol_buf, fb, 0, SCR_W * SCR_H * 2);
         draw_sprites(spr);
         return;
     }
@@ -2474,7 +2649,10 @@ void render_frame(u16 *fb, const Camera *cam, const Sprite *spr, int nspr)
     draw_ground();
     draw_sky();
 #ifdef CACHE_CITY
-    if (save_city) { copy_city(fb, ol_buf); backdrop_valid = 1; }
+    if (save_city) {                          /* a quarter a frame (v2.36): all at once took 55 scanlines, a hitch at every stop */
+        copy_city(fb, ol_buf, backdrop_valid * (SCR_W * SCR_H / 2), (backdrop_valid + 1) * (SCR_W * SCR_H / 2));
+        backdrop_valid++;
+    }
 #endif
     draw_sprites(spr);
 }

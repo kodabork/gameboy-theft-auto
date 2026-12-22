@@ -263,31 +263,40 @@ int main(int argc, char **argv)
         return 0;
     }
     if (argc > 1 && !strcmp(argv[1], "distances")) {
-        /* These slots change after the proximity scan but before their
-           update. Poison the old distances so stale reads always fail. */
+        /* People can be moved between game_update and game_crowd (missions, respawns, arrests, police getting
+           out). update_peds must judge them by where they are now, not by who had the slot before (v2.36). */
         Car car = { .x = pl.x, .y = pl.y };
         peds[0].active = 0;
-        for (int i = PED_CREW0; i < PED_MISSION0; i++) peds[i].active = 0;
+        for (int i = PED_CREW0; i < MAX_PEDS; i++) peds[i].active = 0;
         nearby_lists(plx(), ply());
-        ped_distance[0] = -1;
-        for (int i = PED_CREW0; i < PED_MISSION0; i++) ped_distance[i] = -1;
         eject_driver(&car);
         crew_exit(&car);
         assert(peds[0].active && peds[PED_CREW0].active);
-        for (int i = 0; i < MAX_PEDS; i++) {
-            Ped *p = &peds[i];
-            if (p->active)
-                assert(ped_distance[i] == dist_approx((p->x >> 8) - plx(), (p->y >> 8) - ply()));
-        }
+        /* a mission target put down 30 m away, in a slot that was last seen next to the player */
+        Ped *p = &peds[PED_MISSION0];
+        p->x = pl.x + Q8(M(2)); p->y = pl.y; p->model = PED_COP; p->type = P_TARGET; p->state = S_IDLE;
+        p->active = 1; p->hp = 100; p->down = 0; p->rag = 0; p->crim = 0; p->tgt = -1;
+        nearby_lists(plx(), ply());
+        p->x = pl.x + Q8(M(30));
+        /* and a street person who was far away, now 5 m from the player: stays there */
+        Ped *q = &peds[1];
+        q->active = 1; q->state = S_IDLE; q->type = P_CIV; q->down = 0; q->rag = 0; q->stun = 0;
+        q->x = pl.x + Q8(M(200)); q->y = pl.y;
+        nearby_lists(plx(), ply());
+        q->x = pl.x + Q8(M(5));
+        const int qx = q->x;
+        update_peds(TICKS / 30);
+        assert(p->active && p->state == S_IDLE);
+        assert(q->active && q->x == qx);
+        p->x = pl.x + Q8(M(6));                 /* near for real: runs */
+        update_peds(TICKS / 30);
+        assert(p->state == S_FLEE);
         Ped *cop = &peds[PED_CREW0];
         cop->x = peds[0].x; cop->y = peds[0].y; cop->tgt = 0;
         peds[0].crim = 1;
-        ped_distance[0] = -1;
         street_copchase(cop, TICKS / 20);
         assert(cop->tgt == -1);
-        assert(!peds[0].active || ped_distance[0] ==
-               dist_approx((peds[0].x >> 8) - plx(), (peds[0].y >> 8) - ply()));
-        puts("Pedestrian distances refreshed after ejection, crew exit and arrest");
+        puts("People moved between the passes are judged by where they are now");
         return 0;
     }
     if (argc > 1 && !strcmp(argv[1], "doors")) {

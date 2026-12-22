@@ -1515,14 +1515,6 @@ static int ped_nav_rejoin(Ped *p)
 }
 #endif
 /* drop a pedestrian onto a sidewalk near the player but out of sight-range */
-/* nearby_lists measures everyone before traffic steering. The player
-   stays put through update_peds, but a slot can be relocated before
-   its turn by a respawn, arrest, police exit or driver ejection. */
-EWRAM_BSS static int ped_distance[MAX_PEDS];
-static void refresh_ped_distance(const Ped *p)
-{
-    ped_distance[p - peds] = dist_approx((p->x >> 8) - plx(), (p->y >> 8) - ply());
-}
 
 static void place_ped_near(Ped *p, int min_d)
 {
@@ -1562,7 +1554,6 @@ static void place_ped_near(Ped *p, int min_d)
         if (getenv("PEDDBG2")) printf("place %d,%d edge %d j %d t %d nd %d sr %d P %d,%d -> %d,%d off %d L %d\n", x / 16, y / 16, rf->e, j, t, nd, sr, P[j].x / 16, P[j].y / 16, P[j + 1].x / 16, P[j + 1].y / 16, off, L);
 #endif
         p->down = 0; p->pool = 0; p->state = S_WALK; p->hp = 100; p->run = 0; p->aim = 0; p->active = 1; p->rag = 0; p->crim = 0; p->tgt = -1;
-        refresh_ped_distance(p);
         return;
     }
     return;
@@ -1581,7 +1572,6 @@ static void place_ped_near(Ped *p, int min_d)
         if (dist_approx((p->x >> 8) - plx(), (p->y >> 8) - ply()) > min_d) break;
     }
     p->down = 0; p->pool = 0; p->state = S_WALK; p->hp = 100; p->run = 0; p->aim = 0; p->active = 1; p->rag = 0; p->crim = 0; p->tgt = -1;
-    refresh_ped_distance(p);
 }
 
 /* the body-hit thud, by distance from the player: full up close, fading out by 45 m, silent beyond */
@@ -1813,14 +1803,13 @@ FAST_CODE(2) static void update_peds(int dt0)
             if (!peds[retry].active) { place_ped_near(&peds[retry], M(50)); break; }
         }
     }
+    const int pbx = plx(), pby = ply();
     for (int i = 0; i < MAX_PEDS; i++) {
         Ped *p = &peds[i];
         if (!p->active) continue;
         int x = p->x >> 8, y = p->y >> 8;
-        int dpl = ped_distance[i];
-#ifdef HOST
-        assert(dpl == dist_approx(x - plx(), y - ply()));
-#endif
+        /* measured here, not with the lists: missions and respawns move people and the player in between (v2.36) */
+        int dpl = dist_approx(x - pbx, y - pby);
         int dt = dt0;
         if (dpl > M(45) && p->state == S_WALK && !p->down) {      /* distant walkers: quarter rate */
             if (((frame_no + i) & 3) != 0) continue;
@@ -1951,7 +1940,6 @@ static void crew_exit(Car *c)
         int side = k ? 1 : -1;
         p->x = c->x + Q8(side * ((-isin(a) * M(1.7)) >> 14));
         p->y = c->y + Q8(side * ((icos(a) * M(1.7)) >> 14));
-        refresh_ped_distance(p);
         p->model = PED_COP; p->type = P_COP; p->state = S_CHASE; p->active = 1; p->down = 0; p->rag = 0; p->crim = 0; p->tgt = -1;
         p->hp = 100; p->cd = 128; p->speed = Q8(M(5)); p->head = c->head;
     }
@@ -2387,7 +2375,6 @@ static void player_fire(u16 keys, u16 pressed, int dt)
         *p = (Ped){ 0 }; p->x = pl.x + Q8((icos(a_) * r_) >> 14); p->y = pl.y + Q8((isin(a_) * r_) >> 14);
         p->active = 1; p->hp = 100; p->cd = 200; p->tgt = -1; p->model = civ_models[i % NCIV_MODELS]; p->head = Q8((a_ + 2048) & 4095);
         p->type = DEBUG_FIGHT == 1 ? P_GUARD : P_CIV; p->state = DEBUG_FIGHT == 1 ? S_CHASE : S_IDLE; p->speed = Q8(M(1.3));
-        refresh_ped_distance(p);
     }
 #endif
     if (pl.fire_cd > 0) pl.fire_cd -= dt;
@@ -2508,7 +2495,6 @@ static void eject_driver(Car *c)
     int ex = (c->x >> 8) + ((isin(a) * M(1.9)) >> 14), ey = (c->y >> 8) - ((icos(a) * M(1.9)) >> 14);
     if (world_point_blocked(ex, ey, M(0.4))) { ex = (c->x >> 8) - ((isin(a) * M(1.9)) >> 14); ey = (c->y >> 8) + ((icos(a) * M(1.9)) >> 14); }
     p->x = Q8(ex); p->y = Q8(ey); p->head = Q8(a + 1024);
-    refresh_ped_distance(p);
     p->active = 1; p->down = 0; p->hp = 100; p->cd = 0; p->rag = 0; p->crim = 0; p->tgt = -1;
     p->type = P_CIV; p->model = civ_models[rnd() % NCIV_MODELS];
     p->speed = Q8(M(1.3)); p->phase = rnd() & 511;
@@ -5146,7 +5132,6 @@ static VIEW_CODE void nearby_lists(int pbx, int pby)
         int x = p->x >> 8, y = p->y >> 8;
         int dx = __builtin_abs(x-pbx), dy = __builtin_abs(y-pby);
         int d = dx > dy ? dx + (dy>>1) : dy + (dx>>1);
-        ped_distance[i] = d;
         if (d < M(80) && !p->down)
             ped_near[n_ped_near++] = (NearbyPed){x, y, p};
     }
@@ -5189,8 +5174,23 @@ FAST_CODE(3) static void update_cars(u16 keys, int dt, int pbx, int pby, u16 *md
     }
 }
 
+/* People and cats move after the rest of the street (v2.36). gba_main runs this while a frame waits for the
+   screen, time that was idle before; a frame that never waits does it at the start of the next game_update.
+   Always between the same two updates, so the game plays the same either way. */
+static int crowd_dt;
+int game_crowd_due(void) { return crowd_dt; }
+void game_crowd(void)
+{
+    int dt = crowd_dt;
+    crowd_dt = 0;
+    if (!dt || gstate != GS_PLAY) return;
+    update_peds(dt);
+    update_cats(dt);
+}
+
 void game_update(u16 keys, int dt)
 {
+    game_crowd();
     if (dt > TICKS / 8) dt = TICKS / 8;
     frame_no++; frame_time += dt;
     u16 pressed = keys & ~keys_prev;
@@ -5269,7 +5269,7 @@ void game_update(u16 keys, int dt)
     update_cars(keys, dt, pbx, pby, mdt);
     step_cars(mdt);
     pack_car_positions();
-    update_peds(dt);
+    crowd_dt = dt;                                /* people and cats: game_crowd */
     update_damage(dt);
     int foot_step = 0;
     if (pl.in_car < 0) {
@@ -5285,7 +5285,6 @@ void game_update(u16 keys, int dt)
     }
     update_pickups(dt);
     update_rockets(dt);
-    update_cats(dt);
     recycle_parked();
     {   /* Roman's shop (Marta runs it) fixes your ride: stop in front of it */
         static int in_garage;
@@ -6184,6 +6183,8 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     /* Smoke uses the same cone and a shorter range than the vehicle.
        Keep slot order and emit the effects after the other sprites. */
     EWRAM_BSS static u8 smoking[MAX_CARS];
+    _Static_assert(MAX_CARS <= 64, "car_shown");
+    car_frame_begin();
     int nsmoking = 0;
     VisibleActor actor;
     for (int i = 0; (i = next_actor(i,ncars,0,&actor)) < ncars; i++) {
@@ -6198,7 +6199,9 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         }
         int rel = ((cars[i].head >> 8) - view) & 4095;
         int index = nsp;
-        push(x, y, car_frame(cars[i].model, elev_level(dd), rel) | (i == crim_car && (frame_no & 8) ? SPR_OUTLINE : 0));   /* carjacker */
+        int cf = car_frame(cars[i].model, elev_level(dd), rel);
+        if (i != pl.in_car) cf = car_view(i, cf, cars[i].mods);           /* your own car always turns at once */
+        push(x, y, cf | (i == crim_car && (frame_no & 8) ? SPR_OUTLINE : 0));   /* carjacker */
         if (index < nsp) sp[index].mods = cars[i].mods;
         int brk = brk_t[i] != 0;
         if ((lights || brk) && dd < M(90) && cars[i].model != CAR_WRECK && (cars[i].ai != AI_NONE || i == pl.in_car)) {

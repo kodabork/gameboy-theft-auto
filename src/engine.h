@@ -64,6 +64,12 @@ typedef struct {
 /* A sprite to draw: world ground position + frame index into spr_frames */
 typedef struct { int x, y; u16 frame; s16 h; u16 mods; } Sprite;   /* h: absolute height of the sprite's base (units) */
 const u8 *custom_pixels(int id, unsigned mods, u32 offset);
+int car_view(int i, int frame, unsigned mods);        /* the view of car i to draw while the wanted one is unpacked (v2.36) */
+int car_unpack(int n);                                /* spare time: n more pixels of it */
+void car_frame_begin(void);                           /* once a frame, before car_view */
+#ifndef CAR_STEP
+#define CAR_STEP 1200                                 /* pixels a frame at least (about 12 scanlines) */
+#endif
 void draw_body(u16 *fb, int frame, unsigned mods, int x, int y, int z);
 #define SPR_OUTLINE 0x4000   /* frame flag: draw a red outline round the sprite (street criminals) */
 #define SPR_LIGHT 0x7FF0   /* frame codes for lamp dots: +0 headlight, +1 tail light (drawn, not blitted) */
@@ -84,6 +90,7 @@ void render_init(void);
 extern int ground_bottom, backdrop_valid;
 #endif
 void render_prep(const Camera *cam, const Sprite *spr, int nspr);   /* call before render_frame, with the same camera */
+void render_near_ahead(void);                     /* spare time between the two: refresh the list of nearby buildings (v2.36) */
 void render_frame(u16 *fb, const Camera *cam, const Sprite *spr, int nspr);
 
 /* People drawn as hardware sprites (full horizontal resolution) */

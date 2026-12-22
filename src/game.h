@@ -74,6 +74,8 @@ extern const u16 map_marker_rgb[7];            /* palette entries 1..6 while the
 
 void game_init(void);
 void game_update(u16 keys, int dt);           /* keys: 1 = pressed; dt in 1/16384 s */
+int game_crowd_due(void);                       /* people and cats still to move for the last update */
+void game_crowd(void);
 int game_title_active(void);
 int game_tod(void);                           /* time of day, minutes 0..1439 */
 int game_daylight_screen(void);               /* title, shop and minigame screens keep daylight colours */

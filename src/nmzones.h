@@ -7,7 +7,10 @@
 #define NM_SHARP 1      /* v2.32: gutters, kerb faces and shadow edges sample every pixel too (0: only paint and kerb lines) */
 #endif
 #ifndef NM_DW
-#define NM_DW 3         /* near rows: this many 1/32 m subcells either side of an edge sample every pixel */
+#define NM_DW 2         /* near rows: this many 1/32 m subcells either side of an edge sample every pixel (v2.36: 2, was 3) */
+#endif
+#ifndef NM_DWS
+#define NM_DWS 1        /* ... and of a faint edge: gutter, kerb face, a shadow's edge */
 #endif
 enum { NZ_SIDE = 0xF0, NZ_DASHY = 0xF2, NZ_DASHW = 0xF3, NZ_DASHY_SH = 0xF4, NZ_DASHW_SH = 0xF5,
        NZ_FRW = 0xF6 };   /* beside a lane divider, near rows only (v2.29): paint when the line passes
@@ -104,16 +107,17 @@ static void nm_zone_build(u8 nm_zs[2][5][512], u8 road_detail[5][2048], u8 nm_pa
                 if ((l != here && !NM_SOFT1(here, l)) || (r != here && !NM_SOFT1(here, r))) zt[i] = (u8)(here | 128);
             }
         }
-        /* Four subcells per stripe texel. Subcells within NM_DW (3/32 m) of an edge between two plain
+        /* Four subcells per stripe texel. Subcells within NM_DW of an edge between two plain
            colours (paint, or asphalt against the sidewalk) get bit 7: the near-road loop samples both pixels of
            the pair, and the row below on its own (nmrun.s .Ldetail). */
         /* low-contrast neighbours (asphalt and its gutter strip, kerb and sidewalk) are left blocky */
 #if NM_SHARP
-        #define NM_SOFT_EDGE(a, b) 0
+        #define NM_SOFT_W NM_DWS
 #else
+        #define NM_SOFT_W 0
+#endif
         #define NM_SOFT_EDGE(a, b) (((a) == NB_ASPH && (b) == NB_ASPH-1) || ((a) == NB_ASPH-1 && (b) == NB_ASPH) || \
                                     ((a) >= 8+MAT_SIDEWALK*8 && (a) <= 8+MAT_SIDEWALK*8+1 && (b) >= 8+MAT_SIDEWALK*8 && (b) <= 8+MAT_SIDEWALK*8+1))
-#endif
         if (ln == 2) {
             const u8 *z = nearz;
             for (int i = 0; i < 2048; i++) {
@@ -122,7 +126,7 @@ static void nm_zone_build(u8 nm_zs[2][5][512], u8 road_detail[5][2048], u8 nm_pa
                     int j = (i + d) >> 2; if (i + d < 0) j = 0; if (j > 511) j = 511;
                     int o = z[j];
                     if (o >= 128) ok = 0;
-                    else if (o != here && !NM_SOFT_EDGE(here, o)) edge = 1;
+                    else if (o != here && (d < 0 ? -d : d) <= (NM_SOFT_EDGE(here, o) ? NM_SOFT_W : NM_DW)) edge = 1;
                 }
                 road_detail[c][i] = ok && edge ? here | 128 : here;
             }
