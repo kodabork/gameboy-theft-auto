@@ -351,7 +351,8 @@ A speed release: the picture is the same, it just takes less work to draw.
 - **Anything completely behind a building is skipped** before any work is done on it. That is about half of all cars, people and street props in a frame.
 - **Big vehicles right beside you no longer cause short hitches.**
 - The bars on screen (health, nitro, car) and the car-against-building checks are cheaper.
-- In emulator tests with six random drives: normal driving 27.5 -> 27.7 fps, five-star chases 24.0 -> 24.7 fps.
+- **Steadier rhythm.** The game changes less often between 30 fps and its slower step: about 10% fewer uneven steps in five-star chases, 3% fewer in normal driving.
+- In emulator tests over 18 random drives: normal driving 27.7 -> 27.8 fps, five-star chases 24.0 -> 24.4 fps.
 
 ## What's new in v3.2.2
 - **People no longer jump out of your car's way.** They walk on as they did before v3.2.
