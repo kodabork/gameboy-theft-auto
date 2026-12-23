@@ -419,7 +419,7 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) static void sfx_tick(vo
 
 /* The generated tables reproduce both branches of the original mixer.
    An engine-only frame can look up the already limited waveform. */
-static __attribute__((noinline)) void mix_engine_only(s8 *out, u32 estep)
+static __attribute__((noinline, THUMB_FN)) void mix_engine_only(s8 *out, u32 estep)
 {
     u32 ph = eng_phase; const int ve = eng_vol_s;
     u32 *o4 = (u32 *)out;
@@ -453,7 +453,7 @@ static __attribute__((noinline, section(".romcode"), THUMB_FN)) void mix_horn(vo
         acc[i] += ((horn_phase1 >> 31) ? 22 : -22) + ((horn_phase2 >> 31) ? 18 : -18);
     }
 }
-static __attribute__((noinline)) void mix_crash(void)
+static __attribute__((noinline, THUMB_FN)) void mix_crash(void)
 {
     int i;
     for (i = 0; i < SAMPLES && crash_env > 0; i++) {
@@ -469,7 +469,7 @@ static __attribute__((noinline, section(".romcode"), THUMB_FN)) void mix_nitro(v
 }
 /* a body being hit: a dull low thump (sine falling from about 115 to 65 Hz) under a short muffled slap
    (low-passed noise for the first ~15 ms), decaying over about 150 ms; hit_vol scales it by distance */
-static __attribute__((noinline)) void mix_hit(void)
+static __attribute__((noinline, THUMB_FN)) void mix_hit(void)
 {
     int i;
     for (i = 0; i < SAMPLES && hit_env > 0; i++) {

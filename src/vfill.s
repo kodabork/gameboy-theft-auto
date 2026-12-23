@@ -568,10 +568,15 @@ sprcol1:
     .arm
     .align 2
     .global sprcol2
+    .ifndef SPR_MAG
+    .equ SPR_MAG, 0xB800
+    .endif
 sprcol2:
     push    {r4-r7, lr}
     add     r7, sp, #20
     ldmia   r7, {r6, r7}               @ v, inv
+    cmp     r7, #SPR_MAG
+    blo     .Lmag
     @ Enter the four-row loop with a partial group. The transparent
     @ helper preserves the saved source positions and advances dst.
     rsb     r12, r1, #0
@@ -602,6 +607,49 @@ sprcol2:
     orr     r12, r12, r5
     strh    r12, [r0], #240
     bx      lr
+    @ v3.3: magnified by more than 1.4 (a tree or lamp right at the camera): two reads a source row, then the rows that
+    @ show it. r12 = both pixels; after the last row addsne leaves the carry of subs set, so the loops end in .Lmload.
+.Lmag:
+    add     r2, r2, r6, lsr #16
+    add     r3, r3, r6, lsr #16
+    mov     r6, r6, lsl #16
+    mov     r7, r7, lsl #16
+.Lmload:
+    cmp     r1, #0
+    popeq   {r4-r7, pc}
+    ldrb    r4, [r2], #1
+    ldrb    r5, [r3], #1
+    orrs    r12, r4, r5, lsl #8
+    beq     .Lmnone
+    cmp     r4, #0
+    cmpne   r5, #0
+    beq     .Lmhalf
+.Lmboth:
+    .rept 3
+    strh    r12, [r0], #240
+    subs    r1, r1, #1
+    addsne  r6, r6, r7
+    bcs     .Lmload
+    .endr
+    b       .Lmboth
+.Lmnone:
+    add     r0, r0, #240
+    subs    r1, r1, #1
+    addsne  r6, r6, r7
+    bcc     .Lmnone
+    b       .Lmload
+.Lmhalf:
+    cmp     r4, #0
+    moveq   r5, #0xff
+    movne   r5, #0xff00
+1:  ldrh    r4, [r0]
+    and     r4, r4, r5
+    orr     r4, r4, r12
+    strh    r4, [r0], #240
+    subs    r1, r1, #1
+    addsne  r6, r6, r7
+    bcc     1b
+    b       .Lmload
 
 @ sprcol2c(u16 *dst, int rows, const u8 *sa, const u8 *sb, u32 v, u32 inv, u32 rng): like sprcol2 for two
 @ source columns that are not neighbours (far, shrunken sprites): sa / sb point at row 0 of each column,

@@ -2303,8 +2303,9 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned 
     /* packed pixels (tools/make_pack.py): column x holds rows top..end-1 at pix + rel */
     const u32 *cent = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[f - spr_frames]);
     const u8 *pix;
+    int more = 0;                                      /* further bands of rows (tools/split_rows.py: air left out) */
     if ((mods & ~192u) | (cent[0] >> 31)) cent = car_pixels(f - spr_frames, mods, &pix);
-    else { pix = spr_pack + cent[0]; cent++; }
+    else { more = cent[0] >> 28; pix = spr_pack + (cent[0] & 0x0FFFFFFF); cent++; }
     /* source columns of the pair: ((((px << 8) + 128 - xl) * i4) >> 4) >> 16, stepped by an exact add */
     u32 xhalf = 256u * i4;
     int pad = (f - spr_frames < CAR_NSETS * CAR_SET_FRAMES) ? 2 : SPR_PAD_R;
@@ -2314,11 +2315,16 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned 
 #if defined(NEWMAP) && !defined(HOST)
     extern void sprite_pairs(int, u32, u32, const u32 *, int, int, u32,
                              int, int, int, int, int, int, const u8 *, u16 *, const u32 *, const s32 *, const s16 *, int);
-    sprite_pairs(cs*2, xa, xhalf, cent, inv, v0, rinv,
-                 ce*2, rs, re, izs, p0, p1, pix, FB, col_wiz, col_liz, col_ltop, pad);
+    for (;; cent += w) {
+        sprite_pairs(cs*2, xa, xhalf, cent, inv, v0, rinv,
+                     ce*2, rs, re, izs, p0, p1, pix, FB, col_wiz, col_liz, col_ltop, pad);
+        if (--more < 0) break;
+    }
 #else
     const u32 xst = 2 * xhalf;
     int mt = -1, me = -1, mr0 = 0, mr1 = 0;            /* last row bounds worked out (pair path) */
+    const u32 xa0 = xa;
+    for (; more >= 0; more--, cent += w, xa = xa0)
     for (int c = cs; c < ce; c++, xa += xst) {
         int rend = re;
         if (izs < WALL_Z(c) && WALL_TOP(c) < rend) rend = WALL_TOP(c);

@@ -46,10 +46,11 @@ fi
 if [ ! -f build/sprpack.bin ] || [ ! -f build/mods.bin ] || [ ! -f build/chase.bin ] || [ ! -f src/borough.inc ] ||
    [ ! -f build/borough.stamp ] || [ build/packed.stamp -nt build/borough.stamp ] || [ tools/borough.py -nt build/borough.stamp ] ||
    [ tools/car_pack.py -nt build/borough.stamp ] || [ tools/car_pack.c -nt build/borough.stamp ] ||
-   [ tools/sprite_lods.py -nt build/borough.stamp ] || [ -n "$(find build/base -name "near_*.npz" -newer build/borough.stamp -print -quit)" ] ||
+   [ tools/sprite_lods.py -nt build/borough.stamp ] || [ tools/split_rows.py -nt build/borough.stamp ] || [ -n "$(find build/base -name "near_*.npz" -newer build/borough.stamp -print -quit)" ] ||
    [ tools/chase_views.py -nt build/borough.stamp ] || [ tools/pack_masks.py -nt build/borough.stamp ] ||
    [ -n "$(find art/borough art/fleet/views -newer build/borough.stamp -print -quit)" ]; then
     python3 tools/borough.py
+    python3 tools/split_rows.py src/assets.c src/assets.h build/sprpack.bin build/sprpack.bin
     touch build/borough.stamp
 fi
 NM_O=
