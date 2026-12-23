@@ -4074,7 +4074,9 @@ static void story_update(int dt)
         int d0 = dist_approx(X - plx(), Y - ply()), d1 = dist_approx(fx - plx(), fy - ply());
         mblip(X, Y, 2); mblip(fx, fy, 2);
         mk_x = d0 < d1 ? X : fx; mk_y = d0 < d1 ? Y : fy; mk_col = 1;
-        if (pl.in_car >= 0) { if ((d0 < d1 ? d0 : d1) < M(6) && g_hud.msg_t <= 0) msg("GET OUT AND WALK IN", 0, 2); break; }
+        int dn = d0 < d1 ? d0 : d1;                /* on the way in it says again what this place means */
+        if (dn < M(45) && dn > M(pl.in_car >= 0 ? 6 : 2) && g_hud.msg_t <= 0) msg(d0 < d1 ? st->m1 : st->m2, 0, 2);
+        if (pl.in_car >= 0) { if (dn < M(6) && g_hud.msg_t <= 0) msg("GET OUT AND WALK IN", 0, 2); break; }
         if (d0 < M(2.5)) { story_flags |= st->n; phase++; step_done(); }
         else if (d1 < M(2.5)) { story_flags &= ~st->n; phase++; step_done(); }
         break; }
