@@ -104,7 +104,7 @@ static const Page j4a[] = {
     { "NIKO", "EVERY SHOP ON THIS STREET PAYS HIM.", "THE BAKER. THE MAN WHO SELLS KEYS.", 0 },
     { "NIKO", "I CROSSED AN OCEAN TO GET AWAY FROM", "MEN LIKE THIS.", 0 } };
 static const Step j4s[] = {
-    S_ROUNDS(5, F_CAR, 9, "COLLECT MORAN'S ENVELOPES", "SLOW DOWN AT EACH STOP"),
+    S_ROUNDS(5, F_CAR, 8, "COLLECT MORAN'S ENVELOPES", "SLOW DOWN AT EACH STOP"),
     S_GO(F_CAR, OLD(42, 52), 0, "TAKE THEM TO MORAN", 0) };
 static const Page j5p[] = {
     { "JINX", "YOU'RE NIKO? ROMAN SAYS YOU WERE A", "SOLDIER. I'M JINX.", 0 },
@@ -303,7 +303,7 @@ static const Page j16a[] = {
     { "ROMAN", "HE STILL OWES ME FORTY DOLLARS!", 0, 0 },
     { "NIKO", "PACK A BAG. TONIGHT I FINISH THIS.", 0, 0 } };
 static const Step j16s[] = {
-    S_GO(F_CAR, SHOPPOS, 120, "GET TO ROMAN'S AUTO, FAST", 0),
+    S_GO(F_CAR, SHOPPOS, 220, "GET TO ROMAN'S AUTO, FAST", 0),
     S_DEFEND(3, PED_NAVY, SHOPPOS, "PROTECT ROMAN", "THREE WAVES") };
 static const Page j17p[] = {
     { "LEV", "SHE'S AT THE HOUSE. NINE GUARDS.", "I'LL OPEN THE GATE.", 0 },
@@ -364,7 +364,7 @@ static const Page talk8[] = {
     { 0, "NIKO: ROMAN. I DID THIS. I BROUGHT", "THIS TO YOUR DOOR.", 0 },
     { 0, "ROMAN: YOU CAME ELEVEN DAYS ON A", "BOAT TO MY DOOR. SHUT UP AND DRIVE.", 0 } };
 static const Step j19s[] = {
-    S_GO(F_CAR, SHOPPOS, 90, "GET TO THE GARAGE", 0),
+    S_GO(F_CAR, SHOPPOS, 130, "GET TO THE GARAGE", 0),
     S_KILL(4, F_HERE, PED_NAVY, SHOPWALK, 100, "LEV'S MEN ARE STILL HERE", 0),
     S_PICKUP(PED_BOHDAN, SHOPWALK, 0, "GET ROMAN OUT OF THERE", 0),
     S_TALK(8),
@@ -617,7 +617,7 @@ static const Page j33p[] = {
 static const Page j33a[] = {
     { "RUDY", "IT'S PERFECT! IT'S BEAUTIFUL!", "WHERE'S THE RADIO?", 0 } };
 static const Step j33s[] = {
-    S_CAR(CAR_LANCER_EVO_IX, CLF(45, 50), 1, "STEAL THE RALLY SEDAN", "ON THE CLIFFSIDE"),
+    S_CAR(CAR_LANCER_EVO_IX, DWN(40, 60), 1, "STEAL THE RALLY SEDAN", "IT IS PARKED DOWNTOWN"),
     S_HEAT(2, "IT HAD AN ALARM", "LOSE THE COPS"),
     S_DROP(F_LOSE, SEA(37, 47), 0, "BRING IT TO RUDY", 0) };
 static const Page j34p[] = {
@@ -887,7 +887,7 @@ static const Page j48p[] = {
 static const Page j48a[] = {
     { "ROMAN", "BE MY BEST MAN. THERE WAS NEVER", "ANYBODY ELSE. I ASKED STEVE, BUT.", 0 } };
 static const Step j48s[] = {
-    S_ROUNDS(5, F_CAR, 10, "RING, CAKE, FLOWERS, SUIT, BAND", "SLOW DOWN AT EACH STOP"),
+    S_ROUNDS(5, F_CAR, 9, "RING, CAKE, FLOWERS, SUIT, BAND", "SLOW DOWN AT EACH STOP"),
     S_GO(F_CAR, SHOPPOS, 0, "BRING IT ALL TO ROMAN", 0) };
 static const Page j49p[] = {
     { "INES", "MY COUSIN AT CUSTOMS SAYS A WOMAN", "FROM THE ZORYA MUSEUM IS HERE.", 0 },
@@ -1089,7 +1089,7 @@ static const Page j57p[] = {
     { "NIKO", "I'M LOST, FATHER.", 0, 0 },
     { "IVO", "WONDERFUL. FIVE HOUSES, FIVE POTS", "OF SOUP. DON'T SPILL.", 0 } };
 static const Step j57s[] = {
-    S_ROUNDS(5, F_CAR, 9, "DELIVER FATHER IVO'S SOUP", "SLOW DOWN AT EACH STOP"),
+    S_ROUNDS(5, F_CAR, 8, "DELIVER FATHER IVO'S SOUP", "SLOW DOWN AT EACH STOP"),
     S_GO(F_CAR, BRK(45, 42), 0, "RETURN THE POTS", 0) };
 static const Page j58p[] = {
     { "IVO", "SOMEBODY STOLE THE POOR BOX.", 0, 0 },
@@ -1180,7 +1180,7 @@ static const Page j66p[] = {
     { "GUS", "A FIGHTER RUNS EVERY MORNING.", 0, 0 },
     { "GUS", "MY KNEES ARE GONE, SO WE'LL DO IT", "IN A CAR.", 0 } };
 static const Step j66s[] = {
-    S_ROUNDS(7, 0, 13, "GUS'S MORNING RUN", "SEVEN CHECKPOINTS") };
+    S_ROUNDS(7, 0, 12, "GUS'S MORNING RUN", "SEVEN CHECKPOINTS") };
 static const Page j67p[] = {
     { "GUS", "MY CHAMPIONSHIP BELT IS IN A PAWN", "SHOP WINDOW. THE KIDS SOLD IT.", 0 },
     { "GUS", "THE NEW OWNER WEARS IT. TO PARTIES!", 0, 0 } };
@@ -1206,7 +1206,7 @@ static const Page j69p[] = {
     { "NIKO", "I LIFTED BOXES.", 0, 0 },
     { "BUCK", "BOXES! LOVE IT! DELIVER MY POWDER!", "IT'S LEGAL! IT'S MOSTLY LEGAL!", 0 } };
 static const Step j69s[] = {
-    S_ROUNDS(5, F_CAR, 10, "DELIVER BUCK'S POWDER", "SLOW DOWN AT EACH STOP") };
+    S_ROUNDS(5, F_CAR, 9, "DELIVER BUCK'S POWDER", "SLOW DOWN AT EACH STOP") };
 static const Page j70p[] = {
     { "BUCK", "A CUSTOMER SAYS HIS HAIR FELL OUT!", "HE HAS A LAWYER!", 0 },
     { "BUCK", "AND A LIST OF INGREDIENTS! I NEED", "THAT LIST!", 0 } };
@@ -1233,7 +1233,7 @@ static const Page j72a[] = {
     { "BUCK", "YOU WON! WE WON! CAN I... IS IT", "OKAY IF I DON'T SHOUT FOR A WHILE?", 0 },
     { "BUCK", "TAKE THE POOL HALL. I HATE POOL. I", "LIKE GARDENING. DON'T TELL ANYBODY.", 0 } };
 static const Step j72s[] = {
-    S_ROUNDS(8, 0, 15, "RACE FOR THE POOL HALL", "EIGHT CHECKPOINTS") };
+    S_ROUNDS(8, 0, 14, "RACE FOR THE POOL HALL", "EIGHT CHECKPOINTS") };
 static const Page j73p[] = {
     { "VIVIAN", "VIVIAN CROSS. YOU'VE SEEN MY", "PICTURES. NO? HOW REFRESHING.", 0 },
     { "VIVIAN", "MY LATE HUSBAND'S CAR IS MISSING.", 0, 0 },
@@ -1330,7 +1330,7 @@ static const Page j81p[] = {
 static const Page j81a[] = {
     { "LUIS", "THAT WAS AMAZING! I'M GOING TO BE", "SICK! DO IT AGAIN!", 0 } };
 static const Step j81s[] = {
-    S_ROUNDS(6, 0, 13, "SHOW LUIS THE HILL", "SIX CHECKPOINTS") };
+    S_ROUNDS(6, 0, 12, "SHOW LUIS THE HILL", "SIX CHECKPOINTS") };
 static const Page j82p[] = {
     { "LUIS", "I SAVED FOR TWO YEARS AND BOUGHT A", "WIDEBODY.", 0 },
     { "LUIS", "THE GUY TOOK MY MONEY AND DROVE OFF", "IN IT!", 0 } };
@@ -1348,12 +1348,12 @@ static const Page j83a[] = {
     { "LUIS", "WE WON! I SCREAMED THE WHOLE WAY! I", "THINK I HELPED!", 0 },
     { "LUIS", "MY UNCLE SAYS WEAR THE GREEN.", "YOU'RE HILL PEOPLE NOW.", 0 } };
 static const Step j83s[] = {
-    S_ROUNDS(9, 0, 16, "WIN THE HILL RACE", "NINE CHECKPOINTS"),
+    S_ROUNDS(9, 0, 15, "WIN THE HILL RACE", "NINE CHECKPOINTS"),
     S_HUNT(2, 0, CAR_MUSCLE_ORANGE, "SORE LOSERS", "WRECK THEM") };
 static const Step j84s[] = {
-    S_ROUNDS(8, 0, 15, "STREET RACE", "EIGHT CHECKPOINTS") };
+    S_ROUNDS(8, 0, 14, "STREET RACE", "EIGHT CHECKPOINTS") };
 static const Step j85s[] = {
-    S_ROUNDS(5, F_CAR, 9, "DELIVERY RUN", "SLOW DOWN AT EACH STOP") };
+    S_ROUNDS(5, F_CAR, 8, "DELIVERY RUN", "SLOW DOWN AT EACH STOP") };
 static const PageList story_says[] = {
     { say0, NPAGES(say0) }, { say1, NPAGES(say1) }, { say2, NPAGES(say2) }, { say3, NPAGES(say3) }, { say4, NPAGES(say4) }, { say5, NPAGES(say5) }, { say6, NPAGES(say6) }, { say7, NPAGES(say7) }, { say8, NPAGES(say8) }, { say9, NPAGES(say9) }, { say10, NPAGES(say10) }, { say11, NPAGES(say11) }, { say12, NPAGES(say12) }, { say13, NPAGES(say13) }, { say14, NPAGES(say14) }, { say15, NPAGES(say15) }, { say16, NPAGES(say16) }, { say17, NPAGES(say17) }, { say18, NPAGES(say18) }, { say19, NPAGES(say19) }, { say20, NPAGES(say20) }, { say21, NPAGES(say21) }, { say22, NPAGES(say22) }, { say23, NPAGES(say23) }, { say24, NPAGES(say24) }, { say25, NPAGES(say25) }, { say26, NPAGES(say26) }, { say27, NPAGES(say27) }, { say28, NPAGES(say28) }, { say29, NPAGES(say29) }, { say30, NPAGES(say30) } };
 static const PageList story_talks[] = {

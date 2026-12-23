@@ -2,9 +2,10 @@
    0-60 mph time, top speed, braking distance from 60 mph and turning circle at 30 mph.
    Build from src/ like mission_test; run from build/. */
 #include "game.c"
+unsigned char tex_pixels[1 << 24];
 const unsigned char spr_pixels[1 << 25];
 unsigned char terrain_m[TMAP_W * TMAP_W], terrain_r[TMAP_W * TMAP_W], radar_map[RADAR_MAP_W * RADAR_MAP_W];
-static const char *const names[CAR_NSETS] = {
+static const char *const names[] = {
     "tuner 00s (start)", "modern pony", "muscle coupe", "muscle fastback", "modern hatch", "90s hatch", "supercar",
     "90s tuner", "mid sedan", "90s sedan", "taxi", "large SUV", "crossover", "police cruiser", "compact sedan",
     "00s hatch", "crew pickup", "80s pickup", "cargo van", "90s wagon", "electric fastback", "luxury sedan",
@@ -13,6 +14,7 @@ static const char *const names[CAR_NSETS] = {
     "police SUV" };
 int main(void)
 {
+    nm_init(); render_init(); game_init();
     const int dt = TICKS / 20;
     printf("%-20s %7s %8s %8s %8s %6s\n", "model", "0-60 s", "top mph", "brake m", "circle m", "mass");
     for (int k = 0; k < CAR_NSETS; k++) {
@@ -42,7 +44,7 @@ int main(void)
         }
         (void)h0;
         double secs = (f + 1) / 20.0, circ = 13.4 * secs / 3.14159;   /* diameter */
-        printf("%-20s %7.1f %8.0f %8.1f %8.1f %6d\n", names[k], t60 < 0 ? 99.0 : (t60 + 1) / 20.0,
+        printf("%-20s %7.1f %8.0f %8.1f %8.1f %6d\n", (k < (int)(sizeof names / sizeof *names) ? names[k] : "borough car"), t60 < 0 ? 99.0 : (t60 + 1) / 20.0,
                top / 4096.0 * 2.237, dist / 4096.0, circ, handling[k].mass);
     }
     return 0;

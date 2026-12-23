@@ -355,7 +355,7 @@ int main(int argc, char **argv)
         pl.in_car = -1;
         cam_ang = pl.head = 0;
         n_near = 0;
-        for (int i = 0; i < 92; i++) {
+        for (int i = 0; i < 60; i++) {      /* v3.2: a full turn takes 3 s, with a short wind-up */
             walk(KEY_LEFT, TICKS/20);
             follow_on_foot(0, TICKS/20);
             assert(cam_ang == 0);

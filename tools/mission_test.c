@@ -40,7 +40,7 @@ static int solve(int m)
             case OP_KILL: case OP_BOSS: kill_all(0, 9); tick(2, 0); break;
             case OP_WRECK: for (int k = 0; k < 3; k++) car_damage(&cars[gang_slot[k]], 1000, 1); tick(20 * 7, 0); break;
             case OP_CHASE: if (st->flags & F_BAIL) { go((mc->x >> 8) - M(8), mc->y >> 8); spress = 5 * TICKS; tick(2, 0); } else { car_damage(mc, 1000, 1); tick(20 * 7, 0); } break;
-            case OP_TAIL: stimer = st->t * TICKS; go((mc->x >> 8) - M(30), mc->y >> 8); tick(1, 0); break;
+            case OP_TAIL: stimer = st->t * TICKS; go((mc->x >> 8) - M(10), mc->y >> 8); tick(1, 0); break;   /* on foot he drives off once you are close (v3.2) */
             case OP_DEFEND: kill_all(0, 3); tick(2, 0); break;
             case OP_HUNT: for (int k = 0; k < 2; k++) car_damage(&cars[gang_slot[k]], 1000, 1); tick(20 * 7, 0); break;
             case OP_HEAT: tick(2, 0); break;

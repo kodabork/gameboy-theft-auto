@@ -11,8 +11,8 @@ written from scratch in C. It's inspired by the GTA IV look but has no Rockstar 
 | A + R | Handbrake (hold A, press R): the back end slides | |
 | L | Nitro | Switch weapon (fists, pistol, SMG, shotgun, rifle, rockets) |
 | Left / Right | Steer | Turn |
-| Up / Down | Change radio station | Walk forward / back |
-| R | Get out (when slow, or any speed if the car is burning); with A held it is the handbrake | Get in the nearest car (any car) |
+| Up / Down | Change radio station | Walk forward / back (Down + B: turn right round) |
+| R | Get out (hold it while rolling to brake first; any speed if the car is burning); with A held it is the handbrake | Get in the nearest car (any car) |
 | SELECT | Horn | |
 | START | Pause menu (map, save, radio, stats, garage, camera, quit) | Same |
 | SELECT + START | Toggle FPS counter (off at startup) | |
@@ -343,6 +343,32 @@ Run `tools/test_gameplay.sh` for the host gameplay tests. Use `tools/bench.sh pa
 for the standard 460-frame drive. For a dedicated automatic drive on hardware, build with
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
+
+## What's new in v3.2
+**The whole game was played through, over and over, by a program that only presses the buttons, and what it ran into was fixed.**
+
+Driving
+- Steering builds up more gently at speed, reversing is quicker, and scraping a wall slowly no longer glues you to it.
+- **Push cars out of the way:** lean on them slowly with the gas or reverse.
+- **Hold R while rolling** and the car brakes, then you get out.
+- Your car can no longer end up inside a wall between two buildings or a rail and a house.
+
+On foot
+- Niko picks up speed, slows down and turns smoothly. **DOWN + B turns him right round.**
+- **Climb over a car** that boxes you in: keep walking into it.
+- Walking straight into a wall or a car no longer slides you sideways along it.
+- A car that hits you hurts by how fast it was going. Out of trouble, you slowly heal back to half health.
+
+People, shooting and police
+- People jump out of your car's way, and a brush past only shoves them.
+- Moving makes you harder to hit, running most of all, and a crowd takes turns shooting.
+- Police cars slow down near you when you are on foot. You can shake off the people hunting you by getting far enough away, but those left behind somewhere find their way back to you.
+
+Jobs
+- **Checkpoints:** killed after a long drive, you try again from the fight, with your car. Killed near the start, you wake up next to the job's light.
+- Cars you must chase or follow wait until you are in a car nearby, and a car you have boxed in gives up.
+- More time where the clock was too tight, and Rudy's rally sedan is now parked Downtown.
+- Fixed: starting a job in the job's own car could drag you across the map.
 
 ## What's new in v3.1
 - **A new story, start to finish.** 57 main chapters in six acts and 27 side jobs. Niko comes to New York for his cousin's penthouse (a room over a garage) and for the man who sold out his unit. Four choices change scenes later on, and a fifth decides how it ends.

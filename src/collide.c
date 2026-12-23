@@ -144,23 +144,27 @@ static __attribute__((noinline)) int collision_flags(int x0, int y0, int x1, int
     return (bits | (bits >> 2)) & 3;
 }
 
+/* push_x, push_y: the push of the last hit in Q8. Someone who leans on a wall must use these: whole units bend the
+   direction of a small push, and he slides along the wall (v3.2) */
+EWRAM_BSS int push_x, push_y;
 ROM_THUMB int world_collide(int *px, int *py, int rad)
 {
     int x = *px, y = *py, hit = 0;
     const int r = rad < 0 ? 0 : rad;
     int flags = collision_flags(x - r - 1, y - r - 1, x + r + 1, y + r + 1);   /* open ground: nothing to look for (v2.31) */
     if (!flags) return 0;
+    int fx = 0, fy = 0;
     if (flags & 2) NM_NEAR_BLDS(x, y, r, {
         if (x < b->x0 - rad || x > b->x1 + rad || y < b->y0 - rad || y > b->y1 + rad) continue;
         int nx, ny, d = quad_dist(b, x, y, &nx, &ny);
-        if (d < rad) { x += ((rad - d) * nx) >> 14; y += ((rad - d) * ny) >> 14; hit = 1; }
+        if (d < rad) { x += ((rad - d) * nx + 8192) >> 14; y += ((rad - d) * ny + 8192) >> 14; fx += ((rad - d) * nx) >> 6; fy += ((rad - d) * ny) >> 6; hit = 1; }
     });
     for (int it = 0; it < 4; it++) {
         int nx, ny;
         if (!nm_water_push(x, y, &nx, &ny)) break;
-        x += (nx * M(0.5)) >> 10; y += (ny * M(0.5)) >> 10; hit = 1;
+        x += (nx * M(0.5)) >> 10; y += (ny * M(0.5)) >> 10; fx += (nx * M(0.5)) >> 2; fy += (ny * M(0.5)) >> 2; hit = 1;
     }
-    *px = x; *py = y;
+    *px = x; *py = y; push_x = fx; push_y = fy;
     return hit;
 }
 
