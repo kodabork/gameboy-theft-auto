@@ -2276,6 +2276,9 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned 
     if (ce > SCR_W) ce = SCR_W;
     int rs = r0 < 0 ? 0 : r0, re = r1 > SCR_H ? SCR_H : r1;
     if (p0 >= p1 || cs >= ce || rs >= re) return;
+    /* v3.3: more than half of the sprites a frame stand wholly behind a building: done here, before a car is unpacked */
+    for (const u32 *k = &col_wiz[cs], *end = &col_wiz[ce]; izs < (int)(*k >> 9) && (int)(*k & 255) <= rs; )
+        if (++k == end) return;
 #ifndef HOST
     sky_damage(cs, ce, rs);
 #endif

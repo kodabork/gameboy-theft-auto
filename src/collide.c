@@ -110,6 +110,18 @@ ROM_THUMB __attribute__((noinline)) static int quad_dist(const NmBld *b, int x, 
     *nx = (dx << 14) / d; *ny = (dy << 14) / d;
     return d;
 }
+/* quad_dist for a point that only matters when it is inside (0 = not): no corner distance, no division (v3.3) */
+ROM_THUMB __attribute__((noinline)) static int quad_inside(const NmBld *b, int x, int y, int *nx, int *ny)
+{
+    int best = -0x7fffffff, k = 0;
+    for (int e = 0; e < 4; e++) {
+        int d = ((x - b->x[e]) * b->nx[e] + (y - b->y[e]) * b->ny[e]) >> 14;
+        if (d >= 0) return 0;
+        if (d > best) { best = d; k = e; }
+    }
+    *nx = b->nx[k]; *ny = b->ny[k];
+    return best;
+}
 /* the buildings of the chunks round (px, py) that can come within r of it: a building's box sticks out
    of its own chunk by less than nm_bout (render_init), so chunks further away hold none of them. The
    same buildings, in the same order, as a scan of all 3 x 3 chunks that skips the ones out of reach. */
@@ -257,7 +269,7 @@ int car_vs_world(int cx, int cy, int c, int s, int hl, int hw,
         for (int k = 0; k < nc; k++) {
             const NmBld *b = cand[k];
             if (px <= b->x0 || px >= b->x1 || py <= b->y0 || py >= b->y1) continue;
-            int ux, uy, dd = quad_dist(b, px, py, &ux, &uy);
+            int ux, uy, dd = quad_inside(b, px, py, &ux, &uy);
             if (dd < 0 && -dd > d) { d = -dd; tnx = ux >> 4; tny = uy >> 4; }
         }
         if (d > best) { best = d; *nx = tnx; *ny = tny; *qx = px; *qy = py; }
