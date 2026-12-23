@@ -544,15 +544,16 @@ static __attribute__((noinline)) u32 *sine_run(u32 *o, int n, u32 ph, u32 f, int
 {
     return snd_sine(o, n, (sin_tab[(ph + f) >> 20] * vol) >> 6, (sin_tab[(ph + 2 * f) >> 20] * vol) >> 6, sin_tab[((f + (1u << 19)) >> 20) + 1024]);
 }
-static __attribute__((noinline)) void mix_siren(void)      /* two-tone wail; the pitch moves every 16 samples (1.5 ms) */
+_Static_assert(SAMPLES == 176, "the siren's four runs of 40 and 48 samples");
+static __attribute__((noinline)) void mix_siren(void)      /* two-tone wail; the pitch moves every 40 or 48 samples (4 ms: at most 9 Hz a step) */
 {
     u32 *o = (u32 *)acc;
     #pragma clang loop unroll(disable)
-    for (int i = SAMPLES / 16; i; i--) {
-        siren_lfo += 7 * 16;
+    for (int i = 0, n = 5; i < 4; i++, n ^= 5 ^ 6) {
+        siren_lfo += 7 * 8 * n;
         const u32 f = (u32)(650 + ((sin_tab[(siren_lfo >> 4) & 4095] + 16384) * 600 >> 15)) * 408568u;
-        o = sine_run(o, 2, siren_ph, f, siren_vol >> 1);
-        siren_ph += f << 4;
+        o = sine_run(o, n, siren_ph, f, siren_vol >> 1);
+        siren_ph += f * 8 * n;
     }
 }
 static __attribute__((noinline)) void mix_gun(GunVoice *v) /* crack, body and tail are noise, the boom a falling sine */
