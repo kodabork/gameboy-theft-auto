@@ -344,6 +344,14 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v3.1
+- **A new story, start to finish.** 57 main chapters in six acts and 27 side jobs. Niko comes to New York for his cousin's penthouse (a room over a garage) and for the man who sold out his unit. Four choices change scenes later on, and a fifth decides how it ends.
+- **People talk while you drive**, and whoever you are driving walks with you and gets in the car.
+- **Lower prices:** about a third of what they were, for homes, businesses, car parts, guns, clothes and cars. Businesses pay back faster. Robberies pay the same as before, so they are worth three times as much.
+- **Minigames are open from the start**, in the city and on the title screen.
+- You can no longer punch the person you were just talking to by tapping A through the conversation.
+- Saves from older versions don't work with the new story: start a new game.
+
 ## What's new in v3.0
 
 **The story now drives the game, money matters, and every island has something to do.** Saves from older versions do not load: start a new game.

@@ -10,6 +10,7 @@ if [ ! -f build/newmap/newmap.bin ] || [ tools/gen_map.py -nt build/newmap/newma
     python3 tools/gen_map.py build/newmap src/newmap_gen.h > build/newmap/gen.log
 fi
 python3 tools/gen_tables.py build/test_tables.c build/test_skyturn.bin
+python3 tools/make_story.py src/story_gen.h
 cd src
 for test in mini golf street; do
     extra=""

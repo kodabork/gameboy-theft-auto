@@ -8,28 +8,15 @@ static void tick(int n, u16 keys) { for (int i = 0; i < n; i++) game_update(keys
 static void go(int x, int y) {
     for (int i = SLOT_TRAFFIC0; i < SLOT_TRAFFIC0 + NTRAFFIC; i++) { Car *c = &cars[i]; if (c->active && c->ai == AI_TRAFFIC && i != pl.in_car && i != crim_car && dist_approx((c->x >> 8) - x, (c->y >> 8) - y) < M(10)) c->active = 0; }
     if (pl.in_car >= 0) { Car *c = &cars[pl.in_car]; c->x = Q8(x); c->y = Q8(y); c->vx = c->vy = 0; c->speed = 0; } pl.x = Q8(x); pl.y = Q8(y); }
-static void skip_dialog(void) { for (int k = 0; k < 12 && gstate == GS_DIALOG; k++) { tick(1, KEY_A); tick(1, 0); } }
+static void skip_dialog(void) { for (int k = 0; k < 40 && gstate == GS_DIALOG; k++) { tick(1, KEY_A); tick(1, 0); } }
 static void kill_all(int k0, int k1) { for (int k = k0; k < k1; k++) { Ped *p = &peds[PED_MISSION0 + k]; if (p->active) { p->down = 1; p->timer = 30 * 256; } } }
-static int bad, rounds_m;
+static int bad, rounds_m, choose, talked;
 static void on_foot(void) { if (pl.in_car >= 0) { cars[pl.in_car].ai = AI_NONE; pl.in_car = -1; } }
 /* play the job that is running to its end, cheating through each step; 1 = passed */
 static int solve(int m)
 {
     int before_all = bad;
-    if (m < NACT1) {
-        Car *mc = &cars[SLOT_MISSION];
-        switch (m) {
-        case 0: pl.in_car = SLOT_MISSION; go(garage_x, garage_y); tick(3, 0); break;
-        case 1: go(dock_x, dock_y); tick(2, 0); if (phase != 1 || wanted < 1) printf("m1: pickup failed\n"); wanted = 0; go(club_x, club_y); tick(2, 0); break;
-        case 2: kill_all(0, 1); tick(2, 0); break;
-        case 3: for (int k = 0; k < 3; k++) { car_damage(&cars[gang_slot[k]], 1000, 1); } tick(20 * 7, 0); break;
-        case 4: kill_all(0, 2); tick(2, 0); if (phase != 1 || wanted != 3) printf("m4: heat not on\n"); wanted = 0; tick(2, 0); break;
-        case 5: pl.in_car = SLOT_MISSION; go(drop_x, drop_y); tick(3, 0); break;
-        case 6: kill_all(0, 3); tick(2, 0); if (phase != 1) printf("m6: phase stuck\n"); wanted = 0; go(safe_x, safe_y); tick(2, 0); break;
-        case 7: car_damage(mc, 1000, 1); tick(20 * 7, 0); break;
-        case 8: kill_all(0, 1); tick(2, 0); break;
-        }
-    } else for (int guard = 0; mstate == 1 && mission == m && guard < 200; guard++) {
+    for (int guard = 0; mstate == 1 && mission == m && guard < 200; guard++) {
             if (gstate == GS_DIALOG) { skip_dialog(); continue; }
             if (gstate == GS_SHOP) { gstate = GS_PLAY; shop_away = 0; continue; }   /* a teleport onto a doorstep */
             const Step *st = cur_step();
@@ -38,6 +25,7 @@ static int solve(int m)
             if (mstate != 1 || phase != before || gstate != GS_PLAY) continue;
             int X = step_x, Y = step_y;          /* where the step put itself (set up on its first frame) */
             Car *mc = &cars[SLOT_MISSION];
+            if (talk_n > 0) talked++;
             wanted = 0; pl.hp = 100;
             switch (st->op) {
             case OP_GO: case OP_PICKUP:
@@ -58,7 +46,8 @@ static int solve(int m)
             case OP_HEAT: tick(2, 0); break;
             case OP_SURVIVE: for (int k = 0; k < st->t * 20 + 10 && phase == before; k++) { pl.hp = 100; tick(1, 0); } break;
             case OP_SPOT: if (pl.in_car >= 0) { cars[pl.in_car].ai = AI_NONE; pl.in_car = -1; } go(X, Y); tick(50, 0); break;
-            case OP_CHOICE: if (st->n == 4) { go(peds[PED_MISSION0].x >> 8, peds[PED_MISSION0].y >> 8); tick(3, 0); } else { peds[PED_MISSION0].down = 1; tick(2, 0); } break;
+            case OP_CHOICE: if (choose & st->n) { on_foot(); go(peds[PED_MISSION0].x >> 8, peds[PED_MISSION0].y >> 8); tick(3, 0); } else { peds[PED_MISSION0].down = 1; tick(2, 0); } break;
+            case OP_FORK: { int ax, ay; on_foot(); if (choose & st->n) { ax = X; ay = Y; } else find_spot(st[1].x, st[1].y, MP_WALK, &ax, &ay); go(ax, ay); tick(2, 0); break; }
             case OP_ROUNDS:
                 if (pl.in_car < 0) { park_car(SLOT_PARKED0, CAR_SEDAN_BLUE, plx(), ply(), 0, 0); pl.in_car = SLOT_PARKED0; tick(1, 0); }
                 if (time_left <= 0 || dist_approx(X - plx(), Y - ply()) < M(90)) { printf("  bad stop %d: %d m, %d s\n", scount, dist_approx(X - plx(), Y - ply()) / 16, time_left / TICKS); bad++; }
@@ -102,10 +91,12 @@ static int text_ok(const char *t, const char *where) { int n = 0; for (; t && t[
 int main(int argc, char **argv)
 {
     { void nm_init(void); nm_init(); }         /* build/newmap/newmap.bin */
-    int side = argc < 2;                        /* any argument: the main story alone, to see whether its money works out */
+    /* every choice one way, then the other. 'main': the main story alone, to see whether its money works out */
+    int side = argc < 2 || argv[1][0] != 'm';
+    choose = side && argc > 1 ? atoi(argv[1]) : 0;
     game_init(); new_game_state(); gstate = GS_PLAY;
     int fails = 0, jobs = 0;
-    for (int i = 0; i < NJOBS - NACT1; i++) {
+    for (int i = 0; i < NJOBS; i++) {
         const MissionDef *d = &story_defs[i];
         for (int k = 0; k < d->nintro; k++) fails += !text_ok(d->intro[k].l1, d->title) + !text_ok(d->intro[k].l2, d->title);
         for (int k = 0; k < d->nafter; k++) fails += !text_ok(d->after[k].l1, d->title) + !text_ok(d->after[k].l2, d->title);
@@ -114,11 +105,25 @@ int main(int argc, char **argv)
             if (d->steps[k].op == OP_SAY && d->steps[k].n >= NPAGES(story_says)) { printf("no such talk\n"); fails++; }
         }
     }
-    {   /* every job is told exactly once */
-        u8 seen[NJOBS] = {0};
-        for (int i = 0; i < NMAIN; i++) seen[main_order[i]]++;
-        for (int c = 1; c < NCHAINS; c++) for (int k = 0; k < chains[c].n; k++) seen[chains[c].first + k]++;
-        for (int i = 0; i < M_RACE; i++) if (seen[i] != 1) { printf("job %d told %d times\n", i, seen[i]); fails++; }
+    for (int k = 0; k < NPAGES(story_talks); k++) for (int i = 0; i < story_talks[k].n; i++) fails += !text_ok(story_talks[k].pg[i].l1, "talk") + !text_ok(story_talks[k].pg[i].l2, "talk");
+    for (int c = 0, at = 0; c < NCHAINS; at += chains[c++].n) if (chains[c].first != at) { printf("story %d starts at job %d, not %d\n", c, chains[c].first, at); fails++; }
+    for (int i = 0, seen = 0; i < nshops; i++) {   /* the minigames are open in a new game: nothing to unlock */
+        int t = shops[i].type;
+        if (t != SHOP_BOWL && t != SHOP_POOL && t != SHOP_GOLF && t != SHOP_CLUB) continue;
+        const ShopItem *it[MAX_ITEMS]; shop_cur = i; int n = shop_menu(it), ok = 0;
+        for (int k = 0; k < n; k++) ok |= (it[k]->kind == K_PLAY || it[k]->kind == K_WATCH) && !it[k]->price;
+        if (!ok) { printf("shop %d: no free game\n", i); fails++; }
+        seen |= 1 << t; if (i == nshops - 1) seen = 0;
+    }
+    shop_cur = -1;
+    {   /* buying a car and selling it to a workshop never makes money */
+        static const struct { const ShopItem *it; int n; } lots[] = { { car_items, 5 }, { cliff_cars, 5 }, { brook_cars, 5 } };
+        int old = cars[pl.in_car].model;
+        for (int l = 0; l < 3; l++) for (int k = 0; k < lots[l].n; k++) {
+            cars[pl.in_car].model = lots[l].it[k].amt;
+            if (car_worth() > lots[l].it[k].price * 3 / 4) { printf("%s: costs %d, sells for %d\n", lots[l].it[k].label, lots[l].it[k].price, car_worth()); fails++; }
+        }
+        cars[pl.in_car].model = old;
     }
     while (chain_job(0) >= 0) {
         fails += !play(0); jobs++;
@@ -140,10 +145,11 @@ int main(int argc, char **argv)
         if (prog[0] || life.fits != 1 || !save_read()) { printf("new game or save broken\n"); fails++; }
         load_game();
         for (int c = 0; c < NCHAINS; c++) if (prog[c] != p0[c]) { printf("progress lost\n"); fails++; }
+        if ((story_flags & 31) != choose) { printf("choices lost: %d, not %d\n", story_flags, choose); fails++; }
         if (pl.money != m0 || life.fits != f0) { printf("money or clothes lost\n"); fails++; }
     }
     fails += bad;
-    printf("%d jobs, $%d had to be earned elsewhere, stats earned $%d\n", jobs, lent, st.earned);
+    printf("%d jobs, $%d had to be earned elsewhere, stats earned $%d, talk on %d steps\n", jobs, lent, st.earned, talked);
     printf("%s\n", fails ? "SOME FAILED" : "ALL JOBS COMPLETE");
     return fails != 0;
 }

@@ -24,7 +24,7 @@ typedef struct {
     int speed_mph, in_car, near_car, nitro;
     int hp, money, wanted, wanted_flash, weapon, ammo, hurt_t;
     const char *weapon_name;
-    const char *msg1, *msg2; int msg_t;          /* mission / info text */
+    const char *msg1, *msg2; int msg_t; u8 msg_low;          /* mission / info text */
     const char *big; int big_color, big_t;       /* centre-screen banner */
     int countdown, race_cp, race_total;
     int px, py, pang;                            /* radar centre + heading */

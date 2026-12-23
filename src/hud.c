@@ -1016,15 +1016,20 @@ void hud_draw(u16 *fb)
     }
     /* messages */
     if (g_hud.msg_t > 0) {
-        if (g_hud.msg1) text_center(42, g_hud.msg1, COL_WHITE, 1);       /* up in the sky, off the road */
-        if (g_hud.msg2) text_center(51, g_hud.msg2, COL_WHITE, 1);
+        if (g_hud.msg1) text_center(42 + g_hud.msg_low, g_hud.msg1, COL_WHITE, 1);       /* up in the sky, off the road */
+        if (g_hud.msg2) text_center(51 + g_hud.msg_low, g_hud.msg2, COL_WHITE, 1);
     }
     if (g_hud.big_t > 0 && g_hud.big_img) {         /* pre-drawn banner (WASTED, BUSTED, MISSION PASSED) */
         static const Img *const ban[4] = { &img_wasted, &img_busted, &img_passed, &img_failed };
         const Img *im = ban[(g_hud.big_img - 1) & 3];
         blit_img(im, (240 - im->w) / 2, 56);
         if (g_hud.big_img >= 3 && g_hud.big) text_center(56 + im->h + 3, g_hud.big, COL_WHITE, 1);   /* the job and its pay, or why it failed */
-    } else if (g_hud.big_t > 0 && g_hud.big) text_center(64, g_hud.big, g_hud.big_color ? COL_YELLOW : COL_RED, 2);
+    } else if (g_hud.big_t > 0 && g_hud.big) {
+        const char *t = g_hud.big; char a[16]; int k = 0;           /* "ACT ONE: THE DREAM": two lines */
+        while (t[k] && t[k] != ':' && k < 15) { a[k] = t[k]; k++; }
+        if (t[k] == ':') { a[k] = 0; text_center(66, a, COL_WHITE, 1); t += k + 2; }
+        text_center(76 - (t == g_hud.big) * 12, t, g_hud.big_color ? COL_YELLOW : COL_RED, 2);
+    }
 }
 
 /* ------------------------------------------------------------- radar */
