@@ -493,13 +493,22 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - **`tools/solid_test.c`** (build with playthrough.sh's line): 12,000 crash drives, 5,000 parked cars driven off, leaning on 600 walls.
 - **Pushes:** `world_collide` and `point_vs_car` also give the push in Q8 (`push_x`, `push_y`). People on foot must add those: whole units bend a small push and slide you along the wall (it was 1.2 m/s on average).
 - `keep_out` (cars) and `ok_x/ok_y` (`walk`): back to the last clear place when two pushes leave you inside something. Only a clear place may be remembered, or the car is held there for good.
-- `shove` (pushing cars, `collide_pair`), `held/climb/foot_lift` (clambering), `foot_v/foot_w/spin_left/knock_x` (`walk`), `dodge_ready/dodge_look` (people jump aside), `last_shot` (shooters take turns), `run_off` (chased and tailed cars wait), `pinned`.
+- `shove` (pushing cars, `collide_pair`), `held/climb/foot_lift` (clambering), `foot_v/foot_w/spin_left/knock_x` (`walk`), `last_shot` (shooters take turns), `run_off` (chased and tailed cars wait), `pinned`.
 - **Checkpoints** (`cp`, `checkpoint`, `back_to_checkpoint`): the first frame of a fight, chase, hunt or HEAT over 200 m from the job's light; 3 tries. `kerb_row` and `park_at` take OLD-map places: never pass them a real position (use `car_on_road`), it put the job's car 8 km off the map.
 - `job_noise`, `job_fight`: stars from a job's own fight only with a cop near. Hunters left behind for 4 to 12 s are put on a road near you (`away`).
 - New rarely used statics go to `EWRAM_BSS`; `update_damage` is in ROM. IWRAM `__bss_end` 0x7700.
 - Speed: random drives 27.76 -> 27.84 fps.
 
 ## After the playthrough (v3.2.1)
+- **People never dive or jump away from cars (owner, v3.2.2: "I don't want people to dive away from cars").** The v3.2 dodging was removed; don't bring it back.
+- **v3.2.2, found by testing on:**
+  - `may_cross` / `ped_nav_advance`: at a junction people start across only in the first 5 s of every 32 (per junction); otherwise they wait at the kerb (`S_IDLE` with `wok` 2). `ped_nav_advance` must stay in ROM (it calls `nm_surface`, the other VRAM bank).
+  - `patrol_on`: after a chase, police cars with a crew become `AI_TRAFFIC` in their own slots. `tidy_street` (one car a frame) puts them back in a new chase, removes them past 120 m, and removes empty cars out of view past 50 m, except the last car driven and, during a job, the hunters' slots.
+  - Traffic knots: after the wait a blocked car creeps at 2.5 m/s for 40 frames (was 1.5 for 25): time stopped 9.5% -> 5.9%, crashes no higher. 3.5 m/s crashed more. **Tried and dropped: highway traffic at 12 or 14 m/s** (mean speed hardly higher, more stops, up to twice the crashes).
+  - `kill_ped`: a first run-over (none in the last 20 s) counts only with a cop within 14 m. `cop_turn`: police shots at most one a second at 1-2 stars, up to four a second at 5.
+  - `step_out`: where you can stand beside a car (left, right, behind, in front), for getting out and for dying in one.
+  - `wave_spot` / `free_spot`: where attackers start (`OP_DEFEND`): open ground with no building between them and the spot.
+  - Bot, whole story from chapter 7: 57% of chapters on the first try over 13 seeds (45% without these changes, 5 seeds; 63% in v3.2.1, when people still dodged). It still loses races and gets caught in chases a person would win. A `!! jumped` or `in the water` right after `## RESCUE` is the bot's own lift.
 - `street_len` (game.c): metres by road between two places (`edge_at` along the street's own curve + `nav_link` between junctions). `next_stop` uses it for the `OP_ROUNDS` clock (5/4 of the road at `t` m/s, never less than the old 3/2 of the straight line) and skips stops over 600 m away by road. Long curved streets are ONE edge: never take the straight line between two places on it.
 - `park_spot` keeps 18 m away from junctions. `keep_out` runs for the player's car again after `car_car_collisions`: another car's push comes after the wall check.
 - Playthrough bot: `SIDE=chain,job ../build/play <seed> 0 all 57 1` (from src/) plays one side job alone. All 57 chapters and 27 side jobs have been finished by it (about two thirds on the first try). To compare two builds use at least 5 seeds of the whole story: single seeds differ by 30%.

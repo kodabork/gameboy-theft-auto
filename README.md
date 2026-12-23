@@ -344,6 +344,19 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v3.2.2
+- **People no longer jump out of your car's way.** They walk on as they did before v3.2.
+- **People cross the street in turns.** They wait at the kerb and go together. By the big bridges a dozen of them used to cross in an endless line: traffic stood still for good, and you could not get through without running somebody over.
+- **When you lose the police, they drive on.** Patrol cars used to stop dead where they were, in the middle of the road, and stay there.
+- **Empty cars left in the road are cleared away** once you can't see them. They used to block streets and bridges for the rest of the game. The last car you drove stays where you left it.
+- **Traffic untangles itself faster** when cars block each other at a junction.
+- **One accident is not a rampage.** Running one person over only brings the police if they are close enough to see it. Do it again within 20 seconds and any witness may call them, as before.
+- **Police shoot less often at one and two stars.** From four stars they are as dangerous as they were.
+- Fixed: attackers in "defend" jobs could start inside a building and get stuck there, so the wave never ended. They now start on open ground with a clear way to you.
+- THE TAPE gives you 40 seconds more to cross the city.
+- Fixed: with a wall on both sides of your car you could not get out of it, not even when it was on fire. You now get out at the front or the back.
+- Fixed: dying in your car could put your body inside a wall.
+
 ## What's new in v3.2.1
 The last chapters and every side job were played through as well. Three things came out of it:
 - **Races and delivery rounds give you time for the road, not the straight line.** On Gull Island the road runs all the way round the golf course, which made THE REAL BUCK close to impossible. The race clocks are a little kinder too.
@@ -366,7 +379,7 @@ On foot
 - A car that hits you hurts by how fast it was going. Out of trouble, you slowly heal back to half health.
 
 People, shooting and police
-- People jump out of your car's way, and a brush past only shoves them.
+- Brushing past someone with your car only shoves them.
 - Moving makes you harder to hit, running most of all, and a crowd takes turns shooting.
 - Police cars slow down near you when you are on foot. You can shake off the people hunting you by getting far enough away, but those left behind somewhere find their way back to you.
 

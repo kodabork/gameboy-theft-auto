@@ -303,7 +303,7 @@ static const Page j16a[] = {
     { "ROMAN", "HE STILL OWES ME FORTY DOLLARS!", 0, 0 },
     { "NIKO", "PACK A BAG. TONIGHT I FINISH THIS.", 0, 0 } };
 static const Step j16s[] = {
-    S_GO(F_CAR, SHOPPOS, 220, "GET TO ROMAN'S AUTO, FAST", 0),
+    S_GO(F_CAR, SHOPPOS, 260, "GET TO ROMAN'S AUTO, FAST", 0),
     S_DEFEND(3, PED_NAVY, SHOPPOS, "PROTECT ROMAN", "THREE WAVES") };
 static const Page j17p[] = {
     { "LEV", "SHE'S AT THE HOUSE. NINE GUARDS.", "I'LL OPEN THE GATE.", 0 },
