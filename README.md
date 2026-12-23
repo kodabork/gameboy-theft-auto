@@ -358,6 +358,7 @@ for fps. Rebuild without those flags for normal play.
 - **Clothes shops** and eight outfits, worn everywhere: on the street, in cutscenes and at home.
 - **Businesses.** Buy the shops you walk into. Each pays 4% of its price every four minutes you play.
 - **75 places to walk into, up from 43**, spread over all the islands. The map shows homes, workshops, clothes shops and every open job.
+- **Title logo:** the outline under "auto" is whole, and "New York" sits right below it as in the artwork.
 - **Safer saves.** Two copies take turns, so switching off during a save cannot lose the one before.
 
 ## What's new in v2.42

@@ -13,6 +13,7 @@ P = np.array([((c & 31) / 31, ((c >> 5) & 31) / 31, ((c >> 10) & 31) / 31) for _
 IDX = np.array([i for i, _ in cols], np.uint8)
 def lab(c): return np.sqrt(np.clip(c, 0, 1)) * np.array((1.0, 1.3, 0.8), np.float32)
 PL = lab(P)
+PLUM = np.zeros(256, np.float32); PLUM[IDX] = P.mean(1)
 BAY = (np.array([[0, 8, 2, 10], [12, 4, 14, 6], [3, 11, 1, 9], [15, 7, 13, 5]]) + 0.5) / 16 - 0.5
 
 FONT = '/usr/share/fonts/truetype/freefont/FreeSansBoldOblique.ttf'
@@ -120,14 +121,29 @@ def logo_from_art(path, words_h, ny_mode, ny_w):
         ny = crop_alpha(ny)
         nh0, nw0 = ny.shape[:2]
         bot = shrink_rgba(ny, ny_w, int(round(nh0 * ny_w / nw0)))
-    # stack: New York tucked 3 px up under the words, centred
-    H = words_h + bot.shape[0] - 3
+    # stack as in the art: New York close under the words, 3 px of black between the letters, centred
+    white = lambda o: (o > 0) & (PLUM[o] > 0.35) & (o != 252)
+    y0 = np.nonzero(white(top).any(1))[0].max() + 4 - np.nonzero((bot == 252).any(1))[0].min()
+    H = max(words_h, y0 + bot.shape[0])
     W = max(ww, bot.shape[1])
     out = np.zeros((H, W), np.uint8)
     out[:words_h, (W - ww) // 2:(W - ww) // 2 + ww] = top
-    y0 = words_h - 3; x0 = (W - bot.shape[1]) // 2
+    x0 = (W - bot.shape[1]) // 2
     sub = out[y0:y0 + bot.shape[0], x0:x0 + bot.shape[1]]
-    sub[bot > 0] = bot[bot > 0]
+    # New York's own outline must not eat into the white letters above it, only its red lettering and its
+    # black over empty pixels; then every letter gets a whole 2-pixel outline (cutting the red lettering
+    # out of the art had taken the outline under "auto" with it)
+    put = (bot > 0) & ~(white(sub) & (bot != 252))
+    sub[put] = bot[put]
+    out = np.pad(out, 2)
+    out[dilate(white(out) | (out == 252), 5) & (out == 0)] = 255
+    r0 = y0 + 2                                    # no slivers of sky between the two outlines
+    for x in range(out.shape[1]):
+        col = out[r0 - 2:r0 + 8, x]
+        on = np.nonzero(col)[0]
+        if len(on) and on[0] < 3: col[on[0]:on[-1] + 1][col[on[0]:on[-1] + 1] == 0] = 255
+    ys, xs = np.nonzero(out)
+    out = out[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
     return out
 
 def label_red(txt, size):
