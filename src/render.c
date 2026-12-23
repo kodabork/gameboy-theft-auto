@@ -1884,10 +1884,17 @@ CAR_ROM static int car_find(u32 key)
 }
 CAR_ROM static int car_alloc(u32 key, unsigned need)
 {
-    unsigned at = car_head; int wrapped = 0;
-    for (int i = 0; i < CAR_SLOTS; i++) {
-        if (at + need > CAR_ARENA) { if (wrapped++) { at = 0; break; } at = 0; i = 0; }
-        if (car_slot[i].key && car_tick - car_slot[i].used < 3 && car_slot[i].at < at + need && car_slot[i].end > at) { at = car_slot[i].end; i = -1; }
+    unsigned at;
+    /* v3.3: no room beside the views of the last 3 frames? Then beside those of 2, of 1: a truck close by used to push
+       out the very view it was showing, and unpacked it again every frame */
+    for (unsigned recent = 3; recent; recent--) {
+        int wrapped = 0;
+        at = car_head;
+        for (int i = 0; i < CAR_SLOTS; i++) {
+            if (at + need > CAR_ARENA) { if (wrapped++) break; at = 0; i = 0; }
+            if (car_slot[i].key && car_tick - car_slot[i].used < recent && car_slot[i].at < at + need && car_slot[i].end > at) { at = car_slot[i].end; i = -1; }
+        }
+        if (at + need <= CAR_ARENA) break;
     }
     if (at + need > CAR_ARENA) at = 0;
     /* what lay there is gone; then a free slot if there is any, else the one longest unused */
