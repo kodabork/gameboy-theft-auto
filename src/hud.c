@@ -69,6 +69,19 @@ static inline void put_px(int x, int y, int c)
     else *q = (u16)((*q & 0xFF00) | c);
 }
 
+/* rows of whole pixel pairs, two pairs a store (v3.3: runs from VRAM; the bars took 5k cycles a frame from ROM) */
+FAST_CODE(0) static __attribute__((noinline)) void fill_pairs(u16 *p, int n, int rows, u32 c4)
+{
+    do {
+        u16 *e = p + n, *next = p + SCR_W;
+        if ((unsigned long)p & 2) *p++ = (u16)c4;
+        u32 *q = (u32 *)p;
+        for (int k = (int)(e - p) >> 3; k > 0; k--) { q[0] = c4; q[1] = c4; q[2] = c4; q[3] = c4; q += 4; }
+        while ((u16 *)(q + 1) <= e) *q++ = c4;
+        if ((u16 *)q < e) *(u16 *)q = (u16)c4;
+        p = next;
+    } while (--rows);
+}
 static void rect(int x, int y, int w, int h, int c)
 {
     /* clip, then fill whole 2-pixel words; only the odd edge pixels need read-modify-write */
@@ -78,20 +91,9 @@ static void rect(int x, int y, int w, int h, int c)
     if (x1 > 240) x1 = 240;
     if (y1 > 160) y1 = 160;
     if (x >= x1 || y >= y1) return;
-    const u16 cc = (u16)(c | (c << 8));
-    for (int j = y; j < y1; j++) {
-        int a = x, b = x1;
-        if (a & 1) { put_px(a, j, c); a++; }
-        if (b & 1) { b--; put_px(b, j, c); }
-        u16 *p = FBH + j * SCR_W + (a >> 1), *e = FBH + j * SCR_W + (b >> 1);
-        if (p < e && (((unsigned long)p >> 1) & 1)) *p++ = cc;   /* then two pixel pairs per store */
-        u32 *q = (u32 *)p, *qe = (u32 *)(e - (((unsigned long)e >> 1) & 1));
-        const u32 c4 = cc | ((u32)cc << 16);
-        while (q + 4 <= qe) { q[0] = c4; q[1] = c4; q[2] = c4; q[3] = c4; q += 4; }
-        while (q < qe) *q++ = c4;
-        p = (u16 *)q;
-        if (p < e) *p = cc;
-    }
+    if (x & 1) { for (int j = y; j < y1; j++) put_px(x, j, c); x++; }
+    if (x1 & 1) { x1--; for (int j = y; j < y1; j++) put_px(x1, j, c); }
+    if (x < x1) fill_pairs(FBH + y * SCR_W + (x >> 1), (x1 - x) >> 1, y1 - y, (u32)c * 0x01010101u);
 }
 
 static int text_width(const char *s, int scale) { int n = 0; while (*s++) n++; return n * 6 * scale; }
