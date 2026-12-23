@@ -62,7 +62,7 @@ typedef struct {
 } Camera;   /* h: eye height (absolute), gh: ground under it; c,s Q14 */
 
 /* A sprite to draw: world ground position + frame index into spr_frames */
-typedef struct { int x, y; u16 frame; s16 h; u16 mods; } Sprite;   /* h: absolute height of the sprite's base (units) */
+typedef struct { int x, y; u16 frame; s16 h; u16 mods; } Sprite;   /* h: absolute height of the sprite's base (units); mods: garage paint, wheels and body (cars), outfit << 8 (the player) */
 const u32 *car_pixels(int id, unsigned mods, const u8 **pix);
 int car_view(int i, int frame, unsigned mods);        /* the view of car i to draw while the wanted one is unpacked (v2.36) */
 int car_unpack(int n);

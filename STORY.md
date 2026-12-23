@@ -1,8 +1,6 @@
-# GTA (Gameboy Theft Auto): New York — story bible (v0.33)
+# GTA (Gameboy Theft Auto): New York — story bible (v3.0)
 
-The plan for a story of about **6 hours**: 4 acts, 40 story missions, plus side content. Each act opens a new district of the map built in v0.30 (see `ROADMAP.md`).
-
-**All four acts are in the game (v0.33)**: 40 story missions. Acts Two to Four run on the scripted mission engine (`src/story_acts.h`).
+**All of it is in the game:** a main story of 45 chapters in four acts, seven side stories (27 jobs) and two kinds of paid work. The numbers in the act tables below are the original 40 chapters; the five money chapters sit between them.
 
 ## Premise
 After ten years in the Ukrainian army, **Niko Belnyk** gets a brass key in the mail. His older cousin **Roman Belnyk** has stamped BAY TWO into the metal. They grew up fixing bikes together. Now Roman wants him to come work at Roman's Auto in New York. When Roman stops answering his phone, Niko takes leave and flies over.
@@ -10,6 +8,8 @@ After ten years in the Ukrainian army, **Niko Belnyk** gets a brass key in the m
 He finds the shop on the **New York waterfront**: docks, tugboats, rowhouses and a lot of people who owe the wrong man money. Roman is in hospital with both arms broken. Loan shark **Victor Moran** has a page from his ledger saying Roman owes him $10,000, with the shop as collateral. Roman's foreman **Marta** is keeping the doors open, and the shop has a side business in cars nobody asks about.
 
 Roman never borrowed a dime, and his best friend **Sal**, a tug captain, died a few months ago when his boat, the *Lucky Marie*, sank in a storm. The police called it an accident. But Moran owns half the docks and has a detective on his payroll, so Niko starts paying.
+
+**Why Niko needs money.** First to pay off Moran for a debt Roman never owed. When Moran is dead, honest things turn out to cost more than crooked ones: a printing press, a lawyer, a door that locks. In the end he has to buy the city's way out from under Pryce, so the player always knows what the next pile of cash is for.
 
 Theme: **debts, who invents them, and who pays.** New York runs on favours, and Niko, a stranger in the city, learns to trade them.
 
@@ -106,20 +106,38 @@ Gull Island, the half-built *Harbor Point* casino, opens up. Everyone Pryce step
 
 **Endings:** Pryce arrested (the "clean" ending: the story wins and he grows old in a cell) or Pryce shot (Niko's revenge, live on camera). Both close with "Sal can rest."
 
-## Side content (about 1-2 hours)
-- **Vehicle jobs:**
-  - Taxi fares (taxi).
-  - Ambulance runs for Harbor General (ambulance).
-  - Police vigilante (police car).
-  - Marta's car export lists (steal specific cars).
-- **Tug jobs with Rudy** (after Act Two): tow barges, boat races around the harbor.
-- **Hidden packages:** Sal's 50 lost tug parts around the city. Rewards come at milestones (weapons at home, armour, and the restored *Lucky Marie* at 50).
-- **Stunt jumps**, a **stats screen**, and properties to buy (a share of Roman's Auto, the club, a dock warehouse) that pay a little income.
-- **Kings turf fights** in Act Two and later: random Danny Moran crews attack Kings corners.
+## The money chapters
+| When | Title | Giver | Price | What it buys |
+|---|---|---|---|---|
+| After The Bookkeeper | Friday | Moran | $2,500 | Moran's weekly payment. The debt grows as fast as Niko pays. |
+| After Retraction | Hot Press | Dee | $25,000 | A printing press, hidden in Bay Two, so the Gazette can print again. |
+| After Paper Trail | Retainer | Vivian Cross | $40,000 | The court case for the hundred families with forged deeds. |
+| After Burned | New Keys | Marta | a safehouse of your own | A place Blackline doesn't know, for Niko and Dee. |
+| After What Jinx Knew | War Chest | Kane | $45,000 | Boats, vests and bullets for Gull Island. |
+
+Trying again after a failure is free. The main story's own pay falls short of Retainer and War Chest on purpose.
+
+## The side stories
+Each opens after a main chapter, tells its own story in its own district, and leaves Niko something.
+
+| District | Who | Opens after chapter | The story | What it leaves you |
+|---|---|---|---|---|
+| Brookside | **Halyna**, baker from Odesa | 2 | Daily Bread, Insurance, Bread in the Oven, The Landlord: a street stands up to protection men who work for Pryce's landlord. | A corner store |
+| Industrial | **Marta** | 3 | The List, Don't Ask, Past Due, Both Arms: cars for a ship, to pay Roman's hospital bill. | A workshop |
+| Seaside | **Gus**, who runs the boardwalk | 5 | Lights Out, Beach Parking, Sal's Log Book, Opening Night: the casino wants the beach dark; Sal's log names who boarded the *Lucky Marie*. | A bowling alley |
+| Gull Island | **Buck**, clubhouse owner and gambler | 8 | Nineteenth Hole, Bad Loser, Out of Bounds, Double or Nothing. | A pool hall |
+| Cliffside | **Vivian Cross**, lawyer, once married to Pryce | 11 | Custody, Thursdays, Suite Nine, Roses. She takes the case in Retainer. | Black tie |
+| Downtown | **Sergeant Ruiz** | 13 | Old Mill, Ten Minutes, The Witness, The River: Ruiz looks for whoever killed the two officers in Dirty Blue. It was Niko. **Choice:** shoot Ruiz, or tell the truth. | Grey suit |
+| The Heights | **Little Luis**, saved in Kings' Ransom | 17 | Little Luis, Widebody, The Hill Race. | Kings green |
+
+**Paid work:** street races (workshops, $500 entry) and delivery runs (corner stores), any time.
+
+**Ideas not built:** taxi fares, ambulance runs, tug jobs, hidden packages, stunt jumps, turf fights.
 
 ## How missions are built
 - Act One uses the existing objective types: steal and deliver, collect and deliver, kill target(s), destroy cars, timed drive, chase until bail-out, lose the wanted level.
 - Acts Two to Four are step lists (`src/story_acts.h`) run by the engine in `game.c`. Step types: go somewhere (on foot, in any car, or in the job's car; optionally with a timer or "lose the cops first"), get in a car, deliver it, kill a group (or a fleeing target), wreck parked cars, chase a car (wreck it, or ride its bumper until the driver bails), tail a car unseen, defend a spot against waves, hunter cars that ram you (wreck or shake them), lose a wanted level, survive a wanted level for a time, photograph a spot, a mid-mission phone call, get a weapon, a boss, a choice (shoot or spare), and picking up a passenger.
+- Since v3.0 there is also a round of stops against the clock (deliveries and races), and a job can ask for money or a home first.
 - There are no boats yet, so the boat chases from the first plan became car chases.
 - **Cutscenes:** in-engine, with letterbox bars and a dialogue box. The mission giver stands in the street facing Niko: an establishing two-shot first, then over-the-shoulder cuts to whoever is speaking. Afterwards the giver walks away. Portraits stay off unless the owner supplies art.
 - **New people needed:**
@@ -129,7 +147,8 @@ Gull Island, the half-built *Harbor Point* casino, opens up. Everyone Pryce step
 ## Systems
 - **Title screen:** a "GTA" wordmark with NEW GAME / CONTINUE.
 - **Pause menu (START):** resume, save, radio, quit to title.
-- **Saving:** battery SRAM, plus an autosave after every job. You can't save during a job or while wanted. Loading puts you back in the car you saved in, or on foot with no car.
+- **Saving:** battery SRAM, plus an autosave after every job. Two copies take turns, so a save cut short never loses the one before. You can't save during a job or while wanted. Loading puts you back in the car you saved in, or on foot with no car.
 - **A crash alone never kills the player**, but a car that blows up with you inside does (WASTED). A burning car gives you at least 4 s and you can bail out at any speed.
 - **Car damage, from 0 to 1000:** smokes from 650, burns from 880 and then explodes. Gunfire, rams and blasts all count.
-- **Repairs:** Roman's Auto charges $100, or $300 if the car is burning.
+- **Repairs, parts and the garage:** at any workshop or safehouse; the pause menu's garage is for looking only.
+- **Businesses** pay 4% of their price every four minutes of play.

@@ -8,6 +8,7 @@
 #include "ground.h"
 #include "game.h"
 #include "assets.h"
+#include "outfits.h"
 #include "sound.h"
 #include "minigames.h"
 #ifdef HOST
@@ -102,8 +103,8 @@ EWRAM_BSS static Car cars[MAX_CARS];
 static int ncars;
 EWRAM_BSS static Ped peds[MAX_PEDS];
 /* career stats (pause menu > STATS), saved with the game in SRAM after the save slot */
-typedef struct { u32 magic; s32 play_s, car_m, foot_m, kills, cops, vigil, cars, shots, max_wanted, wasted, busted,
-                 robs, robbed, pool_wins, bowl_wins, play_frac; u32 sum; } Stats;
+typedef struct { s32 play_s, car_m, foot_m, kills, cops, vigil, cars, shots, max_wanted, wasted, busted,
+                 robs, robbed, pool_wins, bowl_wins, play_frac, slept, earned; } Stats;   /* slept: seconds of clock skipped in bed */
 EWRAM_BSS static Stats st;
 EWRAM_BSS static Drop drops[MAX_DROPS];
 static int drop_limit;   /* one past the highest live slot */
@@ -2880,7 +2881,8 @@ static const Page st_intro[] = {
     { "MARTA", "YOUR COUSIN'S IN THE HOSPITAL.", "MORAN'S MEN BROKE BOTH HIS ARMS." },
     { "MARTA", "MORAN WANTS $10,000 BY FRIDAY.", "AFTER THAT HE OWNS ROMAN'S AUTO." },
     { "NIKO", "ROMAN SAVED SIX MONTHS FOR A JACK.", "HE NEVER BORROWED A DIME." },
-    { "MARTA", "THEN HELP ME KEEP THE DOORS OPEN.", "FOLLOW THE YELLOW MARKER." },
+    { "MARTA", "THEN HELP ME KEEP THE DOORS OPEN.", "HIS ROOM'S UPSTAIRS. USE HIS KEY." },
+    { "MARTA", "AND SAVE WHAT YOU EARN. YOU WILL", "NEED IT. FOLLOW THE YELLOW MARKER." },
 };
 static const Page st_m0[] = {
     { "MARTA", "A RICH KID LEFT A YELLOW SUPERCAR", "ON THE STREET. I HAVE A BUYER." },
@@ -2895,7 +2897,7 @@ static const Page st_m2[] = {
     { "MORAN", "NIKO BELNYK. VICTOR MORAN.", "ROMAN'S DEBT IS YOURS NOW." },
     { "MORAN", "MY BOOKKEEPER IS TALKING TO COPS.", "THE MAN IN THE SUIT. SHUT HIM UP." },
     { "NIKO", "AND THAT COMES OFF THE DEBT?", 0 },
-    { "MORAN", "$1,500 OF IT. TELL ROMAN TO GET", "WELL SOON. HOSPITALS AREN'T SAFE." } };
+    { "MORAN", "NO. THAT KEEPS ROMAN BREATHING.", "FIRST PAYMENT'S DUE FRIDAY. CASH." } };
 static const Page st_m3[] = {
     { "MORAN", "THE EASTSIDE KINGS ARE SELLING", "ON MY CORNER. SEND THEM A MESSAGE." },
     { "MORAN", "THREE CARS, PARKED LIKE THEY OWN", "THE STREET. BURN ALL THREE." },
@@ -2913,7 +2915,7 @@ static const Page st_m6[] = {
     { "JINX", "NIKO! MORAN'S MEN ARE COMING.", "THEY KNOW I TOOK HIS LEDGER." },
     { "JINX", "ROMAN NEVER OWED HIM. NOBODY DID.", "MORAN INVENTS DEBTS TO TAKE LAND." },
     { "NIKO", "THE SHOP. THE HOMES BY THE WATER.", 0 },
-    { "JINX", "DEAL WITH HIS GUYS, THEN MEET ME", "AT THE SAFEHOUSE. LOSE THE COPS." } };
+    { "JINX", "DEAL WITH HIS GUYS, THEN MEET ME", "AT THE HIDEOUT. LOSE THE COPS." } };
 static const Page st_m7[] = {
     { "MARTA", "THE LEDGER NAMES SHAW. TONIGHT HE", "MOVES MORAN'S CASH IN A BLACK SUV." },
     { "MARTA", "STAY ON HIS BUMPER UNTIL HE BAILS.", "THEN MAKE SURE HE STAYS DOWN." },
@@ -2942,10 +2944,21 @@ static const char *const mission_title[] = { "HOT WHEELS", "CANDY RUN", "THE BOO
 static const u16 giver_model[] = { PED_MARTA, PED_GREEN, PED_SUIT, PED_SUIT, PED_NAVY, PED_SUIT, PED_GREEN, PED_MARTA, PED_WHITE };
 
 static int gstate = 0;                        /* GS_* */
-/* car: 0 = saved on foot, else car set + 1 in the low byte and heading (256 per turn) in the high byte */
-typedef struct { u32 magic; u16 ver, mission; s32 money; s16 hp; u8 owned, weapon; s16 ammo[5]; u16 car; s32 x, y; u32 sum; } SaveData;
-static int save_read(SaveData *d);
+/* What you own and wear, saved with the game (v3.0). Bit k of homes: the safehouse of district k (NM_D_ order);
+   bit k of fits: outfit k (outfits.h); bit i of biz: shop i pays you. */
+#ifdef NEWMAP
+#define SAFE0 NM_SAFE0
+#else
+#define SAFE0 1000                               /* the old map has no safehouses: its garage opens anywhere */
+#endif
+EWRAM_BSS static struct { u8 homes, fits, outfit, last_home, biz[12]; } life;
+#define NCHAINS 8
+EWRAM_BSS static u8 prog[NCHAINS];               /* jobs done in the main story (0) and each side story */
+static int save_read(void);
 static void save_write(void);
+static void garage_visit(void);
+static void job_start(int id);
+static int kerb_away;                            /* 0: drive off before the kerb of a safehouse or workshop opens again */
 static int menu_sel, menu_note, title_t, has_save, title_sub, title_mini;   /* title_mini: a minigame started from the title */
 static void title_back(void);
 enum { GS_TITLE, GS_PLAY, GS_PAUSE, GS_DIALOG, GS_SHOP, GS_MINI };
@@ -2953,8 +2966,8 @@ enum { GS_TITLE, GS_PLAY, GS_PAUSE, GS_DIALOG, GS_SHOP, GS_MINI };
 /* ------------------------------------------------------------ shops */
 /* Walk-in shops: a door marker on the east sidewalk of a block. Inside is a 2D room (interiors.c)
    with a buy menu. Any shop can be held up at gunpoint in free roam (never during a job). */
-enum { SHOP_GUN, SHOP_STORE, SHOP_PAWN, SHOP_CARS, SHOP_BOWL, SHOP_POOL, SHOP_CLUB, SHOP_GOLF };
-#define NSHOP_TYPES 8
+enum { SHOP_GUN, SHOP_STORE, SHOP_PAWN, SHOP_CARS, SHOP_BOWL, SHOP_POOL, SHOP_CLUB, SHOP_GOLF, SHOP_SAFE, SHOP_MOD, SHOP_CLOTHES };
+#define NSHOP_TYPES 11
 typedef struct { wpos16 x, y; u8 type, bx, by; int cd; s8 ex, ey; } Shop;   /* ex, ey: the step out of the door (1/16 m) */        /* cd: ticks until it can be robbed again */
 #ifdef NEWMAP
 #define MAX_SHOPS NM_N_SHOPS
@@ -2975,10 +2988,11 @@ static int nshops, shop_cur = -1, shop_away = 1, shop_rob, shop_take, shop_goal,
 static const char *shop_note; static int shop_note_t;
 static const char *shop_big; static int shop_big_t;          /* a big "+$200" after a win */
 static char *num_str(char *q, int v) { char t[10]; int n = 0; do { t[n++] = (char)('0' + v % 10); v /= 10; } while (v); while (n) *q++ = t[--n]; *q = 0; return q; }
-static const char *const shop_names[NSHOP_TYPES] = { "NY GUNS", "CORNER MART", "PAWN & LOAN", "MOTOR SALES", "HARBOR LANES", "EIGHT BALL CLUB", "THE VELVET ROOM", "GULL ISLAND GOLF" };
+static const char *const shop_names[NSHOP_TYPES] = { "NY GUNS", "CORNER MART", "PAWN & LOAN", "MOTOR SALES", "HARBOR LANES", "EIGHT BALL CLUB", "THE VELVET ROOM", "GULL ISLAND GOLF", "SAFEHOUSE", "WORKSHOP", "THREADS" };
 static int mini_bet, mini_paused, mini_sel;
-enum { K_GUN, K_HEAL, K_SELL, K_CAR, K_ROB, K_PLAY, K_WATCH, K_TIP, K_DANCE, K_TROUBLE };
-typedef struct { const char *label; s16 price; u8 kind, arg; u16 amt; } ShopItem;
+enum { K_GUN, K_HEAL, K_SELL, K_CAR, K_ROB, K_PLAY, K_WATCH, K_TIP, K_DANCE, K_TROUBLE,
+       K_HOME, K_GARAGE, K_SLEEP, K_DRESS, K_WEAR, K_FIX, K_SELLCAR, K_JOB, K_OWN };
+typedef struct { const char *label; s32 price; u8 kind, arg; u16 amt; } ShopItem;
 static const ShopItem gun_items[] = {
     { "PISTOL + 36", 200, K_GUN, 1, 36 }, { "SMG + 120", 600, K_GUN, 2, 120 }, { "SHOTGUN + 16", 800, K_GUN, 3, 16 },
     { "RIFLE + 30", 1200, K_GUN, 4, 30 }, { "ROCKETS X5", 3000, K_GUN, 5, 5 } };
@@ -3010,13 +3024,24 @@ static const ShopItem club_items[] = { { "DANCE FLOOR       FREE", 0, K_WATCH, 0
 static const ShopItem golf_items[] = { { "PRACTICE ROUND     FREE", 0, K_PLAY, MINI_GOLF, 0 },
                                        { "9 HOLES VS BUCK", 200, K_PLAY, MINI_GOLF, 0 }, { "HIGH STAKES ROUND", 1000, K_PLAY, MINI_GOLF, 0 } };
 static const ShopItem rob_item = { "ROB THE PLACE", 0, K_ROB, 0, 0 };
-static const ShopItem *const shop_items[NSHOP_TYPES] = { gun_items, store_items, pawn_items, car_items, bowl_items, pool_items, club_items, golf_items };
-static const u8 shop_nitems[NSHOP_TYPES] = { 5, 3, 3, 5, 3, 3, 5, 3 };
+static const ShopItem *const shop_items[NSHOP_TYPES] = { gun_items, store_items, pawn_items, car_items, bowl_items, pool_items, club_items, golf_items, 0, 0, 0 };
+static const u8 shop_nitems[NSHOP_TYPES] = { 5, 3, 3, 5, 3, 3, 5, 3, 0, 0, 0 };
+/* what a business costs; every 4 minutes of play it pays you 1/25 of that */
+#define BIZ_EVERY 240
+static const s32 biz_price[NSHOP_TYPES] = { 20000, 8000, 10000, 30000, 15000, 12000, 35000, 90000, 0, 18000, 14000 };
+/* safehouses, by district (NM_D_ order): Roman's room in Old Town is yours from the start */
+static const s32 home_price[8] = { 18000, 60000, 0, 12000, 4000, 9000, 85000, 120000 };
+static const char *const home_name[8] = { "HILLSIDE FLAT", "DOWNTOWN PENTHOUSE", "ROMAN'S ROOM", "PORT LOFT", "BROOKSIDE WALK-UP", "BEACH APARTMENT", "CLIFFSIDE VILLA", "ISLAND HOUSE" };
+#define ROMANS_ROOM 2                              /* NM_D_OLDTOWN */
+static int biz_owned(int i) { return life.biz[i >> 3] >> (i & 7) & 1; }
+static int home_owned(int i) { return i >= SAFE0 && i < SAFE0 + 8 && (life.homes >> (i - SAFE0) & 1); }
+static int biz_income(void) { int sum = 0; for (int i = 0; i < nshops; i++) if (biz_owned(i)) sum += biz_price[shops[i].type] / 25; return sum; }
+static int shop_dress;                             /* the wardrobe is open */
 /* the club: a private dance in progress (time left), which dancer, the stage animation clock, and the
    radio as it was before you walked in (the club plays KICK 104.5) */
 static int club_booth, club_dancer, club_t, club_radio_on, club_station;
 /* club tallies, kept in their own SRAM record (so older saved stats stay valid) */
-EWRAM_BSS static struct { u32 magic; s32 tips, dances; u32 sum; } cst;
+EWRAM_BSS static struct { s32 tips, dances; } cst;
 static const s16 resale[6] = { 0, 60, 180, 240, 360, 900 };
 
 static void setup_shops(void)
@@ -3069,12 +3094,24 @@ static __attribute__((noinline)) int nearby_shops(int x, int y)
 
 static int shop_can_rob(void)
 {
-    return shop_cur >= 0 && shops[shop_cur].type != SHOP_CLUB && shops[shop_cur].cd <= 0 && mstate != 1 && pl.weapon >= 1 && pl.ammo[pl.weapon] > 0;
+    int t = shop_cur >= 0 ? shops[shop_cur].type : SHOP_CLUB;
+    return t != SHOP_CLUB && t != SHOP_SAFE && t != SHOP_MOD && !biz_owned(shop_cur) && shops[shop_cur].cd <= 0 && mstate != 1 && pl.weapon >= 1 && pl.ammo[pl.weapon] > 0;
+}
+#define MAX_ITEMS 12
+static int car_worth(void)                       /* what a workshop pays for the car you drive */
+{
+    const Car *c = &cars[pl.in_car];
+    int set = car_set_of(c->model);
+    if (set < 0 || pl.in_car >= SLOT_POLICE0) return 0;
+    int v = handling[set].top - 28; if (v < 3) v = 3;
+    return (v * v * 2 + 60) * (1000 - c->dmg) / 1000 / 10 * 10;
 }
 static int shop_menu(const ShopItem **out)       /* this shop's menu, plus the hold-up when allowed */
 {
+    EWRAM_BSS static ShopItem dyn[MAX_ITEMS];
     int t = shops[shop_cur].type, n = shop_nitems[t];
     const ShopItem *stock = shop_items[t];
+#define ITEM(l, p, k, a) (dyn[n] = (ShopItem){ l, p, k, (u8)(a), 0 }, out[n] = &dyn[n], n++)
 #ifdef NEWMAP
     if (t == SHOP_CARS) {
         Shop *h = &shops[shop_cur];
@@ -3084,6 +3121,31 @@ static int shop_menu(const ShopItem **out)       /* this shop's menu, plus the h
     }
 #endif
     for (int i = 0; i < n; i++) out[i] = &stock[i];
+    if (t == SHOP_SAFE) {
+        int d = (shop_cur - SAFE0) & 7;
+        g_hud.shop_name = home_name[d];
+        if (!(life.homes >> d & 1)) ITEM("BUY THIS PLACE", home_price[d], K_HOME, d);
+        else if (shop_dress) { for (int k = 0; k < NOUTFITS; k++) if (life.fits >> k & 1) ITEM(outfit_name[k], 0, K_WEAR, k); }
+        else {
+            ITEM("GARAGE", 0, K_GARAGE, 0);
+            if (pl.in_car < 0) { ITEM("CHANGE CLOTHES", 0, K_DRESS, 0); ITEM("SLEEP AND SAVE", 0, K_SLEEP, 0); }
+        }
+        return n;
+    }
+    if (t == SHOP_MOD) {
+        if (shops + shop_cur == shops + SAFE0 + 8) g_hud.shop_name = "ROMAN'S AUTO";
+        if (pl.in_car >= 0) {
+            const Car *c = &cars[pl.in_car];
+            if (c->dmg > 0) ITEM("REPAIR THE CAR", (50 + c->dmg / 2) / 10 * 10, K_FIX, 0);
+        }
+        ITEM("GARAGE AND PARTS", 0, K_GARAGE, 0);
+        if (pl.in_car >= 0) ITEM("SELL THIS CAR", 0, K_SELLCAR, 0);
+        if (mstate != 1 && pl.in_car >= 0) ITEM("STREET RACE  ENTRY", 500, K_JOB, 0);
+    }
+    if (t == SHOP_CLOTHES) for (int k = 1; k < NOUTFITS; k++) ITEM(outfit_name[k], life.fits >> k & 1 ? 0 : outfit_price[k], K_WEAR, k);
+    if (t == SHOP_STORE && mstate != 1) ITEM("DELIVERY RUN  PAYS $450", 0, K_JOB, 1);
+    if (!biz_owned(shop_cur) && pl.in_car < 0) ITEM("BUY THE BUSINESS", biz_price[t], K_OWN, 0);
+#undef ITEM
     if (shop_can_rob()) out[n++] = &rob_item;
     return n;
 }
@@ -3104,32 +3166,36 @@ static void shop_leave(void)
         g_snd.sfx |= SFX_CASH;
     }
     if (h->type == SHOP_CLUB) { g_snd.radio_on = (u8)club_radio_on; g_snd.station = (u8)club_station; club_booth = 0; g_hud.club_booth = 0; g_hud.floor_mode = 0; }
-    pl.x = Q8(h->x + h->ex); pl.y = Q8(h->y + h->ey); pl.head = Q8(iatan2(h->ey, h->ex)); pl.moving = 0;
+    if (pl.in_car < 0) { pl.x = Q8(h->x + h->ex); pl.y = Q8(h->y + h->ey); pl.head = Q8(iatan2(h->ey, h->ex)); }
+    pl.moving = 0; shop_dress = 0; g_hud.shop_fit = 0;
     gstate = GS_PLAY; shop_cur = -1; shop_rob = 0; g_hud.shop = 0;
 }
 
+/* The kerb lane of the street in front of shop h's door, and the way traffic goes in that lane */
+static int shop_kerb(const Shop *h, int *px, int *py, int *head)
+{
+#ifdef NEWMAP
+    int si = nav_nearest_seg(h->x + h->ex * 3, h->y + h->ey * 3, 1);
+    if (si < 0) return 0;
+    const NmSeg *sg = &nm_segs[si];
+    int dx = h->x - sg->mx, dy = h->y - sg->my;
+    int t = (dx * sg->tx + dy * sg->ty) >> 14, l = (-dx * sg->ty + dy * sg->tx) >> 14;
+    t = clampi(t, -sg->hl, sg->hl);
+    int lat = l > 0 ? sg->w8 : -sg->w8, a = iatan2(sg->ty, sg->tx);
+    *px = sg->mx + ((t * sg->tx - lat * sg->ty) >> 14); *py = sg->my + ((t * sg->ty + lat * sg->tx) >> 14);
+    *head = l > 0 ? (a + 2048) & 4095 : a;                   /* side (-ty, tx) is the right of travel against the segment */
+#else
+    *px = ROAD_C(h->bx + 1) - M(4.9); *py = h->y; *head = 3072;
+#endif
+    return 1;
+}
 static void buy_car(int model)
 {
-    Shop *h = &shops[shop_cur];
-    int slot = SLOT_PARKED0;
+    int slot = SLOT_PARKED0, x, y, a;
     for (int k = SLOT_PARKED0; k < SLOT_PARKED_END; k++) if (!cars[k].active) { slot = k; break; }
     Car *c = &cars[slot];
-#ifdef NEWMAP
-    {   /* the kerb lane of the street in front of the door, facing the way traffic goes in that lane */
-        int si = nav_nearest_seg(h->x + h->ex * 3, h->y + h->ey * 3, 1);
-        if (si < 0) return;
-        const NmSeg *sg = &nm_segs[si];
-        int dx = h->x - sg->mx, dy = h->y - sg->my;
-        int t = (dx * sg->tx + dy * sg->ty) >> 14, l = (-dx * sg->ty + dy * sg->tx) >> 14;
-        t = clampi(t, -sg->hl, sg->hl);
-        int lat = l > 0 ? sg->w8 : -sg->w8, a = iatan2(sg->ty, sg->tx);
-        c->x = Q8(sg->mx + ((t * sg->tx - lat * sg->ty) >> 14)); c->y = Q8(sg->my + ((t * sg->ty + lat * sg->tx) >> 14));
-        c->head = Q8(l > 0 ? (a + 2048) & 4095 : a);          /* side (-ty, tx) is the right of travel against the segment */
-    }
-#else
-    c->x = Q8(ROAD_C(h->bx + 1) - M(4.9)); c->y = Q8(h->y);
-    c->head = Q8(3072);
-#endif
+    if (!shop_kerb(&shops[shop_cur], &x, &y, &a)) return;
+    c->x = Q8(x); c->y = Q8(y); c->head = Q8(a);
     c->mods = 0; c->model = (u16)model; c->ai = AI_NONE; c->speed = 0; c->vx = c->vy = 0; c->active = 1; c->police = 0;
     c->kx = c->ky = c->spin = 0; c->dmg = 0; c->burn = 0;
 }
@@ -3246,12 +3312,12 @@ static void shop_update(u16 keys, u16 pressed, int dt)
         g_hud.club_booth = 0;
     }
     g_hud.shop_pose = 0; g_hud.shop_line = h->type == SHOP_CLUB ? "A: CHOOSE   B: LEAVE" : "A: BUY   B: LEAVE";
-    const ShopItem *items[8];
+    const ShopItem *items[MAX_ITEMS];
     int n = shop_menu(items);
     if (menu_sel >= n) menu_sel = n - 1;
     if ((pressed & KEY_UP) && menu_sel > 0) { menu_sel--; g_snd.step = 1; }
     if ((pressed & KEY_DOWN) && menu_sel < n - 1) { menu_sel++; g_snd.step = 1; }
-    EWRAM_BSS static char lbl[8][28];
+    EWRAM_BSS static char lbl[MAX_ITEMS][30];
     for (int i = 0; i < n; i++) {
         const ShopItem *it = items[i];
         char *q = lbl[i]; const char *a = it->label;
@@ -3267,12 +3333,18 @@ static void shop_update(u16 keys, u16 pressed, int dt)
         g_hud.menu_item[i] = lbl[i];
     }
     g_hud.menu_n = n; g_hud.menu_sel = menu_sel;
-    if (pressed & KEY_B) { shop_leave(); return; }
+    /* at home and in the clothes shop Niko stands in the room: 1 + the outfit to show */
+    g_hud.shop_fit = h->type == SHOP_CLOTHES || (h->type == SHOP_SAFE && home_owned(shop_cur)) ? 1 + (items[menu_sel]->kind == K_WEAR ? items[menu_sel]->arg : life.outfit) : 0;
+    if (h->type == SHOP_SAFE || h->type == SHOP_MOD) g_hud.shop_line = shop_dress ? "A: WEAR   B: BACK" : "A: CHOOSE   B: LEAVE";
+    if (pressed & KEY_B) {
+        if (shop_dress) { shop_dress = 0; menu_sel = 1; shop_update(0, 0, 0); return; }
+        shop_leave(); return;
+    }
     if (!(pressed & KEY_A)) return;
     const ShopItem *it = items[menu_sel];
     if (it->kind == K_ROB) {
         shop_rob = 1; shop_take = 0; shop_loose = 0;
-        static const s16 goal[NSHOP_TYPES] = { 1200, 450, 900, 2000, 700, 600, 600, 1500 };
+        static const s16 goal[NSHOP_TYPES] = { 1200, 450, 900, 2000, 700, 600, 600, 1500, 0, 0, 800 };
         shop_goal = goal[h->type] + (int)(rnd() % (u32)(goal[h->type] / 2));
         shop_say("HANDS UP! EMPTY THE REGISTER!");
         g_snd.sfx |= SFX_PUMP;
@@ -3282,6 +3354,26 @@ static void shop_update(u16 keys, u16 pressed, int dt)
         if (pl.money < it->price) { shop_say("YOU CAN'T COVER THE BET"); g_snd.sfx |= SFX_DRY; return; }
         pl.money -= it->price; mini_bet = it->price;              /* 0: a friendly game, nothing on it */
         gstate = GS_MINI; mini_start(it->arg); mini_paused = 0; if (it->price) g_snd.sfx |= SFX_CASH;
+        return;
+    }
+    if (it->kind == K_GARAGE) { shop_leave(); garage_visit(); return; }
+    if (it->kind == K_DRESS) { shop_dress = 1; menu_sel = 0; shop_update(0, 0, 0); return; }
+    if (it->kind == K_SLEEP) {
+        if (mstate == 1) { shop_say("NOT NOW. YOU'RE ON A JOB"); return; }
+        pl.hp = 100; st.slept += 6 * 60; shop_leave();        /* six hours of the city's clock, then the game is saved */
+        save_write(); has_save = 1; g_hud.scene++;
+        msg("GOOD AS NEW. GAME SAVED", 0, 3);
+        return;
+    }
+    if (it->kind == K_SELLCAR) {
+        int v = car_worth();
+        if (!v || mstate == 1) { shop_say("CAN'T TOUCH THAT ONE"); g_snd.sfx |= SFX_DRY; return; }
+        if (h->cd > 0) { shop_say("LOT'S FULL. COME BACK LATER"); g_snd.sfx |= SFX_DRY; return; }
+        cars[pl.in_car].active = 0; pl.in_car = -1;
+        pl.money += v; st.earned += v; shop_cooling = 1; h->cd = 120 * TICKS; g_snd.sfx |= SFX_CASH;
+        EWRAM_BSS static char sold[24];
+        { char *q = sold; for (const char *a = "SOLD FOR $"; *a; ) *q++ = *a++; num_str(q, v); }
+        shop_say(sold); menu_sel = 0;
         return;
     }
     if (it->kind == K_WATCH) {
@@ -3328,6 +3420,27 @@ static void shop_update(u16 keys, u16 pressed, int dt)
         pl.hp += it->arg; if (pl.hp > 100) pl.hp = 100;
         shop_say("ENJOY.");
         break;
+    case K_HOME:
+        life.homes |= (u8)(1 << it->arg); life.last_home = it->arg; menu_sel = 0;
+        if (mstate != 1) { save_write(); has_save = 1; }
+        shop_say("IT'S YOURS. GAME SAVED");
+        break;
+    case K_OWN:
+        life.biz[shop_cur >> 3] |= (u8)(1 << (shop_cur & 7)); menu_sel = 0;
+        shop_say("YOURS NOW. IT PAYS EVERY 4 MINUTES");
+        break;
+    case K_WEAR:
+        life.fits |= (u8)(1 << it->arg); life.outfit = it->arg;
+        if (!it->price) g_snd.sfx &= ~SFX_CASH;
+        shop_say("LOOKING GOOD");
+        break;
+    case K_FIX:
+        cars[pl.in_car].dmg = 0; cars[pl.in_car].burn = 0; menu_sel = 0;
+        shop_say("GOOD AS NEW");
+        break;
+    case K_JOB:
+        shop_leave(); job_start(it->arg);
+        break;
     case K_CAR:
         buy_car(it->amt);
         msg("YOUR NEW CAR IS", "PARKED OUT FRONT", 4);
@@ -3368,10 +3481,14 @@ static int is_hero(const char *w) { return w && w[0] == 'N' && w[1] == 'I'; }
 /* ------------------------------------------------------------ missions */
 #define NACT1 9                    /* Act One: the hand-written jobs below */
 #define NMISSIONS 40               /* Acts Two to Four come from story_acts.h */
-static int mission, mstate, mtimer;          /* mstate: 0 marker shown, 1 active */
+/* mission: the job being run (main_order and chains in story_side.h say which jobs come when); mstate: 1 while one
+   runs, 0 with the markers of every open job shown. run_chain: which story it belongs to (NCHAINS: paid work). */
+static int mission, mstate, mtimer, run_chain;
 static int phase;                            /* step within the current job */
 EWRAM_BSS static int mission_start_x[NACT1], mission_start_y[NACT1];
-static int story_flags;                      /* 1: Jinx spared, 2: Pryce taken alive */
+static int story_flags;                      /* 1: Jinx spared, 2: Pryce taken alive, 4: told Ruiz the truth */
+static int job_hold;                         /* a job has just ended here: step away before the next one starts */
+static int paid_job;                         /* 1 + the job whose price you have paid: trying it again is free */
 static int garage_x, garage_y, drop_x, drop_y, safe_x, safe_y, pier_x, pier_y;
 static int dock_x, dock_y, club_x, club_y, corner_x, corner_y, mill_x, mill_y;
 static int time_left, pressure, chase_phase;
@@ -3379,7 +3496,7 @@ static const int hosp_bx = 2, hosp_by = 3, station_bx = 6, station_by = 6;
 EWRAM_BSS static int hosp_x, hosp_y, station_x, station_y, hit_x, hit_y;   /* respawn spots, the Bookkeeper's corner */
 /* what the current job wants shown: one ground marker and up to 6 radar targets */
 static int mk_x, mk_y, mk_col = -1;
-static int nmb; EWRAM_BSS static int mb_x[6], mb_y[6], mb_c[6];
+static int nmb; EWRAM_BSS static int mb_x[6], mb_y[6], mb_c[6];   /* colours: 1 job, 2 goal, 3 target, 5 side job */
 static void mblip(int x, int y, int c) { if (nmb < 6) { mb_x[nmb] = x; mb_y[nmb] = y; mb_c[nmb++] = c; } }
 static const int gang_slot[3] = { SLOT_RIVAL0, SLOT_RIVAL0 + 1, SLOT_MISSION };
 
@@ -3395,15 +3512,22 @@ static const s32 nm_dbox[NM_NDIST][4] = NM_DBOX;
 #define nm_dist_chunk NM_T(u8, DIST_CHUNK)
 static void mpos(int ox, int oy, int kind, int *outx, int *outy)
 {
+    int bx, by, d, x0, y0, x1, y1;
+    if (ox >= M(2000)) {                          /* DT() in story_side.h: a district and per cent of its box */
+        int m = (ox >> 4) - 2000;
+        d = m / 200; ox = m % 200; oy >>= 4; x0 = y0 = 0; x1 = y1 = 100;
+        goto boxed;
+    }
     /* old district (blocks of 1024 units): Docks x < 8, y < 9; the Heights x < 8 below; Downtown x >= 8,
        y < 10; Gull Island x >= 15, y >= 15; Industrial the rest. The coast ring is clamped in. */
     ox = clampi(ox, 0, 20479); oy = clampi(oy, 0, 20479);
-    int bx = ox >> 10, by = oy >> 10, d, x0, y0, x1, y1;
+    bx = ox >> 10; by = oy >> 10;
     if (bx < 8 && by < 9) { d = NM_D_OLDTOWN; x0 = 0; y0 = 0; x1 = 8192; y1 = 9216; }
     else if (bx < 8) { d = NM_D_HEIGHTS; x0 = 0; y0 = 9216; x1 = 8192; y1 = 20480; }
     else if (by < 10) { d = NM_D_DOWNTOWN; x0 = 8192; y0 = 0; x1 = 20480; y1 = 10240; }
     else if (bx >= 15 && by >= 15) { d = NM_D_GULL; x0 = 15360; y0 = 15360; x1 = 20480; y1 = 20480; }
     else { d = NM_D_INDUSTRIAL; x0 = 8192; y0 = 10240; x1 = 20480; y1 = 20480; }
+boxed:;
     const s32 *b = nm_dbox[d];
     int iw = (b[2] - b[0]) / 16, ih = (b[3] - b[1]) / 16;          /* a 1/16 margin inside the outline box */
     int x = b[0] + iw + (ox - x0) * (b[2] - b[0] - 2 * iw) / (x1 - x0);
@@ -3445,6 +3569,7 @@ static void mpos(int ox, int oy, int kind, int *outx, int *outy)
                 int px = sg->mx + ((tt * sg->tx - lat * sg->ty) >> 14), py = sg->my + ((tt * sg->ty + lat * sg->tx) >> 14);
                 int cell = nm_cell(px, py), ok = !world_point_blocked(px, py, M(0.8));
                 if (kind == MP_WALK) ok = ok && nm_surface(px, py) == NM_SIDEWALK;
+                if (kind == MP_WALK && ok) for (int i = 0; i < nshops && ok; i++) ok = dist_approx(shops[i].x - px, shops[i].y - py) > M(6);   /* not on a doorstep */
                 else ok = ok && cell < NM_JUNCTION && nm_seg_of(cell) == sg;
                 if (ok) {
                     int a = iatan2(sg->ty, sg->tx);
@@ -3486,6 +3611,28 @@ static void kerb_row(int ox, int oy, int n, int gap, int *rx, int *ry, int *gx, 
 #endif
 }
 
+/* Places that belong to a door (x = -31000 m in a job): 0 the kerb at Roman's Auto, 1 the sidewalk a few steps from
+   its door, 2 the kerb at the safehouse you bought last */
+#define DOOR_SPOT M(-31000)
+static void door_spot(int which, int *x, int *y)
+{
+#ifdef NEWMAP
+    const Shop *h = &shops[which == 2 ? SAFE0 + life.last_home : SAFE0 + 8];
+    int kx, ky, a;
+    if (!shop_kerb(h, &kx, &ky, &a)) return;
+    *x = kx; *y = ky; mp_head = a;
+    if (which != 1) return;
+    /* along the sidewalk in front of the door, clear of every door */
+    static const s8 off[] = { 8, -8, 10, -10, 12, -12, 14, -14, 17, -17, 20, -20, 6, -6 };
+    for (unsigned i = 0; i < sizeof off; i++) {
+        int px = h->x + h->ex + ((icos(a) * M(off[i])) >> 14), py = h->y + h->ey + ((isin(a) * M(off[i])) >> 14), ok = 1;
+        for (int k = 0; k < nshops && ok; k++) ok = dist_approx(shops[k].x - px, shops[k].y - py) > M(5.5);
+        if (ok && nm_surface(px, py) == NM_SIDEWALK && !world_point_blocked(px, py, M(0.8))) { *x = px; *y = py; return; }
+    }
+#else
+    (void)which; *x = garage_x; *y = garage_y;
+#endif
+}
 static void setup_missions(void)
 {
     static const s16 st[NACT1][2] = {     /* metres */
@@ -3505,13 +3652,18 @@ static void setup_missions(void)
     int best = 0x7fffffff, bi = 0;
     for (int k = 0; k < NCOAST_WP; k++) { int v = coast_wp[k][0] + coast_wp[k][1]; if (v < best) { best = v; bi = k; } }
     pier_x = coast_wp[bi][0]; pier_y = coast_wp[bi][1];
-    mission = 0; mstate = 0; time_left = -1; phase = 0;
+    mission = 0; mstate = 0; time_left = -1; phase = 0; story_flags = 0; paid_job = 0; job_hold = 0;
+    for (int i = 0; i < NCHAINS; i++) prog[i] = 0;
+    { u8 *z = (u8 *)&life; for (unsigned i = 0; i < sizeof life; i++) z[i] = 0; }
+    life.homes = 1 << ROMANS_ROOM; life.last_home = ROMANS_ROOM; life.fits = 1;   /* Roman's room, the clothes you came in */
     hit_x = 6 * 1024 + M(30); hit_y = 5 * 1024 + M(13.5);
     hosp_x = hosp_bx * 1024 + M(13.5); hosp_y = hosp_by * 1024 + M(36);
     station_x = station_bx * 1024 + M(13.5); station_y = station_by * 1024 + M(36);
 #ifdef NEWMAP
     for (int i = 0; i < NACT1; i++) mpos(mission_start_x[i], mission_start_y[i], MP_WALK, &mission_start_x[i], &mission_start_y[i]);
-    mpos(garage_x, garage_y, MP_LANE, &garage_x, &garage_y);
+    door_spot(0, &garage_x, &garage_y);                             /* Roman's Auto: the workshop next to where you start */
+    door_spot(1, &mission_start_x[0], &mission_start_y[0]);         /* Marta gives her jobs in front of it */
+    mission_start_x[7] = mission_start_x[0]; mission_start_y[7] = mission_start_y[0];
     mpos(drop_x, drop_y, MP_LANE, &drop_x, &drop_y);
     mpos(safe_x, safe_y, MP_WALK, &safe_x, &safe_y);
     mpos(dock_x, dock_y, MP_WALK, &dock_x, &dock_y);
@@ -3526,21 +3678,21 @@ static void setup_missions(void)
 
 static void story_clear(void);
 static void story_after(int done);
+static void job_done(int id);
 static void reward(int money, const char *text)
 {
     story_clear();
-    pl.money += money;
+    pl.money += money; st.earned += money;
     g_snd.sfx |= SFX_PASS;
     big(text, 1, 4); g_hud.big_img = 3;
-    time_left = -1;
-    int done = mission;
-    mission++; mstate = 0; phase = 0;
-    if (done == NACT1 - 1) {                      /* the end of Act One */
+    time_left = -1; g_hud.race_total = 0;
+    mstate = 0; phase = 0; kerb_away = 0; job_hold = 1;
+    if (mission == NACT1 - 1) {                   /* the end of Act One */
         wanted = 0; wanted_cool = 0; heat = 0;
         for (int i = 0; i < NPOLICE; i++) cars[SLOT_POLICE0 + i].active = 0;
         cutscene(st_end, NPAGES(st_end), 0, PED_WHITE);
     }
-    story_after(done);
+    job_done(mission);
     save_write(); has_save = 1;                   /* autosave after every job */
 }
 
@@ -3549,8 +3701,8 @@ static void mission_fail(const char *why)
 {
     story_clear();
     big(why, 0, 3); g_hud.big_img = 4;
-    g_snd.sfx |= SFX_FAIL;
-    mstate = 0; time_left = -1; phase = 0;
+    g_snd.sfx |= SFX_FAIL; g_hud.race_total = 0;
+    mstate = 0; time_left = -1; phase = 0; job_hold = 1;
     for (int i = 0; i < 3; i++) { int s = gang_slot[i]; if (cars[s].active && pl.in_car != s) cars[s].active = 0; }
     for (int i = PED_MISSION0; i < PED_ACTOR; i++) peds[i].active = 0;
 }
@@ -3580,8 +3732,10 @@ static void park_car(int slot, int model, int x, int y, int head, int police)
 }
 
 static void story_start(void);
+static int job_cost(int id);
 static void start_mission(void)
 {
+    if (job_cost(mission) > 0 && paid_job != mission + 1) { pl.money -= job_cost(mission); paid_job = mission + 1; g_snd.sfx |= SFX_CASH; }
     mstate = 1; mtimer = 0; time_left = -1; phase = 0;
     if (mission >= NACT1) { story_start(); return; }
     Car *mc = &cars[SLOT_MISSION];
@@ -3666,18 +3820,13 @@ static void start_mission(void)
 }
 
 static void story_update(int dt);
+static void job_markers(void);
 static void update_mission(int dt)
 {
     mk_col = -1; nmb = 0;
-    if (mission >= NMISSIONS || pl.dead_t > 0) return;
+    if (pl.dead_t > 0) return;
+    if (mstate == 0) { job_markers(); return; }
     if (mission >= NACT1) { story_update(dt); return; }
-    if (mstate == 0) {
-        mk_x = mission_start_x[mission]; mk_y = mission_start_y[mission]; mk_col = 0;
-        mblip(mk_x, mk_y, 1);
-        if (dist_approx(mission_start_x[mission] - plx(), mission_start_y[mission] - ply()) < M(3.5) && wanted == 0)
-            cutscene(mission_intro[mission], mission_intro_n[mission], 1, giver_model[mission]);
-        return;
-    }
     mtimer += dt;
     if (time_left >= 0) {
         time_left -= dt;
@@ -3743,7 +3892,7 @@ static void update_mission(int dt)
             for (int k = 0; k < 3; k++) { Ped *g = &peds[PED_MISSION0 + k]; if (g->active && !g->down) mblip(g->x >> 8, g->y >> 8, 3); }
             if (mission_peds_down(0, 3)) {
                 phase = 1; if (wanted < 2) { wanted = 2; wanted_cool = 0; }
-                msg("THE GUNFIRE BROUGHT THE COPS.", "LOSE THEM, THEN GET TO THE SAFEHOUSE", 5);
+                msg("THE GUNFIRE BROUGHT THE COPS.", "LOSE THEM, THEN GET TO THE HIDEOUT", 5);
             }
         } else {
             if (wanted == 0) { mk_x = safe_x; mk_y = safe_y; mk_col = 1; mblip(safe_x, safe_y, 2); }
@@ -3756,7 +3905,8 @@ static void update_mission(int dt)
             if (IS_WRECK(mc)) { crime(2); reward(3500, "SHAW'S DONE  $3500"); break; }
             int d = dist_approx((mc->x >> 8) - plx(), (mc->y >> 8) - ply());
             if (pl.in_car >= 0 && d < M(9)) pressure += dt; else if (pressure > 0) pressure -= dt / 4;
-            if (d > M(230)) { mission_fail("SHAW GOT AWAY"); break; }
+            if (d < M(120)) phase = 1;                 /* found him: from now on he can get away */
+            if (phase && d > M(230)) { mission_fail("SHAW GOT AWAY"); break; }
             if (pressure >= 4 * TICKS) {      /* he bails out and runs */
                 chase_phase = 1; mc->ai = AI_NONE; mc->speed = 0; mc->vx = mc->vy = 0;
                 int a = mc->head >> 8;
@@ -3772,7 +3922,7 @@ static void update_mission(int dt)
         break;
     case 8:
         mblip(t->x >> 8, t->y >> 8, 3);
-        if (t->down) { crime(1); reward(10000, "MORAN IS DONE"); }
+        if (t->down) { crime(1); reward(5000, "MORAN IS DONE  $5000"); }
         else if (dist_approx((t->x >> 8) - pier_x, (t->y >> 8) - pier_y) > M(200)) mission_fail("MORAN GOT AWAY");
         break;
     }
@@ -3783,10 +3933,10 @@ static void update_mission(int dt)
 /* Each mission is a list of steps (story_acts.h). One step runs at a time: phase = step index,
    ssub = 0 on the step's first frame (set-up), then 1. Coordinates are in metres. */
 enum { OP_GO, OP_CAR, OP_DROP, OP_KILL, OP_WRECK, OP_CHASE, OP_TAIL, OP_DEFEND, OP_HUNT, OP_HEAT, OP_SURVIVE,
-       OP_SPOT, OP_SAY, OP_GIVE, OP_BOSS, OP_CHOICE, OP_PICKUP };
+       OP_SPOT, OP_SAY, OP_GIVE, OP_BOSS, OP_CHOICE, OP_PICKUP, OP_ROUNDS };
 enum { F_FOOT = 1, F_CAR = 2, F_MCAR = 4, F_BAIL = 8, F_LOSE = 16, F_HERE = 32, F_FLEE = 64, F_KEEP = 128 };
 typedef struct { u8 op, n, flags, arg; u16 model; s16 x, y, t; const char *m1, *m2; } Step;
-typedef struct { const char *title; u16 giver; s16 sx, sy; const Page *intro; u8 nintro, nsteps; const Step *steps; u16 pay; const Page *after; u8 nafter; } MissionDef;
+typedef struct { const char *title; u16 giver; s16 sx, sy; const Page *intro; u8 nintro, nsteps; const Step *steps; u16 pay; const Page *after; u8 nafter; s32 cost; } MissionDef;
 #define NOWHERE (-32000)
 static int ssub, stimer, scount, swave, sx_dyn, sy_dyn, spress;
 EWRAM_BSS static int step_x, step_y, step_h;
@@ -3844,21 +3994,107 @@ static int near_pt(int x, int y, int r) { return dist_approx(x - plx(), y - ply(
 
 #include "story_acts.h"
 
-static const MissionDef *story_def(void) { return mission >= NACT1 && mission < NMISSIONS ? &story_defs[mission - NACT1] : 0; }
+static const MissionDef *story_def(void) { return mission >= NACT1 && mission < NJOBS ? &story_defs[mission - NACT1] : 0; }
 static const Step *cur_step(void) { const MissionDef *d = story_def(); return d && phase < d->nsteps ? &d->steps[phase] : 0; }
-/* the start marker of job m (Act One or the story jobs), on whichever map */
+/* a job's place, old-map or DT() metres or a door's */
+static void find_spot(int mx, int my, int kind, int *x, int *y)
+{
+    if (mx == -31000) door_spot(my, x, y); else mpos(M(1) * mx, M(1) * my, kind, x, y);
+}
+/* the start marker of job m, on whichever map */
 static void story_marker(int m, int *x, int *y)
 {
     if (m < NACT1) { *x = mission_start_x[m]; *y = mission_start_y[m]; return; }
-#ifdef NEWMAP
-    EWRAM_BSS static int cm1, cx, cy;            /* worked out once per job (cm1 = job + 1) */
-    if (cm1 != m + 1) { cm1 = m + 1; mpos(M(1) * story_defs[m - NACT1].sx, M(1) * story_defs[m - NACT1].sy, MP_WALK, &cx, &cy); }
-    *x = cx; *y = cy;
-#else
-    *x = M(1) * story_defs[m - NACT1].sx; *y = M(1) * story_defs[m - NACT1].sy;
-#endif
+    find_spot(story_defs[m - NACT1].sx, story_defs[m - NACT1].sy, MP_WALK, x, y);
 }
 static const char *mission_name(int m) { return m < NACT1 ? mission_title[m] : story_defs[m - NACT1].title; }
+static int job_cost(int id) { return id < NACT1 ? 0 : story_defs[id - NACT1].cost; }
+static int chain_len(int c) { return chains[c].n; }
+/* the job story c offers now, or -1 */
+static int chain_job(int c)
+{
+    if (prog[c] >= chains[c].n || prog[0] < chains[c].unlock) return -1;
+    return c ? chains[c].first + prog[c] : main_order[prog[0]];
+}
+static int side_done(void) { int n = 0; for (int c = 1; c < NCHAINS; c++) n += prog[c]; return n; }
+static int side_total(void) { int n = 0; for (int c = 1; c < NCHAINS; c++) n += chain_len(c); return n; }
+/* where every open job starts: worked out once each (job[c] is 1 + the job it is for) */
+EWRAM_BSS static struct { u8 job[NCHAINS]; wpos16 x[NCHAINS], y[NCHAINS]; } open_job;
+static int open_marker(int c)                        /* story c's next job, its marker known; -1: none */
+{
+    int id = chain_job(c);
+    if (id < 0) return -1;
+    if (open_job.job[c] != id + 1) {
+        int x, y; story_marker(id, &x, &y);
+        open_job.x[c] = (wpos16)x; open_job.y[c] = (wpos16)y; open_job.job[c] = (u8)(id + 1);
+    }
+    return id;
+}
+/* between jobs: the main story's marker and the nearest side job on the radar, the nearer one's beam on the street;
+   walking into one starts it (or tells you what it takes) */
+static void job_markers(void)
+{
+    int best = -1, bd = 0x7fffffff, md = 0x7fffffff;
+    for (int c = 0; c < NCHAINS; c++) {
+        if (open_marker(c) < 0) continue;
+        int d = dist_approx(open_job.x[c] - plx(), open_job.y[c] - ply());
+        if (!c) { md = d; mblip(open_job.x[0], open_job.y[0], 1); }
+        else if (d < bd) { bd = d; best = c; }
+    }
+    if (best > 0) mblip(open_job.x[best], open_job.y[best], 5);
+    int c = md <= bd ? 0 : best;
+    if (md == 0x7fffffff && best < 0) return;
+    mk_x = open_job.x[c]; mk_y = open_job.y[c]; mk_col = c ? 1 : 0;
+    const int near = c ? bd : md;
+    if (near >= M(5)) job_hold = 0;
+    if (near >= M(3.5) || wanted || job_hold) return;
+    int id = chain_job(c), cost = job_cost(id);
+    if (cost < 0 && !(life.homes & ~(1 << ROMANS_ROOM))) {
+        if (g_hud.msg_t <= 0) msg("YOU NEED A PLACE OF YOUR OWN", "BUY A SAFEHOUSE (SEE THE MAP)", 4);
+        return;
+    }
+    if (cost > pl.money && paid_job != id + 1) {
+        if (g_hud.msg_t <= 0) {
+            EWRAM_BSS static char need[36]; char *q = need;
+            for (const char *a = "COME BACK WITH $"; *a; ) *q++ = *a++;
+            num_str(q, cost); msg(need, "JOBS, RACES AND BUSINESSES PAY", 4);
+        }
+        return;
+    }
+    mission = id; run_chain = c;
+    if (id < NACT1) cutscene(mission_intro[id], mission_intro_n[id], 1, giver_model[id]);
+    else { const MissionDef *d = &story_defs[id - NACT1]; cutscene(d->intro, d->nintro, 1, d->giver); }
+}
+static void job_start(int k)                         /* paid work: 0 a street race, 1 a delivery run */
+{
+    mission = k ? M_RUN : M_RACE; run_chain = NCHAINS;
+    start_mission();
+}
+static void job_done(int id)
+{
+    if (run_chain >= NCHAINS) return;
+    prog[run_chain]++;
+    if (run_chain) {                                 /* the end of a side story leaves you something */
+        const Chain *ch = &chains[run_chain];
+        if (prog[run_chain] < ch->n) return;
+        if (ch->gift >= 32) { life.fits |= (u8)(1 << (ch->gift - 32)); life.outfit = ch->gift - 32; msg("NEW CLOTHES", outfit_name[life.outfit], 6); return; }
+        int best = -1, bd = 0x7fffffff, x, y;        /* the one nearest to where this story's people are */
+        story_marker(id, &x, &y);
+        for (int i = 0; i < nshops; i++) {
+            int d = dist_approx(shops[i].x - x, shops[i].y - y);
+            if (shops[i].type == ch->gift && d < bd) { bd = d; best = i; }
+        }
+        if (best >= 0 && !biz_owned(best)) {
+            life.biz[best >> 3] |= (u8)(1 << (best & 7));
+            msg("A BUSINESS OF YOUR OWN:", shop_names[ch->gift], 6);
+            return;
+        }
+        pl.money += biz_price[ch->gift];             /* you had bought it already: its price in cash */
+        return;
+    }
+    for (int c = 1; c < NCHAINS; c++) if (chains[c].unlock == prog[0]) msg(chains[c].who, chains[c].where, 7);
+    story_after(id);
+}
 
 static void story_start(void)
 {
@@ -3877,19 +4113,42 @@ static void step_done(void)
         int had_after = d->after != 0;
         const Page *ap = d->after; int an = d->nafter;
         if (mission == NMISSIONS - 2 && (story_flags & 2) && d[0].after) { ap = st_end_arrest; an = NPAGES(st_end_arrest); }
+        if (run_chain >= NCHAINS) { buf[0] = 'P'; for (int i = 1; i < 9; i++) buf[i] = "PAID     "[i]; }
         reward(d->pay, buf);
         if (had_after) cutscene(ap, an, 0, d->giver);
     }
 }
 
-static void story_update(int dt)
+/* the next stop of a round: a lane 150 to 350 m on, in the district the round started in, and in stimer the time it is worth */
+static void next_stop(int mps)
 {
-    const MissionDef *d = story_def();
-    if (mstate == 0) {
-        story_marker(mission, &mk_x, &mk_y); mk_col = 0; mblip(mk_x, mk_y, 1);
-        if (near_pt(mk_x, mk_y, M(3.5)) && wanted == 0) cutscene(d->intro, d->nintro, 1, d->giver);
+#ifdef NEWMAP
+    const u8 *dist = nm_dist_chunk;
+    const int home = dist[(sy_dyn >> 10) * NM_NC + (sx_dyn >> 10)];
+    int x0 = plx(), y0 = ply();
+    for (int tries = 0; tries < 48; tries++) {
+        int a = rnd() & 4095, r = rndr(M(150), M(350) - (tries > 24 ? M(120) : 0));
+        int x = x0 + ((icos(a) * r) >> 14), y = y0 + ((isin(a) * r) >> 14);
+        int cx = x >> 10, cy = y >> 10;
+        if ((unsigned)cx >= NM_NC || (unsigned)cy >= NM_NC || (tries < 40 && dist[cy * NM_NC + cx] != home)) continue;
+        int si = nav_nearest_seg(x, y, 1);
+        if (si < 0) continue;
+        const NmSeg *sg = &nm_segs[si];
+        int lat = (rnd() & 1) ? sg->w8 : -sg->w8;
+        x = sg->mx - ((lat * sg->ty) >> 14); y = sg->my + ((lat * sg->tx) >> 14);
+        int d = dist_approx(x - x0, y - y0);
+        if (d < M(100) || world_point_blocked(x, y, M(1))) continue;
+        step_x = x; step_y = y;
+        stimer = (d >> 4) * 3 / 2 * (TICKS / 16) / mps * 16;
         return;
     }
+    step_x = garage_x; step_y = garage_y; stimer = 60 * TICKS;
+#else
+    step_x = garage_x; step_y = garage_y; stimer = 60 * TICKS; (void)mps;
+#endif
+}
+static void story_update(int dt)
+{
     mtimer += dt;
     if (time_left >= 0) { time_left -= dt; if (time_left <= 0) { time_left = -1; mission_fail("OUT OF TIME"); return; } }
     const Step *st = cur_step();
@@ -3903,7 +4162,7 @@ static void story_update(int dt)
         if (st->x == NOWHERE) { step_x = sx_dyn; step_y = sy_dyn; step_h = st->arg * 1024; }
         else {
             mp_head = st->arg * 1024;
-            mpos(M(1) * st->x, M(1) * st->y, kind, &step_x, &step_y); step_h = mp_head;
+            find_spot(st->x, st->y, kind, &step_x, &step_y); step_h = mp_head;
         }
     }
     int X = step_x, Y = step_y;
@@ -4067,13 +4326,31 @@ static void story_update(int dt)
         break;
     case OP_CHOICE: {                              /* kill them, or walk up to them */
         Ped *t = &peds[PED_MISSION0];
-        if (first) { mission_ped(0, P_CIV, st->model, X, Y, 100); t->state = S_IDLE; }
+        if (first) {
+            if (near_pt(X, Y, M(9))) free_spot(&X, &Y, M(12));      /* not right where you stand */
+            mission_ped(0, P_CIV, st->model, X, Y, 100); t->state = S_IDLE;
+        }
         mblip(t->x >> 8, t->y >> 8, 3);
         if (t->down) { story_flags &= ~st->n; step_done(); break; }
         if (pl.in_car < 0 && dist_approx((t->x >> 8) - plx(), (t->y >> 8) - ply()) < M(1.8)) {
             story_flags |= st->n; t->active = 0; step_done();
         }
         t->state = S_IDLE;
+        break; }
+    case OP_ROUNDS: {                              /* n stops, one after the other, against the clock (t m/s along the streets) */
+        if (first) { scount = 0; swave = 0; sx_dyn = plx(); sy_dyn = ply(); next_stop(st->t); time_left = -1; }
+        mk_x = step_x; mk_y = step_y; mk_col = 1; mblip(step_x, step_y, 2);
+        g_hud.race_total = st->n; g_hud.race_cp = scount;
+        if (!swave) {                              /* the clock starts when you are in a car */
+            if (pl.in_car < 0) { if (g_hud.msg_t <= 0) msg("GET IN A CAR", "THE CLOCK STARTS THEN", 2); break; }
+            swave = 1; time_left = stimer + 6 * TICKS;
+        }
+        if (pl.in_car < 0 || !near_pt(step_x, step_y, M(9))) break;
+        if ((st->flags & F_CAR) && iabs(cars[pl.in_car].speed) > Q8(M(6))) break;
+        g_snd.sfx |= SFX_PICKUP;
+        if (++scount >= st->n) { g_hud.race_total = 0; step_done(); break; }
+        stimer = 0; next_stop(st->t);
+        time_left += stimer + ((st->flags & F_CAR) ? 3 * TICKS : 0);
         break; }
     case OP_PICKUP: {                              /* a friend waits at the spot: pull up next to them */
         Ped *f = &peds[PED_MISSION0 + 9];
@@ -4092,9 +4369,9 @@ static void story_after(int done)
 {
     /* act titles when a new act begins */
     if (done == NACT1 - 1) big("ACT TWO: PAPER", 1, 5);
-    else if (mission == 20) big("ACT THREE: IRON", 1, 5);
-    else if (mission == 31) big("ACT FOUR: TIDE", 1, 5);
-    else if (mission == NMISSIONS) big("THE END", 1, 8);
+    else if (done == 19) big("ACT THREE: IRON", 1, 5);
+    else if (done == 30) big("ACT FOUR: TIDE", 1, 5);
+    else if (done == NMISSIONS - 1) big("THE END", 1, 8);
 }
 
 /* ------------------------------------------------------------ respawn */
@@ -4313,7 +4590,7 @@ static void spawn_props(void)
 
 void game_init(void)
 {
-    { SaveData d; has_save = save_read(&d); }
+    has_save = save_read() != 0;
     gstate = GS_TITLE; menu_sel = has_save ? 1 : 0;
     world_generate();
     for (int i = 0; i < MAX_CARS; i++) cars[i].active = 0;
@@ -4365,57 +4642,27 @@ void game_init(void)
 
 /* ------------------------------------------------------------ update */
 /* ------------------------------------------------------------ save game (SRAM) */
-#define SAVE_MAGIC 0x31415447u               /* "GTA1" */
+/* One record holds the whole game (v3.0). Two copies take turns (seq says which is newer), so switching the game off
+   while it saves can only lose that save, never the one before. Saves of older versions are not read. */
+#define SAVE_MAGIC 0x33415447u               /* "GTA3" */
 #ifdef NEWMAP
-#define SAVE_MAP 2                             /* which map the position belongs to (ver) */
+#define SAVE_MAP 2                             /* which map the position belongs to */
 #else
 #define SAVE_MAP 1
 #endif
+#define SAVE_SLOT 1024                         /* SRAM bytes a copy */
 #ifdef HOST
-static u8 sram_sim[512];
+static u8 sram_sim[2 * SAVE_SLOT];
 #define SRAM_B(i) sram_sim[i]
 #else
 #define SRAM_B(i) (((volatile u8 *)0x0E000000)[i])
 #endif
-static u32 save_sum(const SaveData *d)
-{
-    const u8 *b = (const u8 *)d; u32 h = 2166136261u;
-    for (unsigned i = 0; i < sizeof *d - 4; i++) h = (h ^ b[i]) * 16777619u;
-    return h;
-}
-#define STATS_MAGIC 0x54415453u                /* "STAT" */
-#define STATS_AT 256                           /* SRAM offset, after the save slot */
-static u32 stats_sum(const Stats *t) { const u32 *w = (const u32 *)t; u32 s = 0x5A5A; for (unsigned i = 0; i < sizeof *t / 4 - 1; i++) s = s * 31 + w[i]; return s; }
-static void stats_write(void)
-{
-    st.magic = STATS_MAGIC; st.sum = stats_sum(&st);
-    const u8 *b = (const u8 *)&st;
-    for (unsigned i = 0; i < sizeof st; i++) SRAM_B(STATS_AT + i) = b[i];
-}
-#define CLUB_MAGIC 0x42554C43u                 /* "CLUB" */
-#define CLUB_AT 448                            /* SRAM offset, after the stats */
-static void club_write(void)
-{
-    cst.magic = CLUB_MAGIC; cst.sum = (u32)cst.tips * 31u + (u32)cst.dances * 7u + 0x5A5Au;
-    const u8 *b = (const u8 *)&cst;
-    for (unsigned i = 0; i < sizeof cst; i++) SRAM_B(CLUB_AT + i) = b[i];
-}
-static void club_read(void)
-{
-    u8 *b = (u8 *)&cst;
-    for (unsigned i = 0; i < sizeof cst; i++) b[i] = SRAM_B(CLUB_AT + i);
-    if (cst.magic != CLUB_MAGIC || cst.sum != (u32)cst.tips * 31u + (u32)cst.dances * 7u + 0x5A5Au) cst.magic = 0, cst.tips = 0, cst.dances = 0;
-}
-/* Each bay stores 10 damage bits and a seven-bit model number. Keep the
-   original SRAM layout by carrying bit 16 of each bay in the record tag.
-   Garages with only the original cars retain the original tag and checksum. */
-#define GARAGE_AT 464
-#define GARAGE_MAGIC 0x31475247u
-typedef struct { u32 magic, owner; u16 bay[GARAGE_BAYS]; u32 sum; } GarageDisk;
-typedef struct { u32 owner, bay[GARAGE_BAYS], sum; } Garage;
-_Static_assert(CLUB_AT + sizeof cst <= GARAGE_AT && GARAGE_AT + sizeof(GarageDisk) <= 512, "garage SRAM");
+/* Each bay stores 10 damage bits and the car's number + 1; setups has the parts fitted. */
+typedef struct { u32 bay[GARAGE_BAYS]; } Garage;
+typedef struct { u16 bay[GARAGE_BAYS], driven; } Setups;
 _Static_assert(GARAGE_BAYS <= 6 && CAR_NSETS < 128 && CAR_FIRE < 1024, "garage encoding");
 EWRAM_BSS static Garage garage;
+EWRAM_BSS static Setups setups;
 /* Four paint bits followed by two bits per category. The same bit positions are used by
    drive(), car_pixels() and the independent tuning save record. */
 typedef struct {
@@ -4423,32 +4670,47 @@ typedef struct {
     int shift, count;
     const char *choices[9];
     const char *effects[4];
+    u16 price[9];                              /* what each choice costs to fit */
 } ModGroup;
 static const ModGroup parts[] = {
-    {"PAINT", 0, 9, {"FACTORY","SCARLET","COBALT","GOLD","FOREST","GRAPHITE","PEARL","LAGOON","TANGERINE"}, {0}},
-    {"WHEELS", 4, 4, {"FACTORY","GUNMETAL","SILVER","BRONZE"}, {0}},
+    {"PAINT", 0, 9, {"FACTORY","SCARLET","COBALT","GOLD","FOREST","GRAPHITE","PEARL","LAGOON","TANGERINE"}, {0},
+        {0,300,300,300,300,300,300,300,300}},
+    {"WHEELS", 4, 4, {"FACTORY","GUNMETAL","SILVER","BRONZE"}, {0}, {0,400,500,600}},
     {"BODY", 6, 4, {"FACTORY","STREET","GT WING","RACE KIT"},
-        {"ORIGINAL PANELS","SPLITTER, SILLS, DIFFUSER","RAISED REAR WING","STREET KIT AND GT WING"}},
+        {"ORIGINAL PANELS","SPLITTER, SILLS, DIFFUSER","RAISED REAR WING","STREET KIT AND GT WING"}, {0,1500,2500,4000}},
     {"ENGINE", 8, 4, {"FACTORY","STAGE 1","STAGE 2","STAGE 3"},
-        {"STANDARD OUTPUT","+10% ACCEL   +3 M/S TOP SPEED","+20% ACCEL   +6 M/S TOP SPEED","+30% ACCEL   +9 M/S TOP SPEED"}},
+        {"STANDARD OUTPUT","+10% ACCEL   +3 M/S TOP SPEED","+20% ACCEL   +6 M/S TOP SPEED","+30% ACCEL   +9 M/S TOP SPEED"}, {0,2000,5000,10000}},
     {"SUSPENSION", 10, 3, {"FACTORY","SPORT","DRIFT"},
-        {"STANDARD HANDLING","MORE GRIP AND TIGHTER TURNS","LESS GRIP FOR LONGER SLIDES"}},
+        {"STANDARD HANDLING","MORE GRIP AND TIGHTER TURNS","LESS GRIP FOR LONGER SLIDES"}, {0,1200,1500}},
     {"BRAKES", 12, 3, {"FACTORY","SPORT","RACE"},
-        {"STANDARD STOPPING POWER","+4 M/S PER SECOND","+8 M/S PER SECOND"}}
+        {"STANDARD STOPPING POWER","+4 M/S PER SECOND","+8 M/S PER SECOND"}, {0,1000,2500}}
 };
 #define GROUPS (sizeof parts / sizeof parts[0])
 static int option_index(unsigned tune, int group)
 {
     return (tune >> parts[group].shift) & (group ? 3 : 15);
 }
+static int tune_cost(unsigned was, unsigned now)       /* only what changes is paid for; going back to factory is free */
+{
+    int sum = 0;
+    for (unsigned i = 0; i < GROUPS; i++) { int k = option_index(now, i); if (k != option_index(was, i)) sum += parts[i].price[k]; }
+    return sum;
+}
 static void tune_menu(GameHud *h, u16 *target, u16 pressed)
 {
+    static int short_t;                        /* "not enough money" stays up until you change something */
+    if (pressed) short_t = 0;
     if (pressed & KEY_B) { h->tuning = 0; h->tune = *target; return; }
     if (pressed & KEY_A) {
-        *target = h->tune; h->tuning = 0;
-        h->menu_note = "FITTED - SAVE GAME TO KEEP";
-        g_snd.sfx |= SFX_SWAP;
-        return;
+        int cost = tune_cost(*target, h->tune);
+        if (cost > pl.money) { short_t = 1; g_snd.sfx |= SFX_DRY; }
+        else {
+            pl.money -= cost; h->money = pl.money;
+            *target = h->tune; h->tuning = 0;
+            h->menu_note = cost ? "PAID AND FITTED - SAVE TO KEEP" : "FITTED - SAVE GAME TO KEEP";
+            g_snd.sfx |= cost ? SFX_CASH : SFX_SWAP;
+            return;
+        }
     }
     if (pressed & KEY_UP) h->category = (h->category + GROUPS-1) % GROUPS;
     if (pressed & KEY_DOWN) h->category = (h->category+1) % GROUPS;
@@ -4461,123 +4723,74 @@ static void tune_menu(GameHud *h, u16 *target, u16 pressed)
     }
     if (pressed & (KEY_LEFT | KEY_RIGHT | KEY_UP | KEY_DOWN)) g_snd.step = 1;
     h->part = p->name; h->option = p->choices[i];
-    h->effect = h->category < 2 ? "HOLD L/R TO ROTATE" : p->effects[i];
+    h->effect = short_t ? "NOT ENOUGH MONEY" : h->category < 2 ? "HOLD L/R TO ROTATE" : p->effects[i];
+    EWRAM_BSS static char bill[32]; char *q = bill;
+    for (const char *a = "COST $"; *a; ) *q++ = *a++;
+    q = num_str(q, tune_cost(*target, h->tune)); *q++ = '/'; *q++ = '$'; num_str(q, pl.money);
+    h->bill = bill;
 }
 
-/* Keep Test 09 garage records byte compatible. This optional extension
-   binds the six bay setups and active car to that garage's checksum. */
-#define MOD_AT (GARAGE_AT + sizeof(GarageDisk))
-typedef struct { u16 bay[GARAGE_BAYS], driven; u8 version, view; u32 sum; } ModSave;
-_Static_assert(MOD_AT + sizeof(ModSave) <= 512, "garage tuning SRAM");
-EWRAM_BSS static ModSave setups;
-static u32 setup_sum(const ModSave *s)
-{
-    u32 hash = garage.sum ^ 0x4d4f4431u ^ s->view;
-    for (int i = 0; i < GARAGE_BAYS; i++) hash = (hash ^ s->bay[i])*16777619u;
-    return (hash ^ s->driven)*16777619u;
-}
-static void setup_write(void)
-{
-    /* Both view preferences fit the existing byte next to the garage data. */
-    setups.version = 2; setups.view = drive_view + VIEW_COUNT * foot_view;
-    setups.driven = pl.in_car < 0 ? 0 : cars[pl.in_car].mods;
-    setups.sum = setup_sum(&setups);
-    for (unsigned i = 0; i < sizeof setups; i++) SRAM_B(MOD_AT+i) = ((u8 *)&setups)[i];
-}
 static int valid_setup(u16 bits)
 {
     for (unsigned i = 0; i < GROUPS; i++)
         if (option_index(bits,i) >= parts[i].count) return 0;
     return bits < (1 << 14);
 }
-static void setup_read(void)
+typedef struct {
+    u32 magic, seq;
+    s32 money, x, y;
+    s16 hp; u16 car, mods, dmg;                  /* the car you were in: set + 1, 0 on foot; its parts and damage */
+    u16 head, ammo[6];
+    u8 owned, weapon, map, flags, paid, station, views, pad;
+    u8 prog[NCHAINS];
+    __typeof__(life) life;
+    Garage garage; Setups setups;
+    __typeof__(st) st; __typeof__(cst) cst;
+    u32 sum;
+} SaveData;
+_Static_assert(sizeof(SaveData) <= SAVE_SLOT, "save size");
+EWRAM_BSS static SaveData disk;                  /* the record being written or last read */
+static u32 save_sum(const SaveData *d)
 {
-    ModSave s;
-    for (unsigned i = 0; i < sizeof s; i++) ((u8 *)&s)[i] = SRAM_B(MOD_AT+i);
-    if (s.sum != setup_sum(&s)) return;
-    if (s.version == 1 && s.view < VIEW_COUNT) {
-        /* Migrate the old shared setting. Start driving in Close. */
-        drive_view = VIEW_CLOSE;
-        foot_view = s.view;
-    } else if (s.version == 2 && s.view < VIEW_COUNT * VIEW_COUNT) {
-        drive_view = s.view % VIEW_COUNT;
-        foot_view = s.view / VIEW_COUNT;
-    } else return;
-    for (int i = 0; i < GARAGE_BAYS; i++)
-        if (garage.bay[i] && valid_setup(s.bay[i])) setups.bay[i] = s.bay[i];
-    if (valid_setup(s.driven)) setups.driven = s.driven;
+    const u8 *b = (const u8 *)d; u32 h = 2166136261u;
+    for (unsigned i = 0; i < sizeof *d - 4; i++) h = (h ^ b[i]) * 16777619u;
+    return h;
 }
-
-static u32 garage_sum(const Garage *g)
+static int save_slot(int k)                      /* read copy k into disk; 1 = it is whole */
 {
-    u32 sum = g->owner ^ GARAGE_MAGIC;
-    for (int i = 0; i < GARAGE_BAYS; i++) sum = (sum ^ g->bay[i]) * 16777619u;
-    return sum;
+    u8 *b = (u8 *)&disk;
+    for (unsigned i = 0; i < sizeof disk; i++) b[i] = SRAM_B(k * SAVE_SLOT + i);
+    return disk.magic == SAVE_MAGIC && disk.sum == save_sum(&disk);
 }
-static void garage_write(u32 owner)
+static int save_read(void)                       /* the newest whole copy into disk: 1 + its slot, 0 = no save */
 {
-    garage.owner = owner;
-    garage.sum = garage_sum(&garage);
-    GarageDisk disk = { .magic = GARAGE_MAGIC, .owner = owner, .sum = garage.sum };
-    for (int i = 0; i < GARAGE_BAYS; i++) {
-        disk.bay[i] = (u16)garage.bay[i];
-        disk.magic ^= (garage.bay[i] >> 16) << i;
-    }
-    for (unsigned i = 0; i < sizeof disk; i++) SRAM_B(GARAGE_AT + i) = ((u8 *)&disk)[i];
-}
-static void garage_read(u32 owner)
-{
-    GarageDisk disk;
-    for (unsigned i = 0; i < sizeof disk; i++) ((u8 *)&disk)[i] = SRAM_B(GARAGE_AT + i);
-    unsigned high = disk.magic ^ GARAGE_MAGIC;
-    if (high >= (1u << GARAGE_BAYS) || disk.owner != owner) return;
-    Garage g = { .owner = owner, .sum = disk.sum };
-    for (int i = 0; i < GARAGE_BAYS; i++)
-        g.bay[i] = disk.bay[i] | (((high >> i) & 1) << 16);
-    if (g.sum != garage_sum(&g)) return;
-    garage.sum = g.sum;
-    for (int i = 0; i < GARAGE_BAYS; i++) {
-        int set = g.bay[i] >> 10;
-        if (set && set <= CAR_NSETS && (g.bay[i] & 1023) < CAR_FIRE) garage.bay[i] = g.bay[i];
-    }
-    setup_read();
-}
-
-static void stats_read(void)
-{
-    Stats t; u8 *b = (u8 *)&t;
-    for (unsigned i = 0; i < sizeof t; i++) b[i] = SRAM_B(STATS_AT + i);
-    if (t.magic == STATS_MAGIC && t.sum == stats_sum(&t)) st = t;
-    else { u8 *z = (u8 *)&st; for (unsigned i = 0; i < sizeof st; i++) z[i] = 0; }
-}
-static int save_read(SaveData *d)
-{
-    u8 *b = (u8 *)d;
-    for (unsigned i = 0; i < sizeof *d; i++) b[i] = SRAM_B(i);
-    return d->magic == SAVE_MAGIC && d->sum == save_sum(d) && (d->mission & 255) <= NMISSIONS;
+    u32 s0 = save_slot(0) ? disk.seq : 0;
+    if (save_slot(1) && disk.seq > s0) return 2;
+    return s0 ? save_slot(0) : 0;
 }
 static void save_write(void)
 {
-    SaveData d;
-    { u8 *z = (u8 *)&d; for (unsigned i = 0; i < sizeof d; i++) z[i] = 0; }   /* no stray padding bytes in the checksum */
-    d.magic = SAVE_MAGIC; d.ver = SAVE_MAP; d.mission = (u16)(mission | (story_flags << 8)); d.money = pl.money; d.hp = (s16)pl.hp;
-    d.owned = pl.owned; d.weapon = pl.weapon;
-    for (int i = 1; i < 5; i++) d.ammo[i] = pl.ammo[i];
-    d.ammo[0] = pl.ammo[5];                       /* slot 0 (fists) was unused: it holds the rockets */
-    d.x = plx(); d.y = ply();
+    int from = save_read(), to = from == 1 ? 1 : 0;
+    u32 seq = from ? disk.seq + 1 : 1;
+    SaveData *d = &disk;
+    { u8 *z = (u8 *)d; for (unsigned i = 0; i < sizeof *d; i++) z[i] = 0; }
+    d->magic = SAVE_MAGIC; d->seq = seq; d->map = SAVE_MAP;
+    d->money = pl.money; d->hp = (s16)pl.hp; d->x = plx(); d->y = ply();
+    d->owned = pl.owned; d->weapon = pl.weapon;
+    for (int i = 0; i < 6; i++) d->ammo[i] = (u16)clampi(pl.ammo[i], 0, 65535);
     if (pl.in_car >= 0 && !IS_WRECK(&cars[pl.in_car])) {
         const Car *c = &cars[pl.in_car];
-        enum { RCP = ((1 << 22) + CAR_SET_FRAMES - 1) / CAR_SET_FRAMES };
-        int set = (int)(((unsigned)(c->model - CAR_COUPE_BLUE) * RCP) >> 22);
-        if (set >= 0 && set < CAR_NSETS) d.car = (u16)((set + 1) | (((c->head >> 8) >> 4) << 8));
+        d->car = (u16)(car_set_of(c->model) + 1); d->mods = c->mods; d->head = (u16)(c->head >> 8);
+        d->dmg = c->dmg < CAR_FIRE ? c->dmg : CAR_FIRE - 1;
     }
-    d.sum = save_sum(&d);
-    const u8 *b = (const u8 *)&d;
-    for (unsigned i = 0; i < sizeof d; i++) SRAM_B(i) = b[i];
-    stats_write();
-    club_write();
-    garage_write(d.sum);
-    setup_write();
+    d->flags = (u8)story_flags; d->paid = (u8)paid_job;
+    d->station = g_snd.station | (g_snd.radio_on ? 128 : 0);
+    d->views = (u8)(drive_view + VIEW_COUNT * foot_view);
+    for (int i = 0; i < NCHAINS; i++) d->prog[i] = prog[i];
+    d->life = life; d->garage = garage; d->setups = setups; d->st = st; d->cst = cst;
+    d->sum = save_sum(d);
+    const u8 *b = (const u8 *)d;
+    for (unsigned i = 0; i < sizeof *d; i++) SRAM_B(to * SAVE_SLOT + i) = b[i];
 }
 
 /* ------------------------------------------------------------ title / pause / dialog */
@@ -4587,6 +4800,7 @@ static void new_game_state(void)
     setups.driven = g_hud.tuning = 0;
     drive_view = VIEW_CLOSE; foot_view = VIEW_MEDIUM;
     g_hud.garage_open = g_hud.bay = 0;
+    g_hud.garage_locked = 0; kerb_away = 0;
     cst.tips = 0; cst.dances = 0;
     { u8 *z = (u8 *)&st; for (unsigned i = 0; i < sizeof st; i++) z[i] = 0; }
 #ifdef DEBUG_HOUR                              /* test builds: a new game starts at this hour */
@@ -4626,26 +4840,34 @@ static void new_game_state(void)
     for (int i = 0; i < MAX_CATS; i++) street_cats[i].active = 0;
     g_hud.msg_t = 0; g_hud.big_t = 0; g_hud.countdown = 0; cut_on = 0;
 }
-static void load_game(const SaveData *d)
+static void load_game(void)                        /* the record in disk (save_read) */
 {
+    const SaveData *d = &disk;
     new_game_state();
-    stats_read();                                  /* after the reset, which clears the stats */
-    club_read();
-    garage_read(d->sum);
-    mission = d->mission & 255; story_flags = d->mission >> 8; pl.money = d->money; pl.hp = d->hp > 0 ? d->hp : 100;
+    pl.money = d->money; pl.hp = d->hp > 0 ? d->hp : 100;
     pl.owned = d->owned; pl.weapon = d->weapon;
-    for (int i = 1; i < 5; i++) pl.ammo[i] = d->ammo[i];
-    pl.ammo[0] = 0; pl.ammo[5] = d->ammo[0];
+    for (int i = 0; i < 6; i++) pl.ammo[i] = d->ammo[i];
+    story_flags = d->flags; paid_job = d->paid;
+    for (int i = 0; i < NCHAINS; i++) prog[i] = d->prog[i] <= chains[i].n ? d->prog[i] : chains[i].n;
+    life = d->life; st = d->st; cst = d->cst;
+    if (d->views < VIEW_COUNT * VIEW_COUNT) { drive_view = d->views % VIEW_COUNT; foot_view = d->views / VIEW_COUNT; }
+    if ((d->station & 127) < NSTATIONS) { g_snd.station = d->station & 127; g_snd.radio_on = d->station >> 7; }
+    for (int i = 0; i < GARAGE_BAYS; i++) {
+        int set = d->garage.bay[i] >> 10;
+        if (!set || set > CAR_NSETS || (d->garage.bay[i] & 1023) >= CAR_FIRE) continue;
+        garage.bay[i] = d->garage.bay[i];
+        setups.bay[i] = valid_setup(d->setups.bay[i]) ? d->setups.bay[i] : 0;
+    }
     /* back where the game was saved: in the car you saved in, or on foot with no free car. A save made
        on the other map keeps its progress, but you start where a new game does (in the car you had) */
-    if (d->ver == SAVE_MAP) { pl.x = Q8(d->x); pl.y = Q8(d->y); }
+    if (d->map == SAVE_MAP) { pl.x = Q8(d->x); pl.y = Q8(d->y); }
     else { pl.x = cars[0].x; pl.y = cars[0].y; }
-    int set = (d->car & 255) - 1;
+    int set = d->car - 1;
     if (set >= 0 && set < CAR_NSETS) {
         Car *c = &cars[0];
-        c->mods = setups.driven;
+        c->mods = valid_setup(d->mods) ? d->mods : 0; c->dmg = d->dmg;
         c->model = (u16)(CAR_COUPE_BLUE + set * CAR_SET_FRAMES); c->police = 0;
-        c->x = pl.x; c->y = pl.y; if (d->ver == SAVE_MAP) c->head = Q8((d->car >> 8) << 4);
+        c->x = pl.x; c->y = pl.y; if (d->map == SAVE_MAP) c->head = Q8(d->head);
         cam_ang = c->head;
         pl.in_car = 0; pl.head = c->head;
     } else { pl.in_car = -1; cars[0].active = 0; }
@@ -4659,14 +4881,16 @@ static void stats_show(void)                       /* fills g_hud.stats_line[] f
     #define LINE(label) do { char *q_ = lines[n]; const char *a_ = label; while (*a_) *q_++ = *a_++; while (q_ - lines[n] < 22) *q_++ = ' '; cur = q_; } while (0)
     char *cur;
     LINE("TIME PLAYED"); cur = num_str(cur, st.play_s / 3600); *cur++ = 'H'; *cur++ = ' '; cur = num_str(cur, st.play_s / 60 % 60); *cur++ = 'M'; *cur = 0; n++;
-    LINE("STORY MISSIONS"); cur = num_str(cur, mission); *cur++ = '/'; num_str(cur, NMISSIONS); n++;
-    LINE("DRIVEN"); cur = num_str(cur, st.car_m / 1000); *cur++ = '.'; cur = num_str(cur, st.car_m / 100 % 10); *cur++ = ' '; *cur++ = 'K'; *cur++ = 'M'; *cur = 0; n++;
-    LINE("WALKED"); cur = num_str(cur, st.foot_m / 1000); *cur++ = '.'; cur = num_str(cur, st.foot_m / 100 % 10); *cur++ = ' '; *cur++ = 'K'; *cur++ = 'M'; *cur = 0; n++;
+    LINE("STORY / SIDE JOBS"); cur = num_str(cur, prog[0]); *cur++ = '/'; cur = num_str(cur, NMAIN); *cur++ = ' '; cur = num_str(cur, side_done()); *cur++ = '/'; num_str(cur, side_total()); n++;
+    { int homes = 0, biz = 0; for (int i = 0; i < 8; i++) homes += life.homes >> i & 1; for (int i = 0; i < nshops; i++) biz += biz_owned(i);
+      LINE("HOMES / BUSINESSES"); cur = num_str(cur, homes); *cur++ = ' '; *cur++ = '/'; *cur++ = ' '; num_str(cur, biz); n++; }
+    LINE("INCOME EVERY 4 MIN"); *cur++ = '$'; num_str(cur, biz_income()); n++;
+    LINE("DRIVEN / WALKED KM"); cur = num_str(cur, st.car_m / 1000); *cur++ = '.'; cur = num_str(cur, st.car_m / 100 % 10); *cur++ = ' '; *cur++ = '/'; *cur++ = ' ';
+    cur = num_str(cur, st.foot_m / 1000); *cur++ = '.'; cur = num_str(cur, st.foot_m / 100 % 10); *cur = 0; n++;
     LINE("PEOPLE KILLED"); num_str(cur, st.kills); n++;
     LINE("COPS KILLED"); num_str(cur, st.cops); n++;
     LINE("VIGILANTE TAKEDOWNS"); num_str(cur, st.vigil); n++;
     LINE("CARS DESTROYED"); num_str(cur, st.cars); n++;
-    LINE("SHOTS FIRED"); num_str(cur, st.shots); n++;
     LINE("HIGHEST WANTED"); num_str(cur, st.max_wanted); n++;
     LINE("WASTED / BUSTED"); cur = num_str(cur, st.wasted); *cur++ = ' '; *cur++ = '/'; *cur++ = ' '; num_str(cur, st.busted); n++;
     LINE("STORES ROBBED"); cur = num_str(cur, st.robs); *cur++ = ' '; *cur++ = '$'; num_str(cur, st.robbed); n++;
@@ -4720,6 +4944,7 @@ static int garage_space(int model, int *px, int *py, int *head)
 
 static const char *garage_block(void)
 {
+    if (g_hud.garage_locked) return "GO TO A SAFEHOUSE OR WORKSHOP";
     if (mstate == 1 || wanted || pl.dead_t) return "FINISH THE JOB OR CHASE FIRST";
     if (pl.in_car < 0) return 0;
     const Car *c = &cars[pl.in_car];
@@ -4786,7 +5011,12 @@ static void garage_menu(u16 keys, u16 pressed, int dt)
         tune_menu(h, target, pressed);
         pressed = 0;
     }
-    if (pressed & KEY_B) { h->garage_open = 0; menu_sel = 5; return; }
+    if (pressed & KEY_B) {
+        h->garage_open = 0; menu_sel = 5;
+        if (!h->garage_locked) { h->menu_n = 0; gstate = GS_PLAY; kerb_away = 0; }   /* opened at a door: back to the street */
+        h->garage_locked = 0;
+        return;
+    }
     if (pressed & (KEY_LEFT | KEY_RIGHT)) {
         h->bay = (h->bay + (pressed & KEY_LEFT ? GARAGE_BAYS-1 : 1)) % GARAGE_BAYS;
         h->menu_note = 0; g_snd.step = 1;
@@ -4794,7 +5024,7 @@ static void garage_menu(u16 keys, u16 pressed, int dt)
     if (pressed & KEY_A) {
         h->menu_note = garage_exchange(h->bay);
         if (!h->menu_note) {
-            h->garage_open = 0; gstate = GS_PLAY;
+            h->garage_open = 0; gstate = GS_PLAY; kerb_away = 0;
             msg(pl.in_car < 0 ? "CAR STORED" : garage.bay[h->bay] ? "CARS SWAPPED" : "CAR RETRIEVED",
                 "SAVE GAME TO KEEP CHANGES", 3);
             return;
@@ -4819,6 +5049,14 @@ static void garage_menu(u16 keys, u16 pressed, int dt)
     }
 }
 
+static void garage_visit(void)                   /* at a safehouse or workshop: the garage you can use */
+{
+    gstate = GS_PAUSE; menu_sel = 5; stats_page = map_page = 0;
+    g_hud.garage_open = 1; g_hud.garage_locked = 0; g_hud.angle = 384;
+    g_hud.menu_note = garage_block();
+    garage_menu(0, 0, 0);
+}
+
 /* the HUD values every screen shares: filled in play and on the menus and story pages too, so the first
    frame back on the street never shows stale or zero values (TIME 0:00, PRESSURE, 00:00) */
 static void hud_basics(void)
@@ -4829,7 +5067,6 @@ static void hud_basics(void)
     g_hud.weapon = pl.in_car >= 0 ? 0 : pl.weapon;
     g_hud.weapon_name = weapon_names[g_hud.weapon];
     g_hud.ammo = pl.ammo[pl.weapon];
-    g_hud.race_total = 0;
     g_hud.car_hp = pl.in_car >= 0 ? 100 - cars[pl.in_car].dmg / 10 : -1;
     g_hud.timer_s = time_left >= 0 ? (time_left + TICKS - 1) / TICKS : -1;
     g_hud.pressure = (mission == 7 && mstate == 1 && chase_phase == 0) ? pressure * 100 / (4 * TICKS) : story_pressure();
@@ -4921,8 +5158,7 @@ static __attribute__((noinline)) void meta_update(u16 keys, u16 pressed, int dt)
             g_snd.door = 1;
             int id = ids[menu_sel];
             if (id == 1) {
-                SaveData d;
-                if (save_read(&d)) { load_game(&d); gstate = GS_PLAY; msg("GAME LOADED", mission < NMISSIONS ? mission_name(mission) : "FREE ROAM", 3); }
+                if (save_read()) { load_game(); gstate = GS_PLAY; int id = chain_job(0); msg("GAME LOADED", id >= 0 ? mission_name(id) : "FREE ROAM", 3); }
             } else if (id == 0) { new_game_state(); cutscene(st_intro, NPAGES(st_intro), 0, PED_MARTA); }
             else if (id == 2) { title_sub = 1; menu_sel = 0; }
             else if (id == 6) { title_sub = 0; menu_sel = has_save ? 2 : 1; }
@@ -4943,8 +5179,11 @@ static __attribute__((noinline)) void meta_update(u16 keys, u16 pressed, int dt)
         if (stats_page) { stats_show(); if (pressed & (KEY_A | KEY_B | KEY_START)) { stats_page = 0; g_snd.door = 1; } return; }
         if (map_page) {                           /* the whole city: every shop and the next job marker */
             int n = 0;
-            for (int i = 0; i < nshops && n < MAX_MAP_ICONS; i++) { g_hud.map_x[n] = shops[i].x; g_hud.map_y[n] = shops[i].y; g_hud.map_t[n++] = (u8)(10 + shops[i].type); }
-            for (int i = 0; i < nmb && n < MAX_MAP_ICONS; i++) { g_hud.map_x[n] = (wpos16)mb_x[i]; g_hud.map_y[n] = (wpos16)mb_y[i]; g_hud.map_t[n++] = (u8)mb_c[i]; }
+            for (int i = 0; i < nshops && n < MAX_MAP_ICONS; i++) { g_hud.map_x[n] = shops[i].x; g_hud.map_y[n] = shops[i].y; g_hud.map_t[n++] = (u8)(10 + shops[i].type + (home_owned(i) ? 32 : 0)); }
+            if (mstate == 0) {                    /* every open job, near or far */
+                for (int c = NCHAINS - 1; c >= 0 && n < MAX_MAP_ICONS; c--)
+                    if (open_marker(c) >= 0) { g_hud.map_x[n] = open_job.x[c]; g_hud.map_y[n] = open_job.y[c]; g_hud.map_t[n++] = c ? 5 : 1; }
+            } else for (int i = 0; i < nmb && n < MAX_MAP_ICONS; i++) { g_hud.map_x[n] = (wpos16)mb_x[i]; g_hud.map_y[n] = (wpos16)mb_y[i]; g_hud.map_t[n++] = (u8)mb_c[i]; }
             g_hud.map_n = n; g_hud.map = 1; g_hud.menu_n = 0;
             g_hud.px = plx(); g_hud.py = ply(); g_hud.pang = cam_ang >> 8;
             /* zoom (L out, R in: 4 steps from the whole city to the streets round you), pan with the pad,
@@ -4999,7 +5238,8 @@ static __attribute__((noinline)) void meta_update(u16 keys, u16 pressed, int dt)
             case 4: stats_page = 1; break;
             case 5:
                 g_hud.garage_open = 1; g_hud.angle = 384;
-                g_hud.menu_note = garage_block();
+                g_hud.garage_locked = SAFE0 < 1000;      /* from the pause menu you can only look */
+                g_hud.menu_note = 0;
                 garage_menu(0, 0, 0);
                 break;
             case 7: gstate = GS_TITLE; title_sub = 0; menu_sel = has_save ? 1 : 0; g_snd.radio_on = 0; break;
@@ -5030,7 +5270,7 @@ static __attribute__((noinline)) void meta_update(u16 keys, u16 pressed, int dt)
                 gstate = GS_PLAY; g_hud.dlg_l1 = 0;
                 if (cut_on) { cut_on = 0; peds[PED_ACTOR].state = S_WALK; }
                 if (dlg_then == 1) start_mission();
-                else if (mission < NMISSIONS && mstate == 0 && mission == 0 && title_t >= 0) msg(mission_title[0], "GO TO THE YELLOW MARKER", 4);
+                else if (prog[0] == 0 && mstate == 0) msg(mission_title[0], "GO TO THE YELLOW MARKER", 4);
             }
         }
     }
@@ -5041,7 +5281,8 @@ int game_title_active(void) { return gstate == GS_TITLE; }
 int game_tod(void)
 {
     static u32 last = ~0u; static int tod;                      /* asked for several times a frame: divide once a second (v2.31) */
-    if ((u32)st.play_s != last) { last = (u32)st.play_s; tod = (9 * 60 + st.play_s) % 1440; }
+    const u32 now = (u32)(st.play_s + st.slept);
+    if (now != last) { last = now; tod = (int)((9 * 60 + now) % 1440); }
     return tod;
 }
 int game_daylight_screen(void) { return gstate == GS_TITLE || gstate == GS_SHOP || gstate == GS_MINI || (gstate == GS_PAUSE && (map_page || g_hud.garage_open)); }
@@ -5212,7 +5453,15 @@ void game_update(u16 keys, int dt)
     if ((pressed & KEY_R) && !(pl.in_car >= 0 && (keys & KEY_A))) toggle_car();   /* A + R in a car = handbrake */
     {   /* stats: time played, distance driven / walked, highest wanted level */
         static int lx, ly;
-        st.play_frac += dt; while (st.play_frac >= TICKS) { st.play_frac -= TICKS; st.play_s++; }
+        st.play_frac += dt; while (st.play_frac >= TICKS) {
+            st.play_frac -= TICKS; st.play_s++;
+            if (st.play_s % BIZ_EVERY == 0 && biz_income()) {     /* your businesses pay */
+                EWRAM_BSS static char paid[36]; char *q = paid;
+                int v = biz_income(); pl.money += v; st.earned += v; g_snd.sfx |= SFX_CASH;
+                for (const char *a = "YOUR BUSINESSES PAID $"; *a; ) *q++ = *a++;
+                num_str(q, v); if (g_hud.msg_t <= 0) msg(paid, 0, 3);
+            }
+        }
         int d = dist_approx(plx() - lx, ply() - ly);
         static int acc_car, acc_foot;
         if (d < M(30)) { if (pl.in_car >= 0) acc_car += d; else acc_foot += d; }   /* teleports (respawn, jobs) don't count */
@@ -5246,6 +5495,31 @@ void game_update(u16 keys, int dt)
                     club_booth = 0; club_t = 0; g_hud.floor_mode = 0;
                 }
                 return;
+            }
+        }
+    }
+    if (pl.in_car >= 0 && pl.dead_t <= 0) {                   /* pull up at a safehouse or workshop and stop */
+        static int stopped;
+        int count = nearby_shops(plx(), ply()), near = -1, nd = M(16);
+        for (int k = 0; k < count; k++) {
+            int i = local_shops.ids[k], t = shops[i].type;
+            if (t != SHOP_MOD && t != SHOP_SAFE) continue;
+            int d = dist_approx(shops[i].x - plx(), shops[i].y - ply());
+            if (d < nd) { nd = d; near = i; }
+        }
+        if (near < 0) kerb_away = 1;
+        const Car *c = &cars[pl.in_car];
+        if (near < 0 || !kerb_away || iabs(c->speed) > Q8(M(0.4)) || (keys & KEY_A)) stopped = 0;
+        else if (mk_col >= 0 && dist_approx(mk_x - plx(), mk_y - ply()) < M(12)) stopped = 0;   /* a job wants you here */
+        else if ((stopped += dt) > TICKS / 3) {
+            int x, y, a; stopped = 0;
+            if (shop_kerb(&shops[near], &x, &y, &a) && dist_approx(x - plx(), y - ply()) < M(9)) {
+                kerb_away = 0;
+                if (wanted > 0) msg("LOSE THE COPS FIRST", 0, 3);
+                else {
+                    shop_cur = near; gstate = GS_SHOP; menu_sel = 0; shop_rob = 0; shop_note_t = 0; g_snd.door = 1;
+                    return;
+                }
             }
         }
     }
@@ -5288,21 +5562,6 @@ void game_update(u16 keys, int dt)
     update_pickups(dt);
     update_rockets(dt);
     recycle_parked();
-    {   /* Roman's shop (Marta runs it) fixes your ride: stop in front of it */
-        static int in_garage;
-        int near = pl.in_car >= 0 && dist_approx(garage_x - plx(), garage_y - ply()) < M(7) && !(mission == 0 && mstate == 1);
-        if (near && !in_garage && iabs(cars[pl.in_car].speed) < Q8(M(3))) {
-            Car *c = &cars[pl.in_car];
-            in_garage = 1;
-            if (c->dmg > 0 && !IS_WRECK(c)) {
-                int cost = c->dmg >= CAR_FIRE ? 300 : 100;
-                if (pl.money >= cost) { pl.money -= cost; c->dmg = 0; c->burn = 0; msg("MARTA FIXED YOUR CAR", cost == 300 ? "-$300" : "-$100", 2); g_snd.sfx |= SFX_CASH; }
-                else msg("REPAIRS COST $100", "COME BACK WITH CASH", 2);
-            }
-        }
-        if (!near) in_garage = 0;
-    }
-
     /* wanted level: police respond, and it cools off when no cop is around */
     if (wanted > 0) {
         if (active_police() < (wanted < 4 ? wanted : 4) && (frame_no & 31) == 0 && lost_t < 3 * TICKS) spawn_police();   /* no new cars once you have broken away */
@@ -5446,7 +5705,7 @@ void game_update(u16 keys, int dt)
         int i = local_shops.ids[k];
         int dx = shops[i].x - g_hud.px, dy = shops[i].y - g_hud.py;
         if (iabs(dx) > M(72) || iabs(dy) > M(72)) continue;
-        g_hud.pk_x[np] = shops[i].x; g_hud.pk_y[np] = shops[i].y; g_hud.pk_t[np++] = (u8)(10 + shops[i].type);
+        g_hud.pk_x[np] = shops[i].x; g_hud.pk_y[np] = shops[i].y; g_hud.pk_t[np++] = (u8)(10 + shops[i].type + (home_owned(i) ? 32 : 0));
     }
     g_hud.npk = np;
 }
@@ -6177,6 +6436,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
                 push(plx(), ply(), (PED_PLAYER + PED_STANCE + d * PED_NSTANCE + pl.weapon - 2) | flip);
             }
             else push(plx(), ply(), ped_frame(PED_PLAYER, rel, pl.moving, pl.running, pl.aim_t > 0 && pl.weapon, pl.phase, (int)(frame_time >> 13)));
+            if (nsp) sp[0].mods = (u16)(life.outfit << 8);          /* what he wears (render.c wear_pixels) */
         }
     }
     view_lim = M(110);
@@ -6204,7 +6464,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         int cf = car_frame(cars[i].model, elev_level(dd), rel);
         if (i != pl.in_car) cf = car_view(i, cf, cars[i].mods);           /* your own car always turns at once */
         push(x, y, cf | (i == crim_car && (frame_no & 8) ? SPR_OUTLINE : 0));   /* carjacker */
-        if (index < nsp) sp[index].mods = cars[i].mods;
+        if (index < nsp) sp[index].mods = cars[i].mods & 255;
         int brk = brk_t[i] != 0;
         if ((lights || brk) && dd < M(90) && cars[i].model != CAR_WRECK && (cars[i].ai != AI_NONE || i == pl.in_car)) {
             /* after dark: headlight dots when the car faces the camera, red tail lights when it faces away;
@@ -6603,7 +6863,7 @@ void game_debug_burn(int d)              /* damage the car nearest the player (n
 void game_debug_tp_mission(int m)
 {
     if (pl.in_car >= 0) { cars[pl.in_car].ai = AI_NONE; pl.in_car = -1; }
-    mission = m; mstate = 0;
+    prog[0] = m < 3 ? m : m + 1; mstate = 0;
     pl.x = Q8(mission_start_x[m] - M(2)); pl.y = Q8(mission_start_y[m]); pl.head = 0; cam_ang = 0;
 }
 void game_debug_coast(int k)
@@ -6665,8 +6925,11 @@ void game_debug_block(int bx, int by, int dir)   /* drop the player's car on roa
 #ifdef HOST
 void game_debug_mission(int m)         /* jump to mission m, standing next to its marker */
 {
-    if (m < 0 || m >= NMISSIONS) return;
-    mission = m; mstate = 0; phase = 0; wanted = 0;
+    if (m < 0 || m >= M_RACE) return;
+    mstate = 0; phase = 0; wanted = 0; run_chain = 0; paid_job = m + 1;
+    for (int i = 0; i < NMAIN; i++) if (main_order[i] == m) prog[0] = i;
+    for (int c = 1; c < NCHAINS; c++) if (m >= chains[c].first && m < chains[c].first + chains[c].n) { prog[0] = NMAIN; prog[c] = m - chains[c].first; }
+    if (job_cost(m) < 0) life.homes |= 1 << life.last_home | 1;
     if (pl.in_car >= 0) { cars[pl.in_car].ai = AI_NONE; pl.in_car = -1; }
     int x, y; story_marker(m, &x, &y);
 #ifdef NEWMAP
@@ -6688,7 +6951,7 @@ void game_debug_lampcar(int model, int dist, int ang, int lat)   /* lamp test: a
 void game_debug_time(int hour)          /* set the clock to hour:00 */
 {
     int now = game_tod(), want = hour * 60;
-    st.play_s += (want - now + 1440) % 1440;
+    st.slept += (want - now + 1440) % 1440;
 }
 void game_debug_set(int w, int give_guns)
 {

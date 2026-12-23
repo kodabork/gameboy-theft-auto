@@ -344,6 +344,22 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v3.0
+
+**The story now drives the game, money matters, and every island has something to do.** Saves from older versions do not load: start a new game.
+
+- **72 story jobs, up from 40.** The main story has 45 chapters. Five new ones turn on money: Moran's Friday payment, a printing press for Dee, a lawyer against Pryce, a safe place for Dee, and Kane's war chest. You bring the cash or the story waits.
+- **Seven side stories, one for each other district** (27 jobs): Halyna's bakery in Brookside, Marta's car list in the port, Gus and the boardwalk in Seaside, Buck's bets on Gull Island, Vivian Cross on the Cliffside, Sergeant Ruiz downtown and Luis in the Heights. They open as the main story moves on, show as green markers, and each ends with a business or clothes of your own.
+- **Paid work any time:** street races from any workshop and delivery runs from any corner store.
+- **Eight safehouses.** Roman's room is yours from the start; the other seven are for sale, from $4,000 to $120,000. Change clothes, use the garage, sleep (heals, moves the clock on and saves).
+- **Workshops** in every district: garage, parts and repairs. Pull up at the kerb and stop, or walk in.
+- **Car parts cost money.** Paint is $300, a full engine build $10,000. The screen shows the bill before you pay, and going back to factory parts is free.
+- **The garage can be looked at from the pause menu anywhere**, but swapping cars and fitting parts only works at a safehouse or workshop.
+- **Clothes shops** and eight outfits, worn everywhere: on the street, in cutscenes and at home.
+- **Businesses.** Buy the shops you walk into. Each pays 4% of its price every four minutes you play.
+- **75 places to walk into, up from 43**, spread over all the islands. The map shows homes, workshops, clothes shops and every open job.
+- **Safer saves.** Two copies take turns, so switching off during a save cannot lose the one before.
+
 ## What's new in v2.42
 
 - **Sharper cars at mid distance.** All 69 cars have finer pictures at the size you see across the street, up to about 30% more detail each way: grilles, wheels, lamps and roof racks read clearly instead of turning into blocks.

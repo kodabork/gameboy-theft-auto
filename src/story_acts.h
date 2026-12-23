@@ -12,8 +12,10 @@
 #define KERB(bx, by) AT(bx, by, 11, 32)    /* kerb lane of the road on the block's west side */
 #define ROADN(bx, by) AT(bx, by, 40, 6)    /* the road on the block's north side */
 #define DYN NOWHERE, 0                     /* where the last car stopped or target fell */
-#define SHOPPOS 79, 424                    /* Roman's Auto */
-#define SAFEPOS AT(5, 12, 40, 6)           /* the Heights safehouse */
+#define SHOPPOS (-31000), 0                /* Roman's Auto (find_spot in game.c) */
+#define SHOPWALK (-31000), 1               /* the sidewalk a few steps from its door */
+#define HOMEPOS (-31000), 2                /* the last safehouse you bought */
+#define SAFEPOS AT(5, 12, 40, 6)           /* the hideout in the Heights */
 
 /* step helpers: { op, n, flags, arg, model, x, y, t, line 1, line 2 } */
 #define S_GO(fl, pos, t, a, b)            { OP_GO, 0, fl, 0, 0, pos, t, a, b }
@@ -33,10 +35,13 @@
 #define S_GIVE(w, ammo)                   { OP_GIVE, w, 0, 0, 0, 0, 0, ammo, 0, 0 }
 #define S_BOSS(model, guards, uni, pos, hp, a, b) { OP_BOSS, guards, 0, uni, model, pos, hp, a, b }
 #define S_CHOICE(flag, model, pos, a, b)  { OP_CHOICE, flag, 0, 0, model, pos, 0, a, b }
+#define S_ROUNDS(n, fl, mps, a, b)       { OP_ROUNDS, n, fl, 0, 0, 0, 0, mps, a, b }   /* n stops in a row, timed for this speed */
 #define S_PICKUP(model, pos, t, a, b)     { OP_PICKUP, 0, 0, 0, model, pos, t, a, b }
 #define NSTEPS(a) (u8)(sizeof(a) / sizeof((a)[0]))
-#define MDEF(title, giver, pos, intro, steps, pay) { title, giver, pos, intro, NPAGES(intro), NSTEPS(steps), steps, pay, 0, 0 }
-#define MDEF_AFTER(title, giver, pos, intro, steps, pay, after) { title, giver, pos, intro, NPAGES(intro), NSTEPS(steps), steps, pay, after, NPAGES(after) }
+#define MDEF(title, giver, pos, intro, steps, pay) { title, giver, pos, intro, NPAGES(intro), NSTEPS(steps), steps, pay, 0, 0, 0 }
+#define MDEF_AFTER(title, giver, pos, intro, steps, pay, after) { title, giver, pos, intro, NPAGES(intro), NSTEPS(steps), steps, pay, after, NPAGES(after), 0 }
+#define MDEF_COST(title, giver, pos, intro, steps, pay, cost) { title, giver, pos, intro, NPAGES(intro), NSTEPS(steps), steps, pay, 0, 0, cost }
+#define COST_HOME (-1)                     /* not money: you need a safehouse of your own first */
 
 /* =========================================================== ACT TWO: PAPER (Downtown) */
 static const Page p10[] = {
@@ -169,7 +174,7 @@ static const Step m20[] = {
     S_PICKUP(PED_DEE, NS(13, 7), 0, "GET DEE OUT", 0),
     S_SURVIVE(3, 45, "HALF THE CITY IS AFTER YOU", "STAY ALIVE"),
     S_HEAT(3, "NOW LOSE THEM", 0),
-    S_GO(F_CAR, SAFEPOS, 0, "TAKE DEE TO THE SAFEHOUSE", "IN THE HEIGHTS"),
+    S_GO(F_CAR, SAFEPOS, 0, "TAKE DEE TO THE HIDEOUT", "IN THE HEIGHTS"),
     S_SAY(1) };
 
 /* =========================================================== ACT THREE: IRON (the Industrial port and the Heights) */
@@ -206,7 +211,7 @@ static const Page p23[] = {
 static const Step m23[] = {
     S_KILL(4, F_HERE, PED_COP, SS(6, 17), 110, "BLACKLINE!", "GET OFF THE GROUNDS"),
     S_HUNT(2, F_LOSE, CAR_SUV_BLACK, "SHAKE THE SUVS", 0),
-    S_GO(F_CAR | F_LOSE, SAFEPOS, 0, "GET BACK TO THE SAFEHOUSE", 0) };
+    S_GO(F_CAR | F_LOSE, SAFEPOS, 0, "GET BACK TO THE HIDEOUT", 0) };
 
 static const Page p24[] = {
     { "ROMAN", "A CAR SITS OUTSIDE THE SHOP ALL", "NIGHT. THE SAME CAR FOLLOWS ME." },
@@ -214,7 +219,7 @@ static const Page p24[] = {
     { "NIKO", "I'LL DRIVE YOU HOME TONIGHT.", 0 },
     { "ROMAN", "GOOD. AND THEN YOU TALK TO THEM.", 0 } };
 static const Step m24[] = {
-    S_PICKUP(PED_BOHDAN, AT(1, 6, 13, 30), 0, "PICK UP ROMAN AT THE SHOP", 0),
+    S_PICKUP(PED_BOHDAN, SHOPWALK, 0, "PICK UP ROMAN AT THE SHOP", 0),
     S_HUNT(2, 0, CAR_SEDAN_SILVER, "THEY'RE FOLLOWING YOU", "DEAL WITH THEM"),
     S_GO(F_CAR, ROADN(2, 15), 0, "DRIVE ROMAN HOME", "IN THE HEIGHTS"),
     S_KILL(3, F_HERE, PED_SUIT, NS(2, 15), 100, "MORE WAITING AT THE APARTMENT!", 0) };
@@ -255,7 +260,7 @@ static const Step m27[] = {
     S_GO(F_CAR, SHOPPOS, 0, "GET BACK TO ROMAN'S AUTO", 0) };
 
 static const Page p28[] = {
-    { "MARTA", "JINX SOLD YOU OUT. BLACKLINE KNOWS", "WHERE THE SAFEHOUSE IS." },
+    { "MARTA", "JINX SOLD YOU OUT. BLACKLINE KNOWS", "WHERE THE HIDEOUT IS." },
     { "MARTA", "THEY'RE OUTSIDE RIGHT NOW. AND", "THEY BROUGHT THE POLICE." },
     { "NIKO", "THEN WE LEAVE LOUDLY.", 0 } };
 static const Step m28[] = {
@@ -407,38 +412,38 @@ static const Page say3[] = {
 static const Page say4[] = {
     { "DEE", "THIS IS DEE OKAFOR, LIVE FROM GULL", "ISLAND. THESE ARE FORGED DEEDS." },
     { "DEE", "SIGNED BY COUNCILMAN EDGAR PRYCE.", "TWO HUNDRED FAMILIES. WATCH." } };
-static const struct { const Page *pg; u8 n; } story_says[] = {
-    { say0, NPAGES(say0) }, { say1, NPAGES(say1) }, { say2, NPAGES(say2) }, { say3, NPAGES(say3) }, { say4, NPAGES(say4) } };
+#include "story_side.h"
 
-static const MissionDef story_defs[NMISSIONS - NACT1] = {
-    MDEF("FRONT PAGE", PED_DEE, NS(7, 4), p10, m10, 4000),
-    MDEF("EVICTION NOTICE", PED_BOHDAN, NS(1, 5), p11, m11, 4500),
-    MDEF("CROWN DEBT", PED_SUIT, NS(3, 11), p12, m12, 5000),
-    MDEF("CITY HALL INK", PED_DEE, NS(12, 5), p13, m13, 5000),
-    MDEF("PHOTO OP", PED_DEE, NS(13, 6), p14, m14, 5500),
-    MDEF("DANNY BOY", PED_MARTA, NS(2, 6), p15, m15, 6000),
-    MDEF("KINGS' RANSOM", PED_SUIT, NS(3, 12), p16, m16, 6500),
-    MDEF("SHREDDER", PED_GREEN, NS(11, 5), p17, m17, 7000),
-    MDEF("MOTORCADE", PED_DEE, ES(12, 6), p18, m18, 7500),
-    MDEF("MORAN'S HEIR", PED_SUIT, NS(3, 12), p19, m19, 8000),
-    MDEF("RETRACTION", PED_DEE, NS(11, 7), p20, m20, 9000),
-    MDEF("NEW MANAGEMENT", PED_WHITE, NS(7, 6), p21, m21, 7000),
-    MDEF("CONTAINER 7", PED_MARTA, NS(2, 6), p22, m22, 8500),
-    MDEF("THE OFFER", PED_SUIT, SS(6, 17), p23, m23, 6000),
-    MDEF("NIGHT SHIFT", PED_BOHDAN, NS(1, 5), p24, m24, 7000),
-    MDEF("IRON YARD", PED_SUIT, NS(3, 12), p25, m25, 8000),
-    MDEF("PAPER TRAIL", PED_DEE, NS(10, 1), p26, m26, 8000),
-    MDEF("HILL CLIMB", PED_GREEN, NS(4, 13), p27, m27, 9000),
-    MDEF("BURNED", PED_MARTA, NS(5, 12), p28, m28, 9000),
-    MDEF("MERCER", PED_MARTA, NS(0, 4), p29, m29, 10000),
-    MDEF("WHAT JINX KNEW", PED_GREEN, NS(4, 8), p30, m30, 3000),
-    MDEF_AFTER("DRAWBRIDGE", PED_SUIT, NS(13, 13), p31, m31, 10000, a31),
-    MDEF("LANDING PARTY", PED_WHITE, NS(7, 6), p32, m32, 9000),
-    MDEF("POWER DOWN", PED_MARTA, NS(16, 15), p33, m33, 10000),
-    MDEF("HARD HATS", PED_SUIT, NS(15, 16), p34, m34, 10000),
-    MDEF("LIVE FEED", PED_DEE, NS(15, 15), p35, m35, 11000),
-    MDEF("MERCER, AGAIN", PED_COP, NS(16, 18), p36, m36, 12000),
-    MDEF_AFTER("HALVORSEN SAILS", PED_WHITE, NS(16, 17), p37, m37, 12000, a37),
-    MDEF("COUNCILMAN", PED_DEE, NS(17, 19), p38, m38, 12000),
-    MDEF_AFTER("THE LUCKY MARIE", PED_SUIT, NS(19, 18), p39, m39, 15000, a39),
-    MDEF_AFTER("HOME", PED_BOHDAN, NS(15, 16), p40, m40, 20000, a40) };
+static const MissionDef story_defs[NJOBS - NACT1] = {
+    MDEF("FRONT PAGE", PED_DEE, NS(7, 4), p10, m10, 1200),
+    MDEF("EVICTION NOTICE", PED_BOHDAN, SHOPWALK, p11, m11, 1500),
+    MDEF("CROWN DEBT", PED_SUIT, NS(3, 11), p12, m12, 2500),
+    MDEF("CITY HALL INK", PED_DEE, NS(12, 5), p13, m13, 1500),
+    MDEF("PHOTO OP", PED_DEE, NS(13, 6), p14, m14, 1800),
+    MDEF("DANNY BOY", PED_MARTA, SHOPWALK, p15, m15, 2200),
+    MDEF("KINGS' RANSOM", PED_SUIT, NS(3, 12), p16, m16, 2200),
+    MDEF("SHREDDER", PED_GREEN, NS(11, 5), p17, m17, 2500),
+    MDEF("MOTORCADE", PED_DEE, ES(12, 6), p18, m18, 3000),
+    MDEF("MORAN'S HEIR", PED_SUIT, NS(3, 12), p19, m19, 3500),
+    MDEF("RETRACTION", PED_DEE, NS(11, 7), p20, m20, 3000),
+    MDEF("NEW MANAGEMENT", PED_WHITE, NS(7, 6), p21, m21, 2500),
+    MDEF("CONTAINER 7", PED_MARTA, SHOPWALK, p22, m22, 3000),
+    MDEF("THE OFFER", PED_SUIT, SS(6, 17), p23, m23, 1000),
+    MDEF("NIGHT SHIFT", PED_BOHDAN, SHOPWALK, p24, m24, 2500),
+    MDEF("IRON YARD", PED_SUIT, NS(3, 12), p25, m25, 3500),
+    MDEF("PAPER TRAIL", PED_DEE, NS(10, 1), p26, m26, 3000),
+    MDEF("HILL CLIMB", PED_GREEN, NS(4, 13), p27, m27, 1500),
+    MDEF("BURNED", PED_MARTA, NS(5, 12), p28, m28, 2500),
+    MDEF("MERCER", PED_MARTA, NS(0, 4), p29, m29, 4000),
+    MDEF("WHAT JINX KNEW", PED_GREEN, NS(4, 8), p30, m30, 0),
+    MDEF_AFTER("DRAWBRIDGE", PED_SUIT, NS(13, 13), p31, m31, 4500, a31),
+    MDEF("LANDING PARTY", PED_WHITE, NS(7, 6), p32, m32, 4000),
+    MDEF("POWER DOWN", PED_MARTA, NS(16, 15), p33, m33, 4500),
+    MDEF("HARD HATS", PED_SUIT, NS(15, 16), p34, m34, 5000),
+    MDEF("LIVE FEED", PED_DEE, NS(15, 15), p35, m35, 5000),
+    MDEF("MERCER, AGAIN", PED_COP, NS(16, 18), p36, m36, 6000),
+    MDEF_AFTER("HALVORSEN SAILS", PED_WHITE, NS(16, 17), p37, m37, 6000, a37),
+    MDEF("COUNCILMAN", PED_DEE, NS(17, 19), p38, m38, 7000),
+    MDEF_AFTER("THE LUCKY MARIE", PED_SUIT, NS(19, 18), p39, m39, 0, a39),
+    MDEF_AFTER("HOME", PED_BOHDAN, NS(15, 16), p40, m40, 20000, a40),
+    SIDE_DEFS };

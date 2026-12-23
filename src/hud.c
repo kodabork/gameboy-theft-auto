@@ -323,7 +323,8 @@ static int pal_near(const u16 *pal, int r, int g, int b)    /* closest day-palet
 /* bowling orange, pool blue, guns red, store green, pawn gold, car lot lilac, club magenta (BGR555):
    the same colours as the shop icons on the radar (radar palette entries 8, 9, 14, 7, 6, 5, 15) */
 const u16 map_marker_rgb[7] = { 0x033F, 0x7D08, 0x0C7F, 0x13E4, 0x13FF, 0x7EBA, 0x7C1F };
-static u8 map_icol[10];         /* you, job, bowling, pool, guns, store, pawn, cars, clubs, golf */
+#define MAP_KINDS 14
+static u8 map_icol[MAP_KINDS];  /* you, job, side job, home, workshop, clothes, golf | bowling, pool, guns, store, pawn, cars, clubs */
 static u8 map_lut[16];          /* radar colour -> day palette entry */
 #ifdef NEWMAP
 EWRAM_BSS static u16 map_lutw[256];   /* a radar byte (two texels) -> both palette entries */
@@ -341,8 +342,8 @@ static void map_build(void)
 #endif
     /* marker colours: you white, job yellow (HUD colours), the shops in sky entries 1..7, which the map
        screen does not use and gba_main loads with map_marker_rgb while the map is up */
-    static const u8 icol[10] = { COL_WHITE, COL_YELLOW, 1, 2, 3, 4, 5, 6, 7, COL_WHITE };   /* golf: white, as on the radar */
-    for (int i = 0; i < 10; i++) map_icol[i] = icol[i];
+    static const u8 icol[MAP_KINDS] = { COL_WHITE, COL_YELLOW, 4, COL_WHITE, 1, 2, COL_WHITE, 1, 2, 3, 4, 5, 6, 7 };
+    for (int i = 0; i < MAP_KINDS; i++) map_icol[i] = icol[i];
     map_ready = 1;
 }
 static int map_px(int tx, int ty)                          /* radar colour at a map texel, sea outside */
@@ -373,14 +374,20 @@ static void map_mark(int x, int y, int r, int col)        /* square of radius r 
             map_put(x + i, y + j, rim ? COL_BLACK : col);
         }
 }
-static void map_store(int x, int y, int col)              /* the radar's shop icon: a storefront with an awning */
+static void map_store(int x, int y, int kind, int col)    /* the radar's icons: a storefront, a house, a spanner, a shirt */
 {
-    static const char store[7][10] = { "kkkkkkkkk", "koooooook", "ko#o#o#ok", "koooooook", "ko#ooo#ok", "ko#ooo#ok", "kkkkkkkkk" };
+    static const char art[4][7][10] = {
+        { "kkkkkkkkk", "koooooook", "ko#o#o#ok", "koooooook", "ko#ooo#ok", "ko#ooo#ok", "kkkkkkkkk" },
+        { "...kkk...", "..kkokk..", ".kkoookk.", "kkoooookk", "koooooook", ".koo#ook.", ".kkkkkkk." },
+        { ".kkk.kkk.", ".kok.kok.", ".kookook.", ".kkoookk.", "..kkokk..", "...kok...", "...kkk..." },
+        { "kkkk.kkkk", "kookkkook", "koooooook", "kkoooookk", ".koooook.", ".koooook.", ".kkkkkkk." } };
     for (int j = 0; j < 7; j++) for (int i = 0; i < 9; i++) {
-        char ch = store[j][i];
-        map_put(x - 4 + i, y - 3 + j, ch == 'o' ? col : COL_BLACK);
+        char ch = art[kind][j][i];
+        if (ch != '.') map_put(x - 4 + i, y - 3 + j, ch == 'o' ? col : COL_BLACK);
     }
 }
+/* shop types with their own icon: 1 a home, 2 a workshop, 3 a clothes shop */
+static inline int shop_art(int type) { return type >= 8 ? type - 7 : 0; }
 static int arrow_in(int f, int l)                           /* inside the arrow? f along the heading, l across (1/16 px) */
 {
     /* tip (6, 0), back corners (-4, +-4.5), notch (-1.5, 0): two triangles either side of the spine */
@@ -525,18 +532,18 @@ static void map_draw(void)
         }
         map_fill(step, tx0, 0, 160, 0, MAP_PX / 2);
     }
-    static const u8 shop_icon[8] = { 4, 5, 6, 7, 2, 3, 8, 9 };   /* SHOP_GUN, STORE, PAWN, CARS, BOWL, POOL, CLUB, GOLF -> colour slot */
+    static const u8 shop_icon[11] = { 9, 10, 11, 12, 7, 8, 13, 6, 3, 4, 5 };   /* SHOP_GUN, STORE, PAWN, CARS, BOWL, POOL, CLUB, GOLF, SAFE, MOD, CLOTHES -> colour slot */
     static int tick; tick++;
     int blink = (tick >> 3) & 1;
     if (!same) for (int i = 0; i < g_hud.map_n; i++) {
         int x, y; map_to_screen(g_hud.map_x[i], g_hud.map_y[i], &x, &y);
         int t = g_hud.map_t[i];
-        if (t >= 10) map_store(x, y, map_icol[shop_icon[(t - 10) & 7]]);
+        if (t >= 10) { int k = (t - 10) & 31; map_store(x, y, shop_art(k), map_icol[t >= 42 && k == 8 ? 10 : shop_icon[k]]); }   /* your own homes are green */
     }
     for (int i = 0; i < g_hud.map_n; i++) {                  /* jobs on top */
         int x, y; map_to_screen(g_hud.map_x[i], g_hud.map_y[i], &x, &y);
         int t = g_hud.map_t[i];
-        if (t == 1 || t == 2) map_mark(x, y, 2, blink ? map_icol[1] : COL_RED);
+        if (t < 10) map_mark(x, y, 2, blink ? (t == 5 ? map_icol[2] : COL_YELLOW) : t == 5 ? COL_WHITE : COL_RED);
     }
     if (!same) {
         map_arrow(ax, ay, g_hud.pang);
@@ -548,7 +555,7 @@ static void map_draw(void)
     }
     text(MAP_X0 + MAP_PX - 10, 7, "N", COL_RED, 1);
     /* legend down the two side panels, controls at the bottom */
-    static const char *names[10] = { "YOU", "JOB", "BOWL", "POOL", "GUNS", "STORE", "PAWN", "CARS", "CLUBS", "GOLF" };
+    static const char *names[MAP_KINDS] = { "YOU", "JOB", "SIDE", "HOME", "MODS", "WEAR", "GOLF", "BOWL", "POOL", "GUNS", "STORE", "PAWN", "CARS", "CLUBS" };
     if (!same) {
         rect(2, 15, 36, 1, COL_YELLOW);
         rect(202, 15, 36, 1, COL_YELLOW);
@@ -557,9 +564,11 @@ static void map_draw(void)
     }
     text(4, 4, "MAP", COL_YELLOW, 1);
     text(202, 4, "SHOPS", COL_YELLOW, 1);
-    for (int i = 0; i < 10; i++) {
-        int px = i < 4 ? 2 : MAP_X0 + MAP_PX + 2, py = 22 + (i < 4 ? i : i - 4) * 14;
-        if (!same) rect(px, py, 5, 5, i == 0 ? COL_WHITE : map_icol[i]);
+    for (int i = 0; i < MAP_KINDS; i++) {
+        int px = i < 7 ? 2 : MAP_X0 + MAP_PX + 2, py = 22 + (i < 7 ? i : i - 7) * 13;
+        static const u8 mini[3][5] = { { 4, 14, 31, 27, 27 }, { 17, 27, 14, 4, 4 }, { 27, 31, 14, 14, 14 } };
+        if (!same) for (int j = 0; j < 5; j++) for (int k = 0; k < 5; k++)
+            if (i < 3 || i > 5 || mini[i - 3][j] >> k & 1) put_px(px + k, py + j, map_icol[i]);
         text(px + 7, py, names[i], COL_WHITE, 1);
     }
     text(2, 120, "PAD", COL_YELLOW, 1); text(2, 130, "MOVE", COL_WHITE, 1);
@@ -621,6 +630,7 @@ static const char *const garage_names[CAR_NSETS] = {
 
 /* The garage uses the fleet's full-resolution column data, including the
    mirrored views. Centre the whole sprite and leave room for the shadow. */
+#define NIKO_FRONT 8
 static void garage_car(int frame)
 {
     int id = frame & 0x7fff;
@@ -684,7 +694,7 @@ static void garage_draw(void)
         text(124,118,h->option,COL_YELLOW,1);
         text(221,114,">",COL_YELLOW,2);
         text_center(132,h->effect,COL_WHITE,1);
-        text_center(147,"UP/DOWN PART    A FIT    B CANCEL",COL_YELLOW,1);
+        text(7,147,h->bill,COL_YELLOW,1); text(150,147,"A BUY  B CANCEL",COL_YELLOW,1);
         return;
     }
     if (preview >= 0) {
@@ -707,9 +717,25 @@ static void garage_draw(void)
     const char *action = set < 0 ? (h->current_set < 0 ? "NO CAR" : "STORE") :
                          (h->current_set < 0 ? "DRIVE" : "SWAP");
     text(6, 138, "< > BAY   L/R VIEW", COL_WHITE, 1);
-    text(138, 138, "A", COL_YELLOW, 1); text(150, 138, action, COL_WHITE, 1);
+    if (!h->garage_locked) { text(138, 138, "A", COL_YELLOW, 1); text(150, 138, action, COL_WHITE, 1); }
     text(198, 138, "B BACK", COL_WHITE, 1);
-    text_center(150, h->menu_note ? h->menu_note : preview >= 0 ? "SELECT CUSTOMIZE    SAVE GAME TO KEEP" : "USE SAVE GAME TO KEEP CHANGES", COL_YELLOW, 1);
+    text_center(150, h->garage_locked ? "TO USE IT: ANY SAFEHOUSE OR WORKSHOP" : h->menu_note ? h->menu_note : preview >= 0 ? "SELECT CUSTOMIZE    SAVE GAME TO KEEP" : "USE SAVE GAME TO KEEP CHANGES", COL_YELLOW, 1);
+}
+
+/* The player in an outfit, facing us, feet at (x, y): his finest standing picture */
+static void niko(int x, int y, int outfit)
+{
+    int id = PED_PLAYER + 37 * NIKO_FRONT;
+    if (spr_frames[id].off & 0xffff) id = SPR_NFRAMES - 1 + (spr_frames[id].off & 0xffff);
+    const SprFrame *f = &spr_frames[id];
+    const u8 *pix;
+    const u32 *cols = car_pixels(id, outfit << 8, &pix);
+    for (int i = 0; i < f->w; i++) {
+        int top = cols[i] >> 16 & 255, n = (int)(cols[i] >> 24) - top;
+        const u8 *p = pix + (cols[i] & 0xffff);
+        u8 *d = (u8 *)FBH + (y - f->h + top) * 240 + x - f->w / 2 + i;                       /* ol_buf is EWRAM: bytes are fine */
+        for (; n > 0; n--, d += 240) { int c = *p++; if (c) *d = c == SPR_PAL_BASE + SPR_NCOL ? COL_BLACK : c; }
+    }
 }
 
 /* The pause panel leaves the edges of the live view uncovered. Its
@@ -857,7 +883,7 @@ void hud_draw(u16 *fb)
            whole-screen buffer (free on the 2D screens) whenever the shop, pose or dance frame changes, then
            copied in one DMA each frame. The clerk and counter layers used to be pasted pixel by pixel every
            frame, which held the shops at 20 fps. */
-        int key = t | pose << 4 | (t == 6 ? g_hud.club_fr : 0) << 8;
+        int key = t | pose << 4 | (t == 6 ? g_hud.club_fr : 0) << 8 | g_hud.shop_fit << 12;
         if (key != shop_key) {
             u16 *keep = FBH; FBH = ol_buf;
             blit_img(room_img[t], 0, 0);
@@ -870,33 +896,40 @@ void hud_draw(u16 *fb)
             }
             blit_img(clerk_img[t][pose], clerk_pos[t][pose][0], clerk_pos[t][pose][1]);
             blit_img(front_img[t], 0, front_y[t]);
+            if (g_hud.shop_fit) niko(t == 8 ? 104 : 72, 97, g_hud.shop_fit - 1);
             FBH = keep; shop_key = key;
         }
         copy_screen(ol_buf, FBH);
         if (t == 6 && g_hud.floor_mode) { floor_draw(); return; }
+        /* five lines fit: a longer menu scrolls with the choice */
+        const int first = g_hud.menu_n <= 5 || g_hud.menu_sel < 3 ? 0 : g_hud.menu_sel - 3 > g_hud.menu_n - 5 ? g_hud.menu_n - 5 : g_hud.menu_sel - 3;
         {   /* the counter menu: a solid panel with the pause menu's accents */
             const int ink = WPAL(MAT_GLASS, 0, 0);
             rect(0, 98, 240, 62, COL_BLACK);
             rect(0, 98, 240, 1, ink);
             rect(0, 98, text_width(g_hud.shop_name, 1) + 12, 1, COL_YELLOW);
             rect(0, 99, 3, 10, COL_YELLOW);
-            rect(0, 148, 240, 1, WPAL(MAT_ASPHALT, 0, 0));
-            if (g_hud.menu_n) rect(4, 110 + g_hud.menu_sel * 8, 232, 9, ink);
+            rect(0, 150, 240, 1, WPAL(MAT_ASPHALT, 0, 0));
+            if (g_hud.menu_n) rect(4, 110 + (g_hud.menu_sel - first) * 8, 232, 8, ink);
         }
         text_f(6, 101, g_hud.shop_name, COL_YELLOW, 1);
         buf[0] = '$'; fmt_int(buf + 1, g_hud.money);
         text_f(234 - text_width(buf, 1), 101, buf, COL_WHITE, 1);
         if (g_hud.menu_n) {
-            for (int i = 0; i < g_hud.menu_n; i++) {
-                int sel = i == g_hud.menu_sel;
-                if (sel) text_f(8, 111 + i * 8, ">", COL_YELLOW, 1);
-                text_f(16, 111 + i * 8, g_hud.menu_item[i], sel ? COL_YELLOW : COL_WHITE, 1);
+            for (int i = first; i < g_hud.menu_n && i < first + 5; i++) {
+                int sel = i == g_hud.menu_sel, y = 111 + (i - first) * 8;
+                if (sel) text_f(8, y, ">", COL_YELLOW, 1);
+                text_f(16, y, g_hud.menu_item[i], sel ? COL_YELLOW : COL_WHITE, 1);
+            }
+            for (int j = 0; j < 3; j++) {        /* more above, more below */
+                if (first > 0) rect(228 - j, 112 + j, 1 + 2 * j, 1, COL_YELLOW);
+                if (first + 5 < g_hud.menu_n) rect(226 + j, 145 + j, 5 - 2 * j, 1, COL_YELLOW);
             }
         } else {                                 /* hold-up: the take so far */
             buf[0] = '$'; fmt_int(buf + 1, g_hud.shop_cash);
             text_f(120 - text_width(buf, 3) / 2, 116, buf, COL_YELLOW, 3);
         }
-        if (g_hud.shop_line) text_f(120 - text_width(g_hud.shop_line, 1) / 2, 151, g_hud.shop_line, COL_WHITE, 1);
+        if (g_hud.shop_line) text_f(120 - text_width(g_hud.shop_line, 1) / 2, 152, g_hud.shop_line, COL_WHITE, 1);
         if (g_hud.shop_note) { rect(0, 2, 240, 11, COL_BLACK); text_f(120 - text_width(g_hud.shop_note, 1) / 2, 4, g_hud.shop_note, COL_WHITE, 1); }
         if (g_hud.shop_big) { rect(40, 40, 160, 30, COL_BLACK); text_f(120 - text_width(g_hud.shop_big, 3) / 2, 44, g_hud.shop_big, COL_YELLOW, 3); }
         return;
@@ -1063,6 +1096,10 @@ static __attribute__((noinline)) void radar_icons(u32 *t, int c, int s, int px0,
             {0x1011101, 0x0100010}, /* o#ooo#o */
             {0x1011101, 0x0100010}, /* o#ooo#o */
         };
+        static const IconRow own[3][5] = {       /* a house, a spanner, a shirt */
+            { {0x0001000, 0}, {0x0011100, 0}, {0x0111110, 0}, {0x0110110, 0x0001000}, {0x0110110, 0x0001000} },
+            { {0x0100010, 0}, {0x0110110, 0}, {0x0011100, 0}, {0x0001000, 0}, {0x0001000, 0} },
+            { {0x1110111, 0}, {0x1111111, 0}, {0x0111110, 0}, {0x0111110, 0}, {0x0111110, 0} } };
         for (int i = 0; i < g_hud.npk; i++) {
             int dx = g_hud.pk_x[i] - px0, dy = g_hud.pk_y[i] - py0;
             int f = (dx * c + dy * s) >> 14, rr = (dx * s - dy * c) >> 14;
@@ -1070,9 +1107,10 @@ static __attribute__((noinline)) void radar_icons(u32 *t, int c, int s, int px0,
             if (x * x + y * y > (R - 5) * (R - 5)) continue;
             int health = g_hud.pk_t[i] == 2, shop = g_hud.pk_t[i] >= 10;
             /* shops: a storefront with an awning, coloured by type (gun red, store green, pawn yellow, cars white) */
-            static const u8 shop_col[8] = { 14, 7, 6, 5, 8, 9, 15, 4 };   /* = the pause map colours */
-            const IconRow *ic = shop ? store : health ? aid : gun;
-            u32 bg = shop ? shop_col[(g_hud.pk_t[i] - 10) & 7] : 4;
+            static const u8 shop_col[11] = { 14, 7, 6, 5, 8, 9, 15, 4, 4, 8, 9 };   /* = the pause map colours */
+            const int type = (g_hud.pk_t[i] - 10) & 31;
+            const IconRow *ic = !shop ? health ? aid : gun : type >= 8 ? own[type - 8] : store;
+            u32 bg = shop ? type == 8 && g_hud.pk_t[i] >= 42 ? 7 : shop_col[type] : 4;   /* your own homes are green */
             u32 fg = shop ? 1 : health ? 14 : g_hud.pk_t[i] == 5 ? 8 : 13;
             for (int j = 0; j < 5; j++) {
                 u32 mask = (ic[j].bg | ic[j].fg) * 15;
@@ -1087,7 +1125,7 @@ static __attribute__((noinline)) void radar_icons(u32 *t, int c, int s, int px0,
         int x = rr / SCALE, y = -f / SCALE;
         int d2 = x * x + y * y, lim = R - 3;
         if (d2 > lim * lim) { int d = isqrt((u32)d2); x = x * lim / d; y = y * lim / d; }
-        int col = 5 + g_hud.bc[i];
+        int col = g_hud.bc[i] == 5 ? 7 : 5 + g_hud.bc[i];          /* 5: a side job, green */
         for (int j = -1; j <= 1; j++) radar_strip(t, 31+x, 32+y+j, 0xfff, 0x111u*col);
     }
     /* Outlined player chevron stays legible over roads and blips. */

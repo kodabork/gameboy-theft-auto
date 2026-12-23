@@ -17,7 +17,7 @@ for test in mini golf street; do
     "${CC:-gcc}" -include stdlib.h -include stdio.h -DHOST -DNEWMAP -O1 -I. \
         -ffunction-sections -fdata-sections -Wl,--gc-sections -o "../build/${test}_test" \
         "../tools/${test}_test.c" $extra newmap.c world.c render.c collide.c tables.c assets.c hud.c \
-        terrain.c sound.c logo.c portraits.c textures.c hudart.c interiors.c club_art.c minigame_art.c -lm
+        terrain.c sound.c logo.c portraits.c textures.c hudart.c interiors.c outfits.c club_art.c minigame_art.c -lm
 done
 cd ../build
 ./mini_test

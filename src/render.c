@@ -17,6 +17,7 @@
 #define THUMB_FN unused                   /* PC builds */
 #endif
 #include "assets.h"
+#include "outfits.h"
 #include "textures.h"
 #include "terrain.h"
 #include "world.h"
@@ -1943,9 +1944,60 @@ static inline unsigned car_need(int id, u32 offset, const u8 *src)
 }
 CAR_ROM int car_unpack(int n);
 CAR_ROM static void fine_shown(int id);
+/* The player in another outfit (v3.0): Sprite.mods bits 8..10 are 1..7 for outfit_lut[0..6]. The view is copied into
+   the arena once with its colours changed: the rows its columns store, one column after the other. */
+EWRAM_BSS static u16 wear_next;                     /* the player's next step, prepared while waiting (fine_ahead) */
+EWRAM_BSS static u8 wear_lut[256], wear_set;
+CAR_ROM static const u32 *wear_pixels(int id, unsigned outfit, const u8 **pix)
+{
+    const u32 *cent = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[id]);
+    const u32 offset = *cent++;
+    const u8 *src = spr_pack + (offset & 0x7fffffff);
+    const int w = spr_frames[id].w;
+    const unsigned key = ((id + 1) << 8) | outfit;
+    int slot = car_find(key);
+    if (slot < 0) {
+        if (wear_set != outfit) {
+            wear_set = outfit;
+            for (int c = 0; c < 256; c++) wear_lut[c] = c >= 104 && c < 224 ? outfit_lut[outfit - 1][c - 104] : c;
+        }
+        unsigned n = 0;
+        if (offset >> 31) n = src[0] | src[1] << 8;
+        else for (int x = 0; x < w; x++) { int top = cent[x] >> 16 & 255, end = cent[x] >> 24; if (end > top) n += end - top; }
+        slot = car_alloc(key, (n + 4 * w + 3) & ~3);
+        u32 *col = (u32 *)(car_arena + car_slot[slot].at);
+        u8 *d = (u8 *)(col + w);
+        if (offset >> 31) {
+            CarStream s = { d, car_columns(col, src + 2, w) };
+            car_unpack_to(&s, d + n);
+            for (u8 *e = d + n; d < e; d++) *d = wear_lut[*d];
+        } else {
+            unsigned rel = 0;
+            for (int x = 0; x < w; x++) {
+                const u32 c = cent[x];
+                int m = (int)(c >> 24) - (int)(c >> 16 & 255);
+                *col++ = (c & 0xffff0000u) | rel;
+                if (m <= 0) continue;
+                const u8 *p = src + (c & 0xffff);
+                rel += m;
+                do *d++ = wear_lut[*p++]; while (--m);
+            }
+        }
+    }
+    /* the next step of the walk: 37 pictures a view, 41 in the finer set (4 of them with a gun) */
+    int i = id - PED_PLAYER, per = 37, k;
+    if (i < 0 || i >= PED_DOWN) { i = id - (SPR_NFRAMES - 1 + (spr_frames[PED_PLAYER].off & 0xffff)); per = 41; }
+    k = i % per;
+    if (i >= 0 && i < 9 * per && k >= PED_IDLE && k < PED_IDLE + 2 * PED_CYCLE)
+        wear_next = (u16)(id + (((k - PED_IDLE) & (PED_CYCLE - 1)) == PED_CYCLE - 1 ? 1 - PED_CYCLE : 1));
+    const u8 *at = car_arena + car_slot[slot].at;
+    *pix = at + 4 * w;
+    return (const u32 *)at;
+}
 /* A sprite frame's columns, and its pixels in *pix. Packed and tuned cars come from the arena. */
 CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix)
 {
+    if (id >= CAR_NSETS * CAR_SET_FRAMES && mods >> 8) return wear_pixels(id, mods >> 8, pix);
     const u32 *cent = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[id]);
     const u32 offset = *cent++;
     const u8 *src = spr_pack + (offset & 0x7fffffff);
@@ -2011,6 +2063,13 @@ CAR_ROM static void fine_shown(int id)
 }
 CAR_ROM int fine_ahead(void)
 {
+    if (wear_next) {
+        const u8 *pix; const int id = wear_next;
+        const int have = car_find((id + 1) << 8 | wear_set) >= 0;
+        if (!have) wear_pixels(id, wear_set, &pix);
+        wear_next = 0;
+        if (!have) return 1;
+    }
     for (int i = 0; i < fine_n; i++)
         if (car_find((fine_next[i] + 1u) << 8) < 0) { car_start(fine_next[i], 0); return 1; }
     return 0;
@@ -2244,7 +2303,7 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned 
     /* packed pixels (tools/make_pack.py): column x holds rows top..end-1 at pix + rel */
     const u32 *cent = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[f - spr_frames]);
     const u8 *pix;
-    if ((mods & 63) | (cent[0] >> 31)) cent = car_pixels(f - spr_frames, mods, &pix);
+    if ((mods & ~192u) | (cent[0] >> 31)) cent = car_pixels(f - spr_frames, mods, &pix);
     else { pix = spr_pack + cent[0]; cent++; }
     /* source columns of the pair: ((((px << 8) + 128 - xl) * i4) >> 4) >> 16, stepped by an exact add */
     u32 xhalf = 256u * i4;
@@ -2516,7 +2575,7 @@ static FAST_CODE(2) __attribute__((THUMB_FN)) const u8 *chase_pose(int frame, in
 
 static void draw_sprites(const Sprite *spr)
 {
-    fine_n = 0;
+    fine_n = 0; wear_next = 0;
     int nv = sprite_count;
     /* Draw the nearest 64 in reverse order, back to front. */
     for (int k = nv; k > 0; k--) {

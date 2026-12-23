@@ -68,8 +68,9 @@ CF="$EXTRA_CF -g --target=arm-none-eabi -mcpu=arm7tdmi -mfloat-abi=soft -O2 -fom
 python3 tools/make_logo.py src/assets.c src/logo.c build/logo_preview.png > /dev/null
 python3 tools/make_portraits.py src/assets.c src/portraits.c > /dev/null
 [ src/interiors.c -nt tools/golf_sprite.py ] && [ src/interiors.c -nt tools/make_interiors.py ] && [ src/interiors.c -nt build/base/assets.c ] || python3 tools/make_interiors.py src/assets.c src/interiors.c build/interiors_preview.png > /dev/null
+[ src/outfits.c -nt tools/make_outfits.py ] && [ src/outfits.c -nt build/base/assets.c ] || python3 tools/make_outfits.py src/assets.c src/outfits.c
 [ src/hudart.c -nt tools/make_hudart.py ] || python3 tools/make_hudart.py src/hudart.c src/hudart.h build/hudart_prev.png > /dev/null
-for f in game world tables gba_main libc assets hud terrain logo portraits interiors minigames minigame_art club_art textures hudart; do clang $CF $ROMOPT -mthumb -c src/$f.c -o build/$f.o; done
+for f in game world tables gba_main libc assets hud terrain logo portraits interiors outfits minigames minigame_art club_art textures hudart; do clang $CF $ROMOPT -mthumb -c src/$f.c -o build/$f.o; done
 [ -n "$NEWMAP" ] && clang $CF $ROMOPT -mthumb -c src/newmap.c -o build/newmap.o && clang -g --target=arm-none-eabi -mcpu=arm7tdmi -c src/newmap.s -o build/newmap_bin.o && clang -g --target=arm-none-eabi -mcpu=arm7tdmi -x assembler-with-cpp -include src/newmap_gen.h -c src/nmrun.s -o build/nmrun.o && clang -g --target=arm-none-eabi -mcpu=arm7tdmi -x assembler-with-cpp -include src/newmap_gen.h -c src/nmxw.s -o build/nmxw.o
 for f in render collide sound; do clang $CF -marm -c src/$f.c -o build/$f.o; done
 for f in crt0 divmod assets_bin; do :; done
@@ -86,7 +87,7 @@ fi
 clang -g --target=arm-none-eabi -mcpu=arm7tdmi -c src/textures.s -o build/textures_bin.o
 clang -g --target=arm-none-eabi -mcpu=arm7tdmi -c src/sprpack.s -o build/sprpack_bin.o
 ld.lld -T src/gba.ld -o build/steelharbor.elf build/crt0.o build/vfill.o build/wallcol.o $HILLS_O build/gba_main.o build/game.o build/world.o \
-    build/render.o build/tables.o build/divmod.o build/libc.o build/assets.o build/sound.o build/hud.o build/collide.o build/terrain.o $GRID_O build/logo.o build/portraits.o build/interiors.o build/minigames.o build/minigame_art.o build/club_art.o build/textures.o build/textures_bin.o build/hudart.o build/sprpack_bin.o $NM_O
+    build/render.o build/tables.o build/divmod.o build/libc.o build/assets.o build/sound.o build/hud.o build/collide.o build/terrain.o $GRID_O build/logo.o build/portraits.o build/interiors.o build/outfits.o build/minigames.o build/minigame_art.o build/club_art.o build/textures.o build/textures_bin.o build/hudart.o build/sprpack_bin.o $NM_O
 if command -v llvm-objdump >/dev/null 2>&1; then python3 tools/check_vram.py build/steelharbor.elf; fi
 llvm-objcopy -O binary build/steelharbor.elf build/steelharbor.gba
 python3 tools/fixrom.py build/steelharbor.gba "$LOGO_ROM"

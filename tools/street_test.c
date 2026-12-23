@@ -167,7 +167,7 @@ int main(int argc, char **argv)
         return 0;
     }
 #endif
-    game_init(); new_game_state(); gstate = GS_PLAY; mission = NMISSIONS;      /* free roam */
+    game_init(); new_game_state(); gstate = GS_PLAY; for (int c = 0; c < NCHAINS; c++) prog[c] = chains[c].n;      /* free roam: every story told */
     if (argc > 1 && !strcmp(argv[1], "fleet")) {
         unsigned char road[CAR_NSETS] = {0}, parked[CAR_NSETS] = {0};
         for (int i = 0; i < 8192; i++) {
@@ -181,14 +181,9 @@ int main(int argc, char **argv)
             for (int j = 0; j < 100; j++) assert(spr_frames[i*100+j].w > 0);
         }
         for (int i = 0; i < GARAGE_BAYS; i++) garage.bay[i] = ((64+i)<<10) | (11*i);
-        garage_write(123);
-        memset(&garage, 0, sizeof garage);
-        garage_read(123);
+        save_write(); memset(&garage, 0, sizeof garage);
+        assert(save_read()); load_game();
         for (int i = 0; i < GARAGE_BAYS; i++) assert(garage.bay[i] == ((64+i)<<10) + 11*i);
-        sram_sim[GARAGE_AT] ^= 1;
-        memset(&garage, 0, sizeof garage);
-        garage_read(123);
-        assert(!garage.bay[0]);
         puts("All new vehicles spawn on roads and at curbs. Garage models 64 through 69 passed.");
         return 0;
     }
@@ -200,7 +195,7 @@ int main(int argc, char **argv)
         for (int set = 0; set < CAR_NSETS; set++) {
             Car *car = &cars[pl.in_car];
             car->model = set * CAR_SET_FRAMES;
-            car->mods = 0;
+            car->mods = 0; pl.money = 100000;
             for (int kit = 0; kit < 4; kit++) {
                 garage_menu(0, KEY_SELECT, 0);
                 assert(g_hud.tuning);
@@ -403,14 +398,12 @@ int main(int argc, char **argv)
         return 0;
     }
     if (argc > 1 && argv[1][0] == 'b') {
-        SaveData d;
         /* Start with no other traffic so every model has the same test street. */
         for (int i = 1; i < ncars; i++) cars[i].active = 0;
         for (int i = 0; i < MAX_PEDS; i++) peds[i].active = 0;
         pl.money = 3141; st.play_s = 19; cst.tips = 80;
-        save_write(); assert(save_read(&d));
-        for (int i = GARAGE_AT; i < 512; i++) sram_sim[i] = 255;
-        load_game(&d);
+        assert(!save_read());
+        save_write(); assert(save_read()); load_game();
         assert(pl.money == 3141 && st.play_s == 19 && cst.tips == 80);
         assert(pl.in_car == 0 && !garage.bay[0]);
         assert(drive_view == VIEW_CLOSE && foot_view == VIEW_MEDIUM);
@@ -424,17 +417,28 @@ int main(int argc, char **argv)
         assert(foot_view == VIEW_CLOSE && drive_view == VIEW_FAR);
         pl.in_car = 0;
         gstate = GS_PLAY;
-        g_hud.garage_open = 1;
-        garage_menu(0, KEY_SELECT, 0);
-        garage_menu(0, KEY_RIGHT, 0);
+        /* from the pause menu the garage is for looking only */
+        gstate = GS_PAUSE; menu_sel = 5;
+        meta_update(0, KEY_A, 0); assert(g_hud.garage_open && g_hud.garage_locked);
+        meta_update(0, KEY_SELECT, 0); assert(!g_hud.tuning);
+        meta_update(0, KEY_A, 0); assert(pl.in_car == 0 && !garage.bay[0] && gstate == GS_PAUSE);
+        meta_update(0, KEY_B, 0); assert(!g_hud.garage_open && gstate == GS_PAUSE);
+        /* at a door it works, and parts cost money */
+        garage_visit(); assert(g_hud.garage_open && !g_hud.garage_locked);
+        pl.money = parts[0].price[1] - 1;
+        garage_menu(0, KEY_SELECT, 0); garage_menu(0, KEY_RIGHT, 0);
         assert(g_hud.tuning && g_hud.tune == 1 && !cars[0].mods);
+        garage_menu(0, KEY_A, 0); assert(g_hud.tuning && !cars[0].mods);       /* cannot pay */
         garage_menu(0, KEY_B, 0);
-        assert(!g_hud.tuning && !cars[0].mods);
+        assert(!g_hud.tuning && !cars[0].mods && pl.money == parts[0].price[1] - 1);
+        pl.money = 5000;
         garage_menu(0, KEY_SELECT, 0);
         garage_menu(0, KEY_LEFT, 0);
         garage_menu(0, KEY_A, 0);
-        assert(cars[0].mods == 8 && !g_hud.tuning);
-        g_hud.garage_open = 0;
+        assert(cars[0].mods == 8 && !g_hud.tuning && pl.money == 5000 - parts[0].price[8]);
+        garage_menu(0, KEY_SELECT, 0); garage_menu(0, KEY_A, 0);                /* nothing changed: nothing to pay */
+        assert(pl.money == 5000 - parts[0].price[8]);
+        garage_menu(0, KEY_B, 0); assert(gstate == GS_PLAY && !g_hud.garage_open);
 
         Car stock = cars[0], tuned = stock;
         stock.head = tuned.head = 0;
@@ -461,7 +465,7 @@ int main(int argc, char **argv)
             assert(!garage_exchange(i));
             assert(pl.in_car < 0 && !cars[0].active);
         }
-        save_write(); assert(save_read(&d)); load_game(&d);
+        save_write(); assert(save_read()); load_game();
         assert(pl.in_car < 0 && foot_view == VIEW_CLOSE && drive_view == VIEW_FAR);
         for (int i = 0; i < GARAGE_BAYS; i++)
             assert(setups.bay[i] == i+1 && garage.bay[i] == ((i+1)<<10) + 101 + 100*i);
@@ -487,29 +491,24 @@ int main(int argc, char **argv)
             assert(car_set_of(cars[pl.in_car].model) == i);
         }
         cars[pl.in_car].mods = 0x2bf3;
-        save_write(); assert(save_read(&d)); load_game(&d);
+        save_write(); assert(save_read()); load_game();
         assert(pl.in_car == 0 && cars[0].mods == 0x2bf3 && setups.bay[1] == 1);
         assert(car_set_of(cars[0].model) == CAR_NSETS - 1);
-        ModSave old = setups;
-        old.version = 1; old.view = VIEW_MEDIUM; old.sum = setup_sum(&old);
-        for (unsigned i = 0; i < sizeof old; i++) sram_sim[MOD_AT+i] = ((u8 *)&old)[i];
-        load_game(&d);
-        assert(drive_view == VIEW_CLOSE && foot_view == VIEW_MEDIUM);
-        assert(cars[0].mods == 0x2bf3 && setups.bay[1] == 1);
-        sram_sim[MOD_AT] ^= 1;
-        load_game(&d);
-        assert(!cars[0].mods && !setups.bay[1] && garage.bay[1]);
-        sram_sim[GARAGE_AT+8] ^= 1;
-        assert(save_read(&d)); load_game(&d);
-        assert(pl.money == 3141 && cst.tips == 80);
-        for (int i = 0; i < GARAGE_BAYS; i++) assert(!garage.bay[i]);
-        puts("Camera, tuning, six bays, legacy saves, corruption, blocked swaps and all car sets passed");
+        /* two copies take turns: a save cut short leaves the one before it */
+        pl.money = 1000; save_write(); pl.money = 2000; save_write();
+        int newest = save_read() - 1; load_game(); assert(pl.money == 2000);
+        sram_sim[newest * SAVE_SLOT + 40] ^= 1;
+        assert(save_read()); load_game(); assert(pl.money == 1000);
+        sram_sim[(newest ^ 1) * SAVE_SLOT + 40] ^= 1;
+        assert(!save_read());
+        for (int i = 0; i < 9; i++) { pl.money = i; save_write(); assert(save_read()); load_game(); assert(pl.money == i); }
+        puts("Camera, tuning, six bays, locked garage, paid parts, saves, corruption, blocked swaps and all car sets passed");
         return 0;
     }
     if (pl.in_car >= 0) { cars[pl.in_car].ai = AI_NONE; pl.in_car = -1; }
 #ifdef NEWMAP
     if (argc > 1 && argv[1][0] == 'v') {
-        assert(nshops == NM_N_SHOPS && nshops == 43 && shops[36].type == SHOP_GOLF);
+        assert(nshops == NM_N_SHOPS && nshops == 75 && shops[36].type == SHOP_GOLF);
         const int types[] = {SHOP_BOWL, SHOP_POOL, SHOP_CARS, SHOP_POOL, SHOP_CARS, SHOP_BOWL};
         for (int i = 37; i < 43; i++) {
             Shop *h = &shops[i];
@@ -517,7 +516,7 @@ int main(int argc, char **argv)
             pl.x = Q8(h->x); pl.y = Q8(h->y); shop_away = 1;
             game_update(0, TICKS/20);
             assert(shop_cur == i && gstate == GS_SHOP);
-            const ShopItem *items[8];
+            const ShopItem *items[MAX_ITEMS];
             shop_menu(items);
             if (i == 39 || i == 41) {
                 assert(items[0] == (i == 39 ? cliff_cars : brook_cars));
@@ -526,6 +525,43 @@ int main(int argc, char **argv)
             shop_update(0, KEY_B, 0);
             assert(gstate == GS_PLAY);
         }
+        /* a safehouse in each district, a workshop in each, clothes: buy, sleep, dress, income */
+        for (int d = 0; d < 8; d++) {
+            const Shop *h = &shops[SAFE0 + d];
+            int dd = nm_dist_chunk[(h->y >> 10) * NM_NC + (h->x >> 10)];
+            assert(h->type == SHOP_SAFE && (dd == d || d == NM_D_SEASIDE));      /* the seafront shares its chunks with Brookside */
+            assert(shops[SAFE0 + 8 + d].type == SHOP_MOD);
+            int x, y, a; assert(shop_kerb(h, &x, &y, &a) && shop_kerb(h + 8, &x, &y, &a));
+            assert(home_owned(SAFE0 + d) == (d == ROMANS_ROOM));
+            if (d == ROMANS_ROOM) continue;
+            pl.x = Q8(h->x); pl.y = Q8(h->y); shop_away = 1; pl.money = home_price[d] - 1;
+            game_update(0, TICKS/20); assert(gstate == GS_SHOP && shop_cur == SAFE0 + d);
+            shop_update(0, KEY_A, 0); assert(!home_owned(SAFE0 + d));
+            pl.money = home_price[d]; shop_update(0, KEY_A, 0);
+            assert(home_owned(SAFE0 + d) && !pl.money && life.last_home == d);
+            shop_update(0, KEY_B, 0); assert(gstate == GS_PLAY);
+        }
+        /* pull up at the kerb in a car: the door opens once, and again only after driving off */
+        for (int i = SAFE0; i < SAFE0 + 16; i++) {
+            int x, y, a; shop_kerb(&shops[i], &x, &y, &a);
+            for (int k = 0; k < ncars; k++) if (k) cars[k].active = 0;
+            pl.in_car = 0; cars[0].active = 1; cars[0].x = pl.x = Q8(x); cars[0].y = pl.y = Q8(y); cars[0].head = Q8(a);
+            cars[0].vx = cars[0].vy = cars[0].speed = 0; cars[0].dmg = 300; wanted = 0; kerb_away = 1; shop_away = 0; pl.dead_t = 0;
+            for (int f = 0; f < 20 && gstate == GS_PLAY; f++) { for (int k = 1; k < ncars; k++) cars[k].active = 0; game_update(0, TICKS/20); }
+            if (gstate != GS_SHOP || shop_cur != i) { printf("kerb of door %d does not open (state %d, %d)\n", i, gstate, shop_cur); return 1; }
+            shop_update(0, KEY_B, 0); assert(gstate == GS_PLAY && pl.in_car == 0);
+            for (int f = 0; f < 20; f++) { game_update(0, TICKS/20); assert(gstate == GS_PLAY); }
+        }
+        cars[0].ai = AI_NONE; pl.in_car = -1; cars[0].active = 0;
+        /* a business: bought once, pays every BIZ_EVERY seconds */
+        {
+            int i = 0; while (shops[i].type != SHOP_STORE) i++;
+            life.biz[i >> 3] |= 1 << (i & 7); assert(biz_income() > 0);
+            pl.x = Q8(shops[i].x + shops[i].ex * 2); pl.y = Q8(shops[i].y + shops[i].ey * 2); shop_away = 0; pl.money = 0;
+            st.play_s = BIZ_EVERY - 1; st.play_frac = TICKS - 1; game_update(0, TICKS/20);
+            assert(pl.money == biz_income());
+        }
+        pl.dead_t = 0; pl.hp = 100;
         g_snd.station = 6; g_snd.radio_on = 0;
         pl.x = Q8(shops[33].x); pl.y = Q8(shops[33].y); shop_away = 1;
         game_update(0, TICKS/20);
@@ -549,7 +585,7 @@ int main(int argc, char **argv)
         assert(g_hud.floor_mode == 3 && pl.hp == 75 && g_hud.streak == 12);
         shop_update(0, KEY_B, 0); assert(gstate == GS_SHOP && !g_hud.floor_mode);
         shop_update(0, KEY_B, 0); assert(gstate == GS_PLAY && !g_snd.radio_on && g_snd.station == 6);
-        puts("Six new venues, both dealer inventories and dance challenge passed");
+        puts("Venues, dealers, eight homes, kerb doors, business income and dance challenge passed");
         return 0;
     }
 #endif

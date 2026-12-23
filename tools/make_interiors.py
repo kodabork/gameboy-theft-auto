@@ -36,7 +36,7 @@ TILT = math.radians(4)
 FOCAL = 0.78 * W
 HZ = 0.36                            # horizon row as a fraction of the height                     # pixels (logical 240-wide screen)
 CLERK_Y = 4.75                       # depth of the clerk's feet
-CLERK_X = {'gun': 0.0, 'store': 0.3, 'pawn': -0.3, 'cars': 2.0, 'bowl': 0.0, 'pool': 1.6, 'club': 2.2, 'golf': 0.4}
+CLERK_X = {'gun': 0.0, 'store': 0.3, 'pawn': -0.3, 'cars': 2.0, 'bowl': 0.0, 'pool': 1.6, 'club': 2.2, 'golf': 0.4, 'safe': 0.3, 'mod': 1.7, 'clothes': -0.2}
 
 def rays():
     j, i = np.mgrid[0:H * SS, 0:W * SS].astype(f32)
@@ -406,8 +406,97 @@ def golf_room():
     r.box((-0.45, 7.06, 2.58), (0.45, 7.1, 2.95), (0.85, 0.70, 0.25), 'emit')            # the club crest
     return r
 
+def safe_room():
+    """a safehouse: a small flat, city windows at the back, wardrobe on the right. hud.c stands Niko in it."""
+    r = Room(9)
+    shell(r, (0.60, 0.50, 0.40), (0.42, 0.28, 0.17), 'wood', 'plain', ceil=(0.74, 0.71, 0.66))
+    r.box((-1.5, 7.1, 0.95), (1.1, 7.15, 2.45), (0.86, 0.84, 0.78))                   # window frame, then the city at dusk
+    r.box((-1.4, 7.05, 1.03), (1.0, 7.1, 2.37), (0.96, 0.62, 0.42), 'emit')
+    r.box((-1.4, 7.03, 1.85), (1.0, 7.05, 2.37), (0.45, 0.52, 0.72), 'emit')
+    for k, (w, h) in enumerate(((0.30, 0.62), (0.26, 0.95), (0.34, 0.5), (0.24, 1.1), (0.36, 0.74), (0.28, 0.9), (0.34, 0.56))):
+        x = -1.4 + k * 0.345
+        r.box((x, 7.0, 1.03), (x + w, 7.03, 1.03 + h), (0.13, 0.14, 0.22))
+        for j in range(int(h / 0.2)):
+            if (j * 5 + k * 3) % 4: r.box((x + 0.07 + 0.09 * ((j + k) % 2), 6.98, 1.10 + j * 0.2), (x + 0.13 + 0.09 * ((j + k) % 2), 7.0, 1.17 + j * 0.2), (1.0, 0.86, 0.45), 'emit')
+    r.box((-0.24, 6.97, 1.03), (-0.16, 7.0, 2.37), (0.86, 0.84, 0.78))
+    for x0, x1 in ((-1.85, -1.4), (1.0, 1.45)): r.box((x0, 6.94, 0.35), (x1, 7.0, 2.62), (0.46, 0.13, 0.12))   # curtains
+    r.box((-3.15, 4.3, 0.0), (-1.75, 6.7, 0.42), (0.34, 0.21, 0.13), 'wood')          # bed
+    r.box((-3.12, 4.35, 0.42), (-1.78, 6.66, 0.62), (0.88, 0.86, 0.82))
+    r.box((-3.13, 4.33, 0.45), (-1.77, 5.75, 0.68), (0.18, 0.30, 0.48))
+    r.box((-2.95, 6.05, 0.62), (-2.0, 6.55, 0.80), (0.95, 0.94, 0.90))
+    r.box((-3.15, 6.66, 0.0), (-1.75, 6.75, 1.05), (0.34, 0.21, 0.13), 'wood')
+    r.box((-3.15, 3.3, 0.0), (-2.65, 3.9, 0.55), (0.34, 0.21, 0.13), 'wood')          # night stand and lamp
+    r.box((-2.94, 3.55, 0.55), (-2.86, 3.63, 0.85), (0.75, 0.62, 0.30))
+    r.box((-3.06, 3.42, 0.85), (-2.74, 3.76, 1.12), (1.0, 0.88, 0.60), 'emit')
+    r.box((2.35, 4.4, 0.0), (3.15, 6.9, 2.25), (0.36, 0.23, 0.14), 'wood')            # wardrobe, open, with clothes
+    r.box((2.33, 4.55, 0.15), (2.36, 6.75, 2.12), (0.12, 0.09, 0.07))
+    for k, c in enumerate(((0.62, 0.30, 0.12), (0.72, 0.10, 0.10), (0.15, 0.42, 0.20), (0.14, 0.20, 0.42), (0.86, 0.80, 0.64), (0.50, 0.51, 0.55), (0.10, 0.10, 0.12))):
+        r.box((2.28, 4.62 + k * 0.30, 0.85), (2.33, 4.85 + k * 0.30, 1.92), c)
+    r.box((-1.35, 2.7, 0.0), (1.55, 6.1, 0.02), (0.48, 0.16, 0.14))                   # rug
+    r.box((-1.2, 2.85, 0.02), (1.4, 5.95, 0.03), (0.66, 0.52, 0.32))
+    r.box((1.62, 6.6, 0.0), (2.25, 7.1, 0.75), (0.30, 0.19, 0.12), 'wood')            # small TV on a chest
+    r.box((1.66, 6.62, 0.75), (2.2, 6.95, 1.2), (0.10, 0.10, 0.11))
+    r.box((1.71, 6.6, 0.8), (2.15, 6.62, 1.15), (0.35, 0.55, 0.70), 'screen')
+    r.box((-3.15, 1.5, 1.3), (-3.1, 2.9, 2.2), (0.75, 0.66, 0.42))                    # picture
+    r.box((-3.1, 1.6, 1.4), (-3.08, 2.8, 2.1), (0.22, 0.38, 0.50))
+    r.box((-2.2, 1.55, 0.36), (-0.9, 2.05, 0.42), (0.40, 0.26, 0.16), 'wood', True)   # coffee table
+    r.box((-2.1, 1.6, 0.0), (-1.0, 2.0, 0.36), (0.30, 0.19, 0.12), 'wood', True)
+    return r
+
+def mod_room():
+    """a workshop: a car on the lift, tool wall, tyres, a bench for the counter"""
+    r = Room(10)
+    shell(r, (0.44, 0.47, 0.50), (0.36, 0.36, 0.37), 'tile', 'brick', ceil=(0.30, 0.31, 0.33))
+    r.box((-3.0, 7.1, 0.0), (-0.1, 7.15, 2.5), (0.62, 0.63, 0.62))                    # roller door
+    for k in range(9): r.box((-3.0, 7.08, 0.1 + k * 0.27), (-0.1, 7.1, 0.14 + k * 0.27), (0.42, 0.43, 0.43))
+    r.box((0.2, 7.1, 1.05), (3.1, 7.15, 2.45), (0.80, 0.34, 0.10), 'peg')             # tool board
+    for k in range(9):
+        x = 0.38 + k * 0.30
+        r.box((x, 7.04, 1.35 + 0.08 * (k % 3)), (x + 0.07, 7.1, 2.05 + 0.06 * (k % 2)), (0.72, 0.73, 0.75))
+        r.box((x - 0.04, 7.03, 2.0 + 0.06 * (k % 2)), (x + 0.11, 7.1, 2.16 + 0.06 * (k % 2)), [(0.75, 0.12, 0.10), (0.72, 0.73, 0.75), (0.15, 0.25, 0.55)][k % 3])
+    r.box((0.3, 6.55, 0.0), (3.1, 7.05, 0.85), (0.70, 0.12, 0.10))                    # tool chest
+    for k in range(4): r.box((0.36, 6.53, 0.12 + k * 0.19), (3.04, 6.55, 0.14 + k * 0.19), (0.25, 0.04, 0.04))
+    for x in (-3.05, -0.35):                                                          # lift posts
+        r.box((x, 4.6, 0.0), (x + 0.2, 4.85, 2.7), (0.86, 0.66, 0.12))
+    for j in range(2):                                                                # tyre stacks, right
+        for k in range(4 - j):
+            r.box((2.5, 2.0 + j * 0.85, 0.02 + k * 0.24), (3.1, 2.7 + j * 0.85, 0.24 + k * 0.24), (0.09, 0.09, 0.10))
+            r.box((2.49, 2.2 + j * 0.85, 0.08 + k * 0.24), (2.5, 2.5 + j * 0.85, 0.18 + k * 0.24), (0.55, 0.56, 0.58))
+    r.box((-3.18, 0.8, 1.2), (-3.15, 2.6, 2.2), (0.90, 0.88, 0.82))                   # poster
+    r.box((-3.15, 1.0, 1.4), (-3.13, 2.4, 1.9), (0.75, 0.10, 0.10))
+    r.box((0.55, 3.75, 0), (3.0, 4.35, 0.90), (0.26, 0.28, 0.30), 'plain', True)      # work bench
+    r.box((0.48, 3.67, 0.90), (3.05, 4.35, 0.98), (0.52, 0.38, 0.22), 'wood', True)
+    r.box((2.35, 3.85, 0.98), (2.85, 4.2, 1.22), (0.70, 0.12, 0.10), 'plain', True)
+    r.box((0.75, 3.85, 0.98), (1.0, 4.1, 1.2), (0.15, 0.25, 0.55), 'plain', True)
+    return r
+
+def clothes_room():
+    """THREADS: rails of jackets, shelves of shirts, shoes along the wall"""
+    r = Room(11)
+    shell(r, (0.90, 0.88, 0.84), (0.58, 0.42, 0.28), 'wood', 'plain', ceil=(0.90, 0.89, 0.87))
+    r.box((-3.2, 7.1, 2.45), (3.2, 7.15, 2.85), (0.10, 0.11, 0.14))                   # name board
+    r.box((-1.1, 7.05, 2.58), (1.1, 7.1, 2.72), (1.0, 0.88, 0.55), 'emit')
+    hues = [(0.72, 0.10, 0.10), (0.90, 0.84, 0.68), (0.14, 0.20, 0.42), (0.16, 0.45, 0.22), (0.50, 0.51, 0.55), (0.62, 0.30, 0.12), (0.12, 0.12, 0.14), (0.20, 0.48, 0.55)]
+    for x0 in (-2.95, 0.95):                                                          # back rails
+        r.box((x0, 6.9, 2.1), (x0 + 2.0, 6.95, 2.15), (0.75, 0.76, 0.78))
+        for k in range(9): r.box((x0 + 0.06 + k * 0.21, 6.72, 0.95 + 0.06 * (k % 2)), (x0 + 0.24 + k * 0.21, 6.98, 2.08), hues[(k * 3 + int(x0 > 0)) % 8])
+    for z in (0.35, 0.85, 1.35):                                                      # folded shirts, centre
+        r.box((-0.75, 6.8, z - 0.05), (0.75, 7.1, z), (0.42, 0.28, 0.17), 'wood')
+        for k in range(4): r.box((-0.68 + k * 0.36, 6.78, z), (-0.38 + k * 0.36, 7.05, z + 0.22), hues[(k + int(z * 10)) % 8])
+    r.box((-3.2, 0.5, 0.9), (-2.8, 3.4, 0.95), (0.42, 0.28, 0.17), 'wood')            # shoes, left
+    r.box((-3.2, 0.5, 0.4), (-2.8, 3.4, 0.45), (0.42, 0.28, 0.17), 'wood')
+    for k in range(6):
+        for z in (0.45, 0.95): r.box((-3.1, 0.62 + k * 0.46, z), (-2.84, 0.92 + k * 0.46, z + 0.15), hues[(k * 2 + int(z * 10)) % 8])
+    r.box((3.15, 1.0, 0.2), (3.2, 2.6, 2.3), (0.72, 0.80, 0.86), 'window')            # mirror
+    r.box((2.3, 4.9, 0.0), (2.4, 5.0, 1.9), (0.35, 0.23, 0.14), 'wood')               # tailor's dummy
+    r.box((2.12, 4.8, 0.95), (2.58, 5.1, 1.65), (0.50, 0.51, 0.55)); r.box((2.27, 4.78, 1.2), (2.43, 4.8, 1.62), (0.95, 0.95, 0.95))
+    r.box((2.33, 4.77, 1.2), (2.37, 4.78, 1.6), (0.72, 0.10, 0.10)); r.box((2.28, 4.85, 1.65), (2.42, 5.0, 1.8), (0.85, 0.72, 0.58))
+    counter(r, top=(0.82, 0.80, 0.76), front=(0.16, 0.17, 0.21), x0=-1.9, x1=1.4, ftex='plain')
+    r.box((-1.6, 3.9, 1.05), (-1.1, 4.2, 1.3), (0.72, 0.10, 0.10), 'plain', True)
+    return r
+
 ROOMS = [('gun', gun_room), ('store', store_room), ('pawn', pawn_room), ('cars', car_room), ('bowl', bowl_room), ('pool', pool_room), ('club', club_room),
-         ('golf', golf_room)]
+         ('golf', golf_room), ('safe', safe_room), ('mod', mod_room), ('clothes', clothes_room)]
 
 # ------------------------------------------------------------------ minigame art
 LANE_CAM = (np.array((0.0, -2.5, 1.6), f32), math.radians(-6), 300.0, 0.30)   # camera, tilt, focal, horizon
@@ -616,11 +705,12 @@ def car_layer():
 
 if __name__ == '__main__':
     imgs = []; prev = []
-    outfits = {'gun': 'green', 'store': 'grey', 'pawn': 'suit', 'cars': 'white', 'bowl': 'red', 'pool': 'navy', 'club': 'dee', 'golf': 'white'}
+    outfits = {'gun': 'green', 'store': 'grey', 'pawn': 'suit', 'cars': 'white', 'bowl': 'red', 'pool': 'navy', 'club': 'dee', 'golf': 'white', 'safe': 'player', 'mod': 'bohdan', 'clothes': 'woman_b'}
     for name, fn in ROOMS:
         rgb, fgm = render_room(fn())
-        if name == 'cars':                                   # the car on the showroom floor
+        if name in ('cars', 'mod'):                          # the car on the showroom floor or on the lift
             crgb, cm, x0, y0 = car_layer()
+            if name == 'mod': y0 -= 16
             h, w = cm.shape
             for yy in range(h):
                 for xx in range(w):
@@ -632,12 +722,14 @@ if __name__ == '__main__':
         imgs.append(('room_' + name, bg)); imgs.append(('front_' + name, fg))
         prev.append((rgb, fgm, name))
         for up in (0, 1):
+            if name == 'safe':                               # nobody behind a counter at home: hud.c draws Niko there
+                imgs.append(('clerk_safe_%d' % up, np.zeros((1, 1), np.uint8))); imgs.append(('clerkpos_safe_%d' % up, (0, 0))); continue
             crgb, cm, x0, y0 = clerk_layer(up, outfits[name], CLERK_X[name])
             imgs.append(('clerk_%s_%d' % (name, up), to_idx(crgb, cm)))
             imgs.append(('clerkpos_%s_%d' % (name, up), (x0, y0)))
     L = ['/* generated by tools/make_interiors.py: shop rooms, counters and clerks as palette indices, 0 = transparent */',
          '#include "engine.h"', '#include "interiors.h"']
-    Hh = ['#ifndef INTERIORS_H', '#define INTERIORS_H', '#include "logo.h"', '/* per shop type (0 gun, 1 store, 2 pawn, 3 cars, 4 bowling, 5 pool, 6 club, 7 golf) */', '#define NROOMS 8',
+    Hh = ['#ifndef INTERIORS_H', '#define INTERIORS_H', '#include "logo.h"', '/* per shop type (0 gun, 1 store, 2 pawn, 3 cars, 4 bowling, 5 pool, 6 club, 7 golf, 8 safehouse, 9 workshop, 10 clothes) */', '#define NROOMS %d' % len(ROOMS),
           'extern const Img *const room_img[NROOMS], *const front_img[NROOMS], *const clerk_img[NROOMS][2];', 'extern const s16 clerk_pos[NROOMS][2][2];']
     pos = {}
     for name, a in imgs:

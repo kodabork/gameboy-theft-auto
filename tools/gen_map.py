@@ -852,7 +852,7 @@ def place_buildings(M):
     return out, occ
 
 # ------------------------------------------------------------------ shops: doors on a street frontage
-SHOP_GUN, SHOP_STORE, SHOP_PAWN, SHOP_CARS, SHOP_BOWL, SHOP_POOL, SHOP_CLUB, SHOP_GOLF = range(8)
+SHOP_GUN, SHOP_STORE, SHOP_PAWN, SHOP_CARS, SHOP_BOWL, SHOP_POOL, SHOP_CLUB, SHOP_GOLF, SHOP_SAFE, SHOP_MOD, SHOP_CLOTHES = range(11)
 # (district, type), in the game's shop order: shop 0 is a pool hall and shop 1 a bowling alley (host keys
 # 0xF10 + i), the four strip clubs are shops 32-35 (DEBUG_SHOP=33)
 SHOP_TAB = [('oldtown', SHOP_POOL), ('oldtown', SHOP_BOWL),
@@ -870,7 +870,17 @@ SHOP_TAB = [('oldtown', SHOP_POOL), ('oldtown', SHOP_BOWL),
 OUTER_SHOPS = [('cliffside', SHOP_BOWL), ('cliffside', SHOP_POOL), ('cliffside', SHOP_CARS),
                ('industrial', SHOP_POOL), ('brookside', SHOP_CARS), ('seaside', SHOP_BOWL)]
 
-def place_shops(M, blds, trees, lamps):
+# v3.0: every district has a home, a workshop, clothes and things to do. Safehouses come first, in the order of the
+# game's district numbers (DIST): safehouse k is shop NM_SAFE0 + k. After the older shops, so none of those move.
+HOME_SHOPS = [(d, SHOP_SAFE) for d in ('heights', 'downtown', 'oldtown', 'industrial', 'brookside', 'seaside', 'cliffside', 'gull')]
+MORE_SHOPS = [(d, SHOP_MOD) for d in ('oldtown', 'heights', 'downtown', 'industrial', 'brookside', 'seaside', 'cliffside', 'gull')] + \
+             [(d, SHOP_CLOTHES) for d in ('oldtown', 'downtown', 'brookside', 'seaside', 'cliffside', 'gull')] + \
+             [('heights', SHOP_BOWL), ('industrial', SHOP_PAWN), ('brookside', SHOP_GUN), ('seaside', SHOP_GUN), ('seaside', SHOP_PAWN),
+              ('cliffside', SHOP_GUN), ('cliffside', SHOP_STORE), ('gull', SHOP_POOL), ('gull', SHOP_BOWL), ('gull', SHOP_PAWN)]
+# Roman's Auto and the room over it: by the start of the game
+NEAR_START = {('oldtown', SHOP_SAFE), ('oldtown', SHOP_MOD)}
+
+def place_shops(M, blds, trees, lamps, start):
     """one door per SHOP_TAB entry: the middle of a front-row building's street face, 0.8 m out on the
     sidewalk, spread out (at least 140 m from other shops where the district allows), clear of trees and lamps.
     Returns (x, y, ex, ey, type): ex, ey = the step out of the door toward the street (m)."""
@@ -896,8 +906,13 @@ def place_shops(M, blds, trees, lamps):
         cand.setdefault(b['d'], []).append((mx, my, nx, ny))
     for d in cand: r.shuffle(cand[d])
     out = []
-    for d, t in SHOP_TAB + OUTER_SHOPS:
+    assert [d for d, _ in HOME_SHOPS] == DIST_IDS
+    for d, t in SHOP_TAB + OUTER_SHOPS + HOME_SHOPS + MORE_SHOPS:
         best = None
+        if (d, t) in NEAR_START:
+            near = sorted(cand[d], key=lambda c: math.hypot(c[0] - start[0], c[1] - start[1]))
+            best = next(c for c in near if all(math.hypot(c[0] - o[0], c[1] - o[1]) >= 16 for o in out))
+            out.append((best[0], best[1], best[2] * 1.8, best[3] * 1.8, t)); continue
         for sep in (140, 90, 50, 20):
             for mx, my, nx, ny in cand.get(d, ()):
                 if all(math.hypot(mx - o[0], my - o[1]) >= sep for o in out):
@@ -1898,6 +1913,7 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
         f.write('#define NM_RADAR_W %d    /* radar: 2 m texels, two per byte */\n' % radar.shape[0])
         f.write('#define NM_CLS_W8 { %s }   /* half width of each road class, 1/8 m: lane street edge avenue highway */\n' %
                 ', '.join(str(int(W[c] / 2 * 8)) for c in ('lane', 'street', 'edge', 'avenue', 'highway')))
+        f.write('#define NM_SAFE0 %d   /* the first safehouse: one per district, in NM_D_ order */\n' % (len(SHOP_TAB) + 1 + len(OUTER_SHOPS)))
         f.write('#ifndef __ASSEMBLER__\nenum { %s, NM_NDIST };\n#endif\n' % ', '.join('NM_D_' + n.upper() for n in DIST_IDS))
         f.write('#define NM_DBOX { %s }   /* district outline bounding boxes (units): x0, y0, x1, y1 */\n' %
                 ', '.join('{ %d, %d, %d, %d }' % tuple(int(round(v * U)) for v in b) for b in dist[1]))
@@ -1969,9 +1985,9 @@ if __name__ == '__main__':
     navsecs, navcounts = nav_pack(*build_nav())
     rails = place_rails(M) if not os.environ.get('NO_RAILS') else []
     print('guard rails', len(rails), 'pieces', round(sum(math.hypot(r_['c'][1][0] - r_['c'][0][0], r_['c'][1][1] - r_['c'][0][1]) for r_ in rails) / 1000, 2), 'km')
-    shops = place_shops(M, blds, trees, lamps)
+    shops = place_shops(M, blds, trees, lamps, START)
     shops.insert(len(SHOP_TAB), club_door + (SHOP_GOLF,))                # shop 36: the golf clubhouse
-    print('shops', len(shops))
+    print('shops', len(shops), [(round(s[0]), round(s[1])) for s in shops if s[4] in (SHOP_SAFE, SHOP_MOD)])
     furn = place_furniture(M, trees, lamps, shops, on_asphalt)
     print('furniture', len(furn), [sum(1 for f in furn if f[3] == k) for k in range(16)])
     segx, zvar = street_details(segs, sid, inside_n, blds)

@@ -32,7 +32,7 @@ typedef struct {
     int timer_s, pressure, car_hp;              /* car_hp: 0..100, -1 on foot */                       /* mission clock (s, -1 none), chase pressure % (-1 none) */
     int title;                                   /* title screen: 1 main menu, 2 the minigames list */
     u8 title_id[8];                              /* which label each title item shows (TITLE_*) */
-    const char *menu_title, *menu_item[8], *menu_note; int menu_n, menu_sel;
+    const char *menu_title, *menu_item[12], *menu_note; int menu_n, menu_sel;
     int shop, shop_pose, shop_cash, mini;
     int floor_mode, cue, timing, hits, verdict, streak;
     const char *dj;
@@ -50,16 +50,18 @@ typedef struct {
     const char *radio_name; int radio_t;         /* station name, shown briefly after a change */
 #define MAX_PK_BLIPS 16
     wpos16 pk_x[MAX_PK_BLIPS], pk_y[MAX_PK_BLIPS]; u8 pk_t[MAX_PK_BLIPS]; int npk;   /* pickups on the radar (type: 2 = health) */
-#define MAX_MAP_ICONS 64
+#define MAX_MAP_ICONS 90
     int map;                                     /* pause menu > MAP: the whole city on screen */
-    wpos16 map_x[MAX_MAP_ICONS], map_y[MAX_MAP_ICONS]; u8 map_t[MAX_MAP_ICONS]; int map_n;   /* 10 + shop type, 1 job */
+    wpos16 map_x[MAX_MAP_ICONS], map_y[MAX_MAP_ICONS]; u8 map_t[MAX_MAP_ICONS]; int map_n;   /* 10 + shop type (+ 32: yours), 1 job, 2 goal, 3 target, 5 side job */
     int map_cx, map_cy, map_upp;                 /* the map view: centre (units) and units per screen pixel */
 #define GARAGE_BAYS 6
     int garage_open, bay, angle, preview, current_set, condition;
     u32 bays[GARAGE_BAYS];
     u16 tune;
     int tuning, category;
-    const char *part, *option, *effect;
+    const char *part, *option, *effect, *bill;   /* bill: what the chosen parts cost */
+    int garage_locked;                           /* only looking: not at a safehouse or workshop */
+    int shop_fit;                                /* Niko stands in the room: 1 + his outfit (safehouse, clothes shop) */
 } GameHud;
 void hud_draw(u16 *fb);
 int hud_map_span(void);                          /* the map's width (units) and its first unit */
