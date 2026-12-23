@@ -344,6 +344,12 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v3.2.1
+The last chapters and every side job were played through as well. Three things came out of it:
+- **Races and delivery rounds give you time for the road, not the straight line.** On Gull Island the road runs all the way round the golf course, which made THE REAL BUCK close to impossible. The race clocks are a little kinder too.
+- **Nobody parks right at a street corner any more.** Parked cars stood where everyone turns off, most of all by the Cliffside bridge.
+- Fixed: a crowd of police could shunt a wreck into your car and hold it inside a wall.
+
 ## What's new in v3.2
 **The whole game was played through, over and over, by a program that only presses the buttons, and what it ran into was fixed.**
 

@@ -499,6 +499,11 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - New rarely used statics go to `EWRAM_BSS`; `update_damage` is in ROM. IWRAM `__bss_end` 0x7700.
 - Speed: random drives 27.76 -> 27.84 fps.
 
+## After the playthrough (v3.2.1)
+- `street_len` (game.c): metres by road between two places (`edge_at` along the street's own curve + `nav_link` between junctions). `next_stop` uses it for the `OP_ROUNDS` clock (5/4 of the road at `t` m/s, never less than the old 3/2 of the straight line) and skips stops over 600 m away by road. Long curved streets are ONE edge: never take the straight line between two places on it.
+- `park_spot` keeps 18 m away from junctions. `keep_out` runs for the player's car again after `car_car_collisions`: another car's push comes after the wall check.
+- Playthrough bot: `SIDE=chain,job ../build/play <seed> 0 all 57 1` (from src/) plays one side job alone. All 57 chapters and 27 side jobs have been finished by it (about two thirds on the first try). To compare two builds use at least 5 seeds of the whole story: single seeds differ by 30%.
+
 ## The new story (v3.1, owner: "Make it similar (but slightly different) to GTA4, but expanded. Prices are also too expensive")
 - **Owner's rules:** minigames are never unlocked by the story; making money should be neither hard nor pointless; shops can be robbed.
 - `story/main.txt` + `story/side.txt` -> `tools/make_story.py` -> `src/story_gen.h` (job ids `M_*`, `FLAG_*`, `story_defs`, `story_says`, `story_talks`, `acts`, `chains`). build.sh runs it every time; it wraps the lines to 35 letters x 2 and stops on unknown names, letters the font lacks or long texts. Step macros: `src/story_steps.h`. This replaces `story_acts.h`, `story_side.h`, `main_order` and the nine hand-written jobs (`NACT1`).

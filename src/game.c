@@ -3984,6 +3984,40 @@ static void step_done(void)
     }
 }
 
+#ifdef NEWMAP
+/* metres to drive from one place to another along the quickest streets; -1 = no way. The straight line is no
+   measure of it: on Gull Island the road runs all the way round the golf course (v3.2.1). */
+static int edge_at(int si, int x, int y)                 /* metres along its street from end a to a place on segment si */
+{
+    const NmSegRef *r = &nm_segref[si];
+    const NmPt *P = nm_npts + nm_nedges[r->e].p0;
+    int m = 0, k = r->k;
+    for (int i = 1; i < k; i++) m += dist_approx(P[i].x - P[i - 1].x, P[i].y - P[i - 1].y);
+    if (k > 0) m += dist_approx(x - P[k - 1].x, y - P[k - 1].y);
+    return m >> 4;
+}
+static int street_len(int x0, int y0, int x1, int y1)
+{
+    int s0 = nav_nearest_seg(x0, y0, 1), s1 = nav_nearest_seg(x1, y1, 1);
+    if (s0 < 0 || s1 < 0) return -1;
+    int e0 = nm_segref[s0].e, e1 = nm_segref[s1].e;
+    if (e0 == 0xFFFF || e1 == 0xFFFF) return -1;
+    const NmEdge *E0 = &nm_nedges[e0], *E1 = &nm_nedges[e1];
+    int m0 = edge_at(s0, x0, y0), m1 = edge_at(s1, x1, y1), best = e0 == e1 ? iabs(m1 - m0) : -1;
+    for (int k = 0; k < 4; k++) {
+        int n = k & 1 ? E0->b : E0->a, to = k & 2 ? E1->b : E1->a, hops = 0;
+        int len = (k & 1 ? clampi(E0->len - m0, 0, 65535) : m0) + (k & 2 ? clampi(E1->len - m1, 0, 65535) : m1);
+        while (n != to && hops++ < 60) {
+            int v = nav_link(n, to);
+            if (v < 0) break;
+            const NmEdge *e = &nm_nedges[v >> 1];
+            len += e->len; n = v & 1 ? e->a : e->b;
+        }
+        if (n == to && (best < 0 || len < best)) best = len;
+    }
+    return best;
+}
+#endif
 /* the next stop of a round: a lane 150 to 350 m on, in the district the round started in, and in stimer the time it is worth */
 static void next_stop(int mps)
 {
@@ -4003,8 +4037,11 @@ static void next_stop(int mps)
         x = sg->mx - ((lat * sg->ty) >> 14); y = sg->my + ((lat * sg->tx) >> 14);
         int d = dist_approx(x - x0, y - y0);
         if (d < M(100) || world_point_blocked(x, y, M(1))) continue;
+        int road = street_len(x0, y0, x, y);
+        if (tries < 40 && (road < 0 || road > 600)) continue;    /* no stop on the far side of a park or a river */
         step_x = x; step_y = y;
-        stimer = (d >> 4) * 3 / 2 * (TICKS / 16) / mps * 16;
+        d = (d >> 4) * 3 / 2; road = road * 5 / 4;
+        stimer = (road > d ? road : d) * (TICKS / 16) / mps * 16;
         return;
     }
     step_x = garage_x; step_y = garage_y; stimer = 60 * TICKS;
@@ -4422,7 +4459,7 @@ static int park_spot(Car *c, int dmin, int dmax)
 #ifdef NEWMAP
     /* new map: at the kerb of a random street segment in the chunks round the player, facing the
        way that side's traffic goes, never in a junction */
-    for (int tries = 0; tries < 16; tries++) {
+    for (int tries = 0; tries < 28; tries++) {
         int cx = (plx() >> 10) + rndr(-2, 2), cy = (ply() >> 10) + rndr(-2, 2);
         if ((unsigned)cx >= NM_NC || (unsigned)cy >= NM_NC) continue;
         const NmChunk *ch = &nm_crec[nm_ctab[cy * NM_NC + cx]];
@@ -4434,6 +4471,12 @@ static int park_spot(Car *c, int dmin, int dmax)
         int x = sg->mx + ((t * sg->tx - lat * sg->ty) >> 14), y = sg->my + ((t * sg->ty + lat * sg->tx) >> 14);
         int d = dist_approx(x - plx(), y - ply());
         if (d < dmin || d > dmax) continue;
+        {   /* v3.2: not within 18 m of a crossing, where it stood in the way of every car that turned */
+            const NmSegRef *r = &nm_segref[sg - nm_segs];
+            if (r->e == 0xFFFF) continue;
+            const NmNode *na = &nm_nnodes[nm_nedges[r->e].a], *nb = &nm_nnodes[nm_nedges[r->e].b];
+            if (dist_approx(na->x - x, na->y - y) < M(18) || dist_approx(nb->x - x, nb->y - y) < M(18)) continue;
+        }
         int cell = nm_cell(x, y);
         if (cell >= NM_JUNCTION || nm_seg_of(cell) != sg || world_point_blocked(x, y, M(1.5))) continue;
         int busy = 0;
@@ -5351,6 +5394,7 @@ FAST_CODE(1) static void step_cars(const u16 *mdt)
             if (part && c->active) move_car(c, part);
         }
         car_car_collisions();
+        if (pl.in_car >= 0) keep_out(&cars[pl.in_car]);               /* another car may have pushed it into a wall just now */
     }
 }
 

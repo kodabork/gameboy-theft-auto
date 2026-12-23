@@ -1206,7 +1206,7 @@ static const Page j69p[] = {
     { "NIKO", "I LIFTED BOXES.", 0, 0 },
     { "BUCK", "BOXES! LOVE IT! DELIVER MY POWDER!", "IT'S LEGAL! IT'S MOSTLY LEGAL!", 0 } };
 static const Step j69s[] = {
-    S_ROUNDS(5, F_CAR, 9, "DELIVER BUCK'S POWDER", "SLOW DOWN AT EACH STOP") };
+    S_ROUNDS(5, F_CAR, 8, "DELIVER BUCK'S POWDER", "SLOW DOWN AT EACH STOP") };
 static const Page j70p[] = {
     { "BUCK", "A CUSTOMER SAYS HIS HAIR FELL OUT!", "HE HAS A LAWYER!", 0 },
     { "BUCK", "AND A LIST OF INGREDIENTS! I NEED", "THAT LIST!", 0 } };
@@ -1233,7 +1233,7 @@ static const Page j72a[] = {
     { "BUCK", "YOU WON! WE WON! CAN I... IS IT", "OKAY IF I DON'T SHOUT FOR A WHILE?", 0 },
     { "BUCK", "TAKE THE POOL HALL. I HATE POOL. I", "LIKE GARDENING. DON'T TELL ANYBODY.", 0 } };
 static const Step j72s[] = {
-    S_ROUNDS(8, 0, 14, "RACE FOR THE POOL HALL", "EIGHT CHECKPOINTS") };
+    S_ROUNDS(8, 0, 12, "RACE FOR THE POOL HALL", "EIGHT CHECKPOINTS") };
 static const Page j73p[] = {
     { "VIVIAN", "VIVIAN CROSS. YOU'VE SEEN MY", "PICTURES. NO? HOW REFRESHING.", 0 },
     { "VIVIAN", "MY LATE HUSBAND'S CAR IS MISSING.", 0, 0 },
@@ -1330,7 +1330,7 @@ static const Page j81p[] = {
 static const Page j81a[] = {
     { "LUIS", "THAT WAS AMAZING! I'M GOING TO BE", "SICK! DO IT AGAIN!", 0 } };
 static const Step j81s[] = {
-    S_ROUNDS(6, 0, 12, "SHOW LUIS THE HILL", "SIX CHECKPOINTS") };
+    S_ROUNDS(6, 0, 11, "SHOW LUIS THE HILL", "SIX CHECKPOINTS") };
 static const Page j82p[] = {
     { "LUIS", "I SAVED FOR TWO YEARS AND BOUGHT A", "WIDEBODY.", 0 },
     { "LUIS", "THE GUY TOOK MY MONEY AND DROVE OFF", "IN IT!", 0 } };
@@ -1348,7 +1348,7 @@ static const Page j83a[] = {
     { "LUIS", "WE WON! I SCREAMED THE WHOLE WAY! I", "THINK I HELPED!", 0 },
     { "LUIS", "MY UNCLE SAYS WEAR THE GREEN.", "YOU'RE HILL PEOPLE NOW.", 0 } };
 static const Step j83s[] = {
-    S_ROUNDS(9, 0, 15, "WIN THE HILL RACE", "NINE CHECKPOINTS"),
+    S_ROUNDS(9, 0, 12, "WIN THE HILL RACE", "NINE CHECKPOINTS"),
     S_HUNT(2, 0, CAR_MUSCLE_ORANGE, "SORE LOSERS", "WRECK THEM") };
 static const Step j84s[] = {
     S_ROUNDS(8, 0, 14, "STREET RACE", "EIGHT CHECKPOINTS") };

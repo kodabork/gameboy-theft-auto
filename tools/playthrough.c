@@ -440,6 +440,11 @@ int main(int ac, char **av)
     if (gstate != GS_PLAY) { printf("the game does not start\n"); return 1; }
     if (from) { prog[0] = (u8)from; life.homes |= from > 20 ? 1 << 4 : 0; life.last_home = from > 20 ? 4 : 2; pl.money = 3000; pl.owned = 15; for (int w = 1; w < 5; w++) pl.ammo[w] = 60; open_job.job[0] = 0;
         int x, y; story_marker(chain_job(0), &x, &y); int si = nav_nearest_seg(x, y, 1); Car *c = &cars[pl.in_car >= 0 ? pl.in_car : 0]; pl.x = c->x = Q8(nm_segs[si].mx); pl.y = c->y = Q8(nm_segs[si].my); g_hud.scene++; }
+    if (getenv("SIDE")) {                        /* SIDE=chain,job: that side job alone, from its light (first job must be 57) */
+        int sc = 0, sj = 0; sscanf(getenv("SIDE"), "%d,%d", &sc, &sj);
+        for (int i = 1; i < NCHAINS; i++) prog[i] = i == sc ? sj : chains[i].n;
+        int x, y; story_marker(chain_job(sc), &x, &y); int si = nav_nearest_seg(x, y, 1); Car *c = &cars[pl.in_car >= 0 ? pl.in_car : 0]; pl.x = c->x = Q8(nm_segs[si].mx); pl.y = c->y = Q8(nm_segs[si].my); g_hud.scene++;
+    }
     int done = 0, hard = 0, t0 = frame_n;
     while (done < njobs) {
         int c = 0; if (all) { int open[NCHAINS], n = 0; for (int i = 0; i < NCHAINS; i++) if (chain_job(i) >= 0) open[n++] = i; if (!n) break; c = R(3) && chain_job(0) >= 0 ? 0 : open[R(n)]; } else if (chain_job(0) < 0) break;
