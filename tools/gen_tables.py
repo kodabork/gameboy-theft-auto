@@ -33,9 +33,20 @@ for i in range(256):
     wave.append(max(-127, min(127, v)))
 out.append(f"const unsigned int engine_seed = {seed}u;")
 levels = [(v*vol)>>6 for vol in range(65) for v in wave]
-arr("signed char", "engine_raw", levels, 32)
+arr("unsigned char", "engine_raw", [v + 128 for v in levels], 32)          # bytes + 128 (mix.s)
 arr("signed char", "engine_limited", [clip(v) for v in levels], 32)
 arr("signed char", "mix_limited", [clip(v if v<32768 else v-65536) for v in range(65536)], 32)
+# Tyre squeal (sound.c): a 1.27 kHz sine whose pitch trembles by 6%, 8192 samples (0.8 s) that join up. Samples are
+# bytes + 128, four to a word in the order 0 2 1 3; the first 44 words follow again at the end (one mixer block).
+N, x, inc = 8192, 0x1234567, []
+for i in range(N):
+    x ^= (x << 13) & 0xffffffff; x ^= x >> 17; x ^= (x << 5) & 0xffffffff
+    inc.append(520000000 + ((x & 255) - 128) * 262144)
+turns = round(sum(inc) / 2**32); k, ph, sq = turns * 2**32 / sum(inc), 0.0, []
+for v in inc:
+    ph += v * k; sq.append(round(127 * math.sin(2 * math.pi * ph / 2**32)) + 128)
+sq = [sq[i] | sq[i+2] << 8 | sq[i+1] << 16 | sq[i+3] << 24 for i in range(0, N, 4)]
+arr("unsigned int", "skid_loop", sq + sq[:44], 8)
 arr("int", "recip_z", [0x7fffffff if z == 0 else round(FY*65536/z) for z in range(4096)], 8)
 arr("int", "row_k", [round(FY*65536/(y+0.5-HORIZON)) if y > HORIZON else 0 for y in range(160)], 8)
 # atan for ratio 0..256 (Q8) -> angle in 4096-per-turn units (0..512)

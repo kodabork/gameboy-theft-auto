@@ -24,9 +24,12 @@ volatile unsigned music_phase;
 #define SAMPLES 176
 EWRAM_BSS static s8 mixbuf[2][SAMPLES] __attribute__((aligned(4)));
 static int cur;
-extern const s8 engine_raw[65*256], engine_limited[65*256], mix_limited[65536];
+extern const u8 engine_raw[65*256];                    /* bytes + 128 */
+extern const s8 engine_limited[65*256], mix_limited[65536];
+extern const u32 skid_loop[2048 + SAMPLES / 4];
 extern const u32 engine_seed;
-static u32 eng_phase, horn_phase1, horn_phase2, skid_phase, rng = 0x9E3779B9;
+static u32 eng_phase, horn_phase1, horn_phase2, skid_pos;
+u32 rng = 0x9E3779B9;                                  /* mix.s uses it too */
 static int crash_env, crash_lp, step_env, step_lp, door_env, hit_env, nitro_lp, hit_ph, siren_vol, hit_lp, hit_vol;
 static u32 siren_ph, siren_lfo;
 static int eng_vol_s;
@@ -343,7 +346,11 @@ __attribute__((noinline, section(".romcode"))) static void gun_trigger(int type,
     v->f = (u32)r->f0 * 408568u; v->f1 = (u32)r->f1 * 408568u; v->ph = 0;   /* Hz -> 32-bit phase step */
 }
 
+/* v3.3: every half of acc holds its sample + 0x8000 while mixing. Then no sum ever borrows from the other half, so the busy
+   voices add two samples with one load and one store (the rare ones still add halfword by halfword). */
 static s16 acc[SAMPLES] __attribute__((aligned(4)));
+typedef u32 __attribute__((may_alias)) au32;
+#define ACC_BIAS 0x80008000u
 /* ------------------------------------------------------------ effect synth */
 /* Each effect is a few notes: waveform, start -> end pitch (exponential glide), volume and an
    exponential decay (time constant 2^decay samples). Notes can start a few frames apart. */
@@ -484,105 +491,121 @@ static __attribute__((noinline, section(".romcode"), THUMB_FN)) void mix_door(vo
         door_env -= 40;
     }
 }
-static void mix(s8 *out)
+/* v3.3: the inner loops of the voices heard all through a chase are in mix.s; these are the same in C for the PC build */
+#ifndef __arm__
+static void snd_bed(u32 *o_, const u8 *wave, u32 step, u32 bias, u32 ph)
 {
-    int ev = g_snd.engine_vol;
-    if ((unsigned)ev > 64) ev = ev < 0 ? 0 : 64;
-    eng_vol_s += (ev - eng_vol_s) / 4;
-    u32 estep = (u32)g_snd.engine_rpm * 27;               /* rpm/60 Hz over 256-sample wave */
-    int horn = g_snd.horn, skid = g_snd.skid;
-    if (g_snd.crash) { crash_env = g_snd.crash * 256; g_snd.crash = 0; }
-    if (g_snd.step) { step_env = 40 * 256; g_snd.step = 0; }
-    if (g_snd.door) { door_env = 60 * 256; g_snd.door = 0; }
-    if (g_snd.hit) { hit_env = 64 * 256; hit_vol = g_snd.hit > 64 ? 64 : g_snd.hit; if (hit_vol < 8) hit_vol = 64; g_snd.hit = 0; hit_ph = 0; }
-    int nit = g_snd.nitro;
-    if (g_snd.shot) { int vol = g_snd.shot_vol ? g_snd.shot_vol : 64; gun_trigger(g_snd.shot > 6 ? 1 : g_snd.shot, vol); g_snd.shot = 0; g_snd.shot_vol = 0; }
-    siren_vol += (g_snd.siren - siren_vol) / 4;
-    int i;
-
-    /* only the engine (or silence)? then mix and clip in one pass, four samples per word written */
-    int others = horn | skid | (crash_env > 0) | (step_env > 0) | (siren_vol > 0) | nit | (hit_env > 0) | (door_env > 0);
-    for (int k = 0; k < 2 && !others; k++) others = (gv[k].ec | gv[k].eb | gv[k].ebo | gv[k].et) >= 256;
-    /* The effects pass already sees the final envelope of every voice. */
-    others |= active_voices;
-    if (!others) { mix_engine_only(out, estep); return; }
-
-    /* engine (always present as the bed of the mix) */
-    if (eng_vol_s) {
-        u32 ph = eng_phase << 8;
-        const s8 *wave = engine_raw + (eng_vol_s<<8);
-        eng_phase += SAMPLES * estep;
-        estep <<= 8;
-        #pragma clang loop unroll_count(4)
-        for (i = 0; i < SAMPLES; i++) { ph += estep; acc[i] = wave[ph >> 24]; }
-    } else for (i = 0; i < SAMPLES; i++) acc[i] = 0;
-
-    if (horn) mix_horn();
-    if (skid) {
-        for (i = 0; i < SAMPLES; i++) {
-            skid_phase += 520000000u + (u32)(noise() << 18);
-            acc[i] += (sin_tab[skid_phase >> 20] * skid) >> 15;
-        }
-    }
-    if (crash_env > 0) mix_crash();
-    if (step_env > 0) {
-        for (i = 0; i < SAMPLES && step_env > 0; i++) {
-            step_lp += (noise() - step_lp) >> 2;
-            acc[i] += (step_lp * (step_env >> 8)) >> 6;
-            step_env -= 60;
-        }
-    }
-    for (int k = 0; k < 2; k++) {                           /* gunfire */
-        GunVoice *v = &gv[k];
-        if ((v->ec | v->eb | v->ebo | v->et) < 256) continue;
-        int ec = v->ec, eb = v->eb, ebo = v->ebo, et = v->et, lb = v->lb, lt = v->lt;
-        u32 ph = v->ph, f = v->f;
-        const int lpb = v->lpb, lpt = v->lpt;
-        /* v2.28: the fades and the pitch step every 4 samples (0.4 ms) instead of every sample, and the four
-           parts share one shift. A gunfight used to spend a fifth of the frame here. */
-        s16 *o = acc;
-        for (int b = 0; b < SAMPLES / 4; b++) {
-            const int A = (ec >> 8) << 7, B = (eb >> 8) << 8, C = ebo >> 8, D = (et >> 8) << 9;
-            /* v2.36: most of a shot's life is only its tail, and three of the four parts are multiplied by nought */
-            if (!(A | B | C)) {
-                #pragma clang loop unroll(disable)
-                for (i = 4; i; i--) { lt += (noise() - lt) >> lpt; *o++ += (lt * D) >> 14; }
-                ph += f << 2;
-            } else
-            #pragma clang loop unroll(disable)
-            for (i = 0; i < 4; i++) {
-                int n = noise();
-                lb += (n - lb) >> lpb; lt += (n - lt) >> lpt;
-                ph += f;
-                *o++ += (n * A + lb * B + sin_tab[ph >> 20] * C + lt * D) >> 14;
+    au32 *o = (au32 *)o_;
+    for (int i = SAMPLES / 2; i; i--) { ph += step; u32 w = bias + wave[ph >> 24]; ph += step; *o++ = w + ((u32)wave[ph >> 24] << 16); }
+}
+static void snd_skid(u32 *o_, const u32 *q, u32 vol)
+{
+    const u32 M = 0x00FF00FFu; au32 *o = (au32 *)o_;
+    for (int i = SAMPLES / 4; i; i--) { const u32 w = *q++; *o++ += (((w & M) * vol) >> 8) & M; *o++ += (((w >> 8 & M) * vol) >> 8) & M; }
+}
+static u32 *snd_sine(u32 *o_, int n, int a, int b, int c)
+{
+    au32 *o = (au32 *)o_;
+    for (n *= 4; n; n--) { *o = *o + (a >> 8) + ((u32)(b >> 8) << 16); o++; a = ((c * b) >> 13) - a; b = ((c * a) >> 13) - b; }
+    return (u32 *)o;
+}
+static int snd_tail(u32 *o_, int n, int et, int *plt, int k)
+{
+    au32 *o = (au32 *)o_; int lt = *plt; const int kt = k & 255, lpt = k >> 8;
+    for (; n; n--) {
+        const int D = (et >> 8) << 9;
+        for (int g = 0; g < 2; g++) {
+            rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+            for (int q = 0; q < 4; q++) {
+                lt += (((int)(rng << (q * 8)) >> 24) - lt) >> lpt;
+                o[q >> 1] += (u32)((lt * D) >> 14) << (q & 1 ? 16 : 0);
             }
-            f -= (f - v->f1) >> 5;
-            ec -= ((ec >> v->kc) << 2) + 4; eb -= ((eb >> v->kb) << 2) + 4;      /* + 4: fades really end */
-            ebo -= ((ebo >> v->kbo) << 2) + 4; et -= ((et >> v->kt) << 2) + 4;
-            if (ec < 0) ec = 0;
-            if (eb < 0) eb = 0;
-            if (ebo < 0) ebo = 0;
-            if (et < 0) et = 0;
+            o += 2;
         }
-        v->ec = ec; v->eb = eb; v->ebo = ebo; v->et = et; v->lb = lb; v->lt = lt; v->ph = ph; v->f = f;
+        et -= ((et >> kt) << 3) + 8; if (et < 0) et = 0;
     }
-    if (siren_vol > 0) {                                   /* two-tone wail */
-        u32 ph = siren_ph; const int vol = siren_vol; s16 *o = acc;
-        for (i = 0; i < SAMPLES; i += 8) {                 /* the pitch moves every 8 samples (0.8 ms, v2.30) */
-            siren_lfo += 7 * 8;
-            const u32 f = (u32)(650 + ((sin_tab[(siren_lfo >> 4) & 4095] + 16384) * 600 >> 15)) * 408568u;
-            #pragma clang loop unroll_count(2)
-            for (int q = 8; q; q--) { ph += f; *o++ += (sin_tab[ph >> 20] * vol) >> 15; }
-        }
-        siren_ph = ph;
+    *plt = lt; return et;
+}
+static void snd_pack(u32 *o, const u32 *p_)
+{
+    const au32 *p = (const au32 *)p_;
+    for (int i = SAMPLES / 4; i; i--) {
+        const u32 a = *p++ ^ ACC_BIAS, b = *p++ ^ ACC_BIAS;
+        *o++ = (u8)mix_limited[(u16)a] | (u32)(u8)mix_limited[a >> 16] << 8 | (u32)(u8)mix_limited[(u16)b] << 16 | (u32)(u8)mix_limited[b >> 16] << 24;
     }
-    if (nit) mix_nitro();
-    if (hit_env > 0) mix_hit();
-    if (door_env > 0) mix_door();
-    active_voices = 0;
-    for (int k = 0; k < NSV; k++) {                        /* effect voices */
-        SfxVoice *v = &sv[k];
-        if (v->env < 256) continue;
+}
+#else
+void snd_bed(u32 *o, const u8 *wave, u32 step, u32 bias, u32 ph), snd_skid(u32 *o, const u32 *loop, u32 vol), snd_pack(u32 *out, const u32 *acc);
+u32 *snd_sine(u32 *o, int n, int a, int b, int c); int snd_tail(u32 *o, int n, int et, int *lt, int k);
+#endif
+/* n x 8 samples of a sine from phase ph on, loudness vol / 64 (at most 127): s[n+1] = 2 cos(w) s[n] - s[n-1], one
+   multiplication instead of a look-up and a multiplication */
+static __attribute__((noinline)) u32 *sine_run(u32 *o, int n, u32 ph, u32 f, int vol)
+{
+    return snd_sine(o, n, (sin_tab[(ph + f) >> 20] * vol) >> 6, (sin_tab[(ph + 2 * f) >> 20] * vol) >> 6, sin_tab[((f + (1u << 19)) >> 20) + 1024]);
+}
+static __attribute__((noinline)) void mix_siren(void)      /* two-tone wail; the pitch moves every 16 samples (1.5 ms) */
+{
+    u32 *o = (u32 *)acc;
+    #pragma clang loop unroll(disable)
+    for (int i = SAMPLES / 16; i; i--) {
+        siren_lfo += 7 * 16;
+        const u32 f = (u32)(650 + ((sin_tab[(siren_lfo >> 4) & 4095] + 16384) * 600 >> 15)) * 408568u;
+        o = sine_run(o, 2, siren_ph, f, siren_vol >> 1);
+        siren_ph += f << 4;
+    }
+}
+static __attribute__((noinline)) void mix_gun(GunVoice *v) /* crack, body and tail are noise, the boom a falling sine */
+{
+    int b = SAMPLES / 4; au32 *o = (au32 *)acc;
+    if ((v->ec | v->eb) >= 256) {
+        int lb = v->lb, lt = v->lt;
+        /* fades step every 4 samples (0.4 ms, v2.28); one step of the noise generator gives four samples */
+        #pragma clang loop unroll(disable)
+        do {
+            const int A = (v->ec >> 8) << 7, B = (v->eb >> 8) << 8, D = (v->et >> 8) << 9;
+            rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+            int r = (int)rng;
+            #pragma clang loop unroll(disable)
+            for (int i = 2; i; i--) {
+                int n = r >> 24; r <<= 8;
+                lb += (n - lb) >> v->lpb; lt += (n - lt) >> v->lpt;
+                u32 w = *o + ((n * A + lb * B + lt * D) >> 14);
+                n = r >> 24; r <<= 8;
+                lb += (n - lb) >> v->lpb; lt += (n - lt) >> v->lpt;
+                *o++ = w + ((u32)((n * A + lb * B + lt * D) >> 14) << 16);
+            }
+            int e;
+            e = v->ec - (((v->ec >> v->kc) << 2) + 4); v->ec = e < 0 ? 0 : e;     /* + 4: fades really end */
+            e = v->eb - (((v->eb >> v->kb) << 2) + 4); v->eb = e < 0 ? 0 : e;
+            e = v->et - (((v->et >> v->kt) << 2) + 4); v->et = e < 0 ? 0 : e;
+        } while (--b && ((b & 1) || (v->ec | v->eb) >= 256));
+        v->lb = lb; v->lt = lt;
+    }
+    if (b && v->et >= 256) v->et = snd_tail((u32 *)o, b >> 1, v->et, &v->lt, v->kt | v->lpt << 8);
+    if (v->ebo < 256) return;
+    u32 *q = (u32 *)acc;
+    #pragma clang loop unroll(disable)
+    for (b = SAMPLES / 8; b; b--) {                         /* the boom: pitch and fade every 8 samples */
+        q = sine_run(q, 1, v->ph, v->f, v->ebo >> 8);
+        v->ph += v->f << 3;
+        v->f -= (v->f - v->f1) >> 4;
+        int e = v->ebo - (((v->ebo >> v->kbo) << 3) + 8); v->ebo = e < 0 ? 0 : e;
+    }
+}
+static __attribute__((noinline)) void mix_step(void)
+{
+    au32 *o = (au32 *)acc;
+    #pragma clang loop unroll(disable)
+    for (int i = SAMPLES / 2; i && step_env > 0; i--) {
+        step_lp += (noise() - step_lp) >> 2; u32 w = *o + ((step_lp * (step_env >> 8)) >> 6);
+        step_lp += (noise() - step_lp) >> 2; *o++ = w + ((u32)((step_lp * (step_env >> 8)) >> 6) << 16);
+        step_env -= 120;
+    }
+}
+static __attribute__((noinline)) void mix_sfx(SfxVoice *v)
+{
+        int i;
         u32 ph = v->ph, f = v->f; const u32 f1 = v->f1; int env = v->env, lp = v->lp;
         const int w = v->wave, kd = v->decay, kg = v->glide;
         /* Dispatch once per voice. In particular, overlapping noise and
@@ -598,33 +621,68 @@ static void mix(s8 *out)
         /* v2.30: the fade and the pitch slide step every 4 samples (0.4 ms), as the guns' do */
         s16 *o = acc;
         switch (w) {
-        case W_SINE: MIX_VOICE((sin_tab[ph >> 20] * e) >> 14, env >> 8, "clang loop unroll(full)"); break;
-        case W_SQUARE: MIX_VOICE((int)ph < 0 ? e : -e, (100 * (env >> 8)) >> 7, "clang loop unroll(full)"); break;
+        case W_SINE: MIX_VOICE((sin_tab[ph >> 20] * e) >> 14, env >> 8, "clang loop unroll(disable)"); break;
+        case W_SQUARE: MIX_VOICE((int)ph < 0 ? e : -e, (100 * (env >> 8)) >> 7, "clang loop unroll(disable)"); break;
         case W_TRI: MIX_VOICE((((int)((ph >> 31) ? 511 - (ph >> 23) : ph >> 23) - 128) * e) >> 7, env >> 8, "clang loop unroll(disable)"); break;
         case W_NOISE_LO: MIX_VOICE(((lp += (noise() - lp) >> 2) * e) >> 6, env >> 8, "clang loop unroll(disable)"); break;
         default: MIX_VOICE((noise() * e) >> 7, env >> 8, "clang loop unroll(disable)"); break;
         }
 #undef MIX_VOICE
         if (i < SAMPLES) env = 0;
-        if (env >= 256) active_voices = 1;
         v->ph = ph; v->f = f; v->env = env; v->lp = lp;
+}
+/* What starts, and which voices sound: run once a VBlank, so it is Thumb in ROM and leaves the IWRAM to the loops (v3.3) */
+#define ROM_FN __attribute__((noinline, section(".romcode"), THUMB_FN))
+static ROM_FN void mix_start(void)
+{
+    if (g_snd.crash) { crash_env = g_snd.crash * 256; g_snd.crash = 0; }
+    if (g_snd.step) { step_env = 40 * 256; g_snd.step = 0; }
+    if (g_snd.door) { door_env = 60 * 256; g_snd.door = 0; }
+    if (g_snd.hit) { hit_env = 64 * 256; hit_vol = g_snd.hit > 64 ? 64 : g_snd.hit; if (hit_vol < 8) hit_vol = 64; g_snd.hit = 0; hit_ph = 0; }
+    if (g_snd.shot) { int vol = g_snd.shot_vol ? g_snd.shot_vol : 64; gun_trigger(g_snd.shot > 6 ? 1 : g_snd.shot, vol); g_snd.shot = 0; g_snd.shot_vol = 0; }
+}
+static ROM_FN void mix_all(s8 *out, u32 estep)
+{
+    int skid = g_snd.skid;
+    if (skid > 63) skid = 63;
+    if (skid < 0) skid = 0;
+    {   /* engine, or silence: the bed of the mix. The table's + 128 and the squeal's are taken off here. */
+        const u32 bias = ACC_BIAS - (u32)(skid >> 1) * 0x00010001u;
+        if (eng_vol_s) { snd_bed((u32 *)acc, engine_raw + (eng_vol_s << 8), estep << 8, bias - 0x00800080u, eng_phase << 8); eng_phase += SAMPLES * estep; }
+        else { au32 *o = (au32 *)acc; for (int i = SAMPLES / 2; i; i--) *o++ = bias; }
     }
-    /* Index with the raw halfword so negative samples wrap exactly. */
-    /* Four samples at a time (v2.31): the limiter leaves -96..96 alone, so a quiet group is only packed.
-       The low half of a pair can carry one into the high half, so the test keeps two units of margin. */
-    {   typedef u32 __attribute__((may_alias)) au32;
-        const au32 *p = (const au32 *)acc; u32 *o = (u32 *)out;
-        #pragma clang loop unroll(disable)
-        for (i = SAMPLES / 4; i; i--) {
-            const u32 a = *p++, b = *p++;
-            const u32 x = a + 0x005E005Eu, y = b + 0x005E005Eu;
-            if (!(((x | y) | (x + 0x00440044u) | (y + 0x00440044u)) & 0xFF00FF00u))
-                *o++ = (a & 255) | ((a >> 8) & 0xFF00) | ((b & 255) << 16) | ((b << 8) & 0xFF000000u);
-            else
-                *o++ = (u8)mix_limited[(u16)a] | (u32)(u8)mix_limited[a >> 16] << 8 |
-                       (u32)(u8)mix_limited[(u16)b] << 16 | (u32)(u8)mix_limited[b >> 16] << 24;
-        }
+
+    if (g_snd.horn) mix_horn();
+    if (skid) { snd_skid((u32 *)acc, skid_loop + skid_pos, (u32)skid); skid_pos = (skid_pos + SAMPLES / 4) & 2047; }
+    if (crash_env > 0) mix_crash();
+    if (step_env > 0) mix_step();
+    for (int k = 0; k < 2; k++) if ((gv[k].ec | gv[k].eb | gv[k].ebo | gv[k].et) >= 256) mix_gun(&gv[k]);
+    if (siren_vol > 0) mix_siren();
+    if (g_snd.nitro) mix_nitro();
+    if (hit_env > 0) mix_hit();
+    if (door_env > 0) mix_door();
+    active_voices = 0;
+    for (int k = 0; k < NSV; k++) {                        /* effect voices */
+        if (sv[k].env < 256) continue;
+        mix_sfx(&sv[k]);
+        if (sv[k].env >= 256) active_voices = 1;
     }
+    snd_pack((u32 *)out, (const u32 *)acc);
+}
+static void mix(s8 *out)
+{
+    int ev = g_snd.engine_vol;
+    if ((unsigned)ev > 64) ev = ev < 0 ? 0 : 64;
+    eng_vol_s += (ev - eng_vol_s) / 4;
+    u32 estep = (u32)g_snd.engine_rpm * 27;               /* rpm/60 Hz over 256-sample wave */
+    if (g_snd.crash | g_snd.step | g_snd.door | g_snd.hit | g_snd.shot) mix_start();
+    siren_vol += (g_snd.siren - siren_vol) / 4;
+    /* only the engine (or silence)? then mix and clip in one pass, four samples per word written */
+    int others = g_snd.horn | g_snd.skid | (crash_env > 0) | (step_env > 0) | (siren_vol > 0) | g_snd.nitro | (hit_env > 0) | (door_env > 0);
+    for (int k = 0; k < 2 && !others; k++) others = (gv[k].ec | gv[k].eb | gv[k].ebo | gv[k].et) >= 256;
+    /* The effects pass already sees the final envelope of every voice. */
+    others |= active_voices;
+    if (others) mix_all(out, estep); else mix_engine_only(out, estep);
 }
 
 void sound_vblank(void)
@@ -634,6 +692,9 @@ void sound_vblank(void)
     REG32(0x040000BC) = (u32)mixbuf[cur];
     REG16(0x040000C6) = 0xB640;
     cur ^= 1;
+#ifdef NO_SOUND                                 /* test builds only: what does all the sound cost? */
+    return;
+#endif
     if (g_snd.sfx || sfx_pending) sfx_tick();
     mix(mixbuf[cur]);
     music_tick();
