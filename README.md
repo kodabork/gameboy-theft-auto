@@ -344,6 +344,15 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v3.3
+A speed release: the picture is the same, it just takes less work to draw.
+- **Police chases run smoother**, above all beside trees, lamps and beams of light. The game spent over half its time on a tree close to the camera drawing the empty air around it. That is gone.
+- **Sound costs half as much** in a chase. The mixer's inner loops are now written by hand. Sirens glide in slightly bigger steps, too small to hear.
+- **Anything completely behind a building is skipped** before any work is done on it. That is about half of all cars, people and street props in a frame.
+- **Big vehicles right beside you no longer cause short hitches.**
+- The bars on screen (health, nitro, car) and the car-against-building checks are cheaper.
+- In emulator tests with six random drives: normal driving 27.5 -> 27.7 fps, five-star chases 24.0 -> 24.7 fps.
+
 ## What's new in v3.2.2
 - **People no longer jump out of your car's way.** They walk on as they did before v3.2.
 - **People cross the street in turns.** They wait at the kerb and go together. By the big bridges a dozen of them used to cross in an endless line: traffic stood still for good, and you could not get through without running somebody over.

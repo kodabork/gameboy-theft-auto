@@ -488,6 +488,20 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
 - Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
 
+## Speed (v3.3, owner: "We want 30fps", "work on speed and frame timing")
+- Six seeded drives (`tools/random_drives.py`), v3.2.2 -> v3.3: 27.53 -> 27.71 fps, busy 584k -> 579k cycles; the same drives with `EXTRA_CF=-DDEBUG_WANTED=5` (five-star chase): 24.03 -> 24.71 fps, 692k -> 672k. A steady 30 needs about 560k. **Always measure the chase too.**
+- **Sound is not what is in the way.** `-DNO_SOUND` builds a silent game: 27.94 / 25.19 fps.
+- Mixer: the inner loops are in `src/mix.s` (`snd_bed`, `snd_skid`, `snd_pack`, `snd_sine`, `snd_tail`); two samples per word with a 0x8000 bias (`ACC_BIAS`), C versions in sound.c for the PC. Siren pitch steps every 40/48 samples.
+- **Bands of rows** (`tools/split_rows.py`, run by build.sh after borough.py): a prop's packed picture may have up to 8 column directories, one per band of rows, over the same pixels, so empty stretches (between a tree's crown and its kerb) are never drawn. Bits 28-30 of the directory's pixel offset = bands - 1. Not for people or cars. One close tree used to cost 210k cycles.
+- `sprcol2` `.Lmag` (vfill.s): sprites stretched more than 1.4x (`SPR_MAG`) read each source row once and repeat it.
+- `blit` returns before unpacking or set-up when every column has a nearer wall reaching below the sprite: 14 of 26 sprites a frame. A separate test in `draw_sprites` cost as much as it saved and took IWRAM.
+- `car_alloc`: when the arena is full it still avoids the views of the last 2, then the last 1 frames (a truck close by used to evict its own view every frame).
+- `quad_inside` (collide.c) in `car_vs_world`; `fill_pairs` (hud.c, GAP0) for the HUD bars.
+- Every const table in render.o, collide.o or sound.o lands in IWRAM: put ROM data in another file. IWRAM `__bss_end` 0x7724.
+- gbaprof: `TRACEPC=addr TRACEF=a-b` prints registers and stack at each hit.
+- Tried and dropped: special drawing for the marker beam (+4.5k), a separating-axis filter in `car_vs_world` (0.2% for 236 bytes of IWRAM).
+- Near the minimum: wall texel loop, ground loop, car unpacking, sound. What is left is spread thin (work per frame in lines: normal 440-560, chase 480-640; 456 fits).
+
 ## The playthrough and the feel of it (v3.2, owner: "Play through the whole game. Optimize driving, movement, and shooting physics")
 - **`tools/playthrough.c`**: a bot that plays with the ten buttons only (no teleports, unlike `mission_test`). From src/: `sh ../tools/playthrough.sh; ../build/play <seed> <choices> <main|all> [first job] [jobs] [pictures]`; `sh ../tools/playthrough_story.sh <seed> <choices>` plays chapters 7-57 in 10 parts (about 20 s; every part starts fresh, so a late chapter can also be tried alone) into `build/pp/q<seed>_*.txt`. Lines with `!!` are glitches (inside a wall, in the water, a jump, a car off the map), `##` = the bot was lost and was lifted to a street, `HARD` = given up. A `!! jumped` straight after `##` is only the lift. It drives badly (crashes, traffic jams on the Cliffside bridge), so look for things that repeat at one place or on one step. About 65% of jobs pass on its first try; every chapter has been finished.
 - **`tools/solid_test.c`** (build with playthrough.sh's line): 12,000 crash drives, 5,000 parked cars driven off, leaning on 600 walls.
