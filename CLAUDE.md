@@ -488,6 +488,18 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
 - Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
 
+## Speed (v3.4, owner: "Keep working at it")
+- 18 seeded drives (seeds 1-18), v3.3 -> v3.4: normal 27.82 -> 27.95 fps, 2227 -> 1734 rhythm breaks; five-star chase 24.38 -> 24.49 fps, 3329 -> 2832. Busy cycles at the old rhythm constants, seeds 1-6: 579.1k -> 572.9k and 674.3k -> 663.7k.
+- `PACE_EASY` 140 (was 90). With 90 the same code gave 28.1 / 24.7 fps but 10% more breaks in chases than v3.3; 115: 28.05 / 24.59 fps, 1810 / 3086 breaks. Also tried: `PACE_CALM` 30, `PACE_ROOM` 20 (less effect).
+- `sprite_pairs` (vfill.s) keeps its values in registers: `sp_head` / `sp_row` macros, edge columns apart (`.Lsfirst`), the column loops are reached by a branch with lr = `.Lsadvance`. `sprcol1/2/2c` are called from there only: v in r12, inv in r9 (kept), `rng` at [sp].
+- `near_set` (collide.c): the buildings within reach + 4 m of the last 8 places (`near_sets`, EWRAM), in table order, for `car_vs_world` and `world_collide`. Same results as the chunk search. The PC build aborts if a place ever has more than 24.
+- `TxtObj` is the finished OBJ attributes; `text_objs` only copies.
+- Fast memory: `update_damage` (its `car_explode` stays in ROM), `world_first_blocked`, `lamp_dot` and `quad_inside` in GAP0; `hill_prep`, `wall_occl`, `nm_surface`, `radar_compass` and `wall_gap` in ROM. `check_vram.py` now looks at GAP3 too: the linker shares one jump between callers of the same function in both VRAM banks, hence the ROM steps `point_water` / `point_blocked`.
+- IWRAM `__bss_end` 0x7694 (v3.3 0x7724).
+- Comparing ROM pictures with `FRAME_HASH=1 FIXDT=819`: a few frames always differ between builds, because close cars and walkers change their view with waiting time (`car_view`). Check that the difference is one car.
+- **Tried and dropped:** wall texels drawn in runs (neighbouring rows share a colour for only 2 rows; 3.3 are needed) or copied to IWRAM first (no gain); splitting a mixed group of 8 ground columns at its middle (the checks eat it); clipping sprites behind the player's car (5% of rows hidden, half of that goes into the clip); no ground under the player's car.
+- A plain loop over a small const-size table in IWRAM code gets unrolled by clang (+200 bytes): `#pragma clang loop unroll(disable)`.
+
 ## Speed (v3.3, owner: "We want 30fps", "work on speed and frame timing")
 - Six seeded drives (`tools/random_drives.py`), v3.2.2 -> v3.3: 27.53 -> 27.66 fps, busy 584k -> 579k cycles; the same drives with `EXTRA_CF=-DDEBUG_WANTED=5` (five-star chase): 24.03 -> 24.56 fps, 692k -> 674k. A steady 30 needs about 560k. **Always measure the chase too.**
 - **Sound is not what is in the way.** `-DNO_SOUND` builds a silent game: 27.94 / 25.19 fps.

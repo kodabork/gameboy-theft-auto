@@ -133,7 +133,7 @@ ROM_CODE void fb_row_wait(int row)
 #define PACE_CALM 20     /* frames that fit 30 fps with room to spare before going back (v2.17: 15; v3.3: 20) */
 #endif
 #ifndef PACE_EASY
-#define PACE_EASY 90     /* scanlines of room that count as an easy frame (five calm ones) */
+#define PACE_EASY 140    /* scanlines of room that count as an easy frame (five calm ones) (v3.3: 90) */
 #endif
 #ifndef PACE_ROOM
 #define PACE_ROOM 12     /* scanlines of room */

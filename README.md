@@ -344,6 +344,15 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v3.4
+More speed, same picture.
+- **Cars, people and street props are drawn with less preparation** per column of the screen.
+- **Police chases do less checking against buildings.** Each car now remembers which buildings are close until it has moved a few metres, instead of searching the block several times a frame.
+- **The console's small fast memory holds the busiest code again.** Code that hardly ever runs made room for it.
+- Text on the screen costs less to show.
+- **Steadier rhythm**: 22% fewer uneven steps in normal driving and 15% fewer in five-star chases.
+- In emulator tests over 18 random drives: normal driving 27.8 -> 28.0 fps, five-star chases 24.4 -> 24.5 fps. Part of the time saved went into the steadier rhythm.
+
 ## What's new in v3.3
 A speed release: the picture is the same, it just takes less work to draw.
 - **Police chases run smoother**, above all beside trees, lamps and beams of light. The game spent over half its time on a tree close to the camera drawing the empty air around it. That is gone.
