@@ -15,9 +15,7 @@ enum { NM_C_LANE, NM_C_STREET, NM_C_EDGE, NM_C_AVENUE, NM_C_HIGHWAY };
 typedef struct { u16 mx, my; s16 tx, ty; u16 hl; u8 w8, cls, side0, side1; u16 s0; } NmSeg;   /* midpoint, unit direction (Q14),
                                        half length (units), half width (1/8 m), class, surface beyond each sidewalk (side0: the left,
                                        lat < 0, where lat = (p - mid) . (-ty, tx)), arc length at the midpoint (units, mod 65536) */
-typedef struct { u16 var; u8 xwa, xwb; } NmSegX;   /* street details (gen_map.py street_details): shadow variant (0 none,
-                                       else nm_zvar[var - 1] and zones.bin entry var), crosswalk set-back from end a / end b (1/4 m, 0 = none) */
-typedef struct { u8 cls; s8 lo, hi; u8 pad; } NmZVar;    /* a shadow variant: class, shaded lat lo..hi (1/4 m) */
+typedef struct { u8 cls; s8 lo, hi; u8 pad; } NmZVar;    /* a shadow variant (gen_map.py street_details; zones.bin entry 1 on): class, shaded lat lo..hi (1/4 m) */
 typedef struct { u16 list, n; } NmChunk;    /* first entry in seg_refs, count */
 typedef struct {
     u16 x[4], y[4];                    /* corners, anticlockwise in maths terms (edge k -> k+1 has outward normal (dy, -dx)) */
@@ -53,7 +51,7 @@ extern const u8 nm_blob[];             /* newmap.s */
 #define nm_tiles  NM_T(u16, GROUND_DATA)
 #define nm_refs   NM_T(u16, SEG_REFS)
 #define nm_segs   NM_T(NmSeg, SEGS)
-#define nm_segx   NM_T(NmSegX, SEG_X)
+#define nm_segvar NM_T(u16, SEG_X)          /* per segment: its shadow variant, 0 none */
 #define nm_zvar   NM_T(NmZVar, ZVAR)
 #ifdef HOST
 extern const u8 *nm_zones_p;           /* newmap.c loads build/newmap/zones.bin */

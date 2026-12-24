@@ -605,13 +605,12 @@ def place_clubhouse(M, occ):
 CELL = 2.0
 JUNCTION = 127
 SEG_MAX = 96.0       # longer pieces are split: the renderer measures from a segment's midpoint in s32
-_SEGS = None; SEG_ARC = []; SEG_ROAD = []; SEG_XW = []
-CROSSWALKS = os.environ.get('CROSSWALKS', '0') == '1'   # owner chose no crosswalks (v2.3); 1 brings them back
-XW_PIECE = 16.0      # a road piece ending at a junction gets its own short end segment for the crosswalk
+_SEGS = None; SEG_ARC = []; SEG_ROAD = []
+END_PIECE = 16.0     # a road piece ending at a junction gets a short end segment of its own (it had the crosswalk, dropped in v2.3)
 def segments():
     """ground segments: road pieces split at SEG_MAX. A piece that ends at a real junction (three or more
-    arms, another road among them, no highway) has its last XW_PIECE metres split off, so only that short
-    segment takes the renderer's slower crosswalk path. SEG_XW[k]: bit 0 end a, bit 1 end b at a junction."""
+    arms, another road among them, no highway) has its last END_PIECE metres split off: building shadows are
+    worked out per segment, so they are finer there."""
     global _SEGS
     if _SEGS is not None: return _SEGS
     ends = {}
@@ -632,19 +631,19 @@ def segments():
             L = math.hypot(bx - ax, by - ay)
             if L <= 1e-3: continue
             ja = cls != 'highway' and junction(ax, ay); jb = cls != 'highway' and junction(bx, by)
-            cuts = []                                   # (t0, t1, xw flags)
+            cuts = []                                   # (t0, t1)
             lo, hi = 0.0, 1.0
-            if L < XW_PIECE * 2 - 4 and (ja or jb):
-                cuts = [(0.0, 1.0, ja | jb << 1)]
+            if L < END_PIECE * 2 - 4 and (ja or jb):
+                cuts = [(0.0, 1.0)]
             else:
-                if ja: cuts.append((0.0, XW_PIECE / L, 1)); lo = XW_PIECE / L
-                if jb: hi = 1 - XW_PIECE / L
+                if ja: cuts.append((0.0, END_PIECE / L)); lo = END_PIECE / L
+                if jb: hi = 1 - END_PIECE / L
                 k = max(1, int(math.ceil((hi - lo) * L / SEG_MAX)))
-                for j in range(k): cuts.append((lo + (hi - lo) * j / k, lo + (hi - lo) * (j + 1) / k, 0))
-                if jb: cuts.append((hi, 1.0, 2))
-            for t0, t1, f in cuts:
+                for j in range(k): cuts.append((lo + (hi - lo) * j / k, lo + (hi - lo) * (j + 1) / k))
+                if jb: cuts.append((hi, 1.0))
+            for t0, t1 in cuts:
                 out.append((ax + (bx - ax) * t0, ay + (by - ay) * t0, ax + (bx - ax) * t1, ay + (by - ay) * t1, W[cls] / 2, cls))
-                SEG_ARC.append(arc + L * (t0 + t1) / 2); SEG_ROAD.append(ri); SEG_XW.append(f)
+                SEG_ARC.append(arc + L * (t0 + t1) / 2); SEG_ROAD.append(ri)
             arc += L
     _SEGS = out
     return out
@@ -1658,17 +1657,15 @@ def mark_quadrants(data):
 
 
 
-# ------------------------------------------------------------------ street details: building shadows and crosswalks
-# Per ground segment, four bytes (section seg_x): the shaded stretch across the street, lat lo..hi in 1/4 m
-# (signed, lat as the renderer measures it: (p - mid) . (-ty, tx); lo > hi = no shadow), and the crosswalk
-# set-back from end a and end b in 1/4 m (0 = no crosswalk at that end). The sun is fixed (a sunny
-# afternoon): each point across the street is shaded when a building stands between it and the sun.
+# ------------------------------------------------------------------ street details: building shadows
+# Per ground segment, two bytes (section seg_x): its shadow variant (0: none), an entry of ZVAR: the shaded stretch
+# across the street, lat lo..hi in 1/4 m (signed, lat as the renderer measures it: (p - mid) . (-ty, tx)). The sun is
+# fixed (a sunny afternoon): each point across the street is shaded when a building stands between it and the sun.
 SUN_DIR = (0.6, -0.8)        # toward the sun, map frame
 SUN_TAN = 1.5                # tan(sun elevation): shadow length = height / SUN_TAN
 ZR = [128] * 5               # 1/8 m each class's shaded zone tables cover either side of the centre line
 ZVAR = []                    # shadow variants: (class, lo, hi) in 1/4 m; segment variant v uses ZVAR[v - 1]
 JSHADE = None                # junction cells in shadow (street_details), coloured by ground_tiles
-XW_LEN, XW_GAP, XW_STOP = 3.0, 0.6, 0.625
 def street_details(segs, sid, inside_n, blds):
     import struct
     hb = Image.new('F', (MW, MW), 0.0); dr = ImageDraw.Draw(hb)
@@ -1697,7 +1694,7 @@ def street_details(segs, sid, inside_n, blds):
         hh = np.zeros(len(P), np.float32); hh[ok] = H[y[ok], x[ok]]
         sh |= hh > t * SUN_TAN
         t += 0.5
-    pos = 0; nsh = nxw = ndrop = 0
+    pos = 0; nsh = 0
     N = MW // 2
     # junction cells (no segment): shaded by the sun test at the cell centre (2 m steps, like the junction's own edges)
     global JSHADE
@@ -1726,10 +1723,6 @@ def street_details(segs, sid, inside_n, blds):
     ZR = [int(math.ceil((reach[cl == c].max() + 0.5) * 8)) if (cl == c).any() else 8 for c in range(5)]
     print('zone table reach (1/8 m) per class', ZR)
     print('shaded junction cells', int(qs.sum()), 'of', len(Q))
-    def cell_at(x, y):
-        ci, cj = int(x // CELL), int(y // CELL)
-        if not (0 <= ci < N and 0 <= cj < N): return -2
-        return -1 if inside_n[cj, ci] >= 2 else int(sid[cj, ci])
     ZVAR.clear(); zix = {}
     for k, (ax, ay, bx, by, w, cls) in enumerate(segs):
         nl, nlon = meta[k]; m = sh[pos:pos + (2 * nl + 1) * nlon].reshape(nlon, 2 * nl + 1); pos += (2 * nl + 1) * nlon
@@ -1753,30 +1746,9 @@ def street_details(segs, sid, inside_n, blds):
                 key = (CLS_ID[cls], lo, hi)
                 if key not in zix: zix[key] = len(ZVAR) + 1; ZVAR.append(key)
                 var = zix[key]; nsh += 1
-        L = math.hypot(bx - ax, by - ay); tx, ty = (bx - ax) / L, (by - ay) / L
-        xw = [0, 0]
-        for e, (ex, ey, sg) in enumerate(((ax, ay, 1), (bx, by, -1))):
-            if not CROSSWALKS or not (SEG_XW[k] >> e) & 1: continue
-            # set-back: past the junction cells, all across the asphalt, the whole band in this segment's cells
-            d = 0.0; okd = None
-            while d < L - XW_LEN - XW_GAP - XW_STOP - 0.5:
-                good = True
-                for a_ in np.linspace(-w, w, 9):
-                    for dd in (d, d + XW_LEN / 2, d + XW_LEN + XW_GAP + XW_STOP):
-                        x, y = ex + tx * sg * dd + -ty * a_, ey + ty * sg * dd + tx * a_
-                        if cell_at(x, y) != k: good = False
-                if good: okd = d + 0.25; break
-                d += 0.25
-            if okd is not None:
-                xw[e] = max(1, int(round(okd * 4))); nxw += 1
-        # the two ends' bands (0 .. 4.24 m in from each set-back) never overlap: nmxw.s draws one end's band
-        # at a time; on a piece too short for both, end b goes without
-        if xw[0] and xw[1] and (xw[0] + xw[1]) / 4.0 + 2 * 4.24 + 0.25 > L:
-            xw[1] = 0; nxw -= 1; ndrop += 1
-        out.append(struct.pack('<HBB', var, xw[0], xw[1]))
+        out.append(struct.pack('<H', var))
     zb = b''.join(struct.pack('<Bbbx', c, lo, hi) for c, lo, hi in ZVAR)
-    print('street details: crosswalks dropped where both ends would overlap', ndrop)
-    print('street details: shaded segments', nsh, 'of', len(segs), 'shadow variants', len(ZVAR), 'crosswalks', nxw, 'of', sum(bin(f).count('1') for f in SEG_XW))
+    print('street details: shaded segments', nsh, 'of', len(segs), 'shadow variants', len(ZVAR))
     return b''.join(out), zb
 
 def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs=(), navcounts=None, shops=(), dist=(b'', []), segx=b'', zvar=b'', furn=()):
@@ -1906,7 +1878,6 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
         for k, v in counts.items(): f.write('#define NM_N_%s %d\n' % (k.upper(), v))
         f.write('#define NM_N_ZVAR %d\n' % (len(zvar) // 4))
         f.write('#define NM_ZR { %s }   /* shaded zone tables: 1/8 m either side of the centre line, per class */\n' % ', '.join(str(r) for r in ZR))
-        f.write('#define NM_XWALK %d       /* crosswalks drawn (nmxw.s) */\n' % int(CROSSWALKS))
         f.write('#define NM_BLOB_SIZE %d\n' % len(out))
         f.write('#define NM_NC %d          /* 64 m chunks per side */\n' % NC)
         f.write('#define NM_HMAP_W %d     /* height map: %d m cells, (height + 1 m) * 4 */\n' % (HC.shape[0], HCELL))
@@ -1965,7 +1936,7 @@ if __name__ == '__main__':
     # where a new game starts: the right-hand lane of the Old Town street nearest the Act One corner
     global START, START_HEAD
     tx_, ty_ = 1180 + OFS, 2010 + OFS
-    # (chosen among the plain SEG_MAX pieces, before the crosswalk ends are split off, so it stays put)
+    # (chosen among the plain SEG_MAX pieces, before the end pieces are split off, so it stays put)
     plain = []
     for pts, cls in roads:
         for (ax, ay), (bx, by) in zip(pts[:-1], pts[1:]):

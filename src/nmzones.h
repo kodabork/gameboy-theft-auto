@@ -1,6 +1,7 @@
-/* New map road zone tables, shared by render.c (nm_zones_init) and tools/make_zones.c (the shaded copies
-   for streets in a building's shadow, stored in ROM). Index a 512-entry table by signed lat >> 17 (1/8 m)
-   biased by 256; road_detail (near rows) by lat >> 15 biased by 1024. */
+/* New map road zone tables: a colour or a code per lateral position on each road class. tools/make_zones.c builds them
+   all, with the shaded copies for streets in a building's shadow, into zones.bin; the game itself only builds the few
+   palette bases (nm_pal_build). Far and mid rows: a 512-entry table by signed lat >> 17 (1/8 m) biased by 256; near rows
+   (road_detail) by lat >> 15 (1/32 m) biased by 1024. */
 #ifndef NMZONES_H
 #define NMZONES_H
 #ifndef NM_SHARP
@@ -27,36 +28,40 @@ static inline int nm_zone_shade(int e, const u8 *nm_shadow)
     if (e >= 0xF0) return e;
     return nm_shadow[e & 127] | (e & 128);
 }
-static void nm_zone_build(u8 nm_zs[2][5][512], u8 road_detail[5][2048], u8 nm_pal8[16], u8 nm_shadow[256], int fringe)   /* fringe: near table with NZ_FRW (make_zones only) */
+/* nm_pal8: palette bases by background code & 7 (0..6), [7] asphalt, [8..11] lane lines (yellow, white, both shaded),
+   [12..15] the asphalt in their gaps. nm_shadow: the colour a ground palette index takes in a building's shadow. */
+static void nm_pal_build(u8 nm_pal8[16], u8 nm_shadow[256])
 {
-    static const u8 w8s[5] = NM_CLS_W8;
     static const u8 bg8[7] = { 8 + MAT_CONCRETE * 8 + 1, 8 + MAT_WATER * 8, 8 + MAT_GRASS * 8, 8 + MAT_SAND * 8 + 1, 8 + MAT_GRASS * 8, 8 + MAT_SIDEWALK * 8 + 1,
                                8 + MAT_GRASS * 8 + 1 };   /* 4 fairway, 6 green (lit grass) */
     for (int i = 0; i < 7; i++) nm_pal8[i] = bg8[i];
     nm_pal8[7] = NB_ASPH;
     for (int i = 0; i < 256; i++) nm_shadow[i] = (u8)i;
-    {
-        static const u8 sh_map[][4] = {     /* material, light -> material, light */
-            { MAT_ASPHALT, 1, MAT_TRIM, 1 }, { MAT_ASPHALT, 0, MAT_TRIM, 0 },
-            { MAT_GLASS, 0, MAT_TRIM, 1 }, { MAT_GLASS, 1, MAT_ASPHALT, 0 },
-            { MAT_SIDEWALK, 1, MAT_CONCRETE, 1 }, { MAT_SIDEWALK, 0, MAT_CONCRETE, 0 },
-            { MAT_SILVER, 1, MAT_SIDEWALK, 0 }, { MAT_SILVER, 0, MAT_CONCRETE, 1 },
-            { MAT_YELLOW, 1, MAT_YELLOW, 0 },
-        };
-        for (unsigned k = 0; k < sizeof sh_map / sizeof sh_map[0]; k++)
-            for (int f = 0; f < 4; f++)
-                nm_shadow[WPAL(sh_map[k][0], f, sh_map[k][1])] = (u8)WPAL(sh_map[k][2], f, sh_map[k][3]);
-    }
+    static const u8 sh_map[][4] = {     /* material, light -> material, light */
+        { MAT_ASPHALT, 1, MAT_TRIM, 1 }, { MAT_ASPHALT, 0, MAT_TRIM, 0 },
+        { MAT_GLASS, 0, MAT_TRIM, 1 }, { MAT_GLASS, 1, MAT_ASPHALT, 0 },
+        { MAT_SIDEWALK, 1, MAT_CONCRETE, 1 }, { MAT_SIDEWALK, 0, MAT_CONCRETE, 0 },
+        { MAT_SILVER, 1, MAT_SIDEWALK, 0 }, { MAT_SILVER, 0, MAT_CONCRETE, 1 },
+        { MAT_YELLOW, 1, MAT_YELLOW, 0 },
+    };
+    for (unsigned k = 0; k < sizeof sh_map / sizeof sh_map[0]; k++)
+        for (int f = 0; f < 4; f++)
+            nm_shadow[WPAL(sh_map[k][0], f, sh_map[k][1])] = (u8)WPAL(sh_map[k][2], f, sh_map[k][3]);
     /* dashed lines (zone codes 0xF2..0xF5): on colours at [8 + k], off colours at [12 + k]; 0xF4/0xF5 are the
        dashes in a building's shadow */
     nm_pal8[8] = NB_YEL; nm_pal8[9] = NB_WHITE; nm_pal8[10] = nm_shadow[NB_YEL]; nm_pal8[11] = nm_shadow[NB_WHITE];
     nm_pal8[12] = nm_pal8[13] = NB_ASPH; nm_pal8[14] = nm_pal8[15] = nm_shadow[NB_ASPH];
+}
+#ifdef MAKE_ZONES
+static void nm_zone_build(u8 nm_zs[2][5][512], u8 road_detail[5][2048], int fringe)   /* fringe: near table with NZ_FRW */
+{
+    static const u8 w8s[5] = NM_CLS_W8;
     /* Road markings, kept bold and simple so the half-width ground columns draw them cleanly (v2.3): plain
        asphalt, one solid yellow centre line on avenues and highways, dashed lines between lanes, no thin
        lines. Every band is at least two 1/8 m bins wide; the mid rows (28-40 m, up to 0.45 m a column)
        get them wider still, so a line never breaks up into dots. Far rows have no lines. Level 2 is the
        near-row table (road_detail), built from its own copy. */
-    EWRAM_BSS static u8 nearz[512];
+    static u8 nearz[512];
     /* low-contrast neighbours (asphalt and its gutter strip, kerb and sidewalk) keep one sample per column */
 #if NM_SHARP
     #define NM_SOFT1(a, b) 0
@@ -133,4 +138,5 @@ static void nm_zone_build(u8 nm_zs[2][5][512], u8 road_detail[5][2048], u8 nm_pa
         }
     }
 }
+#endif
 #endif

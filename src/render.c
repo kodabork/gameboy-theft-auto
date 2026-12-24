@@ -30,7 +30,11 @@ typedef long long s64;
 
 /* Exclusive visible limit. Zero also represents all negative roof edges. */
 #ifdef NEWMAP
-struct WallCols { u8 ymax[SCR_W], gfl[SCR_W]; } cols_ __attribute__((aligned(4)));   /* together: wall_span (wallcol.s) reaches both from one register */
+struct WallCols { u8 ymax[SCR_W], gfl[SCR_W];      /* together: wall_span (wallcol.s) reaches both from one register */
+#ifndef HOST
+    u8 pad[8], link[SCR_W];                          /* nm_ground (nmrun.s): lists of columns, together with gfl */
+#endif
+} cols_ __attribute__((aligned(4)));
 #define col_ymax cols_.ymax
 #define col_gfl cols_.gfl                       /* first row of ground below the nearest wall, 255 = none recorded yet */
 #else
@@ -53,9 +57,12 @@ static int cols_left;
 EWRAM_BSS s16 col_ltop[SCR_W];   /* EWRAM: only guard rails and sprite columns read them */
 EWRAM_BSS s32 col_liz[SCR_W];   /* the nearest low wall (guard rail) in front of the nearest tall wall: things behind it show above it */
 static int wall_low;         /* draw_buildings: the wall being drawn is a guard rail */
-EWRAM_BSS static u32 gtog[SCR_H + 1][4];   /* ground rows: per row, the columns where ground starts or stops (even/odd column, pair word) */
-static int last_toggle;
-#define GTOG(y, x) (gtog[y][((x) & 1) * 2 + ((x) >> 6)] ^= 1u << (((x) >> 1) & 31))
+EWRAM_BSS static u32 gtog[SCR_H + 1][4];   /* per row, the columns where ground starts or stops. On the GBA only for ground between two walls of a
+                                              column (wall_gap); nm_ground makes lists of the others from cols_ (v3.6) */
+#ifndef HOST
+EWRAM_BSS static u8 gap_on;                /* gtog has bits set in this frame */
+#endif
+#define GTOG(y, x) (gtog[y][(x) >> 5] ^= 1u << ((x) & 31))
 #endif
 
 static const Camera *C;
@@ -439,7 +446,7 @@ HILL_FN void wall_gap(int c, int start, int end)
     if (start < end) {
         GTOG(start, c);
         GTOG(end, c);
-        if (end > last_toggle) last_toggle = end;
+        gap_on = 1;
     }
 }
 #endif
@@ -534,7 +541,7 @@ static __attribute__((noinline)) void draw_wall(int x0, int z0, int u0, int x1, 
         }
         else if (re < ym) {                                     /* ground between this wall and the nearer one (rows g0..ym) */
             int g0 = re + 1 > rs ? re + 1 : rs; if (g0 < ytop) g0 = ytop;
-            if (g0 <= ym) { GTOG(g0, c); GTOG(ym + 1, c); if (ym+1 > last_toggle) last_toggle = ym+1; }
+            if (g0 <= ym) { GTOG(g0, c); GTOG(ym + 1, c); }
         }
         if (WALL_Z(c) == 0) {
             if (!wall_low) { col_wiz[c] |= ((u32)izc << 9) | (u32)rs; }
@@ -921,7 +928,7 @@ static void draw_buildings(void)
 /* ------------------------------------------------------ streets and sky */
 /* ---------------------------------------------------------------- ground */
 EWRAM_BSS static s32 col_k[SCR_W];                     /* column slope (2x-119)/(2FX), 16.16 */
-EWRAM_BSS static u8 fogpair[128][2][2];                  /* palette fog offsets [z>>5][column parity][row parity] */
+EWRAM_BSS u8 fogpair[128][2][2];                         /* palette fog offsets [z>>5][column parity][row parity] */
 #ifndef NEWMAP
 #define GRID_LIM GRID_U
 #define LOTW (NB + 1)
@@ -1078,113 +1085,70 @@ void gen_run2(u16 *p, u16 *e, u32 u, u32 v, u32 su8, u32 sv8, u32 pp0, u32 pp1);
    |lat| in 1/8 m picks the colour from the class's zone table: asphalt, lane lines, kerb, sidewalk,
    or the surface beyond the sidewalk. */
 #include "newmap.h"
-/* Index by signed lat >> 17 within +/-32 m, biased by 256. The two
-   verges use 0xF0 (lat >= 0) and 0xF1 (lat < 0). Road cells lie
-   within about 15 m of their segment's centre line (gen_map.py build_vector), so no clamp is needed. */
-EWRAM_BSS u8 nm_zs[2][5][512];
-EWRAM_BSS u8 road_detail[5][2048];
-/* nm_pal8: palette bases [background code & 7] (0..6), [7] asphalt, [8] yellow line, [9] white line */
-u8 nm_pal8[16];
-/* nm_shadow: the colour a ground palette index takes in a building's shadow (same fog step). The palette
-   has no spare entries, so each material borrows a darker existing one (about 3/4 of the brightness). */
-EWRAM_BSS u8 nm_shadow[256];
+/* The zone tables (zones.bin, tools/make_zones.c) are indexed by the signed lat. The two verges use 0xF0 (lat >= 0) and
+   0xF1 (lat < 0). Road cells lie within about 15 m of their segment's centre line (gen_map.py build_vector), so no clamp is
+   needed. A street in a building's shadow has its own tables: the palette has no spare entries, so each material borrows a
+   darker existing one there (about 3/4 of the brightness). */
+u8 nm_pal8[16] __attribute__((aligned(4)));   /* palette bases (nmzones.h) */
 #ifndef HOST
 /* The assembly forms 384-wide tile indices and uses one base address. */
 _Static_assert(NM_NC == 48 && NM_OFF_GROUND_DATA - NM_OFF_GROUND_INDEX == 0x48000, "nmrun.s ground layout");
 #endif
 #include "nmzones.h"
-__attribute__((section(".romcode"))) static void nm_zones_init(void) { nm_zone_build(nm_zs, road_detail, nm_pal8, nm_shadow, 0); }
-/* the palette base of a background or junction cell code */
+__attribute__((section(".romcode"))) static void nm_zones_init(void) { EWRAM_BSS static u8 shadow[256]; nm_pal_build(nm_pal8, shadow); }
 #ifdef HOST
 #define NM_ROM_THUMB
-#define NM_FAST3
 #else
 #define NM_ROM_THUMB __attribute__((section(".romcode"), THUMB_FN))
-#define NM_FAST3 __attribute__((section(".fast3"), THUMB_FN))
 #endif
-static __attribute__((noinline)) NM_FAST3 u32 nm_bg(int c, u32 u, u32 v)   /* exposed single pixels only: Thumb in VRAM (GAP3) */
+/* ---- the ground, row by row. On the GBA nm_ground (nmrun.s) draws all of it; the C below is its reference (the PC
+   build). A pixel takes the colour of the 2 m cell under it; in a road piece's cells the colour comes from the piece's
+   zone table at the pixel's lateral position. As the camera sees it, a road piece is linear in depth and column (v3.6):
+       lat = latc + z * (lu + column * lx), lon = lonc + z * (mu + column * mx)      (latc, lonc: under the camera)
+   so its numbers are worked out once a frame, and a row needs two products for lat and two for lon. The row below is the
+   same line at another depth: its lat differs by (lat - latc) * (z1 - z) / z. */
+typedef struct {
+    u32 cu, cv; s32 du0, dv0, ddu, ddv;          /* map point under the camera (1 m = 1 << 20); its change per unit of depth: at column 0, per column */
+    const u8 *ymax; int gy0, bottom;             /* the columns' limits (cols_); first row with ground, first row not to draw */
+    u16 *fb; const s16 *rz;                      /* the page; row_z */
+    u32 *gap;                                    /* gtog when it has bits set, else 0 (GBA only) */
+} NmGround;
+#ifdef HOST
+typedef struct { const NmSeg *s; s32 latc, lat0, lon0, lat, lon, dlat, dlon; const u8 *zt; u8 sb[2]; } NmSegRun;
+static struct { const NmGround *g; const u16 *row; int z, k; } nmr;          /* this row: depth, (z1 - z) / z in 1 / 2^20 */
+static inline s32 nm_mul(s32 a, s32 b) { return (s32)((u32)a * (u32)b); }
+/* set up a road piece for this row */
+static void nm_seg_setup(NmSegRun *R, const NmSeg *s, int lanes)
 {
-    if (c == NM_JUNCTION) return nm_cell_pal(u >> 16, v >> 16);    /* asphalt, or its shade colour in a building's shadow */
-    c &= 7;
-    if (c == 4) return nm_pal8[4] + (((u + v) >> 22) & 1);    /* golf fairway: diagonal mowing stripes, 4 m */
-    return nm_pal8[c];                                        /* even: two shades in 2 m cells read as stripes and paving */
-}
-/* the zone table of a segment for a row's detail level: the class's table, or (a street in a building's
-   shadow) its shaded copy from zones.bin (tools/make_zones.c) */
-static inline const u8 *nm_ztab(const NmSeg *s, int lanes)
-{
-    int var = nm_segx[s - nm_segs].var;
-    if (var) return NM_ZONES + ((const u32 *)NM_ZONES)[var * 4 + lanes];
-    if (lanes >= 2) return NM_ZONES + ((const u32 *)NM_ZONES)[(NM_N_ZVAR + 1 + s->cls) * 4 + lanes];
-    return nm_zs[lanes][s->cls] + 256;
-}
-typedef struct { const NmSeg *s; s32 lat, lon, dlat, dlon; const u8 *zt; u8 sb[2]; u8 xw, far; s32 shlo, shhi, la, lb, aw; s32 A, B; const u16 *p0; } NmSegRun;
-/* near pair rows: the row below's map point minus this row's, as u32 sums: Du at the pixel at u16 address
-   index i is nm_d1[0] + i * nm_d1[2] (likewise v with [1], [3]). Set by draw_ground (nm_row1). */
-u32 nm_d1[4];
-/* the row below's lat offset at pixel p (A) and per column (B): nmrun.s .Lsegnew does the same sums */
-static inline __attribute__((always_inline)) void nm_seg_pair(NmSegRun *R, const u16 *p)
-{
-    u32 i = (u32)((unsigned long)p >> 1);
-    s32 du = (s32)(nm_d1[0] + i * nm_d1[2]) >> 6, dv = (s32)(nm_d1[1] + i * nm_d1[3]) >> 6;
-    int tx = R->s->tx, ty = R->s->ty;
-    R->p0 = p;
-    R->A = (s32)((u32)du * (u32)-ty + (u32)dv * (u32)tx) >> 8;
-    R->B = (s32)((u32)((s32)nm_d1[2] >> 6) * (u32)-ty + (u32)((s32)nm_d1[3] >> 6) * (u32)tx) >> 8;
-}
-/* set up a segment at map point (u, v) for steps (su, sv) */
-static inline __attribute__((always_inline)) void nm_seg_setup(NmSegRun *R, const NmSeg *s, u32 u, u32 v, u32 su, u32 sv, int lanes)
-{
-    s32 dx = (s32)(u - ((u32)s->mx << 16)), dy = (s32)(v - ((u32)s->my << 16));
-    int tx = s->tx, ty = s->ty;
+    const NmGround *g = nmr.g;
+    const int z = nmr.z, tx = s->tx, ty = s->ty, var = nm_segvar[s - nm_segs];
+    const s32 dx = (s32)(g->cu - ((u32)s->mx << 16)), dy = (s32)(g->cv - ((u32)s->my << 16));
+    const s32 lu = (nm_mul(g->du0, -ty) + nm_mul(g->dv0, tx)) >> 12, lx = (nm_mul(g->ddu, -ty) + nm_mul(g->ddv, tx)) >> 5;
+    const s32 mu = (nm_mul(g->du0, tx) + nm_mul(g->dv0, ty)) >> 12, mx = (nm_mul(g->ddu, tx) + nm_mul(g->ddv, ty)) >> 5;
+    const u8 *tabs = NM_ZONES + (var ? var : NM_N_ZVAR + 1 + s->cls) * 16;      /* a street in a building's shadow has its own */
     R->s = s;
-    R->lat = (s32)(((s64)dx * -ty + (s64)dy * tx) >> 14);
-    R->lon = (s32)(((s64)dx * tx + (s64)dy * ty) >> 14) + ((s32)s->s0 << 16);
-    R->dlat = (s32)(((s64)(s32)su * -ty + (s64)(s32)sv * tx) >> 14);
-    R->dlon = (s32)(((s64)(s32)su * tx + (s64)(s32)sv * ty) >> 14);
-    R->zt = nm_ztab(s, lanes);
-    {   /* crosswalk pieces (gen_map.py street_details): the band starts LA (end a) and LB (end b) in lon */
-        const NmSegX *x = &nm_segx[s - nm_segs];
-        R->xw = (x->xwa != 0) | (x->xwb != 0) << 1;
-        R->far = (R->dlat < 0 ? -R->dlat : R->dlat) >= (1 << 19);
-        R->la = (s32)(((u32)(s->s0 - s->hl) << 16) + ((u32)x->xwa << 18));
-        R->lb = (s32)(((u32)(s->s0 + s->hl) << 16) - ((u32)x->xwb << 18));
-        R->aw = (s->w8 << 17) - (3 << 17);
-        R->shlo = 0x7fffffff; R->shhi = -0x7fffffff;
-        if (x->var) { const NmZVar *z = &nm_zvar[x->var - 1]; R->shlo = z->lo << 18; R->shhi = z->hi << 18; }
-    }
-    R->sb[0] = (u8)nm_bg(s->side1, u, v); R->sb[1] = (u8)nm_bg(s->side0, u, v);   /* [0]: lat >= 0, [1]: lat < 0 (side0) */
+    R->latc = (s32)(((s64)dx * -ty + (s64)dy * tx) >> 14);
+    R->lat0 = R->latc + (nm_mul(z, lu) >> 2);
+    R->dlat = nm_mul(z, lx) >> 9;
+    R->lon0 = (s32)((u32)(((s64)dx * tx + (s64)dy * ty) >> 14) + ((u32)s->s0 << 16) + (u32)(nm_mul(z, mu) >> 2));
+    R->dlon = nm_mul(z, mx) >> 10;                                              /* per pixel, half a column */
+    R->zt = tabs + ((const u32 *)tabs)[lanes];
+    R->sb[0] = nm_pal8[s->side1 & 7]; R->sb[1] = nm_pal8[s->side0 & 7];         /* [0]: lat >= 0, [1]: lat < 0 (side0) */
 }
-static inline __attribute__((always_inline)) u32 nm_seg_px(const NmSegRun *R, int z, const u16 *p)
+/* the row below's lat minus this row's */
+static inline s32 nm_seg_below(const NmSegRun *R) { return nm_mul((R->lat - R->latc) >> 14, nmr.k) >> 6; }
+static inline __attribute__((always_inline)) u32 nm_seg_px(const NmSegRun *R, int z, int x)
 {
     if (z < 0xF0) return z & 127;
     if (z < 0xF2) return R->sb[z - 0xF0];
     if (z >= 0xF6) {                                        /* beside a lane divider (near pair rows): .Lfringe */
-        s32 d = R->A + (s32)(p - R->p0) * R->B;
+        s32 d = nm_seg_below(R);
         int k = z - 0xF6, sh = k & 1;
         if (d < 0) d = -d;
         if (d < ((k | 1) << 16)) return nm_pal8[13 + sh * 2];
         z = 0xF3 + sh * 2;
     }
-    return nm_pal8[z - 0xF2 + 8 + ((R->lon >> 21) & 4)];   /* 8 m on, 8 m off */
-}
-/* crosswalks and stop lines (crosswalk pieces only): the paint colour of the pixel at column parity odd, or -1 */
-#define XW_LEN (3 << 20)
-#define XW_GAP (39 << 14)
-#define XW_STOP (40 << 14)
-static inline __attribute__((always_inline)) int nm_xwalk(const NmSegRun *R, int odd)
-{
-    s32 lat = R->lat, alat = lat < 0 ? -lat : lat;          /* the same steps as .Lpaint in nmxw.s; -1: no paint */
-    if (alat >= R->aw) return -1;
-    int white = -1;
-    for (int e = 0; e < 2 && white < 0; e++) {
-        if (!((R->xw >> e) & 1)) continue;
-        s32 d = e ? (s32)((u32)R->lb - (u32)R->lon) : (s32)((u32)R->lon - (u32)R->la);
-        if ((u32)d < (u32)XW_LEN) white = R->far ? 0 : !(lat & (1 << 20));       /* zebra stripes 1 m; none on far rows */
-        else if ((u32)(d - XW_LEN - XW_GAP) < (u32)XW_STOP && (e ? lat < -(1 << 18) : lat > (1 << 18))) white = 1;
-    }
-    if (white <= 0) return -1;
-    return lat >= R->shlo && lat <= R->shhi ? nm_pal8[11] : nm_pal8[9];
+    return nm_pal8[z - 0xF2 + 8 + (((R->lon0 + nm_mul(R->dlon, 2 * x)) >> 21) & 4)];   /* 8 m on, 8 m off */
 }
 /* the cell code at map point (u, v) and, for a segment cell, its segment */
 static inline __attribute__((always_inline)) int nm_cell_uv(u32 u, u32 v, const NmSeg **sp)
@@ -1193,89 +1157,58 @@ static inline __attribute__((always_inline)) int nm_cell_uv(u32 u, u32 v, const 
     if (c < NM_JUNCTION) *sp = nm_seg_of(c);
     return c;
 }
-#if defined(HOST) || defined(NM_C)
-/* pixels p..e-1 of one row (the PC build; nmrun.s on the GBA draws the same picture).
-   A pixel takes the colour of the 2 m cell under it; in a road segment's cells the colour comes from
-   the segment's zone table at the pixel's lateral position, kept by one add per pixel. */
-#ifdef NM_C
-__attribute__((section(".romcode")))      /* the reference build: no IWRAM room for it */
-#endif
-static void nm_run(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, int lanes)
+/* the palette base stored with a background or junction cell (water off the map) */
+static inline u32 nm_bg(u32 u, u32 v) { int p = nm_cell_pal(u >> 16, v >> 16); return p < 0 ? nm_pal8[1] : (u32)p; }
+/* pixels p..e-1 of the row nmr describes; pair: near rows, one sample a column for this row and the one below */
+static void nm_run(NmSegRun *R, u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, int pair, int lanes)
 {
     u32 cu = ~u, cv = v, cb = 0, cb1 = 0;
     int mode = 0;                                       /* 0: background colour cb, 1: segment */
-    const int pair = pp >> 31;                          /* near pair rows: also write the row below */
-    if (pair) pp = 0;
-    NmSegRun R; R.s = 0; R.lat = R.lon = R.dlat = R.dlon = 0;
-    for (; p < e; p++, u += su, v += sv, R.lat += R.dlat, R.lon += R.dlon, pp = ROR16(pp)) {
+    const int sh = lanes >= 2 ? 15 : 17;
+    for (; p < e; p++, u += su, v += sv, R->lat += R->dlat) {
+        const int x = (int)(p - nmr.row);
         if (((u ^ cu) | (v ^ cv)) >= (1u << 21)) {
             cu = u; cv = v;
             const NmSeg *s = 0;
             int c = nm_cell_uv(u, v, &s);
-            if (c >= NM_JUNCTION) { mode = 0; cb = nm_bg(c, u, v) * 0x0101; }
-            else { mode = 1; if (s != R.s) { nm_seg_setup(&R, s, u, v, su, sv, lanes); if (lanes >= 2) nm_seg_pair(&R, p); } }
+            if (c >= NM_JUNCTION) { mode = 0; cb = nm_bg(u, v) * 0x0101; }
+            else {
+                mode = 1;
+                if (s != R->s) nm_seg_setup(R, s, lanes);
+                R->lat = R->lat0 + x * R->dlat;
+            }
         }
         cb1 = 0x10000;                                  /* none: the row below copies this one */
         if (mode) {
-            int zone = R.zt[R.lat >> (lanes >= 2 ? 15 : 17)];
-            cb = nm_seg_px(&R, zone, p) * 0x0101;
-            if (zone >= 128 && zone < 240) {            /* an edge: both pixels (.Ldet1e/o), and in pair rows the row below (.Ldetail) */
-                const int sh = lanes >= 2 ? 15 : 17;
-                int q = R.dlat >> 2, c0 = R.zt[(R.lat-q)>>sh], c1 = R.zt[(R.lat+q)>>sh];
+            int zone = R->zt[R->lat >> sh];
+            cb = nm_seg_px(R, zone, x) * 0x0101;
+            if (zone >= 128 && zone < 240) {            /* an edge: both pixels (.Ldet1), and in pair rows the row below (.Ldetail) */
+                int q = R->dlat >> 2, c0 = R->zt[(R->lat - q) >> sh], c1 = R->zt[(R->lat + q) >> sh];
                 if (c0 >= 0xF0) c0 = zone;
                 if (c1 >= 0xF0) c1 = zone;
                 c0 &= 127; c1 &= 127;
                 cb = c0 | c1 << 8;
                 if (pair) {
-                    s32 l1 = R.lat + R.A + (s32)(p - R.p0) * R.B;
-                    int d0 = R.zt[(l1-q)>>15], d1 = R.zt[(l1+q)>>15];
+                    s32 l1 = R->lat + nm_seg_below(R);
+                    int d0 = R->zt[(l1 - q) >> 15], d1 = R->zt[(l1 + q) >> 15];
                     if (d0 >= 0xF0) d0 = c0;
                     if (d1 >= 0xF0) d1 = c1;
                     cb1 = (d0 & 127) | (d1 & 127) << 8;
                 }
             }
-            if (R.xw) { int w = nm_xwalk(&R, ((unsigned long)p >> 1) & 1); if (w >= 0) cb = (u32)w * 0x0101; }
         }
         p[0] = (u16)(cb + pp);
         if (pair) p[SCR_W] = (u16)(cb1 < 0x10000 ? cb1 : cb);
     }
 }
+#else
+void nm_ground(const NmGround *g);                      /* nmrun.s */
+_Static_assert(sizeof(NmGround) == 48 && offsetof(NmGround, ymax) == 24 && offsetof(NmGround, fb) == 36 && !FOG_CHECKER && sizeof(NmSeg) == 16 &&
+               offsetof(NmSeg, cls) == 11 && offsetof(NmSeg, side0) == 12 && offsetof(NmSeg, s0) == 14 &&
+               offsetof(struct WallCols, link) == 248 && sizeof gtog[0] == 16 && SCR_W == 120 && SCR_H == 160, "nmrun.s nm_ground");
 #endif
-#ifndef HOST
-/* nmrun.s keeps this state on its stack */
-typedef struct {
-    const NmSeg *seg;
-    s32 lat0, dlat; u16 *p0; s32 lon0, dlon; const u8 *zt; u8 sb[2], ok, lanes;
-} NmRS;
-_Static_assert(offsetof(NmRS, p0) == 12 && offsetof(NmRS, zt) == 24 &&
-               offsetof(NmRS, sb) == 28 && offsetof(NmRS, lanes) == 31 && sizeof(NmRS) == 32, "nmrun.s NmRS");
-void nm_run_a(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, u32 lanes);
-#ifndef NM_C
-#define nm_run(p, e, u, v, su, sv, pp, lanes) nm_run_a(p, e, u, v, su, sv, pp, lanes)
-#endif
-#endif
-#ifdef HOST
-#undef nm_run
-#endif
-static void gen_span(u16 *row, int x, int x1, int gu, int gv, int su, int sv, int fe, int fo, int lanes)
-{
-    u32 pe = (u32)fe * 0x0101, po = (u32)fo * 0x0101;
-    u32 pp = (x & 1) ? po | (pe << 16) : pe | (po << 16);
-    nm_run(row + x, row + x1, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, pp, lanes);
-}
 /* z: past FRINGE_Z the zone tables carry the lane line fringe (nmzones.h NZ_FRW): nearer, lines never break up */
 #define FRINGE_Z 192
-static void gen_span2(u32 *dst, int n, int gu, int gv, int su, int sv, int z)
-{
-    /* All paired spans have z < 448. Even the far edge of the last
-       depth bin is inside the 480-unit fog start. The ARM loop writes
-       both scanlines directly and uses bit 31 as a two-row flag. */
-#if defined(HOST) || defined(NM_C)
-    nm_run((u16 *)dst, (u16 *)dst + 2*n, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, 0x80000000u, z < FRINGE_Z ? 2 : 3);
-#else
-    nm_run_a((u16 *)dst, (u16 *)dst + 2*n, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, 0x80000000u, z < FRINGE_Z ? 2 : 3);
-#endif
-}
 #else
 /* off-grid ground, columns x..x1-1 of one row */
 static void gen_span(u16 *row, int x, int x1, int gu, int gv, int su, int sv, int fe, int fo, int lanes)
@@ -1331,6 +1264,7 @@ void grid_span2(u32 *dst, int n, int gu, int gv, int su, int sv, u32 pp0, u32 pp
 #endif
 #endif
 
+#ifndef NEWMAP
 /* index of the single set bit of x (de Bruijn) */
 static inline int ctz32(u32 x)
 {
@@ -1338,6 +1272,7 @@ static inline int ctz32(u32 x)
                                 31, 27, 13, 23, 21, 19, 16, 7, 26, 12, 18, 6, 11, 5, 10, 9 };
     return tab[(x * 0x077CB531u) >> 27];
 }
+#endif
 #if defined(HILLS) && !defined(NEWMAP)
 static HILL_FN void hill_gaps(int gu0, int gv0, int du0, int dv0, int ddu, int ddv)   /* ground seen between two walls of a column */
 {
@@ -1396,150 +1331,67 @@ static __attribute__((noinline, section(".romcode"))) void copy_city(const void 
     }
 }
 #endif
-/* new map: floor-cast row by row into every pixel not covered by a wall. A column can show ground in
-   several row ranges (below its nearest wall, above a guard rail lower than the eye, between two walls),
-   so the ground columns of each row are kept as bit masks of even and odd columns (L, R: pairs 0..31 in
-   word 0, 32..59 in word 1), flipped where a range starts or stops (gtog, filled in draw_wall and here). */
-/* near pair rows: the row below's map point minus row y's (nm_d1), in nm_run's units (texel 16.16 << 3) */
-static inline __attribute__((always_inline)) void nm_row1(const u16 *row, int z, int z1, int du0, int dv0, int ddu, int ddv)
+/* new map: floor-cast row by row into every pixel not covered by a wall. A column can show ground in several row ranges
+   (below its nearest wall, above a guard rail lower than the eye, between two walls), so the ground columns of each row are
+   a bit mask, flipped where a range starts or stops. */
+#ifdef HOST
+/* Rows from gy0 down. Near rows (z < 448) go in pairs that share their samples. A column that is ground in only one row of
+   a pair is drawn in both, then the wall's pixel is put back (keep). */
+static void nm_ground(const NmGround *g)
 {
-    u32 Du = (u32)(((z1 * du0) >> 3) - ((z * du0) >> 3)) << 3, Dv = (u32)(((z1 * dv0) >> 3) - ((z * dv0) >> 3)) << 3;
-    u32 Dsu = (u32)(((z1 * ddu) >> 3) - ((z * ddu) >> 3)) << 3, Dsv = (u32)(((z1 * ddv) >> 3) - ((z * ddv) >> 3)) << 3;
-    u32 i0 = (u32)((unsigned long)row >> 1);
-    nm_d1[0] = Du - i0 * Dsu; nm_d1[1] = Dv - i0 * Dsv; nm_d1[2] = Dsu; nm_d1[3] = Dsv;
+    u32 m[4] = { 0, 0, 0, 0 };                             /* this row's ground columns: bit x & 31 of word x >> 5 */
+    u16 keep[SCR_W * 2];
+    nmr.g = g;
+    for (int y = g->gy0; y < g->bottom; ) {
+        const int z = g->rz[y], pair = z < 448 && y + 1 < SCR_H, lanes = !pair ? z < 640 : z < FRINGE_Z ? 2 : 3;
+        const u32 su = (u32)nm_mul(z, g->ddu), sv = (u32)nm_mul(z, g->ddv), u0 = g->cu + (u32)nm_mul(z, g->du0), v0 = g->cv + (u32)nm_mul(z, g->dv0);
+        const u32 pp = pair ? 0 : (u32)fogpair[z >> 5][0][0] * 0x0101u;
+        u16 *row = g->fb + y * SCR_W;
+        NmSegRun R; R.s = 0;
+        for (int k = 0; k < 4; k++) m[k] ^= gtog[y][k];
+        u32 n[4] = { m[0], m[1], m[2], m[3] };             /* the row below's */
+        nmr.row = row; nmr.z = z;
+        if (pair) {
+            nmr.k = (g->rz[y + 1] - z) * (int)(0xFFFFFFFFu / (u32)z >> 12);
+            for (int k = 0; k < 4; k++) n[k] ^= gtog[y + 1][k];
+        }
+        #define ON(q, x) (((q)[(x) >> 5] >> ((x) & 31)) & 1)
+        for (int x = 0; x < SCR_W; ) {
+            if (!(ON(m, x) | ON(n, x))) { x++; continue; }
+            int e = x;
+            while (e < SCR_W && (ON(m, e) | ON(n, e))) e++;
+            for (int c = x; c < e; c++) { keep[c] = row[c]; if (pair) keep[SCR_W + c] = row[SCR_W + c]; }
+            nm_run(&R, row + x, row + e, u0 + su * (u32)x, v0 + sv * (u32)x, su, sv, pp, pair, lanes);
+            for (int c = x; c < e; c++) { if (!ON(m, c)) row[c] = keep[c]; if (pair && !ON(n, c)) row[SCR_W + c] = keep[SCR_W + c]; }
+            x = e;
+        }
+        #undef ON
+        for (int k = 0; k < 4; k++) m[k] = n[k];
+        y += pair ? 2 : 1;
+    }
 }
-static __attribute__((noinline)) void draw_ground(void)      /* noinline: keep[] only while the ground is drawn */
+#endif
+static __attribute__((noinline)) NM_ROM_THUMB void draw_ground(void)
 {
-    u32 keep[SCR_W];                                           /* the walls' pixels in pairs that are part ground */
     const int c = C->c, s = C->s, gy0 = ytop;                  /* gy0: first row with ground */
-    const int gu0 = C->x << 13, gv0 = C->y << 13;            /* texel 16.16 */
-    const int du0 = (c << 2) + ((s * col_k[0]) >> 14), dv0 = (s << 2) - ((c * col_k[0]) >> 14);   /* units 16.16 per z */
     const int kst = col_k[1] - col_k[0];
-    const int ddu = (s * kst) >> 14, ddv = -((c * kst) >> 14);
+    u32 *gap = 0;
 #ifndef HOST
-    extern int ground_limits(const u8 *, const u8 *, u32 *, int, int);
-    int last = ground_limits(col_ymax, col_gfl, gtog[0], gy0, last_toggle);
+    if (gap_on) { gap = gtog[0]; gap_on = 0; }                /* nm_ground clears it */
 #else
-    int last = last_toggle;
     for (int x = 0; x < SCR_W; x++) {
         int ym = col_ymax[x]-1, gf = col_gfl[x];
         if (gf > SCR_H) gf = SCR_H;
         if (gf < gy0) gf = gy0;
-        if (ym < gf-1 && gf > last) last = gf;
         if (ym < gy0) { if (gf < SCR_H) GTOG(gf, x); }        /* only below the nearest wall */
         else if (ym >= gf - 1) GTOG(gy0, x);                  /* every row from gy0 */
         else { GTOG(gy0, x); GTOG(ym + 1, x); if (gf < SCR_H) GTOG(gf, x); }   /* above a low wall, and below it */
     }
 #endif
-    u32 L0 = 0, L1 = 0, R0 = 0, R1 = 0;
-    #define FULL0 0xFFFFFFFFu
-    #define FULL1 ((1u << (SCR_W / 2 - 32)) - 1)
-    for (int y = gy0; y < ground_bottom; y++) {
-        L0 ^= gtog[y][0]; L1 ^= gtog[y][1]; R0 ^= gtog[y][2]; R1 ^= gtog[y][3];
-        const int z = row_z[y];                       /* hill_prep */
-        int gu = gu0 + ((z * du0) >> 3), gv = gv0 + ((z * dv0) >> 3);
-        const int su = (z * ddu) >> 3, sv = (z * ddv) >> 3;
-        const int lanes = z < 640;
-        u16 *row = FB + y * SCR_W;
-        if (z < 448 && y + 1 < SCR_H) {        /* near rows: one sample per column, shared by two rows */
-            const int y1 = y + 1;
-            nm_row1(row, z, row_z[y1], du0, dv0, ddu, ddv);
-            u32 *r0 = (u32 *)row;
-            const u32 nL0 = L0 ^ gtog[y1][0], nL1 = L1 ^ gtog[y1][1], nR0 = R0 ^ gtog[y1][2], nR1 = R1 ^ gtog[y1][3];
-            const u32 f0 = L0 & R0 & nL0 & nR0, f1 = L1 & R1 & nL1 & nR1;   /* all four pixels of the pair are ground */
-            if (f0 == FULL0 && f1 == FULL1) {
-                gen_span2(r0, SCR_W / 2, gu, gv, su, sv, z);
-                /* Once past the final wall edge, all remaining near
-                   pairs share this full-width mask, even on hills. */
-                if (y+1 >= last) {
-                    while (y+2 < ground_bottom && y+3 < SCR_H && row_z[y+2] < 448) {
-                        y += 2;
-                        int d = row_z[y];
-                        nm_row1(FB + y*SCR_W, d, row_z[y+1], du0, dv0, ddu, ddv);
-                        gen_span2((u32 *)(FB + y*SCR_W), SCR_W/2,
-                                  gu0 + ((d*du0)>>3), gv0 + ((d*dv0)>>3),
-                                  (d*ddu)>>3, (d*ddv)>>3, d);
-                    }
-                }
-            }
-            else {
-                /* Pairs that are ground in only some of their four pixels: the row loop draws across them,
-                   then the walls' pixels are put back. */
-                const u32 a[2] = { L0 | R0 | nL0 | nR0, L1 | R1 | nL1 | nR1 }, part[2] = { a[0] & ~f0, a[1] & ~f1 };
-                u32 *k = keep;
-                for (int wd = 0; wd < 2; wd++)
-                    for (u32 w = part[wd]; w; w &= w - 1, k += 2) {
-                        const u32 *r = r0 + (wd << 5) + ctz32(w & -w);
-                        k[0] = r[0]; k[1] = r[SCR_W / 2];
-                    }
-                u32 w1x = a[1];                            /* word 1, less any run carried over from word 0 */
-                for (int wd = 0; wd < 2; wd++) {
-                    u32 w = wd ? w1x : a[0];
-                    while (w) {
-                        u32 lb = w & -w, t = w | (lb - 1), nb = (t + 1) & ~t;
-                        int i = (wd << 5) + ctz32(lb), j = nb ? (wd << 5) + ctz32(nb) : (wd << 5) + 32;
-                        if (!wd && !nb && (w1x & 1)) {     /* the run goes on past pair 31: one span */
-                            u32 t1 = w1x, nb1 = (t1 + 1) & ~t1;
-                            j = nb1 ? 32 + ctz32(nb1) : 64;
-                            w1x &= ~(nb1 - 1);
-                        }
-                        gen_span2(r0 + i, j - i, gu + su * 2 * i, gv + sv * 2 * i, su, sv, z);
-                        w &= ~(nb - lb);
-                    }
-                }
-                k = keep;
-                for (int wd = 0; wd < 2; wd++) {
-                    const u32 la = wd ? L1 : L0, ra = wd ? R1 : R0, lb_ = wd ? nL1 : nL0, rb = wd ? nR1 : nR0;
-                    for (u32 w = part[wd]; w; w &= w - 1, k += 2) {
-                        const u32 bit = w & -w, t = k[0], b = k[1];
-                        u16 *q0 = (u16 *)(r0 + (wd << 5) + ctz32(bit)), *q1 = q0 + SCR_W;
-                        if (!(la & bit)) q0[0] = (u16)t;
-                        if (!(ra & bit)) q0[1] = (u16)(t >> 16);
-                        if (!(lb_ & bit)) q1[0] = (u16)b;
-                        if (!(rb & bit)) q1[1] = (u16)(b >> 16);
-                    }
-                }
-            }
-            L0 = nL0; L1 = nL1; R0 = nR0; R1 = nR1;
-            y++;
-            continue;
-        }
-        const int fe = fogpair[z >> 5][0][y & 1], fo = fogpair[z >> 5][1][y & 1];
-        /* A final unpaired row uses the ordinary span path too. This avoids
-           setting up the road segment individually for every pair. */
-        const u32 f0 = L0 & R0, f1 = L1 & R1;
-        if (f0 == FULL0 && f1 == FULL1) { gen_span(row, 0, SCR_W, gu, gv, su, sv, fe, fo, lanes); continue; }
-        const u32 a0 = L0 | R0, a1 = L1 | R1;
-        u32 rest = a1, *k = keep;
-        for (int wd = 0; wd < 2; wd++)     /* only one column of the pair shows ground */
-            for (u32 w = wd ? a1 & ~f1 : a0 & ~f0; w; w &= w - 1) {
-                const u32 bit = w & -w;
-                *k++ = row[2 * ((wd << 5) + ctz32(bit)) + (((wd ? L1 : L0) & bit) != 0)];
-            }
-        for (int wd = 0; wd < 2; wd++) {
-            u32 w = wd ? rest : a0;
-            while (w) {                        /* runs of pairs with ground */
-                u32 lb = w & -w, t = w | (lb - 1), nb = (t + 1) & ~t;
-                int i = (wd << 5) + ctz32(lb), j = nb ? (wd << 5) + ctz32(nb) : (wd << 5) + 32;
-                /* Carry a continuous road across the 32-bit mask boundary. */
-                if (!wd && !nb && (rest & 1)) {
-                    u32 stop = (rest + 1) & ~rest;
-                    j = 32 + ctz32(stop);
-                    rest &= ~(stop-1);
-                }
-                gen_span(row, 2 * i, 2 * j, gu + su * 2 * i, gv + sv * 2 * i, su, sv, fe, fo, lanes);
-                w &= ~(nb - lb);
-            }
-        }
-        k = keep;
-        for (int wd = 0; wd < 2; wd++)
-            for (u32 w = wd ? a1 & ~f1 : a0 & ~f0; w; w &= w - 1) {
-                const u32 bit = w & -w;
-                row[2 * ((wd << 5) + ctz32(bit)) + (((wd ? L1 : L0) & bit) != 0)] = (u16)*k++;
-            }
-    }
-    #undef FULL0
-    #undef FULL1
+    /* units 16.16 per unit of depth: at column 0, and per column */
+    const NmGround g = { (u32)C->x << 16, (u32)C->y << 16, (c << 2) + ((s * col_k[0]) >> 14), (s << 2) - ((c * col_k[0]) >> 14), (s * kst) >> 14, -((c * kst) >> 14),
+                         col_ymax, gy0, ground_bottom, FB, row_z, gap };
+    nm_ground(&g);
 }
 #else
 /* flat ground, floor-cast row by row into every pixel that is not covered by a wall */
@@ -2745,9 +2597,9 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
 static __attribute__((noinline)) void prepare_columns(void)
 {
 #if defined(NEWMAP) && !defined(HOST)
-    extern void reset_columns(u8 *, u32 *, u8 *, u32 *, int);
+    extern void reset_columns(u8 *, u32 *, u8 *);
     _Static_assert(SCR_W == 120 && SCR_H == 160, "reset_columns dimensions");
-    reset_columns(col_ymax,col_wiz,col_gfl,gtog[ytop],SCR_H+1-ytop);
+    reset_columns(col_ymax,col_wiz,col_gfl);
 
 #else
     /* Clear both columns of a pair with one aligned word store. */
@@ -2770,7 +2622,6 @@ static __attribute__((noinline)) void prepare_columns(void)
 #endif
 #endif
 #ifdef NEWMAP
-    last_toggle = ytop;
     visible_count = bld_list();
 #endif
 }

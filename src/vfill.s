@@ -964,15 +964,7 @@ reset_columns:
 1:  stmia   r1!, {r4-r11}
     subs    r12, r12, #1
     bne     1b
-    mov     r1, r3
-    ldr     r3, [sp, #36]
-    movs    r3, r3, lsr #1
-    stmiacs r1!, {r4-r7}
-    beq     3f
-2:  stmia   r1!, {r4-r11}
-    subs    r3, r3, #1
-    bne     2b
-3:  ldr     r4, =0xa0a0a0a0
+    ldr     r4, =0xa0a0a0a0
     mov     r5, r4
     mvn     r8, #0
     mov     r9, r8
@@ -1449,53 +1441,3 @@ quad_base:
     .ltorg
 .endif
 
-.ifdef NEWMAP
-    .arm
-    .align 2
-    .global ground_limits
-@ Convert column limits to toggles, using exclusive rows throughout.
-@ In each mask word the two bits of a pair are eight bytes apart.
-ground_limits:
-    push    {r4-r10,lr}
-    ldr     r4, [sp,#32]
-    mov     r5, #1
-    add     r6, r0, #120
-1:  ldrb    r7, [r0], #1
-    ldrb    r8, [r1], #1
-    cmp     r8, #160
-    movhi   r8, #160
-    cmp     r8, r3
-    movlt   r8, r3
-    cmp     r7, r3
-    bhi     2f
-    cmp     r8, r4
-    movgt   r4, r8
-    cmp     r8, #160
-    beq     3f
-4:  ldr     r9, [r2,r8,lsl #4]
-    eor     r9, r9, r5
-    str     r9, [r2,r8,lsl #4]
-3:  tst     r0, #1
-    addne   r2, r2, #8
-    subeq   r2, r2, #8
-    moveq   r5, r5, ror #31
-    cmpeq   r5, #1
-    addeq   r2, r2, #4
-    cmp     r0, r6
-    bne     1b
-    mov     r0, r4
-    pop     {r4-r10,pc}
-2:  ldr     r9, [r2,r3,lsl #4]
-    eor     r9, r9, r5
-    str     r9, [r2,r3,lsl #4]
-    cmp     r7, r8
-    bhs     3b
-    ldr     r9, [r2,r7,lsl #4]
-    eor     r9, r9, r5
-    str     r9, [r2,r7,lsl #4]
-    cmp     r8, r4
-    movgt   r4, r8
-    cmp     r8, #160
-    bne     4b
-    b       3b
-.endif

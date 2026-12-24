@@ -5,13 +5,14 @@
    Each copy only covers NM_ZR (1/8 m) either side of the centre line, as far as a segment's cells reach.
      cc -DHOST -DNEWMAP -Isrc -o build/make_zones tools/make_zones.c
      build/make_zones build/newmap/newmap.bin build/newmap/zones.bin
-   zones.bin: u32 [4] per variant = byte offsets of the middle of the far, mid, near and near + fringe tables
-   (row NM_N_ZVAR + 1 + class: the class without shadow), then the tables. */
+   zones.bin: u32 [4] per variant = the middle of the far, mid, near and near + fringe tables, in bytes from this row of
+   offsets (row NM_N_ZVAR + 1 + class: the class without shadow), then the tables. */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "engine.h"
 #include "newmap.h"
+#define MAKE_ZONES
 #include "nmzones.h"
 
 static u8 zs[2][5][512], det[5][2048], detf[5][2048], pal8[16], shadow[256];
@@ -48,8 +49,9 @@ int main(int argc, char **argv)
     static u8 blob[NM_BLOB_SIZE];
     if (fread(blob, 1, NM_BLOB_SIZE, f) != NM_BLOB_SIZE) { fprintf(stderr, "%s: wrong size\n", argv[1]); return 1; }
     fclose(f);
-    nm_zone_build(zs, detf, pal8, shadow, 1);
-    nm_zone_build(zs, det, pal8, shadow, 0);
+    nm_pal_build(pal8, shadow);
+    nm_zone_build(zs, detf, 1);
+    nm_zone_build(zs, det, 0);
     static const int zr[5] = NM_ZR;
     int nv = NM_N_ZVAR;
     const u8 *zv = blob + NM_OFF_ZVAR;
@@ -58,7 +60,7 @@ int main(int argc, char **argv)
     u32 *idx = (u32 *)out;
     pos = hdr;
     memset(used, 1, hdr);
-    /* rows nv + 1 + class: the unshaded near tables (their far and mid tables stay in EWRAM) */
+    /* rows nv + 1 + class: the unshaded tables */
     for (int v = 1; v <= nv + 5; v++) {
         int un = v > nv, c = un ? v - nv - 1 : zv[(v - 1) * 4], lo = un ? 0 : (s8)zv[(v - 1) * 4 + 1], hi = un ? 0 : (s8)zv[(v - 1) * 4 + 2];
         int r8 = zr[c];                            /* half size in 1/8 m bins */
@@ -91,7 +93,7 @@ int main(int argc, char **argv)
                 u8 *id = tab + 1024;
                 for (int i = 1; i < 2 * half; i++) id[i] = id[i - 1] + (tab[i] != tab[i - 1]);
             }
-            idx[v * 4 + ln] = place(2 * half, ln >= 2) + half;
+            idx[v * 4 + ln] = place(2 * half, ln >= 2) + half - v * 16;
         }
     }
     FILE *o = fopen(argv[2], "wb");
