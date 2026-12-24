@@ -1,4 +1,7 @@
 /* Collision queries. ARM code in IWRAM (called many times per frame). */
+#ifndef HOST      /* newmap.h comes in through ground.h: this has to stand before the includes */
+#define NM_CODE __attribute__((section(".romcode"), target("thumb")))
+#endif
 #include "engine.h"
 #include "world.h"
 #include "ground.h"

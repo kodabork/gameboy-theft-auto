@@ -100,8 +100,8 @@ static int text_width(const char *s, int scale) { int n = 0; while (*s++) n++; r
 
 #ifndef HOST
 /* On hardware, small text (scale 1-2) goes out as 8x8 OBJ glyphs: free for the CPU. */
-EWRAM_BSS TxtObj g_txt[MAX_TXT]; int g_ntxt;
-static void text(int x, int y, const char *s, int col, int scale);
+EWRAM_BSS TxtObj g_txt[MAX_TXT]; int g_ntxt; EWRAM_BSS int g_icon;
+FAST_CODE(2) static void text(int x, int y, const char *s, int col, int scale);
 static void text_fb(int x, int y, const char *s, int col, int scale);
 static void text(int x, int y, const char *s, int col, int scale)
 {
@@ -160,7 +160,7 @@ static void spr(int x, int y, int tile, int shape)
     if (g_ntxt >= MAX_TXT) return;
     TxtObj *o = &g_txt[g_ntxt++];
     static const u32 sh[3] = { 0, 0x8000, 0x80004000u };    /* 8x8, 8x16, 32x16 */
-    o->a01 = ((u32)(y & 255) | (u32)(x & 511) << 16) | sh[shape]; o->a2 = (u32)(672 + tile) | 6u << 12;
+    o->a01 = ((u32)(y & 255) | (u32)(x & 511) << 16) | sh[shape]; o->a2 = (u32)(672 + tile) + (6u << 12);
 #else
     static const u8 map16[16] = { 0, 254, 255, 254, 254, 255, 253, 255, 253, 255, 252, 252, 252, 254, 255, 255 };   /* PC preview: nearest HUD colours */
     int tw = shape == 2 ? 4 : 1, th = shape == 0 ? 1 : 2;
@@ -173,14 +173,18 @@ static void spr(int x, int y, int tile, int shape)
     }
 #endif
 }
-static int big_num(int xr, int y, const char *s, int green)       /* big outlined digits, right-aligned at xr */
+FAST_CODE(1) static int big_num(int xr, int y, const char *s, int green)       /* big outlined digits, right-aligned at xr */
 {
     int n = 0; while (s[n]) n++;
     int x = xr - n * 7;
     for (int i = 0; i < n; i++) {
         char ch = s[i]; int g = ch == '$' ? 10 : ch == ':' ? 11 : ch - '0';
         if (g < 0 || g > 11) continue;
+#ifdef HOST
         spr(x + i * 7, y, (green ? HA_BIGG : HA_BIGW) + g * 2, 1);
+#else
+        spr(x + i * 7, y, (green ? 1 << 12 : 0) + HA_BIGW + g * 2, 1);      /* green: the next palette bank */
+#endif
     }
     return x;
 }
@@ -995,7 +999,11 @@ void hud_draw(u16 *fb)
             for (int i = 0; i < 5; i++) spr(XR - 8 - (4 - i) * 11, y + 1, i < g_hud.wanted ? HA_STAR_ON : HA_STAR_OFF, 0);
         if (g_hud.weapon >= 0 && g_hud.car_hp < 0) {    /* on foot: the weapon, left of the clock; its ammo left of the money */
             int ix = XR - 7 * 5 - 4 - 32;                /* just left of the clock */
+#ifdef HOST
             spr(ix, 1, HA_ICON + g_hud.weapon * 8, 2);
+#else
+            spr(ix, 1, HA_ICON, 2); g_icon = g_hud.weapon;   /* one icon is in VRAM at a time (gba_main.c text_objs) */
+#endif
             if (g_hud.weapon > 0) { fmt_int(buf, g_hud.ammo); text(XL - 3 - text_width(buf, 1), 20, buf, COL_WHITE, 1); }   /* left of the money */
         }
     }

@@ -214,13 +214,20 @@ static void make_tiles(void)
     static const u16 tcol[4] = { 0x7FFF, 0x03FF, 0x10DF, 0x0000 };
     for (int b = 0; b < 4; b++) { PAL_OBJ[(2 + b) * 16 + 1] = tcol[b]; PAL_OBJ[(2 + b) * 16 + 2] = 0x0421; }
     OAM[3] = 128; OAM[7] = 0; OAM[11] = 0; OAM[15] = 128;      /* affine 0: 2x */
-    /* HUD art (big digits, weapon icons, stars): tiles 160.. (OBJ tile 672..), palette bank 6 */
-    for (int t = 0; t < HUD_ART_NTILES; t++) for (int y = 0; y < 8; y++) OBJ_TILES[(160 + t) * 8 + y] = hud_art_tiles[t][y];
+    /* HUD art (big digits, stars, heart; weapon icons in text_objs): tiles 160.. (OBJ tile 672..), palette bank 6 */
+    for (int t = 0; t < HA_ICON; t++) for (int y = 0; y < 8; y++) OBJ_TILES[(160 + t) * 8 + y] = hud_art_tiles[t][y];
     for (int i = 0; i < 16; i++) PAL_OBJ[6 * 16 + i] = hud_art_pal[i];
+    PAL_OBJ[7 * 16 + 1] = hud_art_pal[6]; PAL_OBJ[7 * 16 + 2] = hud_art_pal[2]; PAL_OBJ[7 * 16 + 3] = hud_art_pal[7];   /* the big digits in green */
 }
 
 static void text_objs(void)
 {
+    /* The weapon icon: the 8 tiles after the other HUD art hold the one in use, the rest of that room is code (v3.5) */
+    EWRAM_BSS static int icon;                       /* shown + 1 */
+    if (icon != g_icon + 1) {
+        icon = g_icon + 1;
+        for (int i = 0; i < 64; i++) OBJ_TILES[(160 + HA_ICON) * 8 + i] = hud_art_tiles[HA_ICON + g_icon * 8][i];
+    }
     /* All unused objects start hidden. Retire only last frame's surplus. */
     static int last_count;
     int n = g_ntxt, limit = n > last_count ? n : last_count;
@@ -408,7 +415,7 @@ __attribute__((section(".romcode"), noinline)) static void ewram_fast(void)
 /* Copy executable Thumb code only during forced blank. No byte writes to
    video memory. The linker bounds each section to its unused interval. */
 _Static_assert(SCR_W * SCR_H * sizeof(u16) == 0x9600, "Mode 4 page size");
-_Static_assert(160 + HUD_ART_NTILES <= 260, "HUD overlaps fast code");
+_Static_assert(160 + HA_ICON + 8 == 195, "GAP2 (gba.ld) starts right after the weapon icon");
 #define PORTRAIT_TILES 0
 static void load_fast_code(void)
 {

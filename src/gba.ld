@@ -7,10 +7,10 @@ MEMORY {
        Keep direct VRAM calls within each bank. mGBA 0.10.5 caches
        the instruction bank until execution leaves VRAM. GAP0 holds
        independent routines, GAP1 and GAP2 share the upper bank.
-       OBJ tiles 260..383 are between the HUD art and portraits. */
+       OBJ tiles 195..383 are between the HUD art and portraits. */
     GAP0 (rx) : ORIGIN = 0x06009600, LENGTH = 0xA00
     GAP1 (rx) : ORIGIN = 0x06013600, LENGTH = 0xA00
-    GAP2 (rx) : ORIGIN = 0x06016080, LENGTH = 0xF80
+    GAP2 (rx) : ORIGIN = 0x06015860, LENGTH = 0x17A0
     /* OBJ tiles 384..511 were the 64x64 portrait. Portraits are off
        (hud.c SHOW_PORTRAITS 0), so this is code too: GAP3. */
     GAP3 (rx) : ORIGIN = 0x06017000, LENGTH = 0x1000

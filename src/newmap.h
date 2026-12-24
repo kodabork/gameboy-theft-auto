@@ -93,7 +93,10 @@ void nm_init(void);
 static inline const NmChunk *nm_chunk(int x, int y) { return &nm_crec[nm_ctab[(y >> 10) * NM_NC + (x >> 10)]]; }
 /* A negative result is the complement of a segment index. This keeps
    all roads below NM_JUNCTION and all background surface codes unchanged. */
-static inline int nm_cell(int x, int y)
+#ifndef NM_CODE
+#define NM_CODE            /* render.c and collide.c put these two in ROM: only their ROM and VRAM code asks (v3.5) */
+#endif
+static inline NM_CODE int nm_cell(int x, int y)
 {
     if ((unsigned)x >= NM_UNITS || (unsigned)y >= NM_UNITS) return NM_WATER;
     int tile = nm_index[(y >> 7) * (NM_NC * 8) + (x >> 7)];
@@ -111,7 +114,7 @@ static inline __attribute__((always_inline)) int nm_cell_pal(int x, int y)
     int word = nm_tiles[tile * 16 + ((y >> 5) & 3) * 4 + ((x >> 5) & 3)];
     return word < 0x8000 ? -1 : word & 255;
 }
-static inline const NmSeg *nm_seg_of(int cell)
+static inline NM_CODE const NmSeg *nm_seg_of(int cell)
 {
     return &nm_segs[~cell];
 }

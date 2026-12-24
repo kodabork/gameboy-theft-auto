@@ -344,6 +344,13 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v3.5
+More speed from places that had not been looked at before, same picture.
+- **Buildings hidden behind nearer ones are skipped much earlier.** On a normal street about four out of five nearby buildings can't be seen at all, and each used to cost nearly as much preparation as a visible one.
+- **Code runs from spare video memory.** All weapon icons and a second, green set of digits sat there all the time. Now only the icon you see is kept, and the digits are recoloured by the hardware. The code that places cars, people and props on the screen moved into that room, where it runs about 1.6 times as fast.
+- **More free working memory** than v3.4, which makes long sessions safer.
+- In emulator tests over 6 random drives: normal driving 27.8 -> 28.1 fps, five-star chases 24.6 -> 25.0 fps.
+
 ## What's new in v3.4
 More speed, same picture.
 - **Cars, people and street props are drawn with less preparation** per column of the screen.

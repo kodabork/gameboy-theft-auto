@@ -488,6 +488,19 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
 - Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
 
+## Speed (v3.5, owner: "Could the underlying engine have optimizations we haven't investigated yet?")
+- Seeds 1-6, v3.4 -> v3.5: 27.78 -> 28.14 fps, busy cycles 574.8k -> 565.9k, 558 -> 534 rhythm breaks; five-star chase 24.62 -> 25.01 fps, 668.2k -> 657.6k, 955 -> 950 breaks.
+- **`next_open`** (vfill.s, called by `draw_buildings`, flat views only, not in the PC build): walks the near-to-far building list and passes over buildings whose box is surely behind nearer walls. 31 of about 38 a frame. `visk` ends with ~0. Its arguments and the `NmBld` layout are pinned by `_Static_assert`s. `quad_base` has loops instead of unrolled code.
+- **GAP2 starts at 0x06015860** (was 0x06016080): OBJ tiles 160..186 hold digits, stars and heart, 187..194 the weapon icon in use (`g_icon`, uploaded in `text_objs`). `HA_ICON` must stay behind the other art in make_hudart.py. The green digits are the white ones in palette bank 7 (`HA_BIGG` is for the PC build only; make_hudart.py checks that the colours still map).
+- In that room: `scene_cars` and `scene_peds` (split off `game_build_scene`), `push_furn`, `text`, `point_vs_car`; `big_num` in GAP1. `car_lights` and `car_beacon` are in ROM.
+- `NM_CODE`: `nm_cell` and `nm_seg_of` had an ARM copy each in render.o and collide.o in IWRAM, though only ROM and VRAM code calls them: 496 bytes freed. `__bss_end` 0x7538 (v3.4 0x7694).
+- **What a steady 30 still needs** (simulated from per-frame work lists): 2% less work is about +0.3 fps normal and +0.55 in a five-star chase; 10% less gives 29.6 / 28.3, 15% less 29.8 / 29.3. Even perfect triple buffering would add only 0.2 to 0.3 fps (up to 0.8 in chases), so better use of waiting time is not the way: only less work is.
+- **Looked at and left:**
+  - A radar turned by the hardware (affine OBJ): the north-up disc would have to be redrawn every 3rd frame or so while driving, which eats the saving, and turning it samples it twice (rougher roads).
+  - The player's car as a hardware sprite: it is under 1% of a frame.
+  - Two wall columns at once, IWRAM overlays (at most 1.4%, risky), small EWRAM tables into IWRAM (`car_xy`, `clear_sky`, `mixbuf`: about 0.1% together; the stack margin is worth more).
+- Memory waits are about 121k of 566k cycles a frame: wall textures 32k, ground tables 15k, map 9k, sprites 7k, `cars` 7k, `peds` 5k.
+
 ## Speed (v3.4, owner: "Keep working at it")
 - 18 seeded drives (seeds 1-18), v3.3 -> v3.4: normal 27.82 -> 27.95 fps, 2227 -> 1734 rhythm breaks; five-star chase 24.38 -> 24.49 fps, 3329 -> 2832. Busy cycles at the old rhythm constants, seeds 1-6: 579.1k -> 572.9k and 674.3k -> 663.7k.
 - `PACE_EASY` 140 (was 90). With 90 the same code gave 28.1 / 24.7 fps but 10% more breaks in chases than v3.3; 115: 28.05 / 24.59 fps, 1810 / 3086 breaks. Also tried: `PACE_CALM` 30, `PACE_ROOM` 20 (less effect).

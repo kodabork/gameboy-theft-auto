@@ -5,6 +5,9 @@
      uses the street tile texture; outside, the island material map (coast road, beach, sea).
    - Fog: 4 palette levels blended with a 2x2 ordered dither (looks like 16).
    - Cars, people, trees, lamps: pre-rendered sprites, scaled, occluded by walls. */
+#ifndef HOST      /* newmap.h comes in through ground.h: this has to stand before the includes */
+#define NM_CODE __attribute__((section(".romcode"), target("thumb")))
+#endif
 #include <stddef.h>
 #ifdef HOST
 #include <stdio.h>
@@ -610,7 +613,7 @@ EWRAM_BSS static SortEnt vis[MAX_BUILDINGS];
 #ifdef NEWMAP
 static int bld_reach = 1 << 14;            /* the largest chunk_reach (kept for reference) */
 EWRAM_BSS static u16 chunk_reach[NM_NC * NM_NC];   /* per chunk: its buildings all lie within this of its centre */
-EWRAM_BSS static u32 visk[MAX_BUILDINGS+1];   /* the buildings in view: distance << 20 | index, ascending */
+EWRAM_BSS static u32 visk[MAX_BUILDINGS+2];   /* the buildings in view: distance << 20 | index, ascending */
 _Static_assert(FARZ < 4096, "visk keys");   /* how far any building reaches from its chunk's centre (+ margin), set in render_init */
 /* new map: convex quads from ROM, near to far; a face is drawn when the camera is on its outer side */
 /* the buildings in view, near to far, into vis */
@@ -748,9 +751,21 @@ static __attribute__((noinline)) void draw_buildings(void)
 {
     const int cx = C->x, cy = C->y;
     int nv = visible_count;
-    {   const u32 *vs = visk+1;
-    for (int k = 0; k < nv; k++) {
-        int bi = (int)(vs[k] & 0xFFFFF);
+#ifndef HOST
+    /* what next_open (vfill.s) needs, in this order */
+    struct OpenArgs { int cx2, cy2, c, s, ac, as; const u8 *boxes; int dh; const u8 *top; } a = {
+        2 * cx, 2 * cy, C->c, C->s, __builtin_abs(C->c), __builtin_abs(C->s), (const u8 *)nm_blds + 16, href - C->h, col_ymax };
+    _Static_assert(sizeof(NmBld) == 56 && __builtin_offsetof(NmBld, x0) == 16 && __builtin_offsetof(NmBld, h) == 48, "next_open");
+    extern const u32 *next_open(const u32 *, const struct OpenArgs *);
+    visk[nv + 1] = ~0u;
+#endif
+    {
+    for (const u32 *v = visk + 1; ; v++) {
+#ifndef HOST
+        if (!hills_frame) v = next_open(v, &a);
+#endif
+        if (v > visk + nv) break;
+        int bi = (int)(*v & 0xFFFFF);
         const NmBld *b = &nm_blds[bi];
         int qx[4], qz[4];                                /* the corners in camera space (the faces' end points) */
 #ifdef HOST

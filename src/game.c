@@ -1340,7 +1340,7 @@ FAST_CODE(1) static void car_car_collisions(void)
 }
 
 /* is point (x,y) inside car c grown by 'pad'? returns push-out direction + car speed */
-static int point_vs_car(const Car *c, int x, int y, int pad, int *ox, int *oy)
+FAST_CODE(2) static int point_vs_car(const Car *c, int x, int y, int pad, int *ox, int *oy)
 {
     int hl, hw; dims_of(c->model, &hl, &hw);
     hl += pad; hw += pad;
@@ -5454,24 +5454,26 @@ EWRAM_BSS static int car_distance[MAX_CARS];
 #endif
 static VIEW_CODE void nearby_lists(int pbx, int pby)
 {
-    n_near = 0;
-    for (int i = 0; i < ncars; i++)
-        if (cars[i].active) {
-            int dx = __builtin_abs((cars[i].x >> 8)-pbx), dy = __builtin_abs((cars[i].y >> 8)-pby);
-            int d = dx > dy ? dx + (dy>>1) : dy + (dx>>1);
-            car_distance[i] = d;
-            if (d < M(70)) near_cars[n_near++] = (u8)i;
-        }
-    n_ped_near = 0;
-    for (int i = 0; i < MAX_PEDS; i++) {
-        Ped *p = &peds[i];
-        if (!p->active) continue;
-        int x = p->x >> 8, y = p->y >> 8;
-        int dx = __builtin_abs(x-pbx), dy = __builtin_abs(y-pby);
+    int n = 0, *dist = car_distance;
+    const Car *c = cars;
+    for (int i = 0; i < ncars; i++, c++, dist++) {
+        if (!c->active) continue;
+        int dx = __builtin_abs((c->x >> 8)-pbx), dy = __builtin_abs((c->y >> 8)-pby);
         int d = dx > dy ? dx + (dy>>1) : dy + (dx>>1);
-        if (d < M(80) && !p->down)
-            ped_near[n_ped_near++] = (NearbyPed){x, y, p};
+        *dist = d;
+        if (d < M(70)) near_cars[n++] = (u8)i;
     }
+    n_near = n;
+    NearbyPed *near = ped_near;
+    for (Ped *p = peds; p < peds + MAX_PEDS; p++) {
+        int x = p->x >> 8, dx = __builtin_abs(x-pbx);
+        if (dx >= M(80)) continue;
+        int y = p->y >> 8, dy = __builtin_abs(y-pby);
+        int d = dx > dy ? dx + (dy>>1) : dy + (dx>>1);
+        if (d >= M(80) || !p->active || p->down) continue;
+        near->x = x; near->y = y; near->ped = p; near++;
+    }
+    n_ped_near = near - ped_near;
 }
 
 /* every car's driving for this frame (the car loop of game_update): Thumb in VRAM */
@@ -5859,16 +5861,18 @@ static VIEW_CODE int next_actor(int first, int end, int walking, VisibleActor *o
 {
     const Camera *cam = cm;
     const int limit = view_lim;
-    for (int i = first; i < end; i++) {
-        int x, y;
-        if (walking) {
-            if (!peds[i].active) continue;
-            x = peds[i].x >> 8; y = peds[i].y >> 8;
-        } else {
-            if (!cars[i].active) continue;
-            x = cars[i].x >> 8; y = cars[i].y >> 8;
-        }
-        int dx = x - cam->x, dy = y - cam->y;
+    /* The place first, then whether anyone is there: most of the 90 slots end at the first or second test, and
+       each read of these big records waits for the slow memory (v3.5). */
+    _Static_assert(__builtin_offsetof(Ped, x) == 0 && __builtin_offsetof(Ped, y) == 4 &&
+                   __builtin_offsetof(Car, x) == 0 && __builtin_offsetof(Car, y) == 4, "next_actor");
+    const int size = walking ? sizeof(Ped) : sizeof(Car), on = walking ? __builtin_offsetof(Ped, active) : __builtin_offsetof(Car, active);
+    const u8 *p = (walking ? (const u8 *)peds : (const u8 *)cars) + first * size;
+    const int cx = cam->x, cy = cam->y;
+    for (int i = first; i < end; i++, p += size) {
+        int x = ((const int *)p)[0] >> 8, dx = x - cx;
+        if ((unsigned)dx + (unsigned)limit > 2u * limit) continue;
+        int y = ((const int *)p)[1] >> 8, dy = y - cy;
+        if ((unsigned)dy + (unsigned)limit > 2u * limit || !p[on]) continue;
         int d = visible_distance(cam, dx, dy, limit);
         if (d >= 0) {
             out->view = iatan2(dy, dx);
@@ -6022,7 +6026,7 @@ static VIEW_CODE int gather_props(int kind, int first, int end, int n)
     return n;
 }
 
-static __attribute__((noinline)) void push_furn(int i, int d)
+FAST_CODE(2) static void push_furn(int i, int d)
 {
     const NmLamp *f = &nm_furn[i];
 #ifdef NOKIND
@@ -6384,6 +6388,124 @@ static __attribute__((noinline)) int cam_can_back(int tx, int ty, int c, int s, 
 }
 #endif
 
+static __attribute__((noinline)) void car_lights(int i, int x, int y, int dd, int view, int rel, int lights, int brk)
+{
+    /* after dark: headlight dots when the car faces the camera, red tail lights when it faces away;
+       brake lights (bigger, any time of day) while the car brakes or waits in traffic */
+    /* the sprite only has 64 (near) or 32 (far) headings: snap the lamps to the heading it shows,
+       or they slide round the body between steps */
+    int sh = elev_level(dd) < 2 ? 6 : 7, relq = (((rel + (1 << (sh - 1))) >> sh) << sh) & 4095;
+    int cr = icos(relq);
+    if (iabs(cr) > 4096 && (lights || cr > 0)) {
+        int hl, hw; dims_of(cars[i].model, &hl, &hw);
+        int a = (view + relq) & 4095, fx = icos(a), fy = isin(a);
+        int back = cr > 0, fwd = back ? -(hl - M(0.2)) : hl - M(0.2);   /* on the lamp, not the bumper tip */
+        int set = car_set_of(cars[i].model);
+        const u8 *lp = car_lamps[set < 0 ? 0 : set];          /* each model's real lamp positions */
+        int lat = back ? lp[3] : lp[2];
+        int cx = x + ((fx * fwd) >> 14), cy = y + ((fy * fwd) >> 14);
+        int lx = (-fy * lat) >> 14, ly = (fx * lat) >> 14;
+        int f = SPR_LIGHT + (back ? (brk ? 3 : 1) : 0), hgt = back ? lp[1] : lp[0];
+        /* the car sprite is drawn at the depth of its centre, so put each dot at that depth too and
+           turn its depth offset into height, as the pre-rendered view (elevation e) does */
+        static const s16 sin_e[4] = { 4516, 3126, 1997, 1143 };
+        int se = sin_e[elev_level(dd)];
+        for (int k = 0; k < 2; k++, lx = -lx, ly = -ly) {
+            /* seen at an angle, the lamp on the far side is behind the car's own nose (or tail):
+               drawn, it floated beside the body */
+            if (iabs(cr) < 12500 && ((lx * cm->c + ly * cm->s) >> 14) > 0) continue;
+            int ox = cx + lx - x, oy = cy + ly - y;
+            int dz = ((ox * cm->c + oy * cm->s) >> 14) + 8;          /* in front of the car sprite (at +2 one dot of a pair could sort behind it) */
+            push_h(cx + lx - ((dz * cm->c) >> 14), cy + ly - ((dz * cm->s) >> 14), f, hgt + ((dz * se) >> 14));
+        }
+    }
+}
+static __attribute__((noinline)) void car_beacon(int i, int x, int y, int dd)
+{
+    /* v2.27: a light bar: red on the left of the roof, then blue on the right (each at the car's own depth, as the lamps above) */
+    static const s16 sin_b[4] = { 4516, 3126, 1997, 1143 };
+    int set = car_set_of(cars[i].model), blue = (frame_no >> 2) & 1, side = blue ? M(0.35) : -M(0.35);
+    int ch = icos(cars[i].head >> 8), sh = isin(cars[i].head >> 8);
+    int ox = (sh * side - ch * M(0.3)) >> 14, oy = (-ch * side - sh * M(0.3)) >> 14;     /* right of (c, s) is (s, -c); the painted bar is 0.3 m behind the middle */
+    int dz = ((ox * cm->c + oy * cm->s) >> 14) + 8;
+    push_h(x + ox - ((dz * cm->c) >> 14), y + oy - ((dz * cm->s) >> 14), SPR_LIGHT + 4 + blue,
+           car_lamps[set < 0 ? 0 : set][4] - 3 + ((dz * sin_b[elev_level(dd)]) >> 14));
+}
+/* The cars and people in view, for game_build_scene: Thumb in VRAM (v3.5; the room came from the weapon icons) */
+EWRAM_BSS static u8 smoking[MAX_CARS];
+FAST_CODE(2) static int scene_cars(int chase, int a, int lights)
+{
+    Camera *cam = cm;
+    int view;
+    /* Smoke uses the same cone and a shorter range than the vehicle.
+       Keep slot order and emit the effects after the other sprites. */
+    _Static_assert(MAX_CARS <= 64, "car_shown");
+    int nsmoking = 0;
+    VisibleActor actor;
+    for (int i = 0; (i = next_actor(i,ncars,0,&actor)) < ncars; i++) {
+        int x = actor.x, y = actor.y, dd = actor.distance;
+        if (dd <= M(50) && (cars[i].dmg >= CAR_SMOKE ||
+            (IS_WRECK(&cars[i]) && cars[i].burn > 0))) smoking[nsmoking++] = i;
+        view = actor.view;
+        if (chase && i == pl.in_car) {
+            cam->focus = nsp;
+            view = a;
+            dd = cam_dist;
+        }
+        int rel = ((cars[i].head >> 8) - view) & 4095;
+        int index = nsp;
+        int cf = car_frame(cars[i].model, elev_level(dd), rel);
+        if (i != pl.in_car) cf = car_view(i, cf, cars[i].mods);           /* your own car always turns at once */
+        push(x, y, cf | (i == crim_car && (frame_no & 8) ? SPR_OUTLINE : 0));   /* carjacker */
+        if (index < nsp) sp[index].mods = cars[i].mods & 255;
+        int brk = brk_t[i] != 0;
+        if ((lights || brk) && dd < M(90) && cars[i].model != CAR_WRECK && (cars[i].ai != AI_NONE || i == pl.in_car)) {
+            car_lights(i, x, y, dd, view, rel, lights, brk);
+        }
+        if (cars[i].police && (wanted > 0 || i == crim_police) && dd < M(90)) {
+            car_beacon(i, x, y, dd);
+        }
+    }
+    return nsmoking;
+}
+FAST_CODE(2) static void scene_peds(void)
+{
+    VisibleActor actor;
+    for (int i = 0; (i = next_actor(i,MAX_PEDS,1,&actor)) < MAX_PEDS; i++) {
+        Ped *p = &peds[i];
+        int x = actor.x, y = actor.y, dd = actor.distance;
+        int view = actor.view;
+        int rel = ((p->head >> 8) - view) & 4095;
+        int dir = ((rel + 256) >> 9) & 7;
+        int base = p->model + (dd > M(13) ? PED_BLOCK : 0);
+        if (p->rag) {                                           /* tumbling through the air */
+            /* Once the roll has settled, keep the same pose through the slide. */
+            if (!p->rh && !p->rvz && (p->rang == 1024 || p->rang == 3072)) {
+                push(x, y, base + PED_DOWN + ((dir + (p->rang == 3072 ? 4 : 0)) & 7));
+                continue;
+            }
+            int c = icos((p->rang + 256) & 3584); if (c < 0) c = -c;
+            int hc = (p->rh >> 8) + M(0.12) + ((c * M(0.83)) >> 14);              /* pelvis height */
+            push_h(x, y, ped_tumble_frame(base, rel, p->rang), hc - M(1.0));
+        } else if (p->down) {
+            int el = dd < M(10) ? 0 : dd < M(25) ? 1 : 2;
+            int hx = (icos(p->head >> 8) * M(0.55)) >> 14, hy = (isin(p->head >> 8) * M(0.55)) >> 14;
+            push_h(x + hx, y + hy, BLOOD_POOL + el * 4 + p->pool, SPR_DECAL);
+            push(x, y, base + PED_DOWN + dir);
+        } else {
+            if (p->stun > 0) {                                   /* reeling from a hit */
+                push_h(x, y, ped_tumble_frame(base, rel, p->rang) | (i == lock_i ? SPR_OUTLINE : 0), -M(0.29));
+                continue;
+            }
+            int moving = p->state != S_IDLE && !p->aim;
+            int f = ped_frame(base, rel, moving, p->run, p->aim, p->phase, (int)(frame_time >> 13) + i);
+            if (i == lock_i) f |= SPR_OUTLINE;                   /* the one you are aiming at */
+            else if (p->crim && i == crim_ped && (frame_no & 8)) f |= SPR_OUTLINE;   /* a street criminal at work: flashing red outline */
+            push(x, y, f);
+        }
+    }
+}
+
 void game_build_scene(Camera *cam, Sprite *out, int *nout)
 {
     int tx, ty, camh, want;
@@ -6555,106 +6677,10 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     view_lim = M(110);
     const int lights = tod_daylight(game_tod()) < 200;
     nglow = 0; glow_night = lights ? 200 - tod_daylight(game_tod()) : 0;
-    /* Smoke uses the same cone and a shorter range than the vehicle.
-       Keep slot order and emit the effects after the other sprites. */
-    EWRAM_BSS static u8 smoking[MAX_CARS];
-    _Static_assert(MAX_CARS <= 64, "car_shown");
     car_frame_begin();
-    int nsmoking = 0;
-    VisibleActor actor;
-    for (int i = 0; (i = next_actor(i,ncars,0,&actor)) < ncars; i++) {
-        int x = actor.x, y = actor.y, dd = actor.distance;
-        if (dd <= M(50) && (cars[i].dmg >= CAR_SMOKE ||
-            (IS_WRECK(&cars[i]) && cars[i].burn > 0))) smoking[nsmoking++] = i;
-        view = actor.view;
-        if (chase && i == pl.in_car) {
-            cam->focus = nsp;
-            view = a;
-            dd = cam_dist;
-        }
-        int rel = ((cars[i].head >> 8) - view) & 4095;
-        int index = nsp;
-        int cf = car_frame(cars[i].model, elev_level(dd), rel);
-        if (i != pl.in_car) cf = car_view(i, cf, cars[i].mods);           /* your own car always turns at once */
-        push(x, y, cf | (i == crim_car && (frame_no & 8) ? SPR_OUTLINE : 0));   /* carjacker */
-        if (index < nsp) sp[index].mods = cars[i].mods & 255;
-        int brk = brk_t[i] != 0;
-        if ((lights || brk) && dd < M(90) && cars[i].model != CAR_WRECK && (cars[i].ai != AI_NONE || i == pl.in_car)) {
-            /* after dark: headlight dots when the car faces the camera, red tail lights when it faces away;
-               brake lights (bigger, any time of day) while the car brakes or waits in traffic */
-            /* the sprite only has 64 (near) or 32 (far) headings: snap the lamps to the heading it shows,
-               or they slide round the body between steps */
-            int sh = elev_level(dd) < 2 ? 6 : 7, relq = (((rel + (1 << (sh - 1))) >> sh) << sh) & 4095;
-            int cr = icos(relq);
-            if (iabs(cr) > 4096 && (lights || cr > 0)) {
-                int hl, hw; dims_of(cars[i].model, &hl, &hw);
-                int a = (view + relq) & 4095, fx = icos(a), fy = isin(a);
-                int back = cr > 0, fwd = back ? -(hl - M(0.2)) : hl - M(0.2);   /* on the lamp, not the bumper tip */
-                int set = car_set_of(cars[i].model);
-                const u8 *lp = car_lamps[set < 0 ? 0 : set];          /* each model's real lamp positions */
-                int lat = back ? lp[3] : lp[2];
-                int cx = x + ((fx * fwd) >> 14), cy = y + ((fy * fwd) >> 14);
-                int lx = (-fy * lat) >> 14, ly = (fx * lat) >> 14;
-                int f = SPR_LIGHT + (back ? (brk ? 3 : 1) : 0), hgt = back ? lp[1] : lp[0];
-                /* the car sprite is drawn at the depth of its centre, so put each dot at that depth too and
-                   turn its depth offset into height, as the pre-rendered view (elevation e) does */
-                static const s16 sin_e[4] = { 4516, 3126, 1997, 1143 };
-                int se = sin_e[elev_level(dd)];
-                for (int k = 0; k < 2; k++, lx = -lx, ly = -ly) {
-                    /* seen at an angle, the lamp on the far side is behind the car's own nose (or tail):
-                       drawn, it floated beside the body */
-                    if (iabs(cr) < 12500 && ((lx * cm->c + ly * cm->s) >> 14) > 0) continue;
-                    int ox = cx + lx - x, oy = cy + ly - y;
-                    int dz = ((ox * cm->c + oy * cm->s) >> 14) + 8;          /* in front of the car sprite (at +2 one dot of a pair could sort behind it) */
-                    push_h(cx + lx - ((dz * cm->c) >> 14), cy + ly - ((dz * cm->s) >> 14), f, hgt + ((dz * se) >> 14));
-                }
-            }
-        }
-        if (cars[i].police && (wanted > 0 || i == crim_police) && dd < M(90)) {
-            /* v2.27: a light bar: red on the left of the roof, then blue on the right (each at the car's own depth, as the lamps above) */
-            static const s16 sin_b[4] = { 4516, 3126, 1997, 1143 };
-            int set = car_set_of(cars[i].model), blue = (frame_no >> 2) & 1, side = blue ? M(0.35) : -M(0.35);
-            int ch = icos(cars[i].head >> 8), sh = isin(cars[i].head >> 8);
-            int ox = (sh * side - ch * M(0.3)) >> 14, oy = (-ch * side - sh * M(0.3)) >> 14;     /* right of (c, s) is (s, -c); the painted bar is 0.3 m behind the middle */
-            int dz = ((ox * cm->c + oy * cm->s) >> 14) + 8;
-            push_h(x + ox - ((dz * cm->c) >> 14), y + oy - ((dz * cm->s) >> 14), SPR_LIGHT + 4 + blue,
-                   car_lamps[set < 0 ? 0 : set][4] - 3 + ((dz * sin_b[elev_level(dd)]) >> 14));
-        }
-    }
+    const int nsmoking = scene_cars(chase, a, lights);
     view_lim = M(50);
-    for (int i = 0; (i = next_actor(i,MAX_PEDS,1,&actor)) < MAX_PEDS; i++) {
-        Ped *p = &peds[i];
-        int x = actor.x, y = actor.y, dd = actor.distance;
-        view = actor.view;
-        int rel = ((p->head >> 8) - view) & 4095;
-        int dir = ((rel + 256) >> 9) & 7;
-        int base = p->model + (dd > M(13) ? PED_BLOCK : 0);
-        if (p->rag) {                                           /* tumbling through the air */
-            /* Once the roll has settled, keep the same pose through the slide. */
-            if (!p->rh && !p->rvz && (p->rang == 1024 || p->rang == 3072)) {
-                push(x, y, base + PED_DOWN + ((dir + (p->rang == 3072 ? 4 : 0)) & 7));
-                continue;
-            }
-            int c = icos((p->rang + 256) & 3584); if (c < 0) c = -c;
-            int hc = (p->rh >> 8) + M(0.12) + ((c * M(0.83)) >> 14);              /* pelvis height */
-            push_h(x, y, ped_tumble_frame(base, rel, p->rang), hc - M(1.0));
-        } else if (p->down) {
-            int el = dd < M(10) ? 0 : dd < M(25) ? 1 : 2;
-            int hx = (icos(p->head >> 8) * M(0.55)) >> 14, hy = (isin(p->head >> 8) * M(0.55)) >> 14;
-            push_h(x + hx, y + hy, BLOOD_POOL + el * 4 + p->pool, SPR_DECAL);
-            push(x, y, base + PED_DOWN + dir);
-        } else {
-            if (p->stun > 0) {                                   /* reeling from a hit */
-                push_h(x, y, ped_tumble_frame(base, rel, p->rang) | (i == lock_i ? SPR_OUTLINE : 0), -M(0.29));
-                continue;
-            }
-            int moving = p->state != S_IDLE && !p->aim;
-            int f = ped_frame(base, rel, moving, p->run, p->aim, p->phase, (int)(frame_time >> 13) + i);
-            if (i == lock_i) f |= SPR_OUTLINE;                   /* the one you are aiming at */
-            else if (p->crim && i == crim_ped && (frame_no & 8)) f |= SPR_OUTLINE;   /* a street criminal at work: flashing red outline */
-            push(x, y, f);
-        }
-    }
+    scene_peds();
     view_lim = M(40);
     for (int i = 0; i < MAX_CATS; i++) {                        /* cats: 8 directions x (sit, walk 0..3) */
         const StreetCat *c = &street_cats[i];

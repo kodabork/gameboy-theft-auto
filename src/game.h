@@ -68,7 +68,7 @@ int hud_map_span(void);                          /* the map's width (units) and 
 int hud_map_origin(void);
 typedef struct { u32 a01, a2; } TxtObj;          /* the three OBJ attribute halfwords, ready to copy (v3.4) */
 #define MAX_TXT 96
-extern TxtObj g_txt[MAX_TXT]; extern int g_ntxt;
+extern TxtObj g_txt[MAX_TXT]; extern int g_ntxt; extern int g_icon;   /* g_icon: the weapon icon to show */
 void hud_glyph_tile(int g, u32 *tile); int hud_nglyphs(void); void radar_init(void);
 void radar_build(u32 *tiles4bpp, int part);      /* 64x64, 4bpp, 1D tile order; part 0..3 per frame */
 extern GameHud g_hud;
