@@ -30,7 +30,7 @@ typedef long long s64;
 
 /* Exclusive visible limit. Zero also represents all negative roof edges. */
 #ifdef NEWMAP
-static struct { u8 ymax[SCR_W], gfl[SCR_W]; } cols_ __attribute__((aligned(4)));   /* together: vfill.s wall_span reaches both from one register */
+struct WallCols { u8 ymax[SCR_W], gfl[SCR_W]; } cols_ __attribute__((aligned(4)));   /* together: wall_span (wallcol.s) reaches both from one register */
 #define col_ymax cols_.ymax
 #define col_gfl cols_.gfl                       /* first row of ground below the nearest wall, 255 = none recorded yet */
 #else
@@ -50,8 +50,8 @@ static int cols_left;
 #ifndef HILLS
 #error "NEWMAP needs HILLS (row depths come from row_z)"
 #endif
-EWRAM_BSS static s16 col_ltop[SCR_W];   /* EWRAM: only guard rails and sprite columns read them */
-EWRAM_BSS static s32 col_liz[SCR_W];   /* the nearest low wall (guard rail) in front of the nearest tall wall: things behind it show above it */
+EWRAM_BSS s16 col_ltop[SCR_W];   /* EWRAM: only guard rails and sprite columns read them */
+EWRAM_BSS s32 col_liz[SCR_W];   /* the nearest low wall (guard rail) in front of the nearest tall wall: things behind it show above it */
 static int wall_low;         /* draw_buildings: the wall being drawn is a guard rail */
 EWRAM_BSS static u32 gtog[SCR_H + 1][4];   /* ground rows: per row, the columns where ground starts or stops (even/odd column, pair word) */
 static int last_toggle;
@@ -103,7 +103,7 @@ static inline int fog_pick(int f16, int dither)
 /* First visible fog at level 3 (480 + 3*170/3), above Bayer minimum 2. */
 #define ZK (FY * 65536)
 #define WALL_FOG_COUNT (((ZK / 650) >> 8) + 1)
-EWRAM_BSS static u16 wall_fog[WALL_FOG_COUNT][2];
+EWRAM_BSS u16 wall_fog[WALL_FOG_COUNT][2];
 EWRAM_BSS static u16 col_ang[SCR_W];          /* view angle of each column, 1024 per turn */
 
 
@@ -366,13 +366,14 @@ static EWRAM_BSS WallStyle wall_styles[sizeof tex_styles / sizeof tex_styles[0]]
 _Static_assert(offsetof(WallTile, columns) == 4 && offsetof(WallTile, shu) == 0 && offsetof(WallTile, pixels) == 8, "wallcol.s tile layout");
 _Static_assert(offsetof(WallStyle, gr) == 16 && offsetof(WallStyle, co) == 48, "wallcol.s style layout");
 #endif
-typedef struct { const WallStyle *TS; int H, camh, seed; int bay, shu, kmax; const WallTile *Tst; int gb; const WallTile *Tgr; int hint; } WallK;   /* bay..Tst: storey tile of the last bay */
 #ifndef HOST
-_Static_assert(offsetof(WallK, H) == 4 && offsetof(WallK, bay) == 16 && offsetof(WallK, Tst) == 28 && offsetof(WallK, Tgr) == 36 && offsetof(WallK, hint) == 40
-               && HORIZON == 80, "wallcol.s");
-void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt0, int mv, int tu);   /* wallcol.s */
+/* the arguments of wall_span: ten words it keeps in registers, then the rest */
+struct WallArgs { u8 *c; s32 iz, oc16, izstep, doc; u32 dst, wiz; s32 hc, camh; u8 *end;
+                  s32 len4, uz, uzstep; const WallStyle *style; s32 seed, light, pal; };
+_Static_assert(sizeof(struct WallArgs) == 68 && HORIZON == 80 && SCR_W == 120 && !FOG_CHECKER, "wallcol.s wall_span");
 #else
-static __attribute__((noinline)) void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt, u32 dvt0, int v, int row, int tu)
+typedef struct { const WallStyle *TS; int H, camh, seed; int bay, shu, kmax; const WallTile *Tst; int gb; const WallTile *Tgr; } WallK;   /* bay..Tst: storey tile of the last bay */
+static __attribute__((noinline)) void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt, int v, int row, int tu)
 {
     const TexStyle *TS = K->TS;
     const int H = K->H, camh = K->camh, seed = K->seed;
@@ -399,11 +400,6 @@ static __attribute__((noinline)) void tex_column(WallK *K, u16 *p, int rs, int r
             }
             const TexTile *T = K->Tst;
             int shu = K->shu, k = K->kmax;
-            {   /* skip storeys wholly above row cr: height at row cr from units per row (= dvt0 * 1.6) */
-                int hcr = camh + (int)(((s64)(HORIZON - cr) * (s64)dvt0 * 26215) >> 30);
-                int k1 = shu == 56 ? ((hcr - 64) * 1171) >> 16 : (((hcr - 64) >> 1) * 1171) >> 16;
-                if (hcr >= 64 && k1 + 1 < k) k = k1 + 1;
-            }
             if (k >= 0) {
                 const int tx = MODW(tu, T);
                 const s32 step = shu * izc;
@@ -502,11 +498,7 @@ static __attribute__((noinline)) void draw_wall(int x0, int z0, int u0, int x1, 
 #else
 #define OC_STEP
 #endif
-#if defined(NEWMAP) && !defined(HOST)
-    WallK K = { &wall_styles[style], H, camh, seed, -1, 0, 0, 0, -1, 0, -1 };
-    _Static_assert(WALL_FOG_COUNT == 68, "wall_span fog limit");
-    extern void wall_span(int,int,int,int,int,int,int,WallK *,int,int,int,int,int,
-                          u8 *,u8 *,u32 *,const u16 *,u16 *,int,s32 *,s16 *);
+#ifndef HOST
     if (fb_early) {                                  /* the last frame's page is still on screen: only rows the beam has passed */
         /* the largest iz of any column: the ends, and the first and last column as wall_span steps them (a wall seen
            edge-on has a rounded step that overshoots its own end by up to 2x; found by a soak test, v2.33) */
@@ -514,13 +506,17 @@ static __attribute__((noinline)) void draw_wall(int x0, int z0, int u0, int x1, 
         if (m < iz) m = iz; if (m < e) m = e;
         fb_row_wait(HORIZON + ((camh * m) >> 16));
     }
-    wall_span(c0,iz,uz,oc16,izstep,uzstep,doc,&K,c1,L,light*0x10100,WPAL(mat,0,light),
-              wall_low,col_ymax,col_gfl,col_wiz,&wall_fog[0][0],FB,hc,col_liz,col_ltop);
+    _Static_assert(WALL_FOG_COUNT == 68, "wall_span fog limit");
+    extern void wall_span(const struct WallArgs *);
+    const struct WallArgs a = { col_ymax + c0, iz, oc16, izstep, doc,
+        ((u32)FB - SCR_W * 2 - 2 * (u32)col_ymax) | (wall_low != 0), (u32)col_wiz - 4 * (u32)col_ymax, hc, camh, col_ymax + c1,
+        L * 4, uz, uzstep, &wall_styles[style], seed, light * 64 + 8, WPAL(mat, 0, light) };
+    wall_span(&a);
 #else
     int ua = 0, ub = 0, blk = -1, cstart = 0;
     u32 dva = 0, dvb = 0; int izb_last = -1;             /* dvb = K / izb_last: reused when the next block starts there */
 
-    WallK K = { &wall_styles[style], H, camh, seed, -1, 0, 0, 0, -1, 0, -1 };
+    WallK K = { &wall_styles[style], H, camh, seed, -1, 0, 0, 0, -1, 0 };
     for (int c = c0; c < c1; c++, iz += izstep, uz += uzstep OC_STEP) {
         int ym = col_ymax[c]-1;
         if (ym < 0) continue;
@@ -590,18 +586,14 @@ static __attribute__((noinline)) void draw_wall(int x0, int z0, int u0, int x1, 
         if (u < 0) u = 0;
         if (u > L) u = L;                 /* past the wall's end (edge of screen, near plane): stay on the wall */
         u32 dvt = dva + (u32)(((s32)(dvb - dva) * (c - cstart)) >> 2);
-#ifndef HOST
-        tex_column(&K, col + rs * SCR_W, rs, re, izc, dvt, fog | (light * 0x10100), (u * 5) >> 3);
-#else
-        /* wallcol.s .Lchoose: the vertical mip from texels a row, the horizontal level from texels a column */
+        /* wallcol.s .Llevel: the vertical mip from texels a row, the horizontal level from texels a column */
         const int fl = fog >> 6 & 3; int du4 = ub - ua; if (du4 < 0) du4 = -du4;
         if (fl && dvt < 65537u) dvt = 2684354560u / (u32)izc;      /* a grazing wall's clamped end: its actual depth */
-        const u32 dvt0 = dvt; int mip = 0;
+        int mip = 0;
         if (dvt <= 0x10000 && !fl) { if (dvt == 0x10000) dvt--; dvt <<= 1; }
         else { mip = 1 + ((dvt >> 1) > 0x10000) + ((dvt >> 2) > 0x10000); dvt >>= mip; }
         const int du = du4 >> mip, row = mip * 4 + (du >= 10) + (du >= 22) + (du >= 44);
-        tex_column(&K, col + rs * SCR_W, rs, re, izc, dvt, dvt0, (light * 4 + fl) * 4 + mip, row, (u * 5) >> 3);
-#endif
+        tex_column(&K, col + rs * SCR_W, rs, re, izc, dvt, (light * 4 + fl) * 4 + mip, row, (u * 5) >> 3);
     }
 #endif
 }

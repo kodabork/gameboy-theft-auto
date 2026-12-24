@@ -5553,6 +5553,14 @@ void game_update(u16 keys, int dt)
         if (pl.dead_t <= 0) respawn_player();
     }
     if (gstate != GS_PLAY) { meta_update(keys, pressed, dt); return; }
+#ifdef DEBUG_TOUR                              /* test builds: every 40 frames the car stands somewhere else on the map (the keys choose where) */
+    {
+        void game_debug_block(int, int, int);
+        static u32 r = DEBUG_TOUR; static int n;
+        r += keys;
+        if (++n % 40 == 0) { r = r * 1664525 + 1013904223; game_debug_block(6 + (r >> 6) % 180, 6 + (r >> 15) % 180, r >> 30); cars[pl.in_car >= 0 ? pl.in_car : 0].dmg = 0; pl.hp = 100; wanted = 0; }
+    }
+#endif
     if ((pressed & KEY_START) && !(keys & KEY_SELECT)) { gstate = GS_PAUSE; menu_sel = 0; menu_note = 0; return; }
     g_hud.menu_n = 0; g_hud.dlg_l1 = 0; g_hud.title = 0; g_hud.shop = 0; g_hud.mini = 0; g_hud.stats_n = 0; stats_page = 0; map_page = 0; g_hud.map = 0;
     {   /* R gets in and out (A + R in a car = handbrake). v3.2: held while the car still rolls, it stops the car first */
@@ -7022,7 +7030,7 @@ void game_debug_street(int n)          /* n = road*4 + dir: start of a long stre
     c->vx = c->vy = 0; c->speed = 0; cam_ang = c->head; c->ai = AI_NONE;
 }
 #endif
-#if defined(HOST) || defined(DEBUG_NMTP)
+#if defined(HOST) || defined(DEBUG_NMTP) || defined(DEBUG_TOUR)
 void game_debug_block(int bx, int by, int dir)   /* drop the player's car on road by at cross street bx */
 {
     int i = pl.in_car >= 0 ? pl.in_car : 0;

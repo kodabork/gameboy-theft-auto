@@ -166,6 +166,8 @@ irq_handler:
 
     .section .romcode, "ax"
     .align 2
+    .global div_recip
+div_recip:
 .Lrecip:
     .word 0
     .set divisor, 1
