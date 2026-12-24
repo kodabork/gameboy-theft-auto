@@ -2324,10 +2324,10 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned 
 
 #if defined(NEWMAP) && !defined(HOST)
     extern void sprite_pairs(int, u32, u32, const u32 *, int, int, u32,
-                             int, int, int, int, int, int, const u8 *, u16 *, const u32 *, const s32 *, const s16 *, int);
+                             int, const u32 *, int, int, int, int, int, const u8 *, u16 *, const s32 *, const s16 *, int);
     for (;; cent += w) {
         sprite_pairs(cs*2, xa, xhalf, cent, inv, v0, rinv,
-                     ce*2, rs, re, izs, p0, p1, pix, FB, col_wiz, col_liz, col_ltop, pad);
+                     ce*2, col_wiz, izs, rs, re, p0, p1, pix, FB, col_liz, col_ltop, pad);
         if (--more < 0) break;
     }
 #else

@@ -521,8 +521,9 @@ texcol1:
     .align 2
     .global sprcol1
 sprcol1:
-    push    {r4-r6, lr}
-    ldr     r12, [sp, #16]              @ inv
+    push    {r4, lr}
+    mov     r3, r12
+    mov     r12, r9
     cmp     r12, #0x10000
     bhs     5f
     @ magnified (inv < 1): the source pixel only changes when the fraction carries
@@ -560,8 +561,9 @@ sprcol1:
     add     r0, r0, #240
     subs    r1, r1, #1
     bgt     5b
-9:  pop     {r4-r6, pc}
+9:  pop     {r4, pc}
 
+@ v3.4: the three column loops are called from sprite_pairs alone, with v in r12 and inv in r9 (kept).
 @ sprcol2(u16 *dst, int rows, const u8 *sa, const u8 *sb, u32 v, u32 inv): left pixel from column sa,
 @ right pixel from column sb (both inside the image). A row with one transparent pixel keeps the other
 @ framebuffer byte (halfword read-modify-write).
@@ -572,22 +574,20 @@ sprcol1:
     .equ SPR_MAG, 0xB800
     .endif
 sprcol2:
-    push    {r4-r7, lr}
-    add     r7, sp, #20
-    ldmia   r7, {r6, r7}               @ v, inv
-    cmp     r7, #SPR_MAG
+    push    {r4-r6, lr}
+    cmp     r9, #SPR_MAG
     blo     .Lmag
     @ Enter the four-row loop with a partial group. The transparent
     @ helper preserves the saved source positions and advances dst.
-    rsb     r12, r1, #0
-    and     r12, r12, #3
-    add     pc, pc, r12, lsl #5
+    rsb     r6, r1, #0
+    and     r6, r6, #3
+    add     pc, pc, r6, lsl #5
     nop
 1:
     .rept 4
-    ldrb    r4, [r2, r6, lsr #16]
-    ldrb    r5, [r3, r6, lsr #16]
-    add     r6, r6, r7
+    ldrb    r4, [r2, r12, lsr #16]
+    ldrb    r5, [r3, r12, lsr #16]
+    add     r12, r12, r9
     cmp     r4, #0
     cmpne   r5, #0
     orrne   r4, r4, r5, lsl #8
@@ -596,46 +596,45 @@ sprcol2:
     .endr
     subs    r1, r1, #4
     bgt     1b
-    pop     {r4-r7, pc}
-2:  orrs    r12, r4, r5, lsl #8
+    pop     {r4-r6, pc}
+2:  orrs    r6, r4, r5, lsl #8
     addeq   r0, r0, #240
     bxeq    lr
     ldrh    r5, [r0]
     cmp     r4, #0
     andeq   r5, r5, #255
     andne   r5, r5, #0xff00
-    orr     r12, r12, r5
-    strh    r12, [r0], #240
+    orr     r6, r6, r5
+    strh    r6, [r0], #240
     bx      lr
     @ v3.3: magnified by more than 1.4 (a tree or lamp right at the camera): two reads a source row, then the rows that
-    @ show it. r12 = both pixels; after the last row addsne leaves the carry of subs set, so the loops end in .Lmload.
+    @ show it. r6 = both pixels; after the last row addsne leaves the carry of subs set, so the loops end in .Lmload.
 .Lmag:
-    add     r2, r2, r6, lsr #16
-    add     r3, r3, r6, lsr #16
-    mov     r6, r6, lsl #16
-    mov     r7, r7, lsl #16
+    add     r2, r2, r12, lsr #16
+    add     r3, r3, r12, lsr #16
+    mov     r12, r12, lsl #16
 .Lmload:
     cmp     r1, #0
-    popeq   {r4-r7, pc}
+    popeq   {r4-r6, pc}
     ldrb    r4, [r2], #1
     ldrb    r5, [r3], #1
-    orrs    r12, r4, r5, lsl #8
+    orrs    r6, r4, r5, lsl #8
     beq     .Lmnone
     cmp     r4, #0
     cmpne   r5, #0
     beq     .Lmhalf
 .Lmboth:
     .rept 3
-    strh    r12, [r0], #240
+    strh    r6, [r0], #240
     subs    r1, r1, #1
-    addsne  r6, r6, r7
+    addsne  r12, r12, r9, lsl #16
     bcs     .Lmload
     .endr
     b       .Lmboth
 .Lmnone:
     add     r0, r0, #240
     subs    r1, r1, #1
-    addsne  r6, r6, r7
+    addsne  r12, r12, r9, lsl #16
     bcc     .Lmnone
     b       .Lmload
 .Lmhalf:
@@ -644,10 +643,10 @@ sprcol2:
     movne   r5, #0xff00
 1:  ldrh    r4, [r0]
     and     r4, r4, r5
-    orr     r4, r4, r12
+    orr     r4, r4, r6
     strh    r4, [r0], #240
     subs    r1, r1, #1
-    addsne  r6, r6, r7
+    addsne  r12, r12, r9, lsl #16
     bcc     1b
     b       .Lmload
 
@@ -660,8 +659,9 @@ sprcol2:
     .global sprcol2c
 sprcol2c:
     push    {r4-r11, lr}
-    add     lr, sp, #36
-    ldmia   lr, {r6,r7,lr}
+    mov     r6, r12
+    mov     r7, r9
+    ldr     lr, [sp, #36]               @ rng: sprite_pairs' one local
     and     r9, lr, #255                @ ta
     mov     r10, lr, lsr #8
     and     r10, r10, #255
@@ -1035,168 +1035,190 @@ project_quad:
     .arm
     .align 2
     .global sprite_pairs
-@ r4 physical x, r5 source x, r6 signed step, r7 column directory,
-@ r8 exclusive clip, r9 vertical step, r10 source y, r11 reciprocal.
-@ 20 local bytes for outgoing args and source pointers + 36 saved.
-    .equ PA, 56
+@ r4 physical x, r5 source x, r6 signed step, r7 column directory (bit 0: this pair needs sprcol2c),
+@ r8 rows to the clip, r9 vertical step, r10 source y, r11 reciprocal.
+@ One local word (rng for sprcol2c) + 36 saved, then the arguments: inv, v0, rinv, end, col_wiz, izs, rs, re,
+@ p0, p1, pix, FB, col_liz, col_ltop, pad.
+    .equ PA, 40
+    .equ P_END, PA+12
+    .equ P_RS, PA+24
+    .equ P_P0, PA+32
+    .equ P_P1, PA+36
+    .equ P_PIX, PA+40
+    .equ P_FB, PA+44
+    .equ P_LIZ, PA+48
+    .equ P_LTOP, PA+52
+    .equ P_PAD, PA+56
+    .macro sp_head                      @ clip at the column's wall and rail, then the pair's two directory words
+    ldr     r0, [r1,r4,lsl #1]
+    cmp     r2, r0, lsr #9
+    andlo   r1, r0, #255
+    cmplo   r1, r8
+    movlo   r8, r1
+    tst     r0, #256
+    blne    .Lsrail
+    subs    r8, r8, r3
+    ble     .Lsadvance
+    mov     r12, r5, lsr #20
+    add     lr, r5, r6
+    mov     lr, lr, lsr #20
+    ldr     r2, [r7,r12,lsl #2]
+    ldr     r3, [r7,lr,lsl #2]
+    sub     lr, lr, r12
+    .endm
+    @ ceil(d / inv) = floor((d-1)/inv)+1. The reciprocal
+    @ underestimates by less than one row, so correct once.
+    .macro sp_row reg
+    rsbs    lr, r10, \reg, lsl #16
+    movle   \reg, #0
+    ble     8f
+    sub     lr, lr, #1
+    umull   r12, \reg, r11, lr
+    add     \reg, \reg, #1
+    mul     r12, r9, \reg
+    cmp     lr, r12
+    addhs   \reg, \reg, #1
+8:
+    .endm
 sprite_pairs:
     push    {r4-r11,lr}
-    sub     sp, sp, #20
+    sub     sp, sp, #4
     mov     r4, r0
     mov     r5, r1
     mov     r6, r2
     mov     r7, r3
     add     r0, sp, #PA
     ldmia   r0, {r9-r11}
-    str     r9, [sp,#4]
-    b       .Lspair
+    ldr     r0, [sp,#P_FB]              @ FB: row rs
+    ldr     r1, [sp,#P_RS]
+    rsb     r1, r1, r1, lsl #4
+    add     r0, r0, r1, lsl #4
+    str     r0, [sp,#P_FB]
+    ldr     r1, [sp,#P_END]             @ end: pairs from here on may have only one pixel inside
+    ldr     r2, [sp,#P_P1]
+    sub     r2, r2, #1
+    cmp     r1, r2
+    strgt   r2, [sp,#P_END]
+    add     r12, sp, #P_END
+    ldmia   r12, {r0-r3,r8}
+.Lsfirst:                               @ the first pair and the last one: a pixel outside reads as an empty column
+    sp_head
+    ldr     r0, [sp,#P_P0]
+    cmp     r4, r0
+    movlt   r2, #0
+    ldr     r0, [sp,#P_P1]
+    sub     r0, r0, #1
+    cmp     r4, r0
+    movge   r3, #0
+    b       .Lscols
+.Lsedge:
+    ldr     r0, [sp,#P_P1]
+    cmp     r4, r0
+    cmplt   r4, #240
+    blt     .Lsfirst
+    add     sp, sp, #4
+    pop     {r4-r11,pc}
 .Lsadvance:
     add     r4, r4, #2
     add     r5, r5, r6, lsl #1
-    ldr     r0, [sp,#PA+12]
+    bic     r7, r7, #1
+    add     r12, sp, #P_END
+    ldmia   r12, {r0-r3,r8}
     cmp     r4, r0
-    bge     .Lspdone
-.Lspair:
-    ldr     r0, [sp,#PA+44]
-    ldr     r1, [sp,#PA+24]
-    ldr     r2, [r0,r4,lsl #1]
-    ldr     r8, [sp,#PA+20]
-    cmp     r1, r2, lsr #9
-    andlo   r0, r2, #255
-    cmplo   r0, r8
-    movlo   r8, r0
-    tst     r2, #256
-    bne     .Lsrail
-.Lsclip:
-    ldr     r0, [sp,#PA+16]
-    cmp     r8, r0
-    ble     .Lsadvance
-    ldr     r0, [sp,#PA+28]
-    ldr     r1, [sp,#PA+32]
-    mov     r12, r5, lsr #20
-    add     lr, r5, r6
-    cmp     r4, r0
-    ldrge   r2, [r7,r12,lsl #2]
-    movlt   r2, #0
-    mov     lr, lr, lsr #20
-    sub     r0, r1, #1
-    cmp     r4, r0
-    ldrlt   r3, [r7,lr,lsl #2]
-    movge   r3, #0
-    sub     lr, lr, r12
-    ldr     r12, [sp,#PA+36]
-    mov     r0, r2, lsl #16
-    mov     r1, r3, lsl #16
-    add     r0, r12, r0, lsr #16
-    add     r1, r12, r1, lsr #16
-    mov     r2, r2, lsr #16
-    mov     r3, r3, lsr #16
-    and     r12, r2, #255
-    sub     r0, r0, r12
-    and     r12, r3, #255
-    sub     r1, r1, r12
-    str     r0, [sp,#12]
-    str     r1, [sp,#16]
-    @ Intersection for neighbours, union for the checked sampler.
-    @ Empty packed columns are normalized below.
-    and     r0, r2, #255
-    mov     r1, r2, lsr #8
-    cmp     r0, r1
+    bge     .Lsedge
+    sp_head
+.Lscols:
+    @ r2, r3: row 0 of each column; r0, r1: its stored rows, first | end << 8
+    mov     r0, r2, lsr #16
+    mov     r1, r3, lsr #16
+    ldr     r12, [sp,#P_PIX]
+    mov     r2, r2, lsl #16
+    add     r2, r12, r2, lsr #16
+    mov     r3, r3, lsl #16
+    add     r3, r12, r3, lsr #16
+    and     r12, r0, #255
+    sub     r2, r2, r12
+    cmp     r12, r0, lsr #8
+    and     r12, r1, #255
+    sub     r3, r3, r12
     bhs     .Lsaempty
-    cmp     r12, r3, lsr #8
+    cmp     r12, r1, lsr #8
     bhs     .Lsbempty
     @ Equal stored ranges never require checked reads, even at distance.
-    cmp     r2, r3
-    moveq   lr, #0
-    beq     .Lsrows
-    ldr     r12, [sp,#PA+56]
+    cmp     r0, r1
+    beq     .Lsequal
+    ldr     r12, [sp,#P_PAD]
     add     lr, lr, r12
     cmp     lr, r12, lsl #1
-    and     r12, r3, #255
+    and     r12, r0, #255
+    and     lr, r1, #255
     bhi     .Lsfar
-    cmp     r0, r12
-    movlt   r0, r12
-    cmp     r1, r3, lsr #8
-    movgt   r1, r3, lsr #8
-    cmp     r0, r1
+    @ Intersection for neighbours, union for the checked sampler.
+    cmp     r12, lr
+    movlt   r12, lr
+    mov     lr, r0, lsr #8
+    cmp     lr, r1, lsr #8
+    movgt   lr, r1, lsr #8
+    cmp     r12, lr
     bge     .Lsadvance
-    mov     lr, #0
-    b       .Lsrows
-.Lsaempty:
-    cmp     r12, r3, lsr #8
-    bhs     .Lsadvance
     mov     r0, r12
-    mov     r1, r3, lsr #8
-    mov     lr, r3, lsl #16
-    b       .Lsrows
-.Lsbempty:
-    mov     lr, r2
-    b       .Lsrows
-.Lsfar:
-    orr     lr, r2, r3, lsl #16
-    cmp     r0, r12
-    movgt   r0, r12
-    cmp     r1, r3, lsr #8
-    movlt   r1, r3, lsr #8
+    mov     r1, lr
 .Lsrows:
-    @ ceil(d / inv) = floor((d-1)/inv)+1. The reciprocal
-    @ underestimates by less than one row, so correct once.
-    .macro sp_row reg
-    rsbs    r2, r10, \reg, lsl #16
-    movle   \reg, #0
-    ble     8f
-    sub     r2, r2, #1
-    umull   r3, \reg, r11, r2
-    add     \reg, \reg, #1
-    mul     r3, r9, \reg
-    cmp     r2, r3
-    addhs   \reg, \reg, #1
-8:
-    .endm
-    sp_row r0
-    sp_row r1
-    ldr     r12, [sp,#PA+16]
-    sub     r8, r8, r12
+    sp_row  r0
+    sp_row  r1
     cmp     r1, r8
     movgt   r1, r8
     subs    r1, r1, r0
     ble     .Lsadvance
-    mla     r2, r9, r0, r10
-    str     r2, [sp]
-    add     r0, r0, r12
+    mla     r12, r9, r0, r10
+    ldr     lr, [sp,#P_FB]
     rsb     r0, r0, r0, lsl #4
-    ldr     r3, [sp,#PA+40]
-    add     r3, r3, r4
-    add     r0, r3, r0, lsl #4
-    add     r12, sp, #12
-    ldmia   r12, {r2,r3}
-    cmp     lr, #0
-    strne   lr, [sp,#8]
-    bne     .Lschecked
+    add     lr, lr, r4
+    add     r0, lr, r0, lsl #4
+    tst     r7, #1
+    adr     lr, .Lsadvance
+    bne     sprcol2c
     cmp     r2, r3
-    beq     .Lssame
-    bl      sprcol2
-    b       .Lsadvance
-.Lssame:
-    ldr     r3, [sp]
-    str     r9, [sp]
-    bl      sprcol1
-    b       .Lsadvance
+    bne     sprcol2
+    b       sprcol1
+.Lsequal:
+    mov     r1, r0, lsr #8
+    and     r0, r0, #255
+    b       .Lsrows
+.Lsaempty:
+    cmp     r12, r1, lsr #8
+    bhs     .Lsadvance
+    mov     lr, r1, lsl #16
+    mov     r0, r12
+    mov     r1, r1, lsr #8
+    b       .Lschecked
+.Lsbempty:
+    mov     lr, r0
+    mov     r1, r0, lsr #8
+    and     r0, r0, #255
+    b       .Lschecked
+.Lsfar:
+    cmp     r12, lr
+    movgt   r12, lr
+    orr     lr, r0, r1, lsl #16
+    mov     r0, r0, lsr #8
+    cmp     r0, r1, lsr #8
+    movlt   r0, r1, lsr #8
+    mov     r1, r0
+    mov     r0, r12
 .Lschecked:
-    bl      sprcol2c
-    b       .Lsadvance
+    str     lr, [sp]
+    orr     r7, r7, #1
+    b       .Lsrows
 .Lsrail:
-    ldr     r0, [sp,#PA+48]
-    ldr     r2, [r0,r4,lsl #1]
-    cmp     r1, r2
-    ldrlt   r0, [sp,#PA+52]
+    ldr     r0, [sp,#P_LIZ]
+    ldr     r0, [r0,r4,lsl #1]
+    cmp     r2, r0
+    ldrlt   r0, [sp,#P_LTOP]
     ldrshlt r0, [r0,r4]
     cmplt   r0, r8
     movlt   r8, r0
-    b       .Lsclip
-.Lspdone:
-    add     sp, sp, #20
-    pop     {r4-r11,pc}
+    bx      lr
 .endif
 
 .ifdef NEWMAP
