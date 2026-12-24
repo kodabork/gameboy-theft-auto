@@ -161,6 +161,38 @@ static __attribute__((noinline)) int collision_flags(int x0, int y0, int x1, int
 /* push_x, push_y: the push of the last hit in Q8. Someone who leans on a wall must use these: whole units bend the
    direction of a small push, and he slides along the wall (v3.2) */
 EWRAM_BSS int push_x, push_y;
+/* The buildings within r of the last few places a car needed them (v3.4): a car keeps its set until it has moved
+   4 m, and every car in the same spot shares it. In the order of the table, so the results stay the same. */
+typedef struct { int x, y, r, n; const NmBld *b[24]; } NearSet;
+#define NEAR_SETS 8
+EWRAM_BSS static NearSet near_sets[NEAR_SETS];                /* r = 0: empty */
+ROM_THUMB __attribute__((noinline)) static const NearSet *near_scan(int x, int y, int r)
+{
+    EWRAM_BSS static u8 turn;
+    if (++turn >= NEAR_SETS) turn = 0;
+    NearSet *e = &near_sets[turn];
+    int n = 0;
+    NM_NEAR_BLDS(x, y, r, {
+        if (b->x1 < x - r || b->x0 > x + r || b->y1 < y - r || b->y0 > y + r) continue;
+#ifdef HOST
+        if (n >= 24) { extern void abort(void); abort(); }       /* the tests would show a place with too many */
+#endif
+        if (n < 24) e->b[n++] = b;
+    });
+    e->x = x; e->y = y; e->r = r; e->n = n;
+    return e;
+}
+
+static __attribute__((noinline)) const NearSet *near_set(int x, int y, int reach)
+{
+    const NearSet *e = near_sets;
+    #pragma clang loop unroll(disable)
+    do {
+        if (__builtin_abs(x - e->x) + reach <= e->r && __builtin_abs(y - e->y) + reach <= e->r) return e;
+    } while (++e < near_sets + NEAR_SETS);
+    return near_scan(x, y, reach + M(4));
+}
+
 ROM_THUMB int world_collide(int *px, int *py, int rad)
 {
     int x = *px, y = *py, hit = 0;
@@ -168,11 +200,13 @@ ROM_THUMB int world_collide(int *px, int *py, int rad)
     int flags = collision_flags(x - r - 1, y - r - 1, x + r + 1, y + r + 1);   /* open ground: nothing to look for (v2.31) */
     if (!flags) return 0;
     int fx = 0, fy = 0;
-    if (flags & 2) NM_NEAR_BLDS(x, y, r, {
+    const NearSet *e = flags & 2 ? near_set(x, y, r) : 0;
+    for (int k = 0, n = e ? e->n : 0; k < n; k++) {
+        const NmBld *b = e->b[k];
         if (x < b->x0 - rad || x > b->x1 + rad || y < b->y0 - rad || y > b->y1 + rad) continue;
         int nx, ny, d = quad_dist(b, x, y, &nx, &ny);
         if (d < rad) { x += ((rad - d) * nx + 8192) >> 14; y += ((rad - d) * ny + 8192) >> 14; fx += ((rad - d) * nx) >> 6; fy += ((rad - d) * ny) >> 6; hit = 1; }
-    });
+    }
     for (int it = 0; it < 4; it++) {
         int nx, ny;
         if (!nm_water_push(x, y, &nx, &ny)) break;
@@ -242,25 +276,6 @@ FAST0_THUMB int world_first_blocked(int tx, int ty, int c, int s, int n, int mar
     return n;
 }
 
-/* The buildings within r of the last few places a car needed them (v3.4): a car keeps its set until it has moved
-   2 m, and every car in the same spot shares it. In the order of the table, so the results stay the same. */
-typedef struct { int x, y, r, n; const NmBld *b[24]; } NearSet;
-#define NEAR_SETS 5
-EWRAM_BSS static NearSet near_sets[NEAR_SETS];                /* r = 0: empty */
-ROM_THUMB __attribute__((noinline)) static const NearSet *near_scan(int x, int y, int r)
-{
-    EWRAM_BSS static u8 turn;
-    if (++turn >= NEAR_SETS) turn = 0;
-    NearSet *e = &near_sets[turn];
-    int n = 0;
-    NM_NEAR_BLDS(x, y, r, {
-        if (b->x1 < x - r || b->x0 > x + r || b->y1 < y - r || b->y0 > y + r) continue;
-        if (n < 24) e->b[n++] = b;
-    });
-    e->x = x; e->y = y; e->r = r; e->n = n;
-    return e;
-}
-
 int car_vs_world(int cx, int cy, int c, int s, int hl, int hw,
                  int *nx, int *ny, int *qx, int *qy)
 {
@@ -278,9 +293,7 @@ int car_vs_world(int cx, int cy, int c, int s, int hl, int hw,
     if (!flags) return 0;
     const NmBld *cand[8]; int nc = 0;
     if (flags & 2) {
-        const NearSet *e = near_sets;
-        while (__builtin_abs(cx - e->x) + reach > e->r || __builtin_abs(cy - e->y) + reach > e->r)
-            if (++e == near_sets + NEAR_SETS) { e = near_scan(cx, cy, reach + M(2)); break; }
+        const NearSet *e = near_set(cx, cy, reach);
         for (int k = 0; k < e->n; k++) {
             const NmBld *b = e->b[k];
             if (b->x1 < cx - reach || b->x0 > cx + reach || b->y1 < cy - reach || b->y0 > cy + reach) continue;
