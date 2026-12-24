@@ -107,12 +107,13 @@ static void text(int x, int y, const char *s, int col, int scale)
 {
     if (scale > 2) { text_fb(x, y, s, col, scale); return; }
     int bank = col == COL_WHITE ? 2 : col == COL_YELLOW ? 3 : col == COL_RED ? 4 : 5;
+    const u32 at = (u32)((y & 255) | (scale > 1 ? 0x0300 : 0)), tile = 592u | (u32)bank << 12;
     for (; *s; s++, x += 6 * scale) {
         int g = glyph_index(*s);
         if (g == 0) continue;
         if (g_ntxt >= MAX_TXT) { text_fb(x, y, s, col, scale); return; }   /* out of hardware glyphs: draw the rest */
         TxtObj *o = &g_txt[g_ntxt++];
-        o->x = (s16)x; o->y = (s16)y; o->tile = (u16)(592 + g); o->bank = (u8)bank; o->scale = (u8)scale; o->shape = 0;
+        o->a01 = at | (u32)(x & 511) << 16; o->a2 = tile + (u32)g;
     }
 }
 void hud_glyph_tile(int g, u32 *tile)       /* 4bpp: 1 = colour, 2 = shadow */
@@ -158,7 +159,8 @@ static void spr(int x, int y, int tile, int shape)
 #ifndef HOST
     if (g_ntxt >= MAX_TXT) return;
     TxtObj *o = &g_txt[g_ntxt++];
-    o->x = (s16)x; o->y = (s16)y; o->tile = (u16)(672 + tile); o->bank = 6; o->scale = 1; o->shape = (u8)shape;
+    static const u32 sh[3] = { 0, 0x8000, 0x80004000u };    /* 8x8, 8x16, 32x16 */
+    o->a01 = ((u32)(y & 255) | (u32)(x & 511) << 16) | sh[shape]; o->a2 = (u32)(672 + tile) | 6u << 12;
 #else
     static const u8 map16[16] = { 0, 254, 255, 254, 254, 255, 253, 255, 253, 255, 252, 252, 252, 254, 255, 255 };   /* PC preview: nearest HUD colours */
     int tw = shape == 2 ? 4 : 1, th = shape == 0 ? 1 : 2;
@@ -326,8 +328,8 @@ static int pal_near(const u16 *pal, int r, int g, int b)    /* closest day-palet
    the same colours as the shop icons on the radar (radar palette entries 8, 9, 14, 7, 6, 5, 15) */
 const u16 map_marker_rgb[7] = { 0x033F, 0x7D08, 0x0C7F, 0x13E4, 0x13FF, 0x7EBA, 0x7C1F };
 #define MAP_KINDS 14
-static u8 map_icol[MAP_KINDS];  /* you, job, side job, home, workshop, clothes, golf | bowling, pool, guns, store, pawn, cars, clubs */
-static u8 map_lut[16];          /* radar colour -> day palette entry */
+EWRAM_BSS static u8 map_icol[MAP_KINDS];  /* you, job, side job, home, workshop, clothes, golf | bowling, pool, guns, store, pawn, cars, clubs */
+EWRAM_BSS static u8 map_lut[16];          /* radar colour -> day palette entry */
 #ifdef NEWMAP
 EWRAM_BSS static u16 map_lutw[256];   /* a radar byte (two texels) -> both palette entries */
 #endif
@@ -1196,7 +1198,7 @@ static const struct { u32 mask, pixels; } compass[4][7] = {
         {0xfff0fff,0x1110111}
     }
 };
-FAST_CODE(0) static void radar_compass(u32 *t, int c, int s)
+static __attribute__((noinline)) void radar_compass(u32 *t, int c, int s)
 {
     const int RL = 23;
     for (int k = 0; k < 4; k++) {

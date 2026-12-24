@@ -228,11 +228,8 @@ static void text_objs(void)
     for (int i = 0; i < limit; i++) {
         volatile u16 *o = OAM + (24 + i) * 4;
         if (i >= n) { o[0] = 0x0200; continue; }
-        const TxtObj *t = &g_txt[i];
-        static const u16 sh0[3] = { 0x0000, 0x8000, 0x4000 }, sh1[3] = { 0x0000, 0x0000, 0x8000 };   /* 8x8, 8x16, 32x16 */
-        o[0] = (u16)((t->y & 255) | (t->scale > 1 ? 0x0300 : 0) | sh0[t->shape]);
-        o[1] = (u16)((t->x & 511) | sh1[t->shape]);
-        o[2] = (u16)(t->tile | (t->bank << 12));
+        *(volatile u32 *)o = g_txt[i].a01;
+        o[2] = (u16)g_txt[i].a2;                          /* the fourth halfword belongs to the affine matrices */
     }
 }
 

@@ -57,9 +57,11 @@ int isqrt(u32 v)
 #ifdef HOST
 #define ROM_THUMB
 #define FAST3_THUMB
+#define FAST0_THUMB
 #elif defined(NEWMAP)
 #define ROM_THUMB __attribute__((section(".romcode"), target("thumb")))   /* compact Thumb code in ROM: frees IWRAM */
 #define FAST3_THUMB __attribute__((section(".fast3"), target("thumb"), noinline))   /* Thumb in VRAM (gba.ld GAP3) */
+#define FAST0_THUMB __attribute__((section(".fast0"), target("thumb"), noinline))
 #else
 #define ROM_THUMB __attribute__((section(".romcode"), target("thumb")))
 #define FAST3_THUMB ROM_THUMB
@@ -111,7 +113,7 @@ ROM_THUMB __attribute__((noinline)) static int quad_dist(const NmBld *b, int x, 
     return d;
 }
 /* quad_dist for a point that only matters when it is inside (0 = not): no corner distance, no division (v3.3) */
-ROM_THUMB __attribute__((noinline)) static int quad_inside(const NmBld *b, int x, int y, int *nx, int *ny)
+FAST0_THUMB static int quad_inside(const NmBld *b, int x, int y, int *nx, int *ny)
 {
     int best = -0x7fffffff, k = 0;
     for (int e = 0; e < 4; e++) {
@@ -192,9 +194,12 @@ FAST3_THUMB int world_point_blocked(int x, int y, int margin)
     return 0;
 }
 
+/* its own way out of the lower VRAM bank: the linker shares one jump between callers of the same function */
+ROM_THUMB __attribute__((noinline)) static int point_water(int x, int y) { return nm_is_water(x, y); }
 /* the first of n points that world_point_blocked would call blocked (n if none): the buildings near the
    points are gathered once (camera boom: up to 36 points a frame along one line) */
-ROM_THUMB int world_first_blocked(int tx, int ty, int c, int s, int n, int margin)
+ROM_THUMB __attribute__((noinline)) static int point_blocked(int x, int y, int margin) { return world_point_blocked(x, y, margin); }   /* a step in ROM between the two VRAM banks */
+FAST0_THUMB int world_first_blocked(int tx, int ty, int c, int s, int n, int margin)
 {
     /* Camera samples form a monotone line, including after rounding. */
     const int last = M(1) + (n - 1) * M(0.5);
@@ -215,7 +220,7 @@ ROM_THUMB int world_first_blocked(int tx, int ty, int c, int s, int n, int margi
             if (nc == 24) {                            /* too many: test point by point */
                 for (int q = 0; q < n; q++) {
                     int t = M(1) + q * M(0.5);
-                    if (world_point_blocked(tx - ((c * t) >> 14), ty - ((s * t) >> 14), margin)) return q;
+                    if (point_blocked(tx - ((c * t) >> 14), ty - ((s * t) >> 14), margin)) return q;
                 }
                 return n;
             }
@@ -225,7 +230,7 @@ ROM_THUMB int world_first_blocked(int tx, int ty, int c, int s, int n, int margi
     for (int q = 0; q < n; q++) {
         int t = M(1) + q * M(0.5);
         int x = tx - ((c * t) >> 14), y = ty - ((s * t) >> 14);
-        if ((flags & 1) && nm_is_water(x, y)) return q;
+        if ((flags & 1) && point_water(x, y)) return q;
         for (int i = 0; i < nc; i++) {
             const NmBld *b = cand[i];
             if (x <= b->x0 - margin || x >= b->x1 + margin || y <= b->y0 - margin || y >= b->y1 + margin) continue;
@@ -235,6 +240,25 @@ ROM_THUMB int world_first_blocked(int tx, int ty, int c, int s, int n, int margi
         }
     }
     return n;
+}
+
+/* The buildings within r of the last few places a car needed them (v3.4): a car keeps its set until it has moved
+   2 m, and every car in the same spot shares it. In the order of the table, so the results stay the same. */
+typedef struct { int x, y, r, n; const NmBld *b[24]; } NearSet;
+#define NEAR_SETS 5
+EWRAM_BSS static NearSet near_sets[NEAR_SETS];                /* r = 0: empty */
+ROM_THUMB __attribute__((noinline)) static const NearSet *near_scan(int x, int y, int r)
+{
+    EWRAM_BSS static u8 turn;
+    if (++turn >= NEAR_SETS) turn = 0;
+    NearSet *e = &near_sets[turn];
+    int n = 0;
+    NM_NEAR_BLDS(x, y, r, {
+        if (b->x1 < x - r || b->x0 > x + r || b->y1 < y - r || b->y0 > y + r) continue;
+        if (n < 24) e->b[n++] = b;
+    });
+    e->x = x; e->y = y; e->r = r; e->n = n;
+    return e;
 }
 
 int car_vs_world(int cx, int cy, int c, int s, int hl, int hw,
@@ -253,10 +277,16 @@ int car_vs_world(int cx, int cy, int c, int s, int hl, int hw,
     int flags = collision_flags(cx-rx, cy-ry, cx+rx, cy+ry);
     if (!flags) return 0;
     const NmBld *cand[8]; int nc = 0;
-    if (flags & 2) NM_NEAR_BLDS(cx, cy, reach < 0 ? 0 : reach, {
-        if (b->x1 < cx - reach || b->x0 > cx + reach || b->y1 < cy - reach || b->y0 > cy + reach) continue;
-        if (nc < 8) cand[nc++] = b;
-    });
+    if (flags & 2) {
+        const NearSet *e = near_sets;
+        while (__builtin_abs(cx - e->x) + reach > e->r || __builtin_abs(cy - e->y) + reach > e->r)
+            if (++e == near_sets + NEAR_SETS) { e = near_scan(cx, cy, reach + M(2)); break; }
+        for (int k = 0; k < e->n; k++) {
+            const NmBld *b = e->b[k];
+            if (b->x1 < cx - reach || b->x0 > cx + reach || b->y1 < cy - reach || b->y0 > cy + reach) continue;
+            if (nc < 8) cand[nc++] = b;
+        }
+    }
     if (!nc && !(flags & 1)) return 0;
     int best = 0;
     static const s8 pts[8][2] = { {1,1},{1,-1},{-1,1},{-1,-1},{0,1},{0,-1},{1,0},{-1,0} };

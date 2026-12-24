@@ -66,7 +66,7 @@ typedef struct {
 void hud_draw(u16 *fb);
 int hud_map_span(void);                          /* the map's width (units) and its first unit */
 int hud_map_origin(void);
-typedef struct { s16 x, y; u16 tile; u8 bank, scale, shape, pad; } TxtObj;   /* shape: 0 8x8, 1 8x16, 2 32x16 */
+typedef struct { u32 a01, a2; } TxtObj;          /* the three OBJ attribute halfwords, ready to copy (v3.4) */
 #define MAX_TXT 96
 extern TxtObj g_txt[MAX_TXT]; extern int g_ntxt;
 void hud_glyph_tile(int g, u32 *tile); int hud_nglyphs(void); void radar_init(void);

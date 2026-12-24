@@ -1215,7 +1215,7 @@ static void explode_at(int x, int y, Car *src)
     if (pl.in_car < 0 && d < M(7)) player_hurt(90 - d * 90 / M(7));
 }
 
-static void car_explode(Car *c)
+__attribute__((noinline)) static void car_explode(Car *c)
 {
     int was_player = is_player_car(c);
     c->mods = 0; c->model = CAR_WRECK; c->ai = AI_NONE; c->police = 0; c->speed = 0; c->burn = 20 * TICKS;
@@ -1229,7 +1229,7 @@ static void car_explode(Car *c)
     }
 }
 
-static __attribute__((noinline)) void update_damage(int dt)    /* in ROM again (v3.2): walking people need the VRAM; v2.30 had it there since the crosswalks went */
+FAST_CODE(0) static void update_damage(int dt)    /* back in VRAM (v3.4): the hill code went to ROM */
 {
     for (Car *c = cars, *e = cars + ncars; c < e; c++) {
         if (!c->active) continue;

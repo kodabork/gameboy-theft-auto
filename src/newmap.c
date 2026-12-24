@@ -31,7 +31,7 @@ const u8 *nm_zones_p;
 void nm_init(void) {}
 #endif
 
-FAST_CODE(0) int nm_surface(int x, int y)
+int nm_surface(int x, int y)
 {
     int c = nm_cell(x, y);
     if (c >= NM_JUNCTION) return c;

@@ -157,11 +157,7 @@ static s16 col_gfl[SCR_W] __attribute__((aligned(4)));
    ground rises in front of them; sprites stand on it and are cut the same way. A view with no hills in
    it (hills_frame = 0) draws as flat ground at its height (href). */
 #define HILL_FN __attribute__((noinline, section(".romcode"), THUMB_FN))   /* once a frame: compact Thumb in ROM */
-#if defined(NEWMAP) && !defined(HOST) && !defined(NO_VRAM_CODE)
-#define HILL_FAST FAST_CODE(0) __attribute__((THUMB_FN))
-#else
-#define HILL_FAST HILL_FN
-#endif
+#define HILL_FAST HILL_FN                          /* ROM since v3.4: once a frame, or once a wall on a hill */
 #ifdef __arm__
 #define TH_INL static inline __attribute__((always_inline, target("thumb")))
 #else
@@ -437,8 +433,8 @@ extern u8 fb_early;
 void fb_row_wait(int row), fb_flip_wait(void);
 #endif
 #if defined(NEWMAP) && !defined(HOST)
-/* Ground between a low foreground wall and the next one. */
-void wall_gap(int c, int start, int end)
+/* Ground between a low foreground wall and the next one: hardly ever, so ROM (v3.4). */
+HILL_FN void wall_gap(int c, int start, int end)
 {
     if (start < ytop) start = ytop;
     if (start < end) {
@@ -2418,7 +2414,7 @@ static __attribute__((noinline,section(".romcode"),THUMB_FN)) void init_lights(v
 }
 
 #define BEACON_BLUE (SPR_PAL_BASE + 1 + 31)               /* the sprite palette's strongest blue */
-static __attribute__((noinline,THUMB_FN)) NM_ROM_THUMB void lamp_dot(int sx8, int sb8, int z, int tail)   /* a few dots a frame: ROM (IWRAM room for the street details) */
+static FAST_CODE(0) __attribute__((THUMB_FN)) void lamp_dot(int sx8, int sb8, int z, int tail)   /* a few dots a frame: ROM (IWRAM room for the street details) */
 {
     int izs = recip_z[z];
     static const u8 sz[6] = { M(0.28), M(0.20), M(0.40), M(0.30), M(0.45), M(0.45) }, dmax[6] = { 5, 3, 6, 4, 6, 6 }, dmin[6] = { 1, 1, 1, 2, 2, 2 };
