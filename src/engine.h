@@ -64,9 +64,8 @@ typedef struct {
 /* A sprite to draw: world ground position + frame index into spr_frames */
 typedef struct { int x, y; u16 frame; s16 h; u16 mods; } Sprite;   /* h: absolute height of the sprite's base (units); mods: garage paint, wheels and body (cars), outfit << 8 (the player) */
 const u32 *car_pixels(int id, unsigned mods, const u8 **pix);
-int car_view(int i, int frame, unsigned mods);        /* the view of car i to draw while the wanted one is unpacked (v2.36) */
-int car_unpack(int n);
-int fine_ahead(void);                                /* spare time: n more pixels of it */
+int car_view(int i, int model, int level, int rel, unsigned mods, int own);   /* the view of car i to draw while the wanted one is prepared (v2.36) */
+int car_ahead(int n);                               /* spare time: n more pixels of a view that will be needed */
 void car_frame_begin(void);                           /* once a frame, before car_view */
 #ifndef CAR_STEP
 #define CAR_STEP 1200                                 /* pixels a frame at least (about 12 scanlines) */

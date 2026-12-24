@@ -1692,38 +1692,41 @@ static void car_unpack_to(CarStream *cs, const u8 *stop)
 extern void car_unpack_to(CarStream *cs, const u8 *stop);      /* wallcol.s */
 #endif
 
-/* Unpacked near cars (v2.34). The arena is a ring: a new view goes after the last one, past views drawn in the
+/* Unpacked near cars (v2.34). The arena is a ring: a new view goes after the last one, past views used in the
    last frames (v2.36), and drops whatever it lands on. Golf keeps its overhead picture in the same memory
-   (golf.c) and calls car_cache_clear when it is done. */
+   (golf.c) and calls car_cache_clear when it is done.
+   v3.6: a view can be there in part (CAR_PART): it is carried on a piece at a time in waiting time (car_ahead), or
+   finished on the spot when it gets drawn (car_pixels). */
 #define CAR_ROM __attribute__((noinline, section(".romcode")))
 #define CAR_SLOTS 24                                /* 32 or 40 only make the searches longer */
 #define CAR_ARENA (240 * 192)
-#define CAR_JOB 0x80000000u                         /* slot key flag: still being unpacked */
+#define CAR_PART 0x80000000u                        /* slot key flag: not finished yet */
 EWRAM_BSS u8 car_arena[CAR_ARENA] __attribute__((aligned(4)));
-EWRAM_BSS static struct { u32 key; u16 at, end; u32 used; } car_slot[CAR_SLOTS];
+typedef struct { u32 key; u16 at, end; u32 used; CarStream s; u8 *stop; } CarSlot;
+EWRAM_BSS static CarSlot car_slot[CAR_SLOTS];
 EWRAM_BSS static u16 car_head;
-EWRAM_BSS static u32 car_tick;                      /* frames, for car_slot.used */
-/* One view at a time is unpacked ahead, a piece a frame and in spare time (car_view, car_unpack) */
-EWRAM_BSS static struct { u32 key; int slot, id; unsigned mods; CarStream s; u8 *pixels, *end; } car_job;
+EWRAM_BSS static u32 car_tick;                      /* frames, for CarSlot.used */
+EWRAM_BSS static u32 car_wish[8];                   /* views to prepare, the most urgent first: urgency << 28 | key */
+EWRAM_BSS static u8 car_nwish, car_late;            /* car_late: a car in view waits for the first of them */
 CAR_ROM void car_cache_clear(void)
 {
     for (int i = 0; i < CAR_SLOTS; i++) car_slot[i].key = 0;
     car_head = 0;
-    car_job.key = 0;
+    car_nwish = car_late = 0;
 }
 EWRAM_BSS static u8 car_hint[128];                  /* where each view was last found: saves most of the search (v2.42) */
-CAR_ROM static int car_find(u32 key)
+CAR_ROM static CarSlot *car_find(u32 key)
 {
     u8 *hint = &car_hint[(key >> 8) & 127];
-    int i = *hint;
-    if (car_slot[i].key != key) {
-        for (i = 0; car_slot[i].key != key; ) if (++i == CAR_SLOTS) return -1;
+    CarSlot *c = &car_slot[*hint];
+    if ((c->key ^ key) << 1) {
+        int i = 0;
+        for (c = car_slot; (c->key ^ key) << 1; c++) if (++i == CAR_SLOTS) return 0;
         *hint = i;
     }
-    car_slot[i].used = car_tick;
-    return i;
+    return c;
 }
-CAR_ROM static int car_alloc(u32 key, unsigned need)
+CAR_ROM static CarSlot *car_alloc(u32 key, unsigned need, int must)
 {
     unsigned at;
     /* v3.3: no room beside the views of the last 3 frames? Then beside those of 2, of 1: a truck close by used to push
@@ -1736,16 +1739,17 @@ CAR_ROM static int car_alloc(u32 key, unsigned need)
             if (car_slot[i].key && car_tick - car_slot[i].used < recent && car_slot[i].at < at + need && car_slot[i].end > at) { at = car_slot[i].end; i = -1; }
         }
         if (at + need <= CAR_ARENA) break;
+        if (!must) return 0;                        /* a view prepared ahead never costs one in use */
     }
     if (at + need > CAR_ARENA) at = 0;
     /* what lay there is gone; then a free slot if there is any, else the one longest unused */
-    int slot = 0; u32 best = ~0u;
-    for (int i = 0; i < CAR_SLOTS; i++) {
-        if (car_slot[i].at < at + need && car_slot[i].end > at) car_slot[i].key = 0;
-        const u32 used = car_slot[i].key ? car_slot[i].used + 1 : 0;
-        if (used < best) { best = used; slot = i; }
+    CarSlot *slot = car_slot; u32 best = ~0u;
+    for (CarSlot *c = car_slot; c < car_slot + CAR_SLOTS; c++) {
+        if (c->at < at + need && c->end > at) c->key = 0;
+        const u32 used = c->key ? c->used + 1 : 0;
+        if (used < best) { best = used; slot = c; }
     }
-    car_slot[slot].key = key; car_slot[slot].at = at; car_slot[slot].end = car_head = at + need; car_slot[slot].used = car_tick;
+    slot->key = key; slot->at = at; slot->end = car_head = at + need; slot->used = car_tick;
     return slot;
 }
 /* garage paint and wheels (mods != 0): src to pixels, may be the same place */
@@ -1790,7 +1794,39 @@ static inline unsigned car_need(int id, u32 offset, const u8 *src)
     unsigned n = (offset >> 31) ? (src[0] | (src[1] << 8)) + 4 * spr_frames[id].w : spr_frames[id].w * spr_frames[id].h;
     return (n + 3) & ~3;
 }
-CAR_ROM int car_unpack(int n);
+/* make room for a view and write its column table; its pixels follow piece by piece (car_work) */
+CAR_ROM static CarSlot *car_open(u32 key, int must)
+{
+    const int id = (int)(key >> 8) - 1;
+    const u32 offset = *(const u32 *)(spr_pack + ((const u32 *)spr_pack)[id]);
+    const u8 *src = spr_pack + (offset & 0x7fffffff);
+    CarSlot *c = car_alloc(key | CAR_PART, car_need(id, offset, src), must);
+    if (!c) return 0;
+    c->s.dst = c->stop = car_arena + c->at; c->s.src = src;     /* not packed: only its paint is to be done */
+    if (offset >> 31) {
+        const int w = spr_frames[id].w;
+        c->s.dst += 4 * w;
+        c->stop = c->s.dst + (src[0] | src[1] << 8);
+        c->s.src = car_columns((u32 *)(car_arena + c->at), src + 2, w);
+    }
+    return c;
+}
+/* unpack about n more pixels of a view begun; the garage paint comes last, as a piece of its own */
+CAR_ROM static void car_work(CarSlot *c, int n)
+{
+    const int id = (int)((c->key & ~CAR_PART) >> 8) - 1, mods = c->key & 63;
+    const int packed = *(const u32 *)(spr_pack + ((const u32 *)spr_pack)[id]) >> 31;
+    u8 *pixels = car_arena + c->at + (packed ? 4 * spr_frames[id].w : 0);
+    if (c->s.dst < c->stop) {
+        const u8 *to = c->s.dst + n;
+        car_unpack_to(&c->s, to < c->stop ? to : c->stop);
+        if (c->s.dst < c->stop) return;
+        c->s.src = pixels;
+        if (mods && n < CAR_ARENA) return;
+    }
+    if (mods) car_tune(pixels, c->s.src, id, mods);
+    c->key &= ~CAR_PART;
+}
 CAR_ROM static void fine_shown(int id);
 /* The player in another outfit (v3.0): Sprite.mods bits 8..10 are 1..7 for outfit_lut[0..6]. The view is copied into
    the arena once with its colours changed: the rows its columns store, one column after the other. */
@@ -1803,8 +1839,8 @@ CAR_ROM static const u32 *wear_pixels(int id, unsigned outfit, const u8 **pix)
     const u8 *src = spr_pack + (offset & 0x7fffffff);
     const int w = spr_frames[id].w;
     const unsigned key = ((id + 1) << 8) | outfit;
-    int slot = car_find(key);
-    if (slot < 0) {
+    CarSlot *slot = car_find(key);
+    if (!slot) {
         if (wear_set != outfit) {
             wear_set = outfit;
             for (int c = 0; c < 256; c++) wear_lut[c] = c >= 104 && c < 224 ? outfit_lut[outfit - 1][c - 104] : c;
@@ -1812,8 +1848,8 @@ CAR_ROM static const u32 *wear_pixels(int id, unsigned outfit, const u8 **pix)
         unsigned n = 0;
         if (offset >> 31) n = src[0] | src[1] << 8;
         else for (int x = 0; x < w; x++) { int top = cent[x] >> 16 & 255, end = cent[x] >> 24; if (end > top) n += end - top; }
-        slot = car_alloc(key, (n + 4 * w + 3) & ~3);
-        u32 *col = (u32 *)(car_arena + car_slot[slot].at);
+        slot = car_alloc(key, (n + 4 * w + 3) & ~3, 1);
+        u32 *col = (u32 *)(car_arena + slot->at);
         u8 *d = (u8 *)(col + w);
         if (offset >> 31) {
             CarStream s = { d, car_columns(col, src + 2, w) };
@@ -1838,9 +1874,17 @@ CAR_ROM static const u32 *wear_pixels(int id, unsigned outfit, const u8 **pix)
     k = i % per;
     if (i >= 0 && i < 9 * per && k >= PED_IDLE && k < PED_IDLE + 2 * PED_CYCLE)
         wear_next = (u16)(id + (((k - PED_IDLE) & (PED_CYCLE - 1)) == PED_CYCLE - 1 ? 1 - PED_CYCLE : 1));
-    const u8 *at = car_arena + car_slot[slot].at;
+    slot->used = car_tick;
+    const u8 *at = car_arena + slot->at;
     *pix = at + 4 * w;
     return (const u32 *)at;
+}
+static inline unsigned car_paint(int id, unsigned mods)
+{
+#ifdef HOST
+    if (!mod_data[1]) return 0;
+#endif
+    return id < CAR_NSETS * CAR_SET_FRAMES ? mods & 63 : 0;       /* people and wrecks (v2.40): packed, never tuned */
 }
 /* A sprite frame's columns, and its pixels in *pix. Packed and tuned cars come from the arena. */
 CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix)
@@ -1851,50 +1895,16 @@ CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix)
     const u8 *src = spr_pack + (offset & 0x7fffffff);
     const int cols = (offset >> 31) ? 4 * spr_frames[id].w : 0;
     *pix = src;
-    mods &= 63;
-#ifdef HOST
-    if (!mod_data[1]) mods = 0;
-#endif
-    if (id >= CAR_NSETS * CAR_SET_FRAMES) mods = 0;               /* people and wrecks (v2.40): packed, never tuned */
+    mods = car_paint(id, mods);
     if (!mods && !(offset >> 31)) return cent;
-    unsigned key = ((id+1) << 8) | mods;
-    if (id >= SPR_FINE_PEOPLE || (id >= PED_BOHDAN && id < PED_WOMAN_A)) { fine_shown(id); while (car_job.key == key) car_unpack(32000); }
-    int slot = car_find(key);
-    if (slot >= 0) {
-        const u8 *at = car_arena + car_slot[slot].at;
-        *pix = at + cols;
-        return cols ? (const u32 *)at : cent;
-    }
-    unsigned need = car_need(id, offset, src);
-    u8 *at = car_arena + car_slot[car_alloc(key, need)].at, *pixels = at + cols;
-    if (cols) {
-        CarStream s = { pixels, car_columns((u32 *)at, src + 2, cols >> 2) };
-        car_unpack_to(&s, pixels + (src[0] | (src[1] << 8)));
-        src = pixels;
-        cent = (const u32 *)at;
-    }
-    if (mods) car_tune(pixels, src, id, mods);
-    *pix = pixels;
-    return cent;
-}
-/* start unpacking a view a piece at a time (car_unpack) */
-CAR_ROM static void car_start(int id, unsigned mods)
-{
-    u32 offset = *(const u32 *)(spr_pack + ((const u32 *)spr_pack)[id]);
-    const u8 *src = spr_pack + (offset & 0x7fffffff);
-    unsigned need = car_need(id, offset, src);
-    car_job.key = ((id+1) << 8) | mods; car_job.id = id; car_job.mods = mods;
-    car_job.slot = car_alloc(car_job.key | CAR_JOB, need);
-    u8 *at = car_arena + car_slot[car_job.slot].at;
-    if (offset >> 31) {
-        const int w = spr_frames[id].w;
-        car_job.s.dst = car_job.pixels = at + 4 * w;
-        car_job.end = car_job.pixels + (src[0] | (src[1] << 8));
-        car_job.s.src = car_columns((u32 *)at, src + 2, w);
-    } else {
-        car_job.pixels = at; car_job.s.dst = car_job.end = at + need;
-        car_job.s.src = src;
-    }
+    const u32 key = ((id+1) << 8) | mods;
+    if (id >= SPR_FINE_PEOPLE || (id >= PED_BOHDAN && id < PED_WOMAN_A)) fine_shown(id);
+    CarSlot *c = car_find(key);
+    if (!c) c = car_open(key, 1);
+    while (c->key & CAR_PART) car_work(c, CAR_ARENA);
+    c->used = car_tick;
+    *pix = car_arena + c->at + cols;
+    return cols ? (const u32 *)(car_arena + c->at) : cent;
 }
 _Static_assert(PED_WOMAN_A == PED_BOHDAN + 6 * PED_BLOCK, "story characters");
 /* People beside the camera (v2.40): their finest pictures are packed. A walker shows a new one about every second
@@ -1909,84 +1919,124 @@ CAR_ROM static void fine_shown(int id)
     int k = i % 37, step = k < PED_IDLE || k >= PED_IDLE + 2 * PED_CYCLE ? 0 : ((k - PED_IDLE) & (PED_CYCLE - 1)) == PED_CYCLE - 1 ? 1 - PED_CYCLE : 1;
     if (step) fine_next[fine_n++] = (u16)(id + step);
 }
-CAR_ROM int fine_ahead(void)
+/* carry on with the view of this key, n pixels; 0: it is there already, or there is no room for it */
+CAR_ROM static int car_prepare(u32 key, int n)
+{
+    CarSlot *c = car_find(key);
+    if (!c) c = car_open(key, 0);
+    if (!c || !(c->key & CAR_PART)) return 0;
+    c->used = car_tick;
+    car_work(c, n);
+    return 1;
+}
+CAR_ROM static int fine_ahead(int n)
 {
     if (wear_next) {
         const u8 *pix; const int id = wear_next;
-        const int have = car_find((id + 1) << 8 | wear_set) >= 0;
+        const int have = car_find((id + 1) << 8 | wear_set) != 0;
         if (!have) wear_pixels(id, wear_set, &pix);
         wear_next = 0;
         if (!have) return 1;
     }
     for (int i = 0; i < fine_n; i++)
-        if (car_find((fine_next[i] + 1u) << 8) < 0) { car_start(fine_next[i], 0); return 1; }
+        if (car_prepare((fine_next[i] + 1u) << 8, n)) return 1;
     return 0;
 }
-CAR_ROM static int car_ready(int id, unsigned mods)
+/* Time to spare: n more pixels of the most urgent view wished for. 0: nothing to do.
+   Cars waiting for a view come first, then the next steps of people beside the camera, then cars that will turn. */
+CAR_ROM int car_ahead(int n)
 {
-    u32 offset = *(const u32 *)(spr_pack + ((const u32 *)spr_pack)[id]);
-    return (!mods && !(offset >> 31)) || car_find(((id+1) << 8) | mods) >= 0;
+    for (int people = 0; ; ) {
+        if (!people && !(car_nwish && car_wish[0] >> 28 <= 1)) { if (fine_ahead(n)) return 1; people = 1; }
+        if (!car_nwish) return 0;
+        if (car_prepare(car_wish[0] & 0x0fffffff, n)) return 1;
+        car_nwish--;
+        for (int i = 0; i < car_nwish; i++) car_wish[i] = car_wish[i + 1];
+    }
 }
-/* a car frame's heading in 64ths of a turn (game.c car_frame) */
-static inline int car_heading64(int frame)
+CAR_ROM static void car_want(unsigned urgency, int frame, unsigned mods)
 {
-    int i = (frame & 0x3fff) % CAR_SET_FRAMES;
-    i = i < 33 ? i : i < 66 ? i - 33 : i < 83 ? (i - 66) * 2 : (i - 83) * 2;
-    return frame & 0x8000 ? 64 - i : i;
+    const u32 w = urgency << 28 | ((frame & 0x3fff) + 1) << 8 | mods;
+    int n = car_nwish;
+    if (n < 8) car_nwish++;
+    else if (car_wish[--n] >> 28 <= urgency) return;
+    for (; n && car_wish[n - 1] >> 28 > urgency; n--) car_wish[n] = car_wish[n - 1];
+    car_wish[n] = w;
 }
-/* The view of car i to draw now (v2.36). Unpacking a new one takes 30 to 130 scanlines, a missed refresh each time
-   a car close by turned one step. So while the next view is unpacked over a few frames the car keeps the one it
-   shows, if that is within CAR_LAG steps of 5.6 degrees; else (a camera cut, a spin) it is unpacked at once. */
-#ifndef CAR_SHARE
-#define CAR_SHARE 1
-#endif
+/* how much of a view is there: 0 nothing, 1 a part, 2 all of it */
+CAR_ROM static int car_have(int frame, unsigned mods)
+{
+    const int id = frame & 0x3fff;
+    if (!mods && !(*(const u32 *)(spr_pack + ((const u32 *)spr_pack)[id]) >> 31)) return 2;
+    CarSlot *c = car_find((id + 1) << 8 | mods);
+    if (!c) return 0;
+    c->used = car_tick;
+    return c->key & CAR_PART ? 1 : 2;
+}
+/* A view of a car: level (size and height of the camera) << 6 | heading in 64ths of a turn; and its picture's number */
+static inline int view_at(int level, int rel) { return level << 6 | (level < 2 ? ((rel + 32) >> 6) & 63 : ((rel + 64) >> 6) & 62); }
+static inline int view_frame(int model, int v)
+{
+    int l = v >> 6, h = v & 63, m = 0;
+    if (h > 32) { h = 64 - h; m = 0x8000; }
+    if (l >= 2) h >>= 1;
+    return (model + l * 33 - (l == 3 ? 16 : 0) + h) | m;
+}
+static inline int view_gap(int a, int b) { int d = (a - b) & 63; return d > 32 ? 64 - d : d; }
+/* The view of car i to draw now (v2.36, v3.6). Unpacking one takes 30 to 130 scanlines, a missed refresh each time a car
+   close by turned one step. So the next view is prepared in waiting time: from how fast the car turns, the one it
+   will need in CAR_AHEAD frames. Until then it shows the nearest one that is ready, if that is within CAR_LAG
+   steps of 5.6 degrees; else the view begun is finished on the spot. Your own car always shows the right one. */
 #ifndef CAR_LAG
 #define CAR_LAG 2                                   /* -1: always at once (tests) */
 #endif
-EWRAM_BSS static u16 car_shown[64];
-CAR_ROM int car_view(int i, int frame, unsigned mods)
+#ifndef CAR_AHEAD
+#define CAR_AHEAD 2
+#endif
+typedef struct { u16 model, rel; u8 shown, next; u8 tick; } CarSeen;
+EWRAM_BSS static CarSeen car_seen[64];
+CAR_ROM int car_view(int i, int model, int level, int rel, unsigned mods, int own)
 {
-    const int id = frame & 0x3fff, old = car_shown[i], oid = old & 0x3fff;
-    mods &= 63;
-    if (old != frame && id < CAR_NSETS * CAR_SET_FRAMES && !car_ready(id, mods) && oid / CAR_SET_FRAMES == id / CAR_SET_FRAMES) {
-        int d = (car_heading64(old) - car_heading64(frame)) & 63;
-        if (CAR_LAG >= 0 && (d <= CAR_LAG || d >= 64 - CAR_LAG) && car_ready(oid, mods)) {
-            if (car_job.key && car_job.id >= CAR_NSETS * CAR_SET_FRAMES) {   /* a walker's next step can wait */
-                if (car_slot[car_job.slot].key == (car_job.key | CAR_JOB)) car_slot[car_job.slot].key = 0;
-                car_job.key = 0;
-            }
-            if (!car_job.key) car_start(id, mods);
-            return old;
-        }
+    CarSeen *c = &car_seen[i];
+    const int v = view_at(level, rel), frame = view_frame(model, v);
+    const int seen = c->model == model && c->tick == (u8)(car_tick - 1);
+    int rate = seen ? (int)((u32)(rel - c->rel) << 20) >> 20 : 0;
+    if (rate > 160 || rate < -160) rate = rate > 512 || rate < -512 ? 0 : rate > 0 ? 160 : -160;
+    c->model = model; c->rel = rel; c->tick = (u8)car_tick;
+    mods = car_paint(model, mods);
+    if (level == 3 && !mods) { c->shown = c->next = v; return frame; }      /* these are never packed */
+    const int ahead = view_at(level, rel + rate * CAR_AHEAD);
+    if (car_have(frame, mods) == 2 || own || CAR_LAG < 0) {
+        c->shown = v; c->next = ahead;
+        if (ahead != v && CAR_LAG >= 0 && car_have(view_frame(model, ahead), mods) != 2) car_want(own ? 1 : 2, view_frame(model, ahead), mods);
+        return frame;
     }
-    car_shown[i] = (u16)frame;
-    return frame;
-}
-/* unpack about n more pixels of the view being prepared; 0: nothing to do */
-CAR_ROM int car_unpack(int n)
-{
-    if (!car_job.key) return 0;
-    if (car_slot[car_job.slot].key != (car_job.key | CAR_JOB)) { car_job.key = 0; return 0; }   /* its place was taken */
-    car_slot[car_job.slot].used = car_tick;
-    if (car_job.s.dst < car_job.end) {
-        const u8 *stop = car_job.s.dst + n;
-        if (stop > car_job.end) stop = car_job.end;
-        car_unpack_to(&car_job.s, stop);
-        if (car_job.s.dst < car_job.end) return 1;
-        car_job.s.src = car_job.pixels;
-        if (car_job.mods) return 1;
+    int best = -1, gap = CAR_LAG + 1, next = 0;
+    if (seen) {
+        int g = view_gap(c->shown, v);
+        if (g < gap && car_have(view_frame(model, c->shown), mods) == 2) { best = c->shown; gap = g; }
+        next = car_have(view_frame(model, c->next), mods);
+        g = view_gap(c->next, v);
+        if (next == 2 && g <= CAR_LAG && g <= gap) best = c->next;
     }
-    if (car_job.mods) car_tune(car_job.pixels, car_job.s.src, car_job.id, car_job.mods);
-    car_slot[car_job.slot].key = car_job.key;
-    car_job.key = 0;
-    return 1;
+    if (best >= 0) {
+        /* carry on with the one begun if it will do in the next frame */
+        if (next != 1 || view_gap(c->next, view_at(level, rel + rate)) > 1) c->next = ahead;
+        car_want(0, view_frame(model, c->next), mods);
+        car_late = 1;
+        c->shown = best;
+        return view_frame(model, best);
+    }
+    if (next != 1 || view_gap(c->next, v) > CAR_LAG) c->next = v;
+    c->shown = c->next;
+    car_want(3, view_frame(model, c->next), mods);  /* not drawn in this frame (behind a wall)? Then it is prepared for when it is */
+    return view_frame(model, c->next);
 }
 CAR_ROM void car_frame_begin(void)
 {
     car_tick++;
-    if (!car_job.key || car_job.id >= CAR_NSETS * CAR_SET_FRAMES) return;   /* people: only in waiting time */
-    int n = (int)(car_job.end - car_job.pixels) >> CAR_SHARE;      /* trucks are up to 14,000 pixels: ready within 2 or 3 frames too */
-    car_unpack(n > CAR_STEP ? n : CAR_STEP);
+    if (car_late && car_nwish) car_prepare(car_wish[0] & 0x0fffffff, CAR_STEP);     /* no time to spare: a little every frame */
+    car_nwish = car_late = 0;
 }
 
 /* n / d for the sprite scale divisors (15 distinct f->upx values): an exact multiply by a cached

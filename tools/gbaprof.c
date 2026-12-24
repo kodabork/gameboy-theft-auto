@@ -11,6 +11,7 @@
    hardware sprites are composited. Use with FIXDT to compare motion.
    CHECK_FLIPS=1 rejects active-display page changes and duplicate flips in one VBlank.
    WAITFN=lo-hi (hex) counts a code range as waiting too (fb_flip_wait, fb_row_wait).
+   WHATIF=lo-hi:pct,.. (hex) counts code in these ranges at pct per cent of its cycles: what would a faster routine buy?
    CHECK_BEAM=1 rejects a write to the page on screen in a row the beam has not passed yet.
    CHECK_GAPS=1 checks that the Mode 4 code regions from gba.ld remain
    unchanged after the first flip.
@@ -45,10 +46,11 @@ static u32 trace_car;
 static int car_state[100000][4];
 static int od_on; static u8 od_last[0x14000 / 2];
 static int frame_hash, check_gaps, check_flips, check_beam;
-static u32 trace_pc; static long trace_f0, trace_f1 = 1L << 30;
+static u32 trace_pc[8]; static int trace_n; static long trace_f0, trace_f1 = 1L << 30;
 static long flips; static u64 flip_cyc[100000], wait_cyc[100000]; static u64 wait_acc; static u32 wait_lo, wait_hi, wfn_lo, wfn_hi; static u32 count_pc, count_n, count_at[100000]; static u32 flipmin_addr; static int prof_count; static u32 rh_pc; static u64 rh[64]; static int incl_log; static int ncall; static u32 call_lr[256], call_n[256]; static long incl_f0, incl_f1 = 1L << 30; static int incl_n, incl_on[8]; static u32 incl_pc[8], incl_ret[8]; static u64 incl_c0[8], incl_acc[8], incl_calls[8]; static u8 flipmin_at[100000]; static u32 work_addr; static u16 work_at[100000];
 static u32 rd8n(u32 a);
 static u32 min_sp = 0xFFFFFFFF, min_isp = 0xFFFFFFFF, min_sp_pc, min_sp_lr; static u8 min_stack[0x800];
+static struct { u32 lo, hi; int off; u64 acc; } wif[64]; static int wif_n;
 static u32 callee_addr; static u32 call_hist[1000000]; static long ncall_hist;
 static u32 keys_now;
 static int dump_list[256], ndump; static const char *outpre = "gp";
@@ -851,6 +853,7 @@ int main(int argc, char **argv)
     }
     if (getenv("WAITPC")) { wait_lo = (u32)strtoul(getenv("WAITPC"), 0, 16); wait_hi = wait_lo + 16; }
     if (getenv("WAITFN")) sscanf(getenv("WAITFN"), "%x-%x", &wfn_lo, &wfn_hi);
+    if (getenv("WHATIF")) { char *q = getenv("WHATIF"); int n; while (wif_n < 64 && sscanf(q, "%x-%x:%d%n", &wif[wif_n].lo, &wif[wif_n].hi, &wif[wif_n].off, &n) == 3) { wif[wif_n].off = 100 - wif[wif_n].off; wif_n++; q += n; if (*q == ',') q++; } }
     if (getenv("CALLEE")) callee_addr = (u32)strtoul(getenv("CALLEE"), 0, 16) & ~1u;
     const char *profp = getenv("PROF");
     u64 *hrom = profp ? calloc(romsize / 2 + 1, 8) : 0, *hiw = profp ? calloc(0x4000, 8) : 0;
@@ -866,7 +869,7 @@ int main(int argc, char **argv)
     if (getenv("DATAPROF") && getenv("DATAF")) { dp_f = fopen(getenv("DATAPROF"), "w"); sscanf(getenv("DATAF"), "%ld-%ld", &dp_f0, &dp_f1); dp_ro = calloc(0x1000000, 8); if (!dp_f || !dp_ro) return 1; }
     if (getenv("WORKADDR")) work_addr = (u32)strtoul(getenv("WORKADDR"), 0, 16);
     if (getenv("FLIPMIN")) flipmin_addr = (u32)strtoul(getenv("FLIPMIN"), 0, 16);
-    if (getenv("TRACEPC")) { trace_pc = (u32)strtoul(getenv("TRACEPC"), 0, 16) & ~1u; if (getenv("TRACEF")) sscanf(getenv("TRACEF"), "%ld-%ld", &trace_f0, &trace_f1); }
+    if (getenv("TRACEPC")) { char *q = getenv("TRACEPC"); while (*q && trace_n < 8) { trace_pc[trace_n++] = (u32)strtoul(q, &q, 16) & ~1u; if (*q == ',') q++; } if (getenv("TRACEF")) sscanf(getenv("TRACEF"), "%ld-%ld", &trace_f0, &trace_f1); }
     if (getenv("COUNTPC")) count_pc = (u32)strtoul(getenv("COUNTPC"), 0, 16) & ~1u;
     long max_vbl = getenv("PROF_MAX_VBLANKS") ? atol(getenv("PROF_MAX_VBLANKS")) : 1000000;
     long first = 0, last = 0, selected = 0;
@@ -913,13 +916,17 @@ int main(int argc, char **argv)
             r[15] = pc + 4; seqfetch = 1;
             arm_step(op, pc);
         }
+        for (int q = 0; q < wif_n; q++) if (pc >= wif[q].lo && pc < wif[q].hi) { wif[q].acc += (cycles - c0) * wif[q].off; cycles -= wif[q].acc / 100; wif[q].acc %= 100; break; }
         if (wait_hi && ((pc >= wait_lo && pc < wait_hi) || (pc >= wfn_lo && pc < wfn_hi))) wait_acc += cycles - c0;
         if (rh_pc && pc == rh_pc && flips > incl_f0 && flips <= incl_f1) {   /* REGHIST=pc: r7 (scale) weighted by r1 (rows) */
             u32 v = r[7] >> 12; if (v > 63) v = 63; rh[v] += r[1];
         }
-        if (trace_pc && pc == trace_pc && flips >= trace_f0 && flips <= trace_f1) {   /* TRACEPC=addr TRACEF=a-b: registers and stack words at each hit */
-            printf("T %ld %llu", flips, (unsigned long long)cycles); for (int k = 0; k < 4; k++) printf(" %x", r[k]);
-            for (int k = 0; k < 15; k++) printf(" %x", rd32n(r[13] + 4 * k)); printf(" lr %x\n", r[14]); }
+        if (trace_n && flips >= trace_f0 && flips <= trace_f1) for (int q = 0; q < trace_n; q++) if (pc == trace_pc[q]) {   /* TRACEPC=a,b,.. TRACEF=a-b: registers and stack words at each hit (T, T1, T2 ..) */
+            if (q) printf("T%d", q); else printf("T");
+            printf(" %ld %llu", flips, (unsigned long long)cycles); for (int k = 0; k < 4; k++) printf(" %x", r[k]);
+            for (int k = 0; k < 15; k++) printf(" %x", rd32n(r[13] + 4 * k)); printf(" lr %x", r[14]);
+            if (getenv("TRACEMEM")) { printf(" m"); for (int k = 0; k < 4; k++) printf(" %x", rd32n(r[0] + 4 * k)); }   /* and four words at r0 */
+            printf("\n"); }
         if (count_pc && pc == count_pc) { count_n++; if (flips > incl_f0 && flips <= incl_f1) { u32 l = r[14] & ~1u; int q; for (q = 0; q < ncall && call_lr[q] != l; q++) ; if (q == ncall && ncall < 256) call_lr[ncall++] = l; if (q < 256) call_n[q]++; } }
         if (incl_n) for (int q = 0; q < incl_n; q++) {   /* INCL=a,b,..: inclusive cycles of these functions */
             if (!incl_on[q] && pc == incl_pc[q]) { incl_on[q] = 1; incl_ret[q] = r[14] & ~1u; incl_c0[q] = c0; }
