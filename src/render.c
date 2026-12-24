@@ -1257,24 +1257,6 @@ void nm_run_a(u16 *p, u16 *e, u32 u, u32 v, u32 su, u32 sv, u32 pp, u32 lanes);
 #ifdef HOST
 #undef nm_run
 #endif
-static inline __attribute__((always_inline)) int nm_px(u32 u, u32 v, int lanes)
-{
-    const NmSeg *s = 0;
-    int c = nm_cell_uv(u, v, &s);
-    if (c >= NM_JUNCTION) return (int)nm_bg(c, u, v);
-    /* A single exposed pixel needs no stepping. Only dashed lines need
-       distance along the road, and only verges need a background shade. */
-    s32 dx = (s32)(u - ((u32)s->mx << 16)), dy = (s32)(v - ((u32)s->my << 16));
-    int tx = s->tx, ty = s->ty;
-    /* 32-bit products (this runs as Thumb, which has no long multiply): dx, dy >> 11 keeps each under 2^29 */
-    s32 ex = dx >> 11, ey = dy >> 11;
-    s32 lat = (ex * -ty + ey * tx) >> 3;
-    int z = lanes < 2 ? nm_ztab(s, lanes)[lat >> 17] : nm_zs[lanes][s->cls][256 + (lat >> 17)];
-    if (z < 0xF0) return z & 127;
-    if (z < 0xF2) return nm_bg(z == 0xF0 ? s->side1 : s->side0, u, v);
-    u32 lon = (u32)((ex * tx + ey * ty) >> 3) + ((u32)s->s0 << 16);
-    return nm_pal8[z - 0xF2 + 8 + ((lon >> 21) & 4)];
-}
 static void gen_span(u16 *row, int x, int x1, int gu, int gv, int su, int sv, int fe, int fo, int lanes)
 {
     u32 pe = (u32)fe * 0x0101, po = (u32)fo * 0x0101;
@@ -1294,12 +1276,6 @@ static void gen_span2(u32 *dst, int n, int gu, int gv, int su, int sv, int z)
     nm_run_a((u16 *)dst, (u16 *)dst + 2*n, (u32)gu << 3, (u32)gv << 3, (u32)su << 3, (u32)sv << 3, 0x80000000u, z < FRINGE_Z ? 2 : 3);
 #endif
 }
-#ifdef HOST
-static __attribute__((noinline)) int ground_base(int gu, int gv, int lanes) { return nm_px((u32)gu << 3, (u32)gv << 3, lanes); }
-#else
-/* single exposed pixels (a few dozen a frame): Thumb in a VRAM gap, out of IWRAM */
-FAST_CODE(2) static __attribute__((THUMB_FN)) int ground_base(int gu, int gv, int lanes) { return nm_px((u32)gu << 3, (u32)gv << 3, lanes); }
-#endif
 #else
 /* off-grid ground, columns x..x1-1 of one row */
 static void gen_span(u16 *row, int x, int x1, int gu, int gv, int su, int sv, int fe, int fo, int lanes)
@@ -1432,8 +1408,9 @@ static inline __attribute__((always_inline)) void nm_row1(const u16 *row, int z,
     u32 i0 = (u32)((unsigned long)row >> 1);
     nm_d1[0] = Du - i0 * Dsu; nm_d1[1] = Dv - i0 * Dsv; nm_d1[2] = Dsu; nm_d1[3] = Dsv;
 }
-static void draw_ground(void)
+static __attribute__((noinline)) void draw_ground(void)      /* noinline: keep[] only while the ground is drawn */
 {
+    u32 keep[SCR_W];                                           /* the walls' pixels in pairs that are part ground */
     const int c = C->c, s = C->s, gy0 = ytop;                  /* gy0: first row with ground */
     const int gu0 = C->x << 13, gv0 = C->y << 13;            /* texel 16.16 */
     const int du0 = (c << 2) + ((s * col_k[0]) >> 14), dv0 = (s << 2) - ((c * col_k[0]) >> 14);   /* units 16.16 per z */
@@ -1486,9 +1463,18 @@ static void draw_ground(void)
                 }
             }
             else {
-                u32 w1x = f1;                              /* word 1, less any run carried over from word 0 */
+                /* Pairs that are ground in only some of their four pixels: the row loop draws across them,
+                   then the walls' pixels are put back. */
+                const u32 a[2] = { L0 | R0 | nL0 | nR0, L1 | R1 | nL1 | nR1 }, part[2] = { a[0] & ~f0, a[1] & ~f1 };
+                u32 *k = keep;
+                for (int wd = 0; wd < 2; wd++)
+                    for (u32 w = part[wd]; w; w &= w - 1, k += 2) {
+                        const u32 *r = r0 + (wd << 5) + ctz32(w & -w);
+                        k[0] = r[0]; k[1] = r[SCR_W / 2];
+                    }
+                u32 w1x = a[1];                            /* word 1, less any run carried over from word 0 */
                 for (int wd = 0; wd < 2; wd++) {
-                    u32 w = wd ? w1x : f0;
+                    u32 w = wd ? w1x : a[0];
                     while (w) {
                         u32 lb = w & -w, t = w | (lb - 1), nb = (t + 1) & ~t;
                         int i = (wd << 5) + ctz32(lb), j = nb ? (wd << 5) + ctz32(nb) : (wd << 5) + 32;
@@ -1501,21 +1487,16 @@ static void draw_ground(void)
                         w &= ~(nb - lb);
                     }
                 }
-                for (int wd = 0; wd < 2; wd++) {           /* pairs that are ground in only some of their four pixels */
+                k = keep;
+                for (int wd = 0; wd < 2; wd++) {
                     const u32 la = wd ? L1 : L0, ra = wd ? R1 : R0, lb_ = wd ? nL1 : nL0, rb = wd ? nR1 : nR0;
-                    u32 w = (la | ra | lb_ | rb) & ~(wd ? f1 : f0);
-                    while (w) {
-                        u32 bit = w & -w; w &= w - 1;
-                        int i = (wd << 5) + ctz32(bit);
-                        int gx = gu + su * 2 * i, gy = gv + sv * 2 * i;
-                        int b0 = ((la | lb_) & bit) ? ground_base(gx, gy, lanes) : 0;
-                        int b1 = ((ra | rb) & bit) ? ground_base(gx + su, gy + sv, lanes) : 0;
-                        u32 bb = (u32)b0 * 0x0101u | ((u32)b1 * 0x0101u << 16);
-                        u16 *q0 = row + i * 2, *q1 = q0 + SCR_W;
-                        if (la & bit) q0[0] = (u16)bb;
-                        if (ra & bit) q0[1] = (u16)(bb >> 16);
-                        if (lb_ & bit) q1[0] = (u16)bb;
-                        if (rb & bit) q1[1] = (u16)(bb >> 16);
+                    for (u32 w = part[wd]; w; w &= w - 1, k += 2) {
+                        const u32 bit = w & -w, t = k[0], b = k[1];
+                        u16 *q0 = (u16 *)(r0 + (wd << 5) + ctz32(bit)), *q1 = q0 + SCR_W;
+                        if (!(la & bit)) q0[0] = (u16)t;
+                        if (!(ra & bit)) q0[1] = (u16)(t >> 16);
+                        if (!(lb_ & bit)) q1[0] = (u16)b;
+                        if (!(rb & bit)) q1[1] = (u16)(b >> 16);
                     }
                 }
             }
@@ -1528,10 +1509,16 @@ static void draw_ground(void)
            setting up the road segment individually for every pair. */
         const u32 f0 = L0 & R0, f1 = L1 & R1;
         if (f0 == FULL0 && f1 == FULL1) { gen_span(row, 0, SCR_W, gu, gv, su, sv, fe, fo, lanes); continue; }
-        u32 rest = f1;
+        const u32 a0 = L0 | R0, a1 = L1 | R1;
+        u32 rest = a1, *k = keep;
+        for (int wd = 0; wd < 2; wd++)     /* only one column of the pair shows ground */
+            for (u32 w = wd ? a1 & ~f1 : a0 & ~f0; w; w &= w - 1) {
+                const u32 bit = w & -w;
+                *k++ = row[2 * ((wd << 5) + ctz32(bit)) + (((wd ? L1 : L0) & bit) != 0)];
+            }
         for (int wd = 0; wd < 2; wd++) {
-            u32 w = wd ? rest : f0;
-            while (w) {                        /* runs of pairs that are all ground */
+            u32 w = wd ? rest : a0;
+            while (w) {                        /* runs of pairs with ground */
                 u32 lb = w & -w, t = w | (lb - 1), nb = (t + 1) & ~t;
                 int i = (wd << 5) + ctz32(lb), j = nb ? (wd << 5) + ctz32(nb) : (wd << 5) + 32;
                 /* Carry a continuous road across the 32-bit mask boundary. */
@@ -1543,15 +1530,13 @@ static void draw_ground(void)
                 gen_span(row, 2 * i, 2 * j, gu + su * 2 * i, gv + sv * 2 * i, su, sv, fe, fo, lanes);
                 w &= ~(nb - lb);
             }
-            const u32 la = wd ? L1 : L0;
-            w = (la | (wd ? R1 : R0)) & ~(wd ? f1 : f0);
-            while (w) {                        /* only one column of the pair shows ground */
-                u32 bit = w & -w; w &= w - 1;
-                int i = (wd << 5) + ctz32(bit);
-                int x = (la & bit) ? 2 * i : 2 * i + 1;
-                gen_span(row, x, x + 1, gu + su * x, gv + sv * x, su, sv, fe, fo, lanes);
-            }
         }
+        k = keep;
+        for (int wd = 0; wd < 2; wd++)
+            for (u32 w = wd ? a1 & ~f1 : a0 & ~f0; w; w &= w - 1) {
+                const u32 bit = w & -w;
+                row[2 * ((wd << 5) + ctz32(bit)) + (((wd ? L1 : L0) & bit) != 0)] = (u16)*k++;
+            }
     }
     #undef FULL0
     #undef FULL1
