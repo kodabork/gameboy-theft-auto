@@ -532,8 +532,9 @@ static __attribute__((noinline)) void draw_wall(int x0, int z0, int u0, int x1, 
         { int o = oc16 >> 16; if (yb > o) yb = o; }             /* nearer ground hides the rest */
         int rs = yt < 0 ? 0 : yt;
         int re = yb - 1 < ym ? yb - 1 : ym;
-        if (col_gfl[c] > SCR_H) {
-            if (yb <= SCR_H) col_gfl[c] = (u8)(yb < 0 ? 0 : yb);
+        if (col_gfl[c] > SCR_H) {                               /* the nearest wall: also when it runs off the bottom (v3.6: a rail
+                                                                   beside the camera vanished where a building stood behind it) */
+            col_gfl[c] = (u8)(yb < 0 ? 0 : yb > SCR_H ? SCR_H : yb);
         }
         else if (re < ym) {                                     /* ground between this wall and the nearer one (rows g0..ym) */
             int g0 = re + 1 > rs ? re + 1 : rs; if (g0 < ytop) g0 = ytop;

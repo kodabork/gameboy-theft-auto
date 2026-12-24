@@ -1286,7 +1286,8 @@ wall_span:
     bls     .Lwold
     bic     lr, r1, r1, asr #31
     cmp     lr, #160
-    strbls  lr, [r4,#120]
+    movhi   lr, #160
+    strb    lr, [r4,#120]
 .Lwdepth:
     cmp     r3, r1
     movgt   r3, r1
