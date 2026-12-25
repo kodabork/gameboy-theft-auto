@@ -274,7 +274,7 @@ static int nav_leave_ang(int ed, int from_b)
     int i0 = from_b ? e->n - 1 : 0, i1 = from_b ? e->n - 2 : 1;
     return iatan2(P[i1].y - P[i0].y, P[i1].x - P[i0].x);
 }
-static void nav_advance(Car *c)
+SHARED void nav_advance(Car *c)
 {
     const NmEdge *e = &nm_nedges[c->ne];
     if (!c->nd && c->nk + 1 < e->n) { c->nk++; nav_target(c); return; }
@@ -304,7 +304,7 @@ static void nav_advance(Car *c)
     nav_target(c);
 }
 /* steering point 6 m ahead along the lane from the car, `shift` units left of where it is now (passing a parked car) */
-static void nav_aim(const Car *c, int shift, int *ax, int *ay)
+SHARED void nav_aim(const Car *c, int shift, int *ax, int *ay)
 {
     const NmEdge *e = &nm_nedges[c->ne];
     const NmPt *P = nm_npts + e->p0;
@@ -422,7 +422,7 @@ static void spawn_traffic_near(Car *c)
 #endif
 /* a pedestrian in the car's path within its stopping distance (plus a margin): traffic brakes for people. Only about
    one car a frame looks, so it goes through everyone itself (v3.6: a list of those near the player took three times as long) */
-FAST_CODE(3) static int ped_ahead(const Car *c)
+static int ped_ahead(const Car *c)
 {
     int hx = icos(c->head >> 8), hy = isin(c->head >> 8);
     int cx = c->x >> 8, cy = c->y >> 8;
@@ -451,8 +451,8 @@ FAST_CODE(3) static int ped_ahead(const Car *c)
 static void car_vel(const Car *c, int *vx, int *vy);
 static void furn_bump(Car *c), furn_update(int dt);
 static void dims_of(int model, int *hl, int *hw);
-/* one car within 16 m of c (dx, dy from c): does it block? Few calls a frame: ROM Thumb */
-__attribute__((noinline)) static int obs_one(const Car *c, int i, int dx, int dy, int *shift, int *lead)
+/* one car within 16 m of c (dx, dy from c): does it block? */
+FAST_CODE(3) SHARED int obs_one(const Car *c, int i, int dx, int dy, int *shift, int *lead)
 {
     int hx = icos(c->head >> 8), hy = isin(c->head >> 8);
     int fwd = (dx * hx + dy * hy) >> 14;
@@ -490,7 +490,7 @@ __attribute__((noinline)) static int obs_one(const Car *c, int i, int dx, int dy
 /* a car ahead in our lane? (shift: when not 0, a parked car at the kerb that we can pass by moving left up to
    1.6 m is not a block; *shift is how far left to go. lead: when not 0, a car going our way at over 1 m/s is not
    a block either; *lead (start it at -1) is the speed to follow it at, slower the closer it is) */
-FAST_CODE(3) static int obstacle_ahead(int self, const Car *c, int *shift, int *lead)
+static int obstacle_ahead(int self, const Car *c, int *shift, int *lead)
 {
     int cx = c->x >> 8, cy = c->y >> 8;
     for (int k = -1; k < n_near; k++) {
@@ -500,7 +500,7 @@ FAST_CODE(3) static int obstacle_ahead(int self, const Car *c, int *shift, int *
         if (i < 0) { if (pl.in_car >= 0) continue; ox = plx(); oy = ply(); }
         else { ox = cars[i].x >> 8; oy = cars[i].y >> 8; }
         int dx = ox - cx, dy = oy - cy;
-        if (iabs(dx) > M(16) || iabs(dy) > M(16)) continue;
+        if (dx < -M(16) || dx >= M(16) || dy < -M(16) || dy >= M(16)) continue;
         if (obs_one(c, i, dx, dy, shift, lead)) return 1;
     }
     return 0;
@@ -568,7 +568,9 @@ static void traffic_rejoin(Car *c)
     }
     lane_point(c->dir, c->road, c->cross, &c->tx, &c->ty);
 }
-FAST_CODE(3) static __attribute__((noinline)) void update_traffic(int i, int dt, int nearp)
+/* The turn of a traffic car. On the GBA ordinary ones have it in car_traffic (actors.s, v3.7), which does the same as this,
+   obstacle_ahead and ped_ahead: change them together. This is for cars in panic, the job's car and the carjacked one. */
+static __attribute__((noinline)) void update_traffic(int i, int dt, int nearp)
 {
     Car *c = &cars[i];
     int x = c->x >> 8, y = c->y >> 8;
@@ -585,7 +587,11 @@ FAST_CODE(3) static __attribute__((noinline)) void update_traffic(int i, int dt,
         return;
     }
     int dx = c->tx - x, dy = c->ty - y;
+#ifdef NEWMAP
+    const int coast = 0;
+#else
     int coast = c->road == ROAD_COAST;
+#endif
     if (coast) {
         if (dx * dx + dy * dy < M(5) * M(5)) {
             c->cp = c->dir ? (c->cp + NCOAST_WP - 1) % NCOAST_WP : (c->cp + 1) % NCOAST_WP;
@@ -1365,6 +1371,8 @@ _Static_assert(__builtin_offsetof(Car, x) == 0 && __builtin_offsetof(Car, y) == 
                __builtin_offsetof(Car, was) == 32 && __builtin_offsetof(Car, model) == 36 && __builtin_offsetof(Car, vx) == 40 &&
                __builtin_offsetof(Car, tx) == 48 && __builtin_offsetof(Car, flee) == 56 && __builtin_offsetof(Car, wait) == 60 &&
                sizeof(Car) == 80 && MAX_CARS == 60 && CAR_COUPE_BLUE == 0, "actors.s");
+_Static_assert(__builtin_offsetof(Car, ty) == 52 && __builtin_offsetof(Car, pstop) == 58 && __builtin_offsetof(Ped, run) == 34 && MAX_PEDS == 66 &&
+               S_FLEE == 1 && S_IDLE == 3 && SLOT_MISSION == 57 && M(1.5) == 24 && M(1.6) == 25 && M(2.5) == 40 && M(2.8) == 44, "car_traffic");
 #if CARS_IN_C
 /* All pairs of near cars, by where they stood when the substep began. On the GBA: car_contacts in actors.s, which calls
    collide_pair only for cars that really touch */

@@ -68,7 +68,7 @@
 near_pick:
     push    {r4-r11, lr}
     ldmia   r0!, {r11, r12}             @ camera x, y
-    ldmia   r0, {r5-r8, r10}            @ |lx| |ly| |rx| |ry|, their signs in bits 31..28
+    ldmia   r0, {r5-r8, r10}            @ |lx| |ly| |rx| |ry|, how far to look << 16 | the planes' signs in bits 3..0
     add     r0, r0, #20
     ldmia   r0, {r3, r4, lr}            @ nm_blds + 16, ids, list
     mov     r0, r4
@@ -90,14 +90,14 @@ near_pick:
     sub     r12, r12, r10, lsr #16      @ -y1
     mov     r10, r10, lsl #16
     sub     r11, r11, r10, lsr #16      @ -x1
-    movs    r10, r4, lsl #1             @ C: lx < 0, N: ly < 0
+    movs    r10, r4, lsl #29            @ C: lx < 0, N: ly < 0
     mulcs   r10, r5, lr
     mulcc   r10, r5, r11
     mlami   r10, r6, r9, r10
     mlapl   r10, r6, r12, r10
     cmp     r10, #163840
     bgt     .Lpnext
-    movs    r10, r4, lsl #3             @ C: rx < 0, N: ry < 0
+    movs    r10, r4, lsl #31            @ C: rx < 0, N: ry < 0
     mulcs   r10, r7, lr
     mulcc   r10, r7, r11
     mlami   r10, r8, r9, r10
@@ -113,7 +113,7 @@ near_pick:
     cmp     lr, r9
     addgt   r9, lr, r9, asr #1
     addle   r9, r9, lr, asr #1
-    cmp     r9, #3200
+    cmp     r9, r4, lsr #16
     bgt     .Lpnext
     ldrh    r10, [r0, #-2]
     orr     r9, r10, r9, lsl #20

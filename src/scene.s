@@ -218,6 +218,8 @@ iatan2:
     pop     {r11, lr}
     bx      lr
 @ r0 = the direction of r0, r1 (x, y), -2048 to 2048; r1, r2 and r11 change
+    .global direction
+direction:
 .Latan:
     eor     r2, r0, r0, asr #31
     sub     r2, r2, r0, asr #31

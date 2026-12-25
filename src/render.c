@@ -625,6 +625,50 @@ static int visible_count;
 #endif
 enum { LIST_MOVE = 128, LIST_FAR = LIST_MOVE * 3 / 2, LIST_OFF = 182, LIST_W = 76 };   /* 182 = 128 * sqrt 2, rounded up */
 EWRAM_BSS static struct { int x, y, c, s, n; u16 id[MAX_BUILDINGS+1]; } nearby;
+extern u32 one_off;
+#ifndef HOST
+/* near_pick (wallcol.s): the entries of id (up to one of 0xFFFF) whose box reaches into the view, sorted into q */
+struct PickArgs { int cx, cy; u32 lx, ly, rx, ry, signs; const u8 *boxes; const u16 *id; u32 *q; };      /* signs: how far to look << 16 | bits 3..0 */
+_Static_assert(sizeof(struct PickArgs) == 40, "wallcol.s near_pick");
+int near_pick(const struct PickArgs *);
+#define PICK_SIGNS(lx, ly, rx, ry) ((u32)(lx) >> 31 << 3 | (u32)(ly) >> 31 << 2 | (u32)(rx) >> 31 << 1 | (u32)(ry) >> 31)
+/* Every building of the chunks that reach into the wider view, then near_pick as seen from LIST_BACK behind the camera:
+   from there the side planes lie as far out as the list needs them (v3.7: half the time). The C version below is the reference. */
+enum { LIST_BACK = 280, LIST_SEES = FARZ + LIST_FAR + LIST_BACK * 9 / 8 + 4 };
+_Static_assert(LIST_BACK * (LIST_W * 1024) + 163840 - 2 * 86000 >= 160000 + 118000 * LIST_OFF && LIST_SEES < 4096, "near_list");
+NEAR_CODE static void near_list(void)
+{
+    const int cx = C->x, cy = C->y, far = FARZ + LIST_FAR + 2;
+    int bx0 = (cx - far) >> 10, bx1 = (cx + far) >> 10, by0 = (cy - far) >> 10, by1 = (cy + far) >> 10;
+    if (bx0 < 0) bx0 = 0; if (by0 < 0) by0 = 0; if (bx1 > NM_NC - 1) bx1 = NM_NC - 1; if (by1 > NM_NC - 1) by1 = NM_NC - 1;
+    /* chunks near to far (rows and columns from the camera's side), so most entries go in at the end */
+    const int dj = C->s >= 0 ? 1 : -1, di = C->c >= 0 ? 1 : -1;
+    const int bjs = dj > 0 ? by0 : by1, bje = dj > 0 ? by1 + 1 : by0 - 1;
+    const int bis = di > 0 ? bx0 : bx1, bie = di > 0 ? bx1 + 1 : bx0 - 1;
+    /* Inward normals of a view LIST_W/FX = tan 41.4 degrees to each side (62/86: 35.8) */
+    const int lx = (LIST_W*C->c + FX*C->s) >> 4, ly = (LIST_W*C->s - FX*C->c) >> 4;
+    const int rx = (LIST_W*C->c - FX*C->s) >> 4, ry = (LIST_W*C->s + FX*C->c) >> 4;
+    u16 *q = nearby.id;
+    for (int bj = bjs; bj != bje; bj += dj) {
+        const int x0 = (bis << 10) + 512 - cx, y0 = (bj << 10) + 512 - cy;
+        int l = lx * x0 + ly * y0, r = rx * x0 + ry * y0;
+        const int dl = lx * 1024 * di, dr = rx * 1024 * di;
+        for (int k = bj * NM_NC + bis, ke = bj * NM_NC + bie; k != ke; k += di, l += dl, r += dr) {
+            const int out = -(chunk_reach[k] + LIST_OFF) * 118;     /* its buildings all lie within chunk_reach of its centre (render_init) */
+            if (l >> 10 < out || r >> 10 < out) continue;
+            for (int i = nm_bstart[k], ie = nm_bstart[k + 1]; i < ie; i++) *q++ = (u16)i;
+        }
+    }
+    *q = 0xFFFF;
+    const struct PickArgs a = { cx - ((LIST_BACK * C->c) >> 14), cy - ((LIST_BACK * C->s) >> 14), __builtin_abs(lx), __builtin_abs(ly), __builtin_abs(rx),
+        __builtin_abs(ry), LIST_SEES << 16 | PICK_SIGNS(lx, ly, rx, ry), (const u8 *)nm_blds + 16, nearby.id, visk + 1 };
+    visk[0] = 0;
+    const int nv = near_pick(&a);
+    for (int k = 0; k < nv; k++) nearby.id[k] = (u16)visk[k + 1];
+    nearby.id[nv] = 0xFFFF;
+    nearby.n = nv; nearby.x = cx; nearby.y = cy; nearby.c = C->c; nearby.s = C->s;
+}
+#else
 NEAR_CODE static void near_list(void)
 {
     int nv = 0;
@@ -680,11 +724,8 @@ listed:
     _Static_assert(NM_N_BLDS < 0xFF00, "nearby.id");
     nearby.n = nv; nearby.x = cx; nearby.y = cy; nearby.c = C->c; nearby.s = C->s;
 }
+#endif
 #ifndef HOST
-/* near_pick (wallcol.s): the entries of id (up to one of 0xFFFF) whose box reaches into the view, sorted into q */
-struct PickArgs { int cx, cy; u32 lx, ly, rx, ry, signs; const u8 *boxes; const u16 *id; u32 *q; };
-_Static_assert(sizeof(struct PickArgs) == 40 && FARZ == 3200, "wallcol.s near_pick");
-int near_pick(const struct PickArgs *);
 #define PICK_CODE __attribute__((section(".romcode"), target("thumb"), noinline))
 #else
 #define PICK_CODE __attribute__((noinline))
@@ -693,7 +734,7 @@ PICK_CODE static int bld_list(void)
 {
     const int cx = C->x, cy = C->y;
     if ((unsigned)(cx - nearby.x + LIST_MOVE) > 2u * LIST_MOVE || (unsigned)(cy - nearby.y + LIST_MOVE) > 2u * LIST_MOVE ||
-        nearby.c * C->c + nearby.s * C->s < 16312 * 16384) near_list();      /* cos 5.4 degrees */
+        nearby.c * C->c + nearby.s * C->s < 16312 * 16384) { near_list(); one_off += 1500; }     /* cos 5.4 degrees */
     int nv = 0;
     visk[0] = 0;
     /* Inward normals for the two side planes */
@@ -704,7 +745,7 @@ PICK_CODE static int bld_list(void)
     enum { PICK_SLACK = 163840 };
 #ifndef HOST
     const struct PickArgs a = { cx, cy, __builtin_abs(lx), __builtin_abs(ly), __builtin_abs(rx), __builtin_abs(ry),
-        (u32)lx >> 31 << 31 | (u32)ly >> 31 << 30 | (u32)rx >> 31 << 29 | (u32)ry >> 31 << 28, (const u8 *)nm_blds + 16, nearby.id, visk + 1 };
+        FARZ << 16 | PICK_SIGNS(lx, ly, rx, ry), (const u8 *)nm_blds + 16, nearby.id, visk + 1 };
     nv = near_pick(&a);
 #else
     const u16 *id = nearby.id, *end = id + nearby.n;
@@ -1801,7 +1842,6 @@ CAR_ROM static const u32 *wear_pixels(int id, unsigned outfit, const u8 **pix)
     *pix = at + 4 * w;
     return (const u32 *)at;
 }
-extern u32 unpack_px;
 /* A sprite frame's columns, and its pixels in *pix. Packed and tuned cars come from the arena. */
 CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix)
 {
@@ -1818,7 +1858,11 @@ CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix)
     if (id >= CAR_NSETS * CAR_SET_FRAMES) mods = 0;               /* people and wrecks (v2.40): packed, never tuned */
     if (!mods && !(offset >> 31)) return cent;
     unsigned key = ((id+1) << 8) | mods;
-    if (id >= SPR_FINE_PEOPLE || (id >= PED_BOHDAN && id < PED_WOMAN_A)) { fine_shown(id); while (car_job.key == key) car_unpack(32000); }
+    if (id >= SPR_FINE_PEOPLE || (id >= PED_BOHDAN && id < PED_WOMAN_A)) fine_shown(id);
+    if (car_job.key == key) {
+        one_off += car_job.end - car_job.s.dst;
+        while (car_job.key == key) car_unpack(32000);
+    }
     int slot = car_find(key);
     if (slot >= 0) {
         const u8 *at = car_arena + car_slot[slot].at;
@@ -1830,7 +1874,7 @@ CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix)
     if (cols) {
         CarStream s = { pixels, car_columns((u32 *)at, src + 2, cols >> 2) };
         car_unpack_to(&s, pixels + (src[0] | (src[1] << 8)));
-        unpack_px += src[0] | (src[1] << 8);
+        one_off += src[0] | (src[1] << 8);
         src = pixels;
         cent = (const u32 *)at;
     }
@@ -1922,11 +1966,17 @@ CAR_ROM int car_view(int i, int frame, unsigned mods)
             if (!car_job.key) car_start(id, mods);
             return old;
         }
+        /* It has turned too far to wait. The view under way, if that is near enough, takes only what is left of it. */
+        if (CAR_LAG >= 0 && car_job.key && car_job.mods == mods && car_job.id / CAR_SET_FRAMES == id / CAR_SET_FRAMES)
+            for (int m = 0; m <= 0x8000; m += 0x8000) {
+                d = (car_heading64(car_job.id | m) - car_heading64(frame)) & 63;
+                if (d <= CAR_LAG || d >= 64 - CAR_LAG) { frame = car_job.id | m; break; }
+            }
     }
     car_shown[i] = (u16)frame;
     return frame;
 }
-u32 unpack_px;                                      /* pixels unpacked for this picture, waiting time left out: gba_main.c plans the next frame without them */
+u32 one_off;                                        /* work done for this picture that the next one will hardly need again, in pixels unpacked (gba_main.c plans without it) */
 /* unpack about n more pixels of the view being prepared; 0: nothing to do */
 CAR_ROM int car_unpack(int n)
 {
@@ -1954,12 +2004,15 @@ CAR_ROM int car_step(void)
     if (n < CAR_STEP) n = CAR_STEP;
     return n < left ? n : left;
 }
+int car_room = 1 << 20;                                 /* pixels this frame has time for (gba_main.c) */
 CAR_ROM void car_frame_begin(void)
 {
     car_tick++;
-    if (!car_job.key || car_job.id >= CAR_NSETS * CAR_SET_FRAMES) return;
     int n = car_step();
-    unpack_px += n;
+    if (n > car_room) n = car_room;
+    if (n < 0) n = 0;
+    if (!n && (!car_job.key || car_job.s.dst < car_job.end)) return;        /* (nothing left but the paint: do that) */
+    one_off += n;
     car_unpack(n);
 }
 
