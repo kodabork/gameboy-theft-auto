@@ -139,7 +139,7 @@ spr_sort:
 .Lsstain:                               @ stains sort behind things standing on them
     ldr     r1, =BLOOD_POOL
     sub     lr, lr, r1
-    cmp     lr, #12
+    cmp     lr, #15
     addlo   r12, r12, #48
     b       .Lskey
 
@@ -868,7 +868,7 @@ spr_draw:
 .Lspecial:
     ldr     r0, =BLOOD_POOL
     sub     r0, r10, r0
-    cmp     r0, #12
+    cmp     r0, #15
     sublo   r5, r5, #48                 @ stains on the ground sort 3 m further away, under what stands on them
     blo     .Lplain
     cmp     r0, #PROP_WATERTOWER - BLOOD_POOL

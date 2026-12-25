@@ -2330,7 +2330,7 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) int render_ground_hidde
     int c = px >> 1, izs = recip_z[z > 4095 ? 4095 : z];
     return WALL_Z(c) > izs && y >= WALL_TOP(c);
 }
-#define IS_DECAL(f) ((unsigned)(((f) & 0x7FFF) - BLOOD_POOL) < 12u)
+#define IS_DECAL(f) ((unsigned)(((f) & 0x7FFF) - BLOOD_POOL) < 15u)   /* pools and splatter */
 static int sprite_count;
 #ifndef HOST
 /* Assembly (src/sprites.s, v3.6) for up to 64 sprites, which is nearly always: then the ones out of view go first. */
@@ -2405,7 +2405,7 @@ _Static_assert(sizeof(Sprite) == 16 && offsetof(Sprite, frame) == 8 && offsetof(
 _Static_assert(sizeof(SprFrame) == 12 && offsetof(SprFrame, h) == 1 && offsetof(SprFrame, ox) == 2 && offsetof(SprFrame, oy) == 4 && offsetof(SprFrame, upx) == 6 && offsetof(SprFrame, off) == 8, "sprites.s SprFrame");
 _Static_assert(sizeof(NmBld) == 56 && offsetof(NmBld, h) == 48, "sprites.s .Lroof");
 _Static_assert(FX == 86 && FY == 172 && SCR_W == 120 && SCR_H == 160 && HORIZON == 80 && NEARZ == 8 && LOD_COARSE == 310 && LOD_FINE == 150, "sprites.s constants");
-_Static_assert(CAR_NSETS * CAR_SET_FRAMES >= 0x1AC0 && BLOOD_POOL >= 0x3E80 && SPR_LIGHT == 0x7FF0 && SPR_OUTLINE == 0x4000, "sprites.s picture numbers");
+_Static_assert(CAR_NSETS * CAR_SET_FRAMES >= 0x1AC0 && BLOOD_POOL >= 0x3E80 && BLOOD_SPLAT == BLOOD_POOL + 12 && BLOOD_DROP >= BLOOD_POOL + 15 && SPR_LIGHT == 0x7FF0 && SPR_OUTLINE == 0x4000, "sprites.s picture numbers");
 /* the starter car in the Close camera, straight from its ready-made views */
 SPR_ROM int spr_focus(const Sprite *s, int sx8, int sb8, int z, int height)
 {

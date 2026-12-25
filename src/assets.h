@@ -101,7 +101,9 @@ extern const unsigned char car_lamps[][5];  /* front/rear lamp height, front/rea
 #define PED_WOMAN_A 14601
 #define PED_WOMAN_B 15331
 #define BLOOD_POOL 16061
-#define BLOOD_DROP 16073
+#define BLOOD_BURST 16105
+#define BLOOD_DROP 16077
+#define BLOOD_SPLAT 16073
 #define FX_SIREN 16074
 #define FX_FLASH 16076
 #define FX_MARKER 16077

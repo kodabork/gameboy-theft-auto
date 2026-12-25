@@ -1407,20 +1407,49 @@ FAST_CODE(2) static int point_vs_car(const Car *c, int x, int y, int pad, int *o
 }
 
 /* ------------------------------------------------------------ effects */
-static void spray_blood(int x, int y, int vx, int vy)
+/* Blood (v3.6, tools/blood.py): a burst at the hit, drops that fly on the way the car or the bullet went, and stains
+   that stay on the ground. The stains are a ring: a new one takes the oldest one's place. */
+enum { BLOOD_CUT, BLOOD_SHOT, BLOOD_CRASH };
+#define MAX_STAINS 14
+#define BURST_LIFE 62                               /* 1/256 s */
+#define BURST_SMALL 200                             /* Drop.life of a cut's burst: its first picture for 18/256 s */
+EWRAM_BSS static struct { u16 x, y; u8 kind; } stains[MAX_STAINS];   /* 1 a spot, 2 a patch, 3 splatter, 0 none; bit 7: mirrored */
+EWRAM_BSS static u8 stain_next;
+static __attribute__((noinline)) void stain(int x, int y, int kind)
 {
-    for (int k = 0; k < 10; k++) {
-        int i;
-        for (i = 0; i < MAX_DROPS && drops[i].life > 0; i++) ;
-        if (i == MAX_DROPS) return;
-        Drop *d = &drops[i];
-        d->x = Q8(x); d->y = Q8(y); d->h = Q8(M(1.0));
-        d->vx = vx / 3 + (int)(rnd() % (u32)Q8(M(6))) - Q8(M(3));
-        d->vy = vy / 3 + (int)(rnd() % (u32)Q8(M(6))) - Q8(M(3));
-        d->vh = Q8(M(2)) + (int)(rnd() % (u32)Q8(M(4)));
-        d->life = 1;
+    if (world_point_blocked(x, y, 0) || ground_mat(x, y) == TM_WATER) return;
+    if (++stain_next >= MAX_STAINS) stain_next = 0;
+    stains[stain_next].x = (u16)x; stains[stain_next].y = (u16)y; stains[stain_next].kind = (u8)(kind | (rnd() & 128));
+}
+static Drop *new_drop(void)
+{
+    for (int i = 0; i < MAX_DROPS; i++) if (drops[i].life <= 0) {
         if (drop_limit <= i) drop_limit = i + 1;
+        return &drops[i];
     }
+    return 0;
+}
+static __attribute__((noinline)) void spray_blood(int x, int y, int vx, int vy, int how)
+{
+    static const struct { u8 drops, slow, fast, side, up; } kind[3] = { {5, 1, 4, 3, 2}, {10, 2, 6, 3, 3}, {15, 3, 11, 5, 4} };   /* m/s */
+    const int a = vx | vy ? iatan2(vy, vx) : (int)(rnd() & 4095), c = icos(a), s = isin(a);
+    const int look = cam_ang >> 8, step = M(kind[how].fast - kind[how].slow);
+    Drop *d = new_drop();
+    if (d) {                                        /* the burst: a little in front of the body, going along with the hit */
+        const int v = how == BLOOD_CRASH ? M(5) : M(1.5);
+        d->x = Q8(x - ((icos(look) * M(0.4)) >> 14)); d->y = Q8(y - ((isin(look) * M(0.4)) >> 14)); d->h = Q8(M(1.1));
+        d->vx = (c * v) >> 6; d->vy = (s * v) >> 6; d->vh = Q8(M(0.8));
+        d->life = how == BLOOD_CUT ? BURST_SMALL : 2;
+    }
+    for (int k = 0; k < kind[how].drops && (d = new_drop()); k++) {
+        const int v = M(kind[how].slow) + (int)(rnd() % (u32)step), w = (int)(rnd() % (u32)M(2 * kind[how].side)) - M(kind[how].side);
+        d->x = Q8(x); d->y = Q8(y); d->h = Q8(M(0.7)) + (int)(rnd() % (u32)Q8(M(0.6)));
+        d->vx = (c * v - s * w) >> 6; d->vy = (s * v + c * w) >> 6;
+        d->vh = Q8(M(1)) + (int)(rnd() % (u32)Q8(M(kind[how].up)));
+        d->life = 1;
+    }
+    const int back = how == BLOOD_CUT ? M(0.4) : M(0.9);
+    stain(x + ((c * back) >> 14), y + ((s * back) >> 14), how == BLOOD_CUT ? 1 : 3);
 }
 
 static void update_drops(int dt)
@@ -1432,9 +1461,15 @@ static void update_drops(int dt)
         d->y += (d->vy / 64) * dt / (TICKS / 64);
         d->h += (d->vh / 64) * dt / (TICKS / 64);
         d->vh -= Q8(M(9.8)) / 64 * dt / (TICKS / 64);
-        if (d->h <= 0) d->life = 0;
+        if (d->life >= 2) { const int end = d->life < BURST_SMALL ? 2 + BURST_LIFE : BURST_SMALL + 18; d->life += dt >> 6; if (d->life >= end) d->life = 0; }
+        else if (d->h <= 0) d->life = 0;
     }
     while (drop_limit && !drops[drop_limit - 1].life) drop_limit--;
+    {   /* stains left behind go, one looked at a frame */
+        EWRAM_BSS static u8 k;
+        if (++k >= MAX_STAINS) k = 0;
+        if (stains[k].kind && dist_approx(stains[k].x - plx(), stains[k].y - ply()) > M(150)) stains[k].kind = 0;
+    }
     for (int i = 0; i < MAX_FLASH; i++) if (flashes[i].t > 0) flashes[i].t -= dt >> 6;
 }
 
@@ -1718,7 +1753,7 @@ static void kill_ped(Ped *p, int vx, int vy, int by_player, int fling_m)
 #ifdef HOST
     if (getenv("KILLDBG")) printf("KILLPED %d by_player %d v %d,%d frame %d incar %d\n", (int)(p - peds), by_player, vx >> 8, vy >> 8, frame_no, pl.in_car);
 #endif
-    spray_blood(p->x >> 8, p->y >> 8, vx, vy);
+    spray_blood(p->x >> 8, p->y >> 8, vx, vy, fling_m > 0 ? BLOOD_CRASH : BLOOD_SHOT);
     g_snd.sfx |= SFX_YELP;
     {   /* ragdoll: launched with the car's speed (or knocked back by a shot), tumbling */
         int sp = dist_approx(vx, vy); if (sp < 1) sp = 1;
@@ -1768,7 +1803,6 @@ __attribute__((noinline)) static void update_ragdoll(Ped *p, int dt)
             hit_sound(x, y);
         }
     }
-    (void)ox; (void)oy;
     p->rvz -= (G >> 6) * dt / (TICKS >> 6);
     p->rh += (p->rvz >> 6) * dt / (TICKS >> 6);
     if (p->rh <= 0) {
@@ -1778,11 +1812,12 @@ __attribute__((noinline)) static void update_ragdoll(Ped *p, int dt)
             p->rvx = p->rvx * 6 / 10; p->rvy = p->rvy * 6 / 10;
             p->rspin = (s16)(p->rspin * 6 / 10);
             p->rbounce++;
-            if (p->rbounce == 1) hit_sound(p->x >> 8, p->y >> 8);   /* the first bounce only */
+            if (p->rbounce == 1) { hit_sound(p->x >> 8, p->y >> 8); stain(p->x >> 8, p->y >> 8, 2); }   /* the first bounce only */
         } else {                                               /* sliding along the road */
             p->rvz = 0;
             int sp = dist_approx(p->rvx >> 8, p->rvy >> 8);   /* units/s */
             int dec = M(10) * dt / TICKS + 1;
+            if (((ox ^ (p->x >> 8)) | (oy ^ (p->y >> 8))) & ~31) stain(ox, oy, 1);   /* dragged along: a spot every 2 m */
             if (sp <= dec) p->rvx = p->rvy = 0;
             else { p->rvx = p->rvx / sp * (sp - dec); p->rvy = p->rvy / sp * (sp - dec); }
             /* roll over to lie flat */
@@ -2343,7 +2378,7 @@ static void (player_hurt)(int dmg)
         big("WASTED", 0, 3); g_hud.big_img = 1; g_snd.sfx |= SFX_FAIL;
         if (pl.in_car < 0) {
             Ped fake; fake.x = pl.x; fake.y = pl.y;
-            spray_blood(plx(), ply(), 0, 0); (void)fake;
+            spray_blood(plx(), ply(), 0, 0, BLOOD_SHOT); (void)fake;
         }
     }
 }
@@ -2532,7 +2567,7 @@ static void hit_ped(Ped *p, int dmg, int aimang)
     if (dmg >= 70) { vx += vx >> 1; vy += vy >> 1; }
     if (p->hp <= 0) kill_ped(p, vx, vy, 1, 0);
     else {
-        spray_blood(p->x >> 8, p->y >> 8, vx / 4, vy / 4);
+        spray_blood(p->x >> 8, p->y >> 8, vx, vy, BLOOD_CUT);
         /* reel back from the hit: a short stagger, during which they neither run nor shoot */
         p->stun = dmg >= 45 ? 72 : 44;
         p->rang = iabs(angdiff(aimang, p->head >> 8)) > 1024 ? 3584 : 512;
@@ -4979,6 +5014,7 @@ static void save_write(void)
 /* ------------------------------------------------------------ title / pause / dialog */
 static void new_game_state(void)
 {
+    for (int i = 0; i < MAX_STAINS; i++) stains[i].kind = 0;
     for (int i = 0; i < GARAGE_BAYS; i++) garage.bay[i] = setups.bay[i] = 0;
     setups.driven = g_hud.tuning = 0;
     drive_view = VIEW_CLOSE; foot_view = VIEW_MEDIUM;
@@ -6822,7 +6858,15 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     }
 #endif
     for (int i = 0; i < drop_limit; i++)
-        if (drops[i].life > 0) push_h(drops[i].x >> 8, drops[i].y >> 8, BLOOD_DROP, drops[i].h >> 8);
+        if (drops[i].life > 0) push_h(drops[i].x >> 8, drops[i].y >> 8, drops[i].life == 1 ? BLOOD_DROP : drops[i].life >= BURST_SMALL ? BLOOD_BURST : BLOOD_BURST + (drops[i].life - 2) * 3 / BURST_LIFE, drops[i].h >> 8);
+    view_lim = M(45);
+    for (int i = 0; i < MAX_STAINS; i++) if (stains[i].kind) {
+        const int x = stains[i].x, y = stains[i].y, dd = view_dist(x, y, 0), k = stains[i].kind & 3;
+        if (dd < 0) continue;
+        const int el = dd < M(10) ? 0 : dd < M(25) ? 1 : 2;
+        push_h(x, y, (k == 3 ? BLOOD_SPLAT + el : BLOOD_POOL + el * 4 + k - 1) | (stains[i].kind & 128) << 8, SPR_DECAL);
+    }
+    view_lim = M(50);
     for (int i = 0; i < MAX_FLASH; i++)
         if (flashes[i].t > 0) push_h(flashes[i].x, flashes[i].y, FX_FLASH, flashes[i].h);
     /* mission markers and checkpoints */
