@@ -1,11 +1,11 @@
-/* high-speed car-vs-car test: player car at speed S straight at a stopped car 30 m ahead */
+/* high-speed car-vs-car test: player car at speed S straight at a stopped car 30 m ahead.
+   Build from src/ like mission_test; run from build/. */
 #include "game.c"
-const unsigned char spr_pixels[1 << 25];
+unsigned char tex_pixels[1 << 24]; const unsigned char spr_pixels[1 << 25];
 unsigned char terrain_m[TMAP_W * TMAP_W], terrain_r[TMAP_W * TMAP_W], radar_map[RADAR_MAP_W * RADAR_MAP_W];
 int main(int argc, char **argv)
 {
-    FILE *tf = fopen("../build/terrain.bin", "rb"); fread(terrain_m, 1, sizeof terrain_m, tf); fread(terrain_r, 1, sizeof terrain_r, tf); fread(radar_map, 1, sizeof radar_map, tf); fclose(tf);
-    game_init();
+    nm_init(); game_init();
     int hits = 0, misses = 0;
     int through = 0;
     for (int trial = 0; trial < 120; trial++) {

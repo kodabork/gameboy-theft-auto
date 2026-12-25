@@ -344,6 +344,15 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v3.6
+The biggest speed step so far, and more blood.
+- **Close to a steady 30.** In emulator tests over 18 random drives: normal driving 28.3 -> 29.6 fps, five-star chases 24.9 -> 29.1 fps. The most the screen can show is 29.9.
+- **Far fewer uneven steps:** 90% fewer in normal driving, 73% fewer in five-star chases.
+- How: the code that draws buildings, streets, cars and people, and the code that moves cars and people, is now written by hand for the GBA's processor, one routine per job. The picture and the way everything behaves were checked against the old code, pixel by pixel and step by step.
+- **More blood.** Running someone over or shooting them gives a burst of blood, drops that fly on the way the car or the bullet went, and splatter that stays on the ground. Someone thrown along the road leaves a trail.
+- **Fixed:** a piece of guard rail right beside your car could disappear at the waterfront.
+- Lane lines next to guard rails are as smooth as everywhere else.
+
 ## What's new in v3.5
 More speed from places that had not been looked at before, same picture.
 - **Buildings hidden behind nearer ones are skipped much earlier.** On a normal street about four out of five nearby buildings can't be seen at all, and each used to cost nearly as much preparation as a visible one.
