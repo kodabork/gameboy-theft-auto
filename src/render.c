@@ -43,7 +43,7 @@ static u8 col_ymax[SCR_W] __attribute__((aligned(4)));
 /* Inverse depth (bits 9..31), guard rail present (8), first
    visible wall row (0..7). An ordinary sprite column needs just one
    load. The nearest projected depth is below 2^21 at NEARZ = 8. */
-static u32 col_wiz[SCR_W];
+u32 col_wiz[SCR_W];
 #define WALL_Z(c) ((int)(col_wiz[c] >> 9))
 #define WALL_TOP(c) ((int)(col_wiz[c] & 255))
 #define HAS_RAIL(c) (col_wiz[c] & 256)
@@ -200,7 +200,7 @@ EWRAM_BSS HillT hill_t;
 #define hz_r hill_t.r
 #define hz_y hill_t.y
 #define nhz NHZ
-EWRAM_BSS static u8 hz_of[256];
+EWRAM_BSS u8 hz_of[256];
 #define OCCL(z) hz_y[hz_of[(z) >> 4]]
 EWRAM_BSS u32 rcp24[512];                            /* 2^24 / d */
 #define CFW ((HM_W + 7) / 8)                         /* 64 m cells over the height map: flat height or 0xFFFF */
@@ -1590,7 +1590,7 @@ static void draw_ground(void)
 /* Rows of untouched sky at the top of each column of each video page.
    Framebuffer HUD and cached backdrops invalidate the whole page. */
 EWRAM_BSS static u8 clear_sky[2][SCR_W];
-static u8 *sky_rows;
+u8 *sky_rows;
 int sky_heading[2];
 static inline int sky_page(void) { return (unsigned)FB != 0x06000000; }
 static inline void sky_damage(int first, int end, int top)
@@ -1629,7 +1629,7 @@ static void draw_sky(void)
 
 /* -------------------------------------------------------------- sprites */
 typedef struct { s16 idx; s16 pad; s32 z; s32 x; } SprEnt;
-static u32 skey[65]; EWRAM_BSS static s16 sprx[MAX_SPRITES];   /* depth sort keys (IWRAM: hot) */
+u32 skey[65]; EWRAM_BSS s16 sprx[MAX_SPRITES];     /* depth sort keys (IWRAM: hot) */
 
 /* Sprites are stored at full horizontal resolution (240 px). Each logical column
    covers two physical pixels, which are merged into one halfword write. */
@@ -2042,9 +2042,7 @@ CAR_ROM void car_frame_begin(void)
 /* n / d for the sprite scale divisors (15 distinct f->upx values): an exact multiply by a cached
    reciprocal (Granlund-Montgomery: for n < 2^31 and 2^(l-1) < d <= 2^l, m = ceil(2^(31+l) / d) gives
    floor(n * m / 2^(31+l)) == floor(n / d) for every n). Reciprocals are built with shifts and subtracts. */
-typedef struct { u32 m; u32 sh; } UpxRecip;
-EWRAM_BSS static UpxRecip upx_rc[512];                /* by divisor (every f->upx is below 512); m == 0: not built yet */
-__attribute__((noinline, section(".romcode"))) u32 upx_recip(u32 d, int *sh)   /* ROM: runs once per divisor */
+__attribute__((noinline, section(".romcode"))) static u32 upx_recip(u32 d, int *sh)   /* ROM: runs once per divisor */
 {
     int l = 0; while ((1u << l) < d) l++;
     int e = 31 + l;                                    /* m = ceil(2^e / d) by long division */
@@ -2054,6 +2052,11 @@ __attribute__((noinline, section(".romcode"))) u32 upx_recip(u32 d, int *sh)   /
     *sh = e;
     return (u32)q;
 }
+#ifndef HOST
+EWRAM_BSS u32 upx_m[512];                             /* sprites.s: 2^37 / d rounded up, enough for n < 2^28 and 32 < d <= 512 */
+#else
+typedef struct { u32 m; u32 sh; } UpxRecip;
+static UpxRecip upx_rc[512];                          /* by divisor (every f->upx is below 512); m == 0: not built yet */
 static inline u32 upx_div(u32 n, u32 d)
 {
     while (d >= 512) { n >>= 1; d >>= 1; }             /* only the half sizes: exact doubles, so the quotient is the same */
@@ -2061,9 +2064,6 @@ static inline u32 upx_div(u32 n, u32 d)
     if (!c->m) { int sh; c->m = upx_recip(d, &sh); c->sh = (u32)sh; }
     return (u32)(((unsigned long long)n * c->m) >> c->sh);
 }
-void sprcol1(u16 *p, int n, const u8 *s, u32 v, u32 inv);              /* vfill.s */
-void sprcol2(u16 *p, int n, const u8 *sa, const u8 *sb, u32 v, u32 inv);
-_Static_assert(SPR_PAL_BASE == 103, "tools/make_pack.py PAL_BASE");
 #define SPR_PAD_R 1                                /* tools/make_pack.py PAD_R */
 /* first row k >= 0 (from the sprite's first row, source row v0) whose source row (v0 + k * inv) >> 16
    reaches t */
@@ -2077,12 +2077,11 @@ static inline int spr_row(int t, int v0, int inv, u32 rinv)
     return k;
 }
 /* one pixel of the pair (halfword read-modify-write: VRAM takes no single-byte writes); sh 0 = left, 8 = right */
-FAST_CODE(0) static __attribute__((noinline, THUMB_FN)) void spr_one(u16 *p, int n, const u8 *s, int v, int inv, int sh)
+static void spr_one(u16 *p, int n, const u8 *s, int v, int inv, int sh)
 {
     const u32 keep = 0xFF00u >> sh;
     for (; n > 0; n--, p += SCR_W, v += inv) { int a = s[v >> 16]; if (a) { volatile u16 *q = p; *q = (u16)((*q & keep) | (a << sh)); } }
 }
-#ifdef HOST
 static void spr_both1(u16 *p, int n, const u8 *s, u32 v, u32 inv)
 {
     for (; n > 0; n--, p += SCR_W, v += inv) { int a = s[v >> 16]; if (a) *p = (u16)(a * 0x0101); }
@@ -2106,18 +2105,14 @@ static void spr_far2(u16 *p, int n, const u8 *sa, const u8 *sb, u32 v, u32 inv, 
         else if (b) { volatile u16 *q = p; *q = (u16)((*q & 0x00FF) | (b << 8)); }
     }
 }
-#else
-#define spr_both1 sprcol1
-#define spr_both2 sprcol2
-void sprcol2c(u16 *p, int n, const u8 *sa, const u8 *sb, u32 v, u32 inv, u32 rng);   /* vfill.s */
-#define spr_far2 sprcol2c
 #endif
+_Static_assert(SPR_PAL_BASE == 103, "tools/make_pack.py PAL_BASE");
 #ifdef HILLS
-static int spr_ylim = SCR_H;                     /* rows from here down are nearer ground (hills) */
+int spr_ylim = SCR_H;                     /* rows from here down are nearer ground (hills) */
 #ifdef NEWMAP
 /* a roof water tower stands on its building's base as draw_buildings draws it: the lowest profile height
    under its corners (rare: compact Thumb in ROM) */
-__attribute__((noinline, section(".romcode"), THUMB_FN)) static int tower_base(int bi, int gz)
+__attribute__((noinline, section(".romcode"), THUMB_FN)) int tower_base(int bi, int gz)
 {
     if (!hills_frame) return gz;
     const NmBld *b = &nm_blds[bi];
@@ -2132,6 +2127,7 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) static int tower_base(i
     return gz;
 }
 #endif
+#ifdef HOST
 static inline int spr_ground(int z)               /* hills: ground height at depth z; spr_ylim: where nearer ground starts */
 {
     if (z > 4095) z = 4095;
@@ -2140,13 +2136,15 @@ static inline int spr_ground(int z)               /* hills: ground height at dep
     return hp_at(z);
 }
 #endif
+#endif
 #include "body.h"
 
 /* Other sizes of this picture (tools/sprite_lods.py, v2.39): the finer one when it is stretched by more than 1.15,
    the averaged half size when it is shrunk by more than 1.8. Source pixels a screen pixel = z / upx * 64 / 43. */
 #define LOD_FINE 150                               /* z / upx, 24.8 */
 #define LOD_COARSE 310
-static __attribute__((noinline, section(".romcode"), THUMB_FN)) const SprFrame *sized(const SprFrame *f, int z)
+#ifdef HOST
+static const SprFrame *sized(const SprFrame *f, int z)
 {
     unsigned to;
     while ((to = z * 256 < f->upx * LOD_FINE ? f->off & 0xFFFF : z * 256 > f->upx * LOD_COARSE ? f->off >> 16 : 0))
@@ -2177,9 +2175,6 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned 
     /* v3.3: more than half of the sprites a frame stand wholly behind a building: done here, before a car is unpacked */
     for (const u32 *k = &col_wiz[cs], *end = &col_wiz[ce]; izs < (int)(*k >> 9) && (int)(*k & 255) <= rs; )
         if (++k == end) return;
-#ifndef HOST
-    sky_damage(cs, ce, rs);
-#endif
     int h = f->h, w = f->w;
     int v0 = (((rs << 8) + 128 - yt) * i4) >> 4;
     while (v0 < 0 && rs < re) { v0 += inv; rs++; }              /* rows above the image */
@@ -2213,15 +2208,6 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned 
     u32 xa = ((cs << 9) + 128 - xl) * (u32)i4;
     if (flip) { xa = ((u32)w << 20) - 1 - xa; xhalf = -xhalf; }
 
-#if defined(NEWMAP) && !defined(HOST)
-    extern void sprite_pairs(int, u32, u32, const u32 *, int, int, u32,
-                             int, const u32 *, int, int, int, int, int, const u8 *, u16 *, const s32 *, const s16 *, int);
-    for (;; cent += w) {
-        sprite_pairs(cs*2, xa, xhalf, cent, inv, v0, rinv,
-                     ce*2, col_wiz, izs, rs, re, p0, p1, pix, FB, col_liz, col_ltop, pad);
-        if (--more < 0) break;
-    }
-#else
     const u32 xst = 2 * xhalf;
     int mt = -1, me = -1, mr0 = 0, mr1 = 0;            /* last row bounds worked out (pair path) */
     const u32 xa0 = xa;
@@ -2281,8 +2267,8 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned 
             spr_one(FB + r0 * SCR_W + c, r1 - r0, vb ? sb : sa, v0 + (r0 - rs) * inv, inv, vb << 3);
         }
     }
-#endif
 }
+#endif
 
 /* Byte stores duplicate pixels in Mode 4. Prepare both alignments of each
    lamp once. A zero byte leaves the underlying scene unchanged. */
@@ -2309,7 +2295,7 @@ static __attribute__((noinline,section(".romcode"),THUMB_FN)) void init_lights(v
 }
 
 #define BEACON_BLUE (SPR_PAL_BASE + 1 + 31)               /* the sprite palette's strongest blue */
-static FAST_CODE(0) __attribute__((THUMB_FN)) void lamp_dot(int sx8, int sb8, int z, int tail)   /* a few dots a frame: ROM (IWRAM room for the street details) */
+FAST_CODE(0) __attribute__((THUMB_FN)) void lamp_dot(int sx8, int sb8, int z, int tail)   /* a few dots a frame: ROM (IWRAM room for the street details) */
 {
     int izs = recip_z[z];
     static const u8 sz[6] = { M(0.28), M(0.20), M(0.40), M(0.30), M(0.45), M(0.45) }, dmax[6] = { 5, 3, 6, 4, 6, 6 }, dmin[6] = { 1, 1, 1, 2, 2, 2 };
@@ -2363,7 +2349,10 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) static void red_run(int
     if (px & 1) for (; a < b; a++, p += SCR_W) *p = (u16)((*p & 0x00FF) | 252 << 8);
     else for (; a < b; a++, p += SCR_W) *p = (u16)((*p & 0xFF00) | 252);
 }
-__attribute__((noinline, section(".romcode"), THUMB_FN)) static void blit_outline(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned mods)
+#ifndef HOST
+void spr_blit(int picture, int sx8, int sb8, int z, int mirrored, unsigned mods);      /* sprites.s */
+#endif
+__attribute__((noinline, section(".romcode"), THUMB_FN)) void blit_outline(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned mods)
 {
     int izs = recip_z[z > 4095 ? 4095 : z];
     int inv = (int)(((u32)z << 16) / f->upx) * 64 / 43;
@@ -2412,7 +2401,11 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) static void blit_outlin
             ta = tb; ea = eb; tb = tc; eb = ec;
         }
     }
-    blit(mods & 63 ? f : sized(f, z), sx8, sb8, z, flip, 0);
+#ifdef HOST
+    blit(mods & 63 ? f : sized(f, z), sx8, sb8, z, flip, mods);
+#else
+    spr_blit(f - spr_frames, sx8, sb8, z, flip, mods);
+#endif
 }
 
 /* game_lights: is the ground point at physical column px, row y, depth z hidden by a nearer wall? */
@@ -2480,6 +2473,45 @@ static FAST_CODE(2) __attribute__((THUMB_FN)) const u8 *chase_pose(int frame, in
 }
 #endif
 
+#ifndef HOST
+/* Assembly (src/sprites.s, v3.6) draws the list. What it calls back for, rarely: */
+#define SPR_ROM __attribute__((noinline, section(".romcode"), THUMB_FN))
+_Static_assert(sizeof(Sprite) == 16 && offsetof(Sprite, frame) == 8 && offsetof(Sprite, h) == 10 && offsetof(Sprite, mods) == 12, "sprites.s Sprite");
+_Static_assert(sizeof(SprFrame) == 12 && offsetof(SprFrame, h) == 1 && offsetof(SprFrame, ox) == 2 && offsetof(SprFrame, oy) == 4 && offsetof(SprFrame, upx) == 6 && offsetof(SprFrame, off) == 8, "sprites.s SprFrame");
+_Static_assert(sizeof(NmBld) == 56 && offsetof(NmBld, h) == 48, "sprites.s .Lroof");
+_Static_assert(FX == 86 && FY == 172 && SCR_W == 120 && SCR_H == 160 && HORIZON == 80 && NEARZ == 8 && LOD_COARSE == 310 && LOD_FINE == 150, "sprites.s constants");
+_Static_assert(CAR_NSETS * CAR_SET_FRAMES >= 0x1AC0 && BLOOD_POOL >= 0x3E80 && SPR_LIGHT == 0x7FF0 && SPR_OUTLINE == 0x4000, "sprites.s picture numbers");
+/* the starter car in the Close camera, straight from its ready-made views */
+SPR_ROM int spr_focus(const Sprite *s, int sx8, int sb8, int z, int height)
+{
+#ifdef NO_CHASE_CACHE
+    return 0;
+#else
+    const u8 *pose = chase_pose(s->frame, z, height);
+    if (!pose) return 0;
+    chase_copy(FB, pose);
+    if (s->mods & 192) draw_body(FB, s->frame, s->mods, (sx8+64)>>7, (sb8+128)>>8, z);
+    return 1;
+#endif
+}
+/* a car with extra body parts */
+SPR_ROM void spr_kit(const Sprite *s, int sx8, int sb8, int z)
+{
+    spr_blit(s->frame & 0x7FFF, sx8, sb8, z, s->frame >> 15, s->mods & ~192u);
+    draw_body(FB, s->frame, s->mods, (sx8+64)>>7, (sb8+128)>>8, z);
+}
+u32 spr_page;                                      /* the page's address, less what sprites.s adds to it (S_PAGE) */
+struct SprList { const u32 *key; const Sprite *spr; int eye, focus, camh; const NmBld *blds; u32 page; };
+extern void spr_draw(const struct SprList *l);
+SPR_ROM static void draw_sprites(const Sprite *spr)
+{
+    fine_n = 0; wear_next = 0;
+    if (!hills_frame) spr_ylim = SCR_H;
+    spr_page = (u32)FB - ((u32)col_wiz >> 1) - 2;
+    const struct SprList l = { &skey[sprite_count], spr, hills_frame ? (int)0x80000000 : C->h - href, C->focus, C->h, nm_blds, spr_page };
+    spr_draw(&l);
+}
+#else
 static void draw_sprites(const Sprite *spr)
 {
     fine_n = 0; wear_next = 0;
@@ -2501,6 +2533,7 @@ static void draw_sprites(const Sprite *spr)
         /* s->h is the height over the sprite's own ground (game.c push_h): stand it on the drawn ground */
         int gz = href, sh = s->h;
         if (hills_frame) gz = spr_ground(z);          /* also sets spr_ylim */
+        else spr_ylim = SCR_H;
 #ifdef NEWMAP
         if ((s->frame & 0x7FFF) == PROP_WATERTOWER) {  /* a roof tower (h = its building's index): on the roof as drawn */
             gz = tower_base(sh, gz); sh = nm_blds[sh].h;
@@ -2513,12 +2546,6 @@ static void draw_sprites(const Sprite *spr)
         int sb8 = (HORIZON << 8) + (int)(((s64)height * recip_z[z]) >> 8);
         if ((s->frame & 0x7FFF) >= SPR_LIGHT) { lamp_dot(sx8, sb8, z, (s->frame & 0x7FFF) - SPR_LIGHT); continue; }
         if (s->frame & SPR_OUTLINE) { blit_outline(&spr_frames[s->frame & 0x3FFF], sx8, sb8, z, s->frame >> 15, s->mods); continue; }
-#if defined(NEWMAP) && !defined(HOST) && !defined(NO_CHASE_CACHE)
-        const u8 *pose = i == C->focus && !x && !(s->mods & 63)
-                         ? chase_pose(s->frame, z, height) : 0;
-        if (pose) chase_copy(FB, pose);
-        else
-#endif
         {
             const SprFrame *f = &spr_frames[s->frame & 0x7FFF];
             if (!(s->mods & 63)) {                     /* sized(), written out */
@@ -2536,12 +2563,14 @@ static void draw_sprites(const Sprite *spr)
         if (s->mods & 192) draw_body(FB, s->frame, s->mods, (sx8+64)>>7, (sb8+128)>>8, z);
     }
 }
+#endif
 
 __attribute__((section(".romcode"))) void render_init(void)   /* runs once: lives in ROM, not IWRAM */
 {
     init_lights();
 
 #ifndef HOST
+    for (int d = 33; d < 512; d++) { int sh; const u32 m = upx_recip(d, &sh); upx_m[d] = (m + (1u << (sh - 37)) - 1) >> (sh - 37); }
     for (unsigned i = 0; i < sizeof tex_tiles / sizeof tex_tiles[0]; i++) {
         const TexTile *t = tex_tiles + i;
         WallTile *w = wall_tiles + i;
