@@ -352,6 +352,10 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v3.6.1
+
+- **A little less blood.** Bursts, splatter and pools are about a fifth smaller, stains on the ground are a shade darker, and fewer drops fly.
+
 ## What's new in v3.6
 The biggest speed step so far, and more blood.
 - **Close to a steady 30.** In emulator tests over 18 random drives: normal driving 28.3 -> 29.6 fps, five-star chases 24.9 -> 29.1 fps. The most the screen can show is 29.9.

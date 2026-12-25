@@ -1431,7 +1431,7 @@ static Drop *new_drop(void)
 }
 static __attribute__((noinline)) void spray_blood(int x, int y, int vx, int vy, int how)
 {
-    static const struct { u8 drops, slow, fast, side, up; } kind[3] = { {5, 1, 4, 3, 2}, {10, 2, 6, 3, 3}, {15, 3, 11, 5, 4} };   /* m/s */
+    static const struct { u8 drops, slow, fast, side, up; } kind[3] = { {4, 1, 4, 3, 2}, {8, 2, 6, 3, 3}, {12, 3, 11, 5, 4} };   /* m/s */
     const int a = vx | vy ? iatan2(vy, vx) : (int)(rnd() & 4095), c = icos(a), s = isin(a);
     const int look = cam_ang >> 8, step = M(kind[how].fast - kind[how].slow);
     Drop *d = new_drop();

@@ -105,9 +105,9 @@ def burst(step):
                 r = big + (small - big) * (d - lo) / (hi - lo) * rng.uniform(0.7, 1.1)
                 u = (x - d * np.cos(b) - dx) * np.cos(b) + (y - d * np.sin(b) - dy) * np.sin(b); v = -(x - d * np.cos(b) - dx) * np.sin(b) + (y - d * np.sin(b) - dy) * np.cos(b)
                 m = m | (np.hypot(u / rng.uniform(1.0, long), v) < r)
-        if step == 0: clots(16, 0.0, 0.26, 0.15, 0.09); clots(22, 0.22, 0.62, 0.07, 0.025, long=2.6)
-        if step == 1: clots(20, 0.05, 0.50, 0.12, 0.06, long=1.6); clots(44, 0.25, 0.98, 0.055, 0.024, 0, -0.05, long=2.2)
-        if step == 2: clots(14, 0.15, 0.75, 0.07, 0.045, 0, -0.22, long=1.7); clots(40, 0.30, 1.22, 0.045, 0.024, 0, -0.22, long=1.8)
+        if step == 0: clots(14, 0.0, 0.23, 0.135, 0.08); clots(18, 0.20, 0.55, 0.065, 0.025, long=2.6)
+        if step == 1: clots(16, 0.05, 0.45, 0.11, 0.055, long=1.6); clots(34, 0.25, 0.88, 0.052, 0.024, 0, -0.05, long=2.2)
+        if step == 2: clots(12, 0.15, 0.70, 0.067, 0.043, 0, -0.22, long=1.7); clots(35, 0.30, 1.12, 0.044, 0.024, 0, -0.22, long=1.8)
         return m
     return picture(shape, -1.45, 1.45, -1.45, 1.45, s, level=(1, 5), solid=0.36), s
 
@@ -116,9 +116,9 @@ def pictures():
     out = {}
     for e, (deg, s) in enumerate(EYES):
         sq = np.sin(np.radians(deg))
-        for k, size in enumerate((0.34, 0.62, 0.92, 1.20)):
-            out['BLOOD_POOL', e * 4 + k] = (*picture(lambda x, y: pool(x, y, 3 * k + 11, size), -2, 2, -2, 2, s, sq, level=(1, 4)), s)
-        out['BLOOD_SPLAT', e] = (*picture(lambda x, y: splat(x, y, 5, 0.40, 1.25, 12, 34), -1.6, 1.6, -1.6, 1.6, s, sq, level=(1, 4.4)), s)
+        for k, size in enumerate((0.31, 0.56, 0.84, 1.08)):
+            out['BLOOD_POOL', e * 4 + k] = (*picture(lambda x, y: pool(x, y, 3 * k + 11, size), -2, 2, -2, 2, s, sq, level=(1, 3.4)), s)
+        out['BLOOD_SPLAT', e] = (*picture(lambda x, y: splat(x, y, 5, 0.36, 1.12, 11, 27), -1.6, 1.6, -1.6, 1.6, s, sq, level=(1, 3.5)), s)
     out['BLOOD_DROP', 0] = (*drop(), 0.032)
     for k in range(3):
         (a, ox, oy), s = burst(k); out['BLOOD_BURST', k] = (a, ox, oy, s)
