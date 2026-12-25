@@ -488,6 +488,18 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
 - Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
 
+## Late flips and chases (v3.8, owner: "get us to the finish")
+- 18 seeded drives, v3.7 -> v3.8: normal 4 late frames of 12,060 (22 rhythm breaks); five-star chase about 190 -> 93 (29.63 -> 29.75 fps, 314 -> 175 breaks). **When counting, leave out the 8-VBlank fades** (busted, wasted: intervals of 9 and 10): they are why normal drives read 29.80 and not 29.86 fps.
+- `PACE_LATE` 60 (gba_main.c): a frame may be planned to be ready up to 60 lines after its VBlank began; main's late flip shows it up to line 224. Tried: flipping while the beam is in the top 16 to 40 rows (tearing): no gain worth it.
+- `PACE_LOCK` 8, `PACE_CALM` 8 (were 6 and 20): the 2-3 rhythm held frames back that would have fitted. Normally it hardly triggers now.
+- `snd_sfx` (mix.s): the effect voices in assembly (20k -> 7k cycles in gunfights); the C `mix_sfx` is the PC reference. The phase moves on *before* each sample.
+- `car_vs_world` picks buildings by the car's own box, `NEAR_SETS` 16 (a chase has more than 8 cars), `near_scan` and `quad_dist` in `.fast3`.
+- **Crash fixed (came with v3.7):** a car view prepared only in part (`car_job.end < full`) lost its place in the packed data when the job ended, because `car_unpack` set `s.src` to the pixels. Unpacking the rest read rubbish and could write past the view's end, over the next view's column table; drawing that wrote into code in VRAM. Only `CAR_LAG` 2 builds have such jobs, so picture comparisons with `CAR_LAG=-1` cannot see it.
+- **Always soak with the new traps** in gbaprof: `CHECK_CODE=06017000-06018000` (no writes to the code in GAP3, which `CHECK_GAPS` leaves out) and `CHECK_SLOTS=<address of car_slot>` (a half-unpacked view must point into the packed data).
+- **What is left** in chases: a big street tree right in front of the camera, and long fights where the work is just above the 456 lines a frame may take on average.
+- **Tried and dropped:** your own car a step behind when time is short (no gain); starting `near_set` at the last hit; flips up to line 226; world_collide in `.fast3` (near_scan is worth more there).
+- IWRAM `__bss_end` 0x75CC.
+
 ## Fewer slow frames (v3.7, owner: "Just tell me when it's 30fps with no dips")
 - 18 seeded drives, v3.6 -> v3.7: normal 29.63 -> 29.79 fps, 153 -> 24 rhythm breaks; five-star chase 29.12 -> 29.63 fps, 777 -> 314. Frames that take a third refresh: 0.5% and 1.6% (max possible 29.86 fps). IWRAM `__bss_end` 0x72D8, lowest stack in four 20-minute soaks 0x7810 (1,336 bytes apart).
 - **`src/scene.s`**: which cars, people and props are in view, with their places, straight into the sorted list (`skey_`). On the GBA a `Sprite` is 8 bytes without x, y (`SCENE_ASM`, engine.h); game.c has the C reference for the PC build. At most 64 sprites are drawn; those beside the view no longer count, so crowded night streets lose fewer far ones.

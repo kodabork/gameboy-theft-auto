@@ -1907,6 +1907,9 @@ CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix, int last)
         if (car_slot[slot].s.dst < stop) {
             one_off += stop - car_slot[slot].s.dst;
             car_unpack_to(&car_slot[slot].s, stop);
+#ifdef HOST
+            if (car_slot[slot].s.dst > car_slot[slot].full) { extern void abort(void); abort(); }   /* it lost its place */
+#endif
         }
     }
     return cent;
@@ -2022,8 +2025,9 @@ CAR_ROM int car_unpack(int n)
         if (stop > car_job.end) stop = car_job.end;
         car_unpack_to(&car_job.s, stop);
         if (car_job.s.dst < car_job.end) return 1;
-        car_job.s.src = car_job.pixels;
-        if (car_job.mods) return 1;
+        /* Only paint starts from the unpacked pixels. A view of which only a part was wanted must keep its place in the
+           packed data: v3.7 lost it here, and unpacking the rest wrote rubbish past the view's end. */
+        if (car_job.mods) { car_job.s.src = car_job.pixels; return 1; }
     }
     if (car_job.mods) car_tune(car_job.pixels, car_job.s.src, car_job.id, car_job.mods);
     car_job_done();

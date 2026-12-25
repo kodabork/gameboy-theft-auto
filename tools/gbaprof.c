@@ -172,7 +172,7 @@ static void do_dma(int n)
     cycles += 2;
     *(u16 *)&io[base + 10] &= 0x7FFF;
 }
-static void beam_blank(void);
+static void beam_blank(void); static u32 cs_at; static void slot_check(void);
 static void io_wr16(u32 a, u16 v)
 {
     if ((a & 0xFFFC) == 0x800) { if (a & 2) ew_fast = ((v >> 8) & 0xF) == 0xE; return; }   /* memory control: EWRAM wait states */
@@ -183,6 +183,7 @@ static void io_wr16(u32 a, u16 v)
         *(u16 *)&io[0] = v;
         if ((old ^ v) & 0x10) {
             if (check_beam) beam_blank();
+            if (cs_at) slot_check();
             if (check_flips) {
                 static u64 previous;
                 u32 line = (cycles % FRAME_CYC) / LINE_CYC;
@@ -232,6 +233,27 @@ static long bw_flips = -1; static u64 bw_frame;
 static void beam_blank(void)
 {
     if (bw_flips == flips && cycles / FRAME_CYC != bw_frame) fatal("write to a page that was shown again, frame", (u32)bw_frame);
+}
+/* CHECK_CODE=lo-hi (hex): once the game shows pictures nothing may write there (code in video memory) */
+static u32 cc_lo, cc_hi;
+static void code_check(u32 a, u32 v)
+{
+    if (flips < 2 || a < cc_lo || a >= cc_hi) return;
+    fprintf(stderr, "write of %x to code at %x, frame %ld, cycle %llu, thumb %d; registers", v, a, flips, (unsigned long long)cycles, thumb);
+    for (int i = 0; i < 16; i++) fprintf(stderr, " %x", r[i]);
+    fprintf(stderr, "; stack"); for (u32 q = r[13]; q < r[13] + 192; q += 4) fprintf(stderr, " %x", *(u32 *)&iwram[q & 0x7FFC]);
+    if (getenv("CHECK_DUMP")) { FILE *f = fopen(getenv("CHECK_DUMP"), "wb"); fwrite(ewram, 1, 0x40000, f); fwrite(iwram, 1, 0x8000, f); fclose(f); }
+    fatal(" pc", r[15]);
+}
+/* CHECK_SLOTS=address of car_slot (render.c): a car picture unpacked in part must still know its place in the packed data
+   (v3.7 lost it), and none may reach past its end. Looked at whenever a page flips. */
+static u32 cs_at;
+static void slot_check(void)
+{
+    for (int i = 0; i < 24; i++) {
+        const u32 *s = (const u32 *)&ewram[(cs_at & 0x3FFFF) + i * 28];     /* key, at | end, used, dst, src, full, need */
+        if (s[0] && s[5] && (s[3] > s[5] || (s[3] < s[5] && s[4] < 0x08000000))) { fprintf(stderr, "car picture %x: dst %x src %x full %x, ", s[0], s[3], s[4], s[5]); fatal("slot", (u32)i); }
+    }
 }
 static void beam_check(u32 a)
 {
@@ -307,7 +329,7 @@ static void wr8n(u32 a, u8 v)
     case 0x03: iwram[a & 0x7FFF] = v; return;
     case 0x04: { u16 h = *(u16 *)&io[a & 0x3FE]; if (a & 1) h = (h & 0xFF) | (v << 8); else h = (h & 0xFF00) | v; io_wr16(a & ~1, h); return; }
     case 0x05: *(u16 *)&pal[a & 0x3FE] = v | (v << 8); return;
-    case 0x06: if (check_beam) beam_check(a); if (od_on) od_write(a & ~1, 2); *(u16 *)vptr(a & ~1) = v | (v << 8); return;
+    case 0x06: if (cc_hi) code_check(a, v); if (check_beam) beam_check(a); if (od_on) od_write(a & ~1, 2); *(u16 *)vptr(a & ~1) = v | (v << 8); return;
     case 0x0E: sram[a & 0x7FFF] = v; return;
     }
 }
@@ -319,7 +341,7 @@ void wr16n(u32 a, u16 v)
     case 0x03: *(u16 *)&iwram[a & 0x7FFF] = v; return;
     case 0x04: io_wr16(a, v); return;
     case 0x05: *(u16 *)&pal[a & 0x3FF] = v; return;
-    case 0x06: if (check_beam) beam_check(a); if (od_on) od_write(a, 2); *(u16 *)vptr(a) = v; return;
+    case 0x06: if (cc_hi) code_check(a, v); if (check_beam) beam_check(a); if (od_on) od_write(a, 2); *(u16 *)vptr(a) = v; return;
     case 0x07: *(u16 *)&oam[a & 0x3FF] = v; return;
     }
 }
@@ -826,6 +848,8 @@ int main(int argc, char **argv)
         trace_car = (u32)strtoul(getenv("TRACE_CAR"), 0, 16);
         if (trace_car < 0x02000000 || trace_car > 0x0203fff0) return 2;
     }
+    if (getenv("CHECK_SLOTS")) cs_at = (u32)strtoul(getenv("CHECK_SLOTS"), 0, 16);
+    if (getenv("CHECK_CODE")) sscanf(getenv("CHECK_CODE"), "%x-%x", &cc_lo, &cc_hi);
     check_flips = getenv("CHECK_FLIPS") != NULL;
     check_gaps = getenv("CHECK_GAPS") != NULL;
     check_beam = getenv("CHECK_BEAM") != NULL;

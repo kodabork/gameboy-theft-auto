@@ -11,6 +11,7 @@
 #endif
 #ifdef HOST
 #include <assert.h>
+#define THUMB_COLL
 #define PC_ASSERT(x) assert(x)            /* the PC build checks the short cuts against the full test */
 #define CHECK_ALL 1
 #else

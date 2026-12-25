@@ -352,6 +352,17 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v3.8
+
+**30 fps, finish line for everyday driving.** In 18 test drives (12,060 frames) only 4 frames came late. In non-stop five-star chases 99.2% of the frames are on time (v3.7: 98.4%), and the uneven moments are nearly halved again.
+
+- A picture that is ready a hair too late is now shown at once while the screen is still blank, instead of waiting for the next refresh.
+- **Important fix:** v3.7 could, very rarely, garble a car picture and crash after some minutes of play. Please replace v3.7 with this version.
+- Sound effects are mixed about three times faster and sound exactly the same.
+- Police cars scraping along walls cost much less work.
+- The game no longer falls back to a slower steady rhythm when it does not need to.
+- Nothing you see has changed: 8,636 frames were compared with v3.7.
+
 ## What's new in v3.7
 Closer still to a steady 30, same picture.
 - **Frames that arrive on time**, in emulator tests over 18 random drives: 99.5% in normal driving (v3.6: 98.4%) and 98.4% in five-star chases (v3.6: 94.9%). That is 29.8 and 29.6 fps; the most the screen can show is 29.9.
