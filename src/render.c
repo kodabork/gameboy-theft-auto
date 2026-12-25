@@ -1370,6 +1370,73 @@ static void nm_ground(const NmGround *g)
     }
 }
 #endif
+#if !defined(HOST) && defined(SCENE_ASM)
+/* Cars close by hide a third of the street, in a crowded chase nearly half (v3.9). tools/cover_blocks.py has two solid
+   blocks for each of their near pictures; where one will be drawn, nm_ground leaves the street out. The same sums as
+   sprites.s .Lextent, with a little to spare. Only blocks no wall or rail stands in front of, over flat ground. */
+#define COVERS 10
+struct NmCover { u32 n; struct { u32 y0, y1, m[4]; } b[COVERS]; };      /* rows y0 to y1 - 1, columns as bits */
+EWRAM_BSS struct NmCover nm_cover;
+extern const u8 cover_data[];
+extern u32 upx_m[512]; extern u32 div_recip[];
+EWRAM_BSS static const Sprite *cover_spr;
+#define COVER_SPR(s) (cover_spr = (s))
+_Static_assert(CAR_SET_FRAMES == 100 && sizeof(nm_cover.b[0]) == 24, "tools/cover_blocks.py, nmrun.s nm_gr_event");
+#ifndef COVER_MIN
+#define COVER_MIN 160                                                   /* pairs of pixels that make up for the trouble */
+#endif
+extern const u32 *cols_clear(const u32 *col, const u32 *end, u32 front);      /* nmrun.s: the first column with something in front */
+static __attribute__((noinline)) NM_ROM_THUMB void street_cover(void)
+{
+    int n = 0;
+    const int eye = C->h - href;
+    for (const u32 *k = skey_ + 2; k <= scn.last && n < COVERS; k++) {
+        const u32 key = *k;
+        if (key >= 320 << 8) break;
+        const Sprite *s = &cover_spr[key & 255];
+        const unsigned id = s->frame & 0x7fff;
+        if (id >= CAR_NSETS * CAR_SET_FRAMES) continue;
+        const unsigned set = (id * 5243u) >> 19, pose = id - set * CAR_SET_FRAMES;
+        if (pose >= 66) continue;
+        const SprFrame *f = &spr_frames[id];
+        const int iz = recip_z[key >> 8];
+        const int size = (int)(f->upx * (u32)iz) >> 6;                  /* screen pixels a source pixel, 1 / 2^18 */
+        const int mirror = s->frame >> 15;
+        const int left = 2 * (0x3C00 + ((iz * s->across) >> 9)) + ((size * (mirror ? -(f->ox + f->w) : f->ox)) >> 10);
+        const int top = 0x5000 + ((iz * (eye - s->h)) >> 8) + ((size * f->oy) >> 10);
+        const u32 front = ((u32)(iz + 1) << 9) - 1;
+        const u8 *b = cover_data + (set * 66 + pose) * 8;
+        for (int q = 0; q < 2 && n < COVERS; q++, b += 4) {
+            int y0 = (top + ((size * b[2]) >> 10) + 170) >> 8, y1 = (top + ((size * b[3]) >> 10) + 84) >> 8;
+            if (y0 < ytop) y0 = ytop;
+            if (y1 > SCR_H) y1 = SCR_H;
+            if (y1 - y0 < 6) continue;
+            const int x0 = mirror ? f->w - b[1] : b[0], x1 = mirror ? f->w - b[0] : b[1];
+            int c = (left + ((size * x0) >> 10) + 170 + 256) >> 9, e = (left + ((size * x1) >> 10) + 84) >> 9;
+            if (c < 0) c = 0;
+            if (e > SCR_W) e = SCR_W;
+            if ((e - c) * (y1 - y0) < COVER_MIN) continue;
+            while (c < e && (col_wiz[c] > front || (col_wiz[c] & 256))) c++;
+            if (c >= e) continue;
+            e = cols_clear(col_wiz + c, col_wiz + e, front) - col_wiz;
+            if ((e - c) * (y1 - y0) < COVER_MIN) continue;
+            u32 *to = &nm_cover.b[n++].y0;
+            *to++ = (u32)y0; *to++ = (u32)y1;
+            for (int w = 4; w; w--, c -= 32, e -= 32) {
+                u32 m = 0;
+                if (c < 32 && e > 0) {
+                    m = c > 0 ? ~0u << c : ~0u;
+                    if (e < 32) m &= (1u << e) - 1;
+                }
+                *to++ = m;
+            }
+        }
+    }
+    nm_cover.n = (u32)n;
+}
+#else
+#define COVER_SPR(s) ((void)0)
+#endif
 static __attribute__((noinline)) NM_ROM_THUMB void draw_ground(void)
 {
     const int c = C->c, s = C->s, gy0 = ytop;                  /* gy0: first row with ground */
@@ -1390,6 +1457,12 @@ static __attribute__((noinline)) NM_ROM_THUMB void draw_ground(void)
     /* units 16.16 per unit of depth: at column 0, and per column */
     const NmGround g = { (u32)C->x << 16, (u32)C->y << 16, (c << 2) + ((s * col_k[0]) >> 14), (s << 2) - ((c * col_k[0]) >> 14), (s * kst) >> 14, -((c * kst) >> 14),
                          col_ymax, gy0, ground_bottom, FB, row_z, gap };
+#if !defined(HOST) && defined(SCENE_ASM)
+    nm_cover.n = 0;
+#ifndef NO_COVER
+    if (!hills_frame && !save_city) street_cover();            /* (save_city keeps the streets without the cars) */
+#endif
+#endif
     nm_ground(&g);
 }
 #else
@@ -2762,6 +2835,7 @@ FAST_CODE(3) __attribute__((THUMB_FN)) void render_frame(u16 *fb, const Camera *
 #endif
     draw_buildings();
     FB_FLIP_WAIT();
+    COVER_SPR(spr);
     draw_ground();
     draw_sky();
 #ifdef CACHE_CITY

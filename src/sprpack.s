@@ -15,6 +15,11 @@ chase_data:
     .incbin "build/chase.bin"
 
     .align 2
+    .global cover_data
+cover_data:
+    .incbin "build/cover.bin"
+
+    .align 2
     .global vehicle_credits
 vehicle_credits:
     .incbin "art/fleet/CREDITS.md"

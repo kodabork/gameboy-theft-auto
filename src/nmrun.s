@@ -55,7 +55,9 @@
     .equ F_ZT, 32                       @ zone tables for far, mid, near and near rows past FRINGE_Z
     .equ F_HEAD, 0x280                  @ per row: the first of the columns that start or stop there
     .equ F_RUNS, 0x320                  @ first column, end column, ..., 255
-    .equ FRAME, 0x39C
+    .equ F_COVER, 0x39C                 @ the columns that cars will hide (nm_cover, render.c street_cover)
+    .equ F_END, 0x3AC                   @ the first row not to draw; F_BOTTOM is the next row where a cover starts or stops
+    .equ FRAME, 0x3B4
 
     .macro local_xy shift, width        @ r2, r3 on the map -> the cell's corner and size in r10, r11; r2, r3 in the cell
     mov     r10, r2, lsr #\shift
@@ -67,6 +69,18 @@
     orr     r10, r10, #\width
     .endm
 
+@ const u32 *cols_clear(const u32 *col, const u32 *end, u32 front): the first column (col_wiz) where a wall is nearer
+@ than front or a rail stands, or end (street_cover; col < end)
+    .global cols_clear
+cols_clear:
+1:  ldr     r3, [r0], #4
+    cmp     r2, r3
+    tsths   r3, #256
+    subne   r0, r0, #4
+    bxne    lr
+    cmp     r0, r1
+    bne     1b
+    bx      lr
 nm_ground:
     push    {r4-r11, lr}
     sub     sp, sp, #FRAME
@@ -78,7 +92,8 @@ nm_ground:
     mov     r0, #1
     movne   r0, #3
     str     r0, [sp, #F_DIRTY]
-    str     r9, [sp, #F_BOTTOM]
+    str     r9, [sp, #F_END]
+    str     r8, [sp, #F_BOTTOM]         @ look at the covers before the first row
     rsb     r0, r8, r8, lsl #4
     add     r10, r10, r0, lsl #4        @ + first row * 240
     add     r11, r11, r8, lsl #1
@@ -319,7 +334,42 @@ nm_gr_rows:
     add     r1, r1, lr, lsl #1
     b       .Lslook
 
-.Lend:
+.Lend:                                  @ r6 = the row: all done, or time to look at the covers
+    ldr     r4, [sp, #F_END]
+    cmp     r6, r4
+    bhs     .Lover
+    orr     r5, r5, #1                  @ (a new list of runs)
+    str     r5, [sp, #F_DIRTY]
+    mov     r0, #0
+    mov     r1, #0
+    mov     r2, #0
+    mov     r3, #0
+    ldr     r8, =nm_cover
+    ldr     r9, [r8], #4
+1:  subs    r9, r9, #1
+    bmi     3f
+    ldmia   r8!, {r10, r11}             @ rows r10 to r11 - 1; pairs of rows: the last one is left out
+    sub     r11, r11, #1
+    cmp     r6, r11
+    bhs     2f
+    cmp     r6, r10
+    movlo   r11, r10
+    cmp     r11, r4
+    movlo   r4, r11                     @ the next row to look again
+    cmp     r11, r10
+    beq     2f                          @ (starts further down)
+    ldmia   r8, {r10-r12, lr}
+    orr     r0, r0, r10
+    orr     r1, r1, r11
+    orr     r2, r2, r12
+    orr     r3, r3, lr
+2:  add     r8, r8, #16
+    b       1b
+3:  add     lr, sp, #F_COVER
+    stmia   lr, {r0-r3}
+    str     r4, [sp, #F_BOTTOM]
+    b       .Lrow
+.Lover:
     tst     r5, #2
     beq     2f
     ldr     r0, [sp, #F_GAP]            @ a frame with gaps: leave no flips behind in the rows nobody drew
@@ -502,6 +552,12 @@ nm_gr_toggles:
     .endm
 .Lbuild:                                @ the run list of the mask at r9
     ldmia   r9, {r0-r3}
+    add     r9, sp, #F_COVER
+    ldmia   r9, {r4, r5, r9, r12}
+    bic     r0, r0, r4
+    bic     r1, r1, r5
+    bic     r2, r2, r9
+    bic     r3, r3, r12
     eor     r3, r3, r3, lsl #1          @ columns unlike the one before: where runs start and end
     eor     r3, r3, r2, lsr #31
     eor     r2, r2, r2, lsl #1

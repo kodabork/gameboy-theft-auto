@@ -64,6 +64,10 @@ if [ ! -f build/pairs.stamp ] || [ build/borough.stamp -nt build/pairs.stamp ] |
     python3 tools/pixel_pairs.py src/assets.c src/assets.h build/sprpack_rows.bin build/sprpack.bin
     touch build/pairs.stamp
 fi
+# the solid blocks in the near car pictures (10 seconds): no street is drawn under them
+if [ ! -f build/cover.bin ] || [ build/borough.stamp -nt build/cover.bin ] || [ tools/cover_blocks.py -nt build/cover.bin ]; then
+    python3 tools/cover_blocks.py src/assets.c build/sprpack.bin build/cover.bin
+fi
 NM_O=
 if [ -n "$NEWMAP" ]; then
     EXTRA_CF="$EXTRA_CF -DNEWMAP"
