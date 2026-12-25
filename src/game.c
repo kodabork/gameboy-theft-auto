@@ -111,7 +111,13 @@ typedef struct { int x, y, h, vx, vy, vh; s16 life; } Drop;
 typedef struct { int x, y, h; s16 t; } Flash;
 typedef struct { int x, y; u8 type, avail; s16 timer; } Pickup;
 
-EWRAM_BSS static Car cars[MAX_CARS];
+/* names that actors.s reads or calls; static in the PC build */
+#ifdef HOST
+#define SHARED static
+#else
+#define SHARED
+#endif
+EWRAM_BSS SHARED Car cars[MAX_CARS];
 static int ncars;
 EWRAM_BSS static Ped peds[MAX_PEDS];
 /* career stats (pause menu > STATS), saved with the game in SRAM after the save slot */
@@ -123,7 +129,7 @@ static int drop_limit;   /* one past the highest live slot */
 EWRAM_BSS static Flash flashes[MAX_FLASH];
 EWRAM_BSS static Pickup pickups[MAX_PICKUPS];
 
-static struct {
+SHARED struct {
     int in_car;
     int x, y, head, phase, moving, running;
     int hp, money;
@@ -153,8 +159,8 @@ static int foot_travel;  /* uninterrupted forward travel in Q8 world units */
 static int impact;
 static u16 keys_prev;
 static int prev_step;
-static u32 frame_no, frame_time;          /* frame_time: game clock in TICKS, for idle breathing */
-static u8 near_cars[MAX_CARS+1]; static int n_near;   /* active cars within ~70 m of the player */
+SHARED u32 frame_no; static u32 frame_time;          /* frame_time: game clock in TICKS, for idle breathing */
+SHARED u8 near_cars[MAX_CARS+1]; SHARED int n_near;   /* active cars within ~70 m of the player */
 EWRAM_BSS GameHud g_hud;
 
 #define AINL static inline __attribute__((always_inline))
@@ -1077,20 +1083,20 @@ __attribute__((noinline)) static void player_wall(Car *c, int nx, int ny, int vn
 
 /* v3.2: between two walls (a rail that meets a house) each one can push the car into the other. The middle of your car is
    never left inside anything: it goes back to the last clear place, with a small bounce */
-EWRAM_BSS static int clear_x, clear_y; EWRAM_BSS static const Car *clear_car;
-static __attribute__((noinline)) void keep_out(Car *c)
+EWRAM_BSS SHARED struct { int x, y; const Car *car; } clear;
+SHARED __attribute__((noinline)) void keep_out(Car *c)
 {
-    if (clear_car == c && c->x == clear_x && c->y == clear_y) return;        /* has not moved since the last look (v3.6) */
+    if (clear.car == c && c->x == clear.x && c->y == clear.y) return;        /* has not moved since the last look (v3.6) */
     if (world_point_blocked(c->x >> 8, c->y >> 8, -M(0.1))) {        /* never remember such a place: the car would be held in it */
-        if (clear_car != c || dist_approx((c->x - clear_x) >> 8, (c->y - clear_y) >> 8) > M(4)) return;
-        c->x = clear_x; c->y = clear_y; c->vx = -c->vx / 4; c->vy = -c->vy / 4; c->spin = 0;
+        if (clear.car != c || dist_approx((c->x - clear.x) >> 8, (c->y - clear.y) >> 8) > M(4)) return;
+        c->x = clear.x; c->y = clear.y; c->vx = -c->vx / 4; c->vy = -c->vy / 4; c->spin = 0;
         return;
     }
-    clear_car = c; clear_x = c->x; clear_y = c->y;
+    clear.car = c; clear.x = c->x; clear.y = c->y;
 }
 /* out of the walls the car is in now, with the knock that gives. On the GBA cars_go (actors.s) calls this only for a car
    with a building or water in the map cells round it */
-FAST_CODE(1) static void car_walls(Car *c, int dt)
+FAST_CODE(1) SHARED void car_walls(Car *c, int dt)
 {
     int player = is_player_car(c);
     int hl, hw; dims_of(c->model, &hl, &hw);
@@ -1114,15 +1120,15 @@ FAST_CODE(1) static void car_walls(Car *c, int dt)
     }
 }
 /* the player's own car, one substep */
-static void move_player(Car *c, int dt)
+SHARED void move_player(Car *c, int dt)
 {
-    if (clear_car != c) keep_out(c);                          /* just got in: this is the first clear place */
+    if (clear.car != c) keep_out(c);                          /* just got in: this is the first clear place */
     c->x += (c->vx / 64) * dt / (TICKS / 64);
     c->y += (c->vy / 64) * dt / (TICKS / 64);
     car_walls(c, dt);
     keep_out(c);
 }
-#if 1
+#if defined(HOST) || defined(CARS_C)                       /* CARS_C: a GBA build that uses the reference */
 #define CARS_IN_C 1
 #else
 #define CARS_IN_C 0
@@ -1274,7 +1280,7 @@ static void update_damage(int dt)
 }
 
 /* separating-axis test between two oriented boxes; resolves overlap and exchanges impulse */
-__attribute__((noinline)) static void collide_pair(Car *A, Car *B, u32 delta)
+__attribute__((noinline)) SHARED void collide_pair(Car *A, Car *B, u32 delta)
 {
     int ahl, ahw, bhl, bhw;
     dims_of(A->model, &ahl, &ahw); dims_of(B->model, &bhl, &bhw);
@@ -1354,17 +1360,14 @@ __attribute__((noinline)) static void collide_pair(Car *A, Car *B, u32 delta)
     }
 }
 
-/* All pairs of near cars, by where they stood when the substep began. On the GBA: actors.s (v3.6), which calls
-   collide_pair only for cars that really touch */
-#if defined(NEWMAP) && !defined(HOST)
-void car_contacts(const u8 *near, int n, Car *all, void (*hit)(Car *, Car *, u32));
 _Static_assert(__builtin_offsetof(Car, x) == 0 && __builtin_offsetof(Car, y) == 4 && __builtin_offsetof(Car, speed) == 8 &&
                __builtin_offsetof(Car, spin) == 20 && __builtin_offsetof(Car, head) == 24 && __builtin_offsetof(Car, active) == 28 &&
                __builtin_offsetof(Car, was) == 32 && __builtin_offsetof(Car, model) == 36 && __builtin_offsetof(Car, vx) == 40 &&
                __builtin_offsetof(Car, tx) == 48 && __builtin_offsetof(Car, flee) == 56 && __builtin_offsetof(Car, wait) == 60 &&
-               sizeof(Car) == 80 && MAX_CARS <= 60 && CAR_COUPE_BLUE == 0, "actors.s");
-static inline void car_car_collisions(void) { car_contacts(near_cars, n_near, cars, collide_pair); }
-#else
+               sizeof(Car) == 80 && MAX_CARS == 60 && CAR_COUPE_BLUE == 0, "actors.s");
+#if CARS_IN_C
+/* All pairs of near cars, by where they stood when the substep began. On the GBA: car_contacts in actors.s, which calls
+   collide_pair only for cars that really touch */
 static void car_car_collisions(void)
 {
     /* Even two of the longest vehicles fit within 127 units of
@@ -1898,7 +1901,8 @@ static
 u32 car_xy[MAX_CARS], car_cells[16];      /* in IWRAM; actors.s reads them too */
 /* Each row marks occupied 16 m squares. Wrap every 256 m, so
    distant aliases can add candidates but never hide a contact. */
-FAST_CODE(1) static void pack_car_positions(void)
+#if CARS_IN_C                             /* on the GBA cars_go (actors.s) leaves both as they should be */
+static void pack_car_positions(void)
 {
     for (int row = 0; row < 16; row++) car_cells[row] = 0;
     /* Screen both axes in one subtraction. Packing by addition keeps
@@ -1915,16 +1919,17 @@ FAST_CODE(1) static void pack_car_positions(void)
         car_cells[((y + M(4.5)) >> 8) & 15] |= mask;
     }
 }
+#endif
 
 /* the last camera, for game logic: actors well outside the view can be updated less often (v2.15) */
-static int vw_x, vw_y, vw_c, vw_s, vw_ok;
+SHARED struct { int x, y, c, s, ok; } vw;
 static inline int out_of_view(int x, int y)
 {
-    if (!vw_ok) return 0;
-    int dx = x - vw_x, dy = y - vw_y;
-    int z = (dx * vw_c + dy * vw_s) >> 14;
+    if (!vw.ok) return 0;
+    int dx = x - vw.x, dy = y - vw.y;
+    int z = (dx * vw.c + dy * vw.s) >> 14;
     if (z < -M(6)) return 1;                                   /* behind the camera */
-    int xs = (dx * vw_s - dy * vw_c) >> 14;
+    int xs = (dx * vw.s - dy * vw.c) >> 14;
     return __builtin_abs(xs) * FX > (z > 0 ? z : 0) * 95 + M(10) * FX;   /* well off either side */
 }
 /* v3.6: one person's turn in three parts. peds_walk (actors.s) goes through the street people and moves the ordinary
@@ -5491,7 +5496,7 @@ enum { LIVE_TWICE = 1 << 8,                  /* half rate: every second frame, t
        LIVE_REST = 1 << 11,                  /* parked, at rest: only moves if another car hits it in this frame */
        LIVE_LOST = 1 << 12 };                /* traffic more than 150 m away: comes back as another car near the player */
 static u16 think_keys;
-FAST_CODE(3) static void car_think(int i, int dt, u32 e)
+FAST_CODE(3) SHARED void car_think(int i, int dt, u32 e)
 {
     Car *c = &cars[i];
     if (i == pl.in_car) drive(c, think_keys, dt);
@@ -5535,9 +5540,15 @@ static int car_fresh(u32 *live, int n)
     live[k] = e;
     return n + 1;
 }
-_Static_assert(AI_NONE == 0 && AI_TRAFFIC == 1 && M(1) == 16, "actors.s");
-#if CARS_IN_C
-static int cars_look(u32 *live)
+#define LIVE_WORDS (MAX_CARS + 2)            /* actors.s keeps the cars at rest at the far end */
+_Static_assert(AI_NONE == 0 && AI_TRAFFIC == 1 && AI_POLICE < 1000 && AI_RIVAL < 1000 && M(1) == 16 && TICKS == 16384 &&
+               SLOT_TRAFFIC0 == 1 && NTRAFFIC == 20 && SLOT_POLICE0 == 50 && NPOLICE == 5 && FX == 86 && NM_UNITS == 49152 &&
+               __builtin_offsetof(__typeof__(pl), in_car) == 0 && __builtin_offsetof(__typeof__(pl), x) == 4, "actors.s");
+#if !CARS_IN_C
+int cars_look(u32 *live);
+void cars_go(u32 *live, int n, int dt);
+#else
+static __attribute__((noinline)) int cars_look(u32 *live)
 {
     const int px = plx(), py = ply();
     int n = 0, nn = 0;
@@ -5567,7 +5578,7 @@ static int cars_look(u32 *live)
     n_near = nn;
     return n;
 }
-static void cars_go(u32 *live, int n, int dt)
+static __attribute__((noinline)) void cars_go(u32 *live, int n, int dt)
 {
     int steps = 1, used = 0;
     for (int k = 0; k < n; k++) {
@@ -5576,7 +5587,13 @@ static void cars_go(u32 *live, int n, int dt)
         Car *c = &cars[i];
         int count = 1;
         if (!(e & LIVE_REST)) {
+#ifdef HOST
+            const int x0 = c->x, y0 = c->y;
+#endif
             car_think(i, ticks, e);
+#ifdef HOST
+            assert(!(e & LIVE_NEAR) || (c->x == x0 && c->y == y0));     /* the assembly keeps car_xy from cars_look */
+#endif
             int cur = c->speed, drop = c->was - cur, t = c->brk & ~CAR_AWAKE;
             c->was = cur;
             if (!c->active) continue;
@@ -5752,7 +5769,7 @@ void game_update(u16 keys, int dt)
     int pspeed_before = pl.in_car >= 0 ? cars[pl.in_car].speed : 0;
     int pbx = plx(), pby = ply();
     {
-        u32 live[MAX_CARS + 1];                       /* on the stack: fast memory */
+        u32 live[LIVE_WORDS];                         /* on the stack: fast memory */
         think_keys = keys;
         cars_go(live, car_fresh(live, cars_look(live)), dt);
     }
@@ -6745,7 +6762,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     }
 
     sp = out; nsp = 0; cm = cam;
-    vw_x = cam->x; vw_y = cam->y; vw_c = cam->c; vw_s = cam->s; vw_ok = 1;
+    vw.x = cam->x; vw.y = cam->y; vw.c = cam->c; vw.s = cam->s; vw.ok = 1;
     /* Project the subject directly on the camera axis. Reconstructing it
        from integral world coordinates makes it wobble as the boom turns. */
     int chase = gstate != GS_TITLE && !(gstate == GS_DIALOG && cut_on);

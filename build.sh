@@ -83,7 +83,7 @@ clang -g --target=arm-none-eabi -mcpu=arm7tdmi -c src/divmod.s -o build/divmod.o
 clang -g --target=arm-none-eabi -mcpu=arm7tdmi -c src/mix.s -o build/mix.o
 clang -g --target=arm-none-eabi -mcpu=arm7tdmi $HILLS_AS -c src/vfill.s -o build/vfill.o && clang -g --target=arm-none-eabi -mcpu=arm7tdmi $HILLS_AS -c src/wallcol.s -o build/wallcol.o
 grep -E '^#define [A-Z0-9_]+ [0-9]+' src/assets.h > build/pictures.h      # the picture numbers, without the C
-clang -g --target=arm-none-eabi -mcpu=arm7tdmi -x assembler-with-cpp -include build/pictures.h -c src/sprites.s -o build/sprites.o && clang -g --target=arm-none-eabi -mcpu=arm7tdmi -x assembler-with-cpp -include build/pictures.h -c src/actors.s -o build/actors.o
+clang -g --target=arm-none-eabi -mcpu=arm7tdmi -x assembler-with-cpp -include build/pictures.h -c src/sprites.s -o build/sprites.o && clang -g --target=arm-none-eabi -mcpu=arm7tdmi -x assembler-with-cpp -include build/pictures.h -include src/newmap_gen.h -c src/actors.s -o build/actors.o
 HILLS_O=build/hills.o                                   # hills are on unless EXTRA_CF has -DNO_HILLS
 case "$EXTRA_CF" in *NO_HILLS*) HILLS_O= ;; *) clang -g --target=arm-none-eabi -mcpu=arm7tdmi $HILLS_AS -c src/hills.s -o build/hills.o ;; esac
 if [ -n "$GRID_O" ]; then

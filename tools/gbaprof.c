@@ -114,7 +114,8 @@ static void recompute_rom(void)
 /* FIXDT=n: timer 2 (the game clock) advances n ticks per read and the key script is indexed by
    game frame (one read of the game clock per main-loop pass) instead of VBlank, so every build plays
    exactly the same game however long its frames take: pure cost comparison. (Indexing by displayed
-   frame was not enough: the VBlank key latch then saw the next frame's keys at speed-dependent times.) */
+   frame was not enough: the VBlank key latch then saw the next frame's keys at speed-dependent times; now
+   the latch sees nothing at all under FIXDT.) */
 static int fixdt; static u32 fixdt_acc; static long game_frames;
 static u32 keys_for_frame(long vf);
 static u16 timer_val(int n)
@@ -143,7 +144,10 @@ static u16 io_rd16(u32 a)
         game_frames++;
         return (u16)fixdt_acc;
     case 0x100: case 0x104: case 0x10C: return timer_val((a - 0x100) >> 2);
-    case 0x130: return (u16)(~(fixdt ? keys_for_frame(game_frames) : keys_now) & 0x3FF);
+    case 0x130:                                  /* FIXDT: only what the main loop reads counts. The latch in the VBlank interrupt could fall between
+                                                    the loop's read of the buttons and of the clock, and leak the last buttons into the next update */
+        if (fixdt && mode == 0x12) return 0x3FF;
+        return (u16)(~(fixdt ? keys_for_frame(game_frames) : keys_now) & 0x3FF);
     }
     return *(u16 *)&io[a];
 }
@@ -925,6 +929,10 @@ int main(int argc, char **argv)
             if (q) printf("T%d", q); else printf("T");
             printf(" %ld %llu", flips, (unsigned long long)cycles); for (int k = 0; k < 4; k++) printf(" %x", r[k]);
             for (int k = 0; k < 15; k++) printf(" %x", rd32n(r[13] + 4 * k)); printf(" lr %x", r[14]);
+            { static FILE *mf; static int tried; static u32 ma[8], ml[8]; static int mn;     /* MEMDUMP=file:addr-len,addr-len..: memory at every hit of the first one, for comparing two builds */
+              if (!tried) { tried = 1; char *e = getenv("MEMDUMP"); if (e) { char f[256]; int i = 0; while (*e && *e != ':') f[i++] = *e++; f[i] = 0; mf = fopen(f, "wb");
+                  while (*e && mn < 8) { e++; ma[mn] = (u32)strtoul(e, &e, 16); e++; ml[mn++] = (u32)strtoul(e, &e, 16); } } }
+              if (mf && !q) { u32 h = (u32)flips; fwrite(&h, 4, 1, mf); for (int k = 0; k < mn; k++) for (u32 o = 0; o < ml[k]; o += 4) { u32 w = rd32n(ma[k] + o); fwrite(&w, 4, 1, mf); } fflush(mf); } }
             if (getenv("TRACEMEM")) { printf(" m"); for (int k = 0; k < 4; k++) printf(" %x", rd32n(r[0] + 4 * k)); }   /* and four words at r0 */
             printf("\n"); }
         if (count_pc && pc == count_pc) { count_n++; if (flips > incl_f0 && flips <= incl_f1) { u32 l = r[14] & ~1u; int q; for (q = 0; q < ncall && call_lr[q] != l; q++) ; if (q == ncall && ncall < 256) call_lr[ncall++] = l; if (q < 256) call_n[q]++; } }

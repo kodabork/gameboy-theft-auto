@@ -263,7 +263,7 @@ int main(int argc, char **argv)
         Car car = { .x = pl.x, .y = pl.y };
         peds[0].active = 0;
         for (int i = PED_CREW0; i < MAX_PEDS; i++) peds[i].active = 0;
-        { u32 live[MAX_CARS + 1]; cars_look(live); }
+        { u32 live[LIVE_WORDS]; cars_look(live); }
         eject_driver(&car);
         crew_exit(&car);
         assert(peds[0].active && peds[PED_CREW0].active);
@@ -271,13 +271,13 @@ int main(int argc, char **argv)
         Ped *p = &peds[PED_MISSION0];
         p->x = pl.x + Q8(M(2)); p->y = pl.y; p->model = PED_COP; p->type = P_TARGET; p->state = S_IDLE;
         p->active = 1; p->hp = 100; p->down = 0; p->rag = 0; p->crim = 0; p->tgt = -1;
-        { u32 live[MAX_CARS + 1]; cars_look(live); }
+        { u32 live[LIVE_WORDS]; cars_look(live); }
         p->x = pl.x + Q8(M(30));
         /* and a street person who was far away, now 5 m from the player: stays there */
         Ped *q = &peds[1];
         q->active = 1; q->state = S_IDLE; q->type = P_CIV; q->down = 0; q->rag = 0; q->stun = 0;
         q->x = pl.x + Q8(M(200)); q->y = pl.y;
-        { u32 live[MAX_CARS + 1]; cars_look(live); }
+        { u32 live[LIVE_WORDS]; cars_look(live); }
         q->x = pl.x + Q8(M(5));
         const int qx = q->x;
         update_peds(TICKS / 30);
@@ -600,7 +600,7 @@ int main(int argc, char **argv)
         }
         for (int f = 0; f < 20 * 45 && count < PED_CIV_END; f++) {
             frame_no++;
-            { u32 live[MAX_CARS + 1]; cars_look(live); }
+            { u32 live[LIVE_WORDS]; cars_look(live); }
             pack_car_positions();
             update_peds(TICKS / 20);
             for (int i = 0; i < PED_CIV_END; i++) {
