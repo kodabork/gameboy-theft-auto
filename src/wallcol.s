@@ -60,6 +60,82 @@
     .equ B_U0, 392                      @   and u at its ends
     .equ CFRAME, 404
 
+@ ==== the buildings in view, near to far (bld_list, render.c, has the C version)
+@ int near_pick(const struct PickArgs *)
+@ Each box: is its farthest corner along either side plane's normal inside the view? Then its key, distance << 20 |
+@ number, goes into the sorted list; most belong at the end. The planes' terms: |n| * (sign < 0 ? near : -far edge).
+    .global near_pick
+near_pick:
+    push    {r4-r11, lr}
+    ldmia   r0!, {r11, r12}             @ camera x, y
+    ldmia   r0, {r5-r8, r10}            @ |lx| |ly| |rx| |ry|, their signs in bits 31..28
+    add     r0, r0, #20
+    ldmia   r0, {r3, r4, lr}            @ nm_blds + 16, ids, list
+    mov     r0, r4
+    mov     r4, r10
+    mov     r1, lr
+    push    {r11, r12, lr}
+    mov     r2, #0                      @ the last key so far
+.Lpnext:
+    ldrh    r9, [r0], #2
+    cmp     r9, #0xFF00
+    bhs     .Lpend
+    rsb     r9, r9, r9, lsl #3          @ * 56
+    add     r9, r3, r9, lsl #3
+    ldmia   r9, {r9, r10}               @ x0 | y0 << 16, x1 | y1 << 16
+    ldmia   sp, {r11, r12}
+    mov     lr, r9, lsl #16
+    rsb     r9, r12, r9, lsr #16        @ y0
+    rsb     lr, r11, lr, lsr #16        @ x0
+    sub     r12, r12, r10, lsr #16      @ -y1
+    mov     r10, r10, lsl #16
+    sub     r11, r11, r10, lsr #16      @ -x1
+    movs    r10, r4, lsl #1             @ C: lx < 0, N: ly < 0
+    mulcs   r10, r5, lr
+    mulcc   r10, r5, r11
+    mlami   r10, r6, r9, r10
+    mlapl   r10, r6, r12, r10
+    cmp     r10, #163840
+    bgt     .Lpnext
+    movs    r10, r4, lsl #3             @ C: rx < 0, N: ry < 0
+    mulcs   r10, r7, lr
+    mulcc   r10, r7, r11
+    mlami   r10, r8, r9, r10
+    mlapl   r10, r8, r12, r10
+    cmp     r10, #163840
+    bgt     .Lpnext
+    cmp     lr, r11
+    movlt   lr, r11
+    bic     lr, lr, lr, asr #31         @ how far away in x, 0 = beside it
+    cmp     r9, r12
+    movlt   r9, r12
+    bic     r9, r9, r9, asr #31         @ and in y
+    cmp     lr, r9
+    addgt   r9, lr, r9, asr #1
+    addle   r9, r9, lr, asr #1
+    cmp     r9, #3200
+    bgt     .Lpnext
+    ldrh    r10, [r0, #-2]
+    orr     r9, r10, r9, lsl #20
+    cmp     r9, r2
+    strhs   r9, [r1], #4
+    movhs   r2, r9
+    bhs     .Lpnext
+    mov     r10, r1                     @ not the farthest so far: move the farther ones up
+1:  ldr     r11, [r10, #-4]             @ (a zero stands before the list)
+    cmp     r11, r9
+    strhi   r11, [r10], #-4
+    bhi     1b
+    str     r9, [r10]
+    add     r1, r1, #4
+    b       .Lpnext
+.Lpend:
+    pop     {r11, r12, lr}
+    sub     r0, r1, lr
+    mov     r0, r0, lsr #2
+    pop     {r4-r11, lr}
+    bx      lr
+
 @ ==== the buildings, near to far
 @ void city_draw(const struct CityArgs *)
 @ The list (visk) ends with ~0. Each building goes through three steps:

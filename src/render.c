@@ -624,7 +624,7 @@ static int visible_count;
 #define NEAR_CODE __attribute__((section(".fast3"), target("thumb"), noinline))
 #endif
 enum { LIST_MOVE = 128, LIST_FAR = LIST_MOVE * 3 / 2, LIST_OFF = 182, LIST_W = 76 };   /* 182 = 128 * sqrt 2, rounded up */
-EWRAM_BSS static struct { int x, y, c, s, n; u16 id[MAX_BUILDINGS]; } nearby;
+EWRAM_BSS static struct { int x, y, c, s, n; u16 id[MAX_BUILDINGS+1]; } nearby;
 NEAR_CODE static void near_list(void)
 {
     int nv = 0;
@@ -676,10 +676,20 @@ NEAR_CODE static void near_list(void)
     }
 listed:
     for (int k = 0; k < nv; k++) nearby.id[k] = (u16)(visk[k + 1] & 0xFFFFF);
-    _Static_assert(NM_N_BLDS < 65536, "nearby.id");
+    nearby.id[nv] = 0xFFFF;
+    _Static_assert(NM_N_BLDS < 0xFF00, "nearby.id");
     nearby.n = nv; nearby.x = cx; nearby.y = cy; nearby.c = C->c; nearby.s = C->s;
 }
-static __attribute__((noinline)) int bld_list(void)
+#ifndef HOST
+/* near_pick (wallcol.s): the entries of id (up to one of 0xFFFF) whose box reaches into the view, sorted into q */
+struct PickArgs { int cx, cy; u32 lx, ly, rx, ry, signs; const u8 *boxes; const u16 *id; u32 *q; };
+_Static_assert(sizeof(struct PickArgs) == 40 && FARZ == 3200, "wallcol.s near_pick");
+int near_pick(const struct PickArgs *);
+#define PICK_CODE __attribute__((section(".romcode"), target("thumb"), noinline))
+#else
+#define PICK_CODE __attribute__((noinline))
+#endif
+PICK_CODE static int bld_list(void)
 {
     const int cx = C->x, cy = C->y;
     if ((unsigned)(cx - nearby.x + LIST_MOVE) > 2u * LIST_MOVE || (unsigned)(cy - nearby.y + LIST_MOVE) > 2u * LIST_MOVE ||
@@ -689,22 +699,21 @@ static __attribute__((noinline)) int bld_list(void)
     /* Inward normals for the two side planes */
     const int lx = (62*C->c + FX*C->s) >> 4, ly = (62*C->s - FX*C->c) >> 4;
     const int rx = (62*C->c - FX*C->s) >> 4, ry = (62*C->s + FX*C->c) >> 4;
+    /* Maximum dot product of the whole AABB with each normal, against a margin which covers the two truncated
+       coefficients plus the final camera-space rounding. */
+    enum { PICK_SLACK = 163840 };
+#ifndef HOST
+    const struct PickArgs a = { cx, cy, __builtin_abs(lx), __builtin_abs(ly), __builtin_abs(rx), __builtin_abs(ry),
+        (u32)lx >> 31 << 31 | (u32)ly >> 31 << 30 | (u32)rx >> 31 << 29 | (u32)ry >> 31 << 28, (const u8 *)nm_blds + 16, nearby.id, visk + 1 };
+    nv = near_pick(&a);
+#else
     const u16 *id = nearby.id, *end = id + nearby.n;
     while (id < end) {
         const int i = *id++;
         const NmBld *b = &nm_blds[i];
-        /* Two aligned ROM reads cover the entire bounding box. Keep
-           each axis in registers for both distance and projection. */
-        u32 lo, hi;
-        __builtin_memcpy(&lo, __builtin_assume_aligned(&b->x0,4),4);
-        __builtin_memcpy(&hi, __builtin_assume_aligned(&b->x1,4),4);
-        int x0 = lo & 65535, y0 = lo >> 16, x1 = hi & 65535, y1 = hi >> 16;
-        x0 -= cx; x1 -= cx; y0 -= cy; y1 -= cy;
-        /* Maximum dot product of the whole AABB with each normal.
-           The margin covers the two truncated coefficients plus
-           the final camera-space rounding. */
-        if (lx*(lx < 0 ? x0 : x1) + ly*(ly < 0 ? y0 : y1) < -160000 ||
-            rx*(rx < 0 ? x0 : x1) + ry*(ry < 0 ? y0 : y1) < -160000) continue;
+        const int x0 = b->x0 - cx, x1 = b->x1 - cx, y0 = b->y0 - cy, y1 = b->y1 - cy;
+        if (lx*(lx < 0 ? x0 : x1) + ly*(ly < 0 ? y0 : y1) < -PICK_SLACK ||
+            rx*(rx < 0 ? x0 : x1) + ry*(ry < 0 ? y0 : y1) < -PICK_SLACK) continue;
         int ax = x0 > 0 ? x0 : x1 < 0 ? -x1 : 0;
         int ay = y0 > 0 ? y0 : y1 < 0 ? -y1 : 0;
         int d = ax > ay ? ax + (ay >> 1) : ay + (ax >> 1);
@@ -714,6 +723,7 @@ static __attribute__((noinline)) int bld_list(void)
         while ((k1 = q[-1]) > key) { *q = k1; q--; }
         *q = key;
     }
+#endif
 #ifdef CHECK_NEAR                                    /* PC tests: the same count as a search of the whole map */
     {   int all = 0;
         for (int i = 0; i < NM_N_BLDS; i++) {
@@ -721,7 +731,7 @@ static __attribute__((noinline)) int bld_list(void)
             const int x0 = b->x0 - cx, x1 = b->x1 - cx, y0 = b->y0 - cy, y1 = b->y1 - cy;
             int ax = x0 > 0 ? x0 : x1 < 0 ? -x1 : 0, ay = y0 > 0 ? y0 : y1 < 0 ? -y1 : 0;
             if ((ax > ay ? ax + (ay >> 1) : ay + (ax >> 1)) > FARZ) continue;
-            if (lx*(lx < 0 ? x0 : x1) + ly*(ly < 0 ? y0 : y1) < -160000 || rx*(rx < 0 ? x0 : x1) + ry*(ry < 0 ? y0 : y1) < -160000) continue;
+            if (lx*(lx < 0 ? x0 : x1) + ly*(ly < 0 ? y0 : y1) < -PICK_SLACK || rx*(rx < 0 ? x0 : x1) + ry*(ry < 0 ? y0 : y1) < -PICK_SLACK) continue;
             all++;
         }
         static int bad; extern int printf(const char *, ...);
@@ -732,7 +742,6 @@ static __attribute__((noinline)) int bld_list(void)
 }
 /* Called while main waits for the beam, between render_prep and render_frame: when nearby is more than half used up,
    make it now rather than inside a busy frame. It shares visk with the exact list, so that is made again. */
-static int bld_list(void);
 #ifndef HOST
 __attribute__((section(".romcode"), target("thumb"), noinline)) void render_near_ahead(void)
 {
