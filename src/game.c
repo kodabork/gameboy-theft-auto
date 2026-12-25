@@ -4905,10 +4905,6 @@ static void new_game_state(void)
     for (int i = 0; i < MAX_ROCKETS; i++) rockets[i].active = 0;
     Car *p = &cars[0];
     p->mods = 0; p->model = CAR_COUPE_BLUE; p->ai = AI_NONE; p->speed = 0; p->vx = p->vy = 0; p->active = 1; p->kx = p->ky = p->spin = 0; p->dmg = 0; p->burn = 0;   /* starter car: the retro liftback */
-#ifdef DEBUG_CAR                               /* test builds: start in car DEBUG_CAR (0..68) with this garage paint; tests patch the ROM here */
-    { static const volatile u16 debug_car[2] __attribute__((used)) = { DEBUG_CAR };
-      p->model = CAR_COUPE_BLUE + debug_car[0] * CAR_SET_FRAMES; p->mods = debug_car[1]; }
-#endif
 #ifdef DEBUG_RX                                /* test builds: start the car on road DEBUG_RY at cross street DEBUG_RX */
     p->x = Q8(ROAD_C(DEBUG_RX) + M(18)); p->y = Q8(ROAD_C(DEBUG_RY) - LANE_OFS); p->head = 0;
 #else
@@ -6466,7 +6462,8 @@ FAST_CODE(2) static int scene_cars(int chase, int a, int lights)
         }
         int rel = ((cars[i].head >> 8) - view) & 4095;
         int index = nsp;
-        int cf = car_view(i, cars[i].model, elev_level(dd), rel, cars[i].mods, i == pl.in_car);
+        int cf = car_frame(cars[i].model, elev_level(dd), rel);
+        if (i != pl.in_car) cf = car_view(i, cf, cars[i].mods);           /* your own car always turns at once */
         push(x, y, cf | (i == crim_car && (frame_no & 8) ? SPR_OUTLINE : 0));   /* carjacker */
         if (index < nsp) sp[index].mods = cars[i].mods & 255;
         int brk = brk_t[i] != 0;
