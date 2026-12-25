@@ -146,10 +146,10 @@ ROM_CODE void fb_row_wait(int row)
 #define PACE_MARGIN -4   /* the prediction runs a little high: plan 30 fps when it misses by this little (v2.36) */
 #endif
 #ifndef PACE_LOCK
-#define PACE_LOCK 8      /* this many 20 fps frames among them: switch to the 2-3 rhythm (v2.17: 6, was 4) */
+#define PACE_LOCK 8      /* this many 20 fps frames among them: switch to the 2-3 rhythm (v2.17: 6; v3.8: 8) */
 #endif
 #ifndef PACE_CALM
-#define PACE_CALM 8     /* frames that fit 30 fps with room to spare before going back (v2.17: 15; v3.3: 20) */
+#define PACE_CALM 8     /* frames that fit 30 fps with room to spare before going back (v3.3: 20; v3.8: 8) */
 #endif
 #ifndef PACE_EASY
 #define PACE_EASY 140    /* scanlines of room that count as an easy frame (five calm ones) (v3.3: 90) */

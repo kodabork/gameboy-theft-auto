@@ -488,6 +488,15 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
 - Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
 
+## Street cover (v3.9, owner: "fix the last chase dips")
+- 18 seeded drives, v3.8 -> v3.9: normal 4 -> 2 late frames of 12,060 (22 -> 18 rhythm breaks); five-star chase 94 -> 74 (173 -> 135 breaks). Work in the six heaviest chase stretches 603.7k -> 595.8k cycles a frame; 561.8k fit, so another 6% would have to go there.
+- **The street is not drawn under solid parts of close cars.** `tools/cover_blocks.py` writes `build/cover.bin` (two solid blocks, x0 x1 y0 y1, for each of the 66 near views of every car; build.sh makes it after borough.py). `street_cover` (render.c, `.fast3`) turns the blocks of cars nearer than 20 m into row ranges and column masks (`nm_cover`, at most 10), only for columns with no nearer wall or rail (`cols_clear`, nmrun.s). `nm_ground` leaves those columns out of its run lists; `F_BOTTOM` is the next row where a block starts or stops.
+- Off in hilly views and when the city picture is being kept (`save_city`). GBA only: the PC build draws the whole street. `EXTRA_CF=-DNO_COVER` turns it off, to compare pictures (both builds with `-DCAR_LAG=-1`).
+- **Prove that a comparison can fail.** The first version had blocks far too small and hid nothing, so "0 frames different" meant nothing. A build broken on purpose (blocks too big) must show differences.
+- `near_list` runs in waiting time, so it is in ROM now and gave its fast memory to `street_cover`.
+- IWRAM `__bss_end` 0x7694, lowest stack in four 20-minute soaks 0x7810 (380 bytes apart): **free some before adding more.**
+- **Looked at and left:** hiding walls and farther cars behind the same blocks (saves about what the checks cost, except beside one big car), a loop without the see-through test for solid columns (under half of all pairs are solid end to end, and 10 of the 17 cycles a pixel pair are memory waits), a third block a car.
+
 ## Late flips and chases (v3.8, owner: "get us to the finish")
 - 18 seeded drives, v3.7 -> v3.8: normal 4 late frames of 12,060 (22 rhythm breaks); five-star chase about 190 -> 93 (29.63 -> 29.75 fps, 314 -> 175 breaks). **When counting, leave out the 8-VBlank fades** (busted, wasted: intervals of 9 and 10): they are why normal drives read 29.80 and not 29.86 fps.
 - `PACE_LATE` 60 (gba_main.c): a frame may be planned to be ready up to 60 lines after its VBlank began; main's late flip shows it up to line 224. Tried: flipping while the beam is in the top 16 to 40 rows (tearing): no gain worth it.

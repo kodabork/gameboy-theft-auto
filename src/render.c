@@ -621,7 +621,7 @@ static int visible_count;
 #ifdef HOST
 #define NEAR_CODE __attribute__((noinline))
 #else
-#define NEAR_CODE __attribute__((section(".fast3"), target("thumb"), noinline))
+#define NEAR_CODE __attribute__((noinline, section(".romcode"), THUMB_FN))   /* (mostly in waiting time: gave its fast memory to street_cover, v3.9) */
 #endif
 enum { LIST_MOVE = 128, LIST_FAR = LIST_MOVE * 3 / 2, LIST_OFF = 182, LIST_W = 76 };   /* 182 = 128 * sqrt 2, rounded up */
 EWRAM_BSS static struct { int x, y, c, s, n; u16 id[MAX_BUILDINGS+1]; } nearby;
@@ -1386,7 +1386,7 @@ _Static_assert(CAR_SET_FRAMES == 100 && sizeof(nm_cover.b[0]) == 24, "tools/cove
 #define COVER_MIN 160                                                   /* pairs of pixels that make up for the trouble */
 #endif
 extern const u32 *cols_clear(const u32 *col, const u32 *end, u32 front);      /* nmrun.s: the first column with something in front */
-static __attribute__((noinline)) NM_ROM_THUMB void street_cover(void)
+FAST_CODE(3) __attribute__((noinline, THUMB_FN)) static void street_cover(void)
 {
     int n = 0;
     const int eye = C->h - href;

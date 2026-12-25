@@ -4711,7 +4711,7 @@ static void recycle_parked(void)
     if (c->active && (c->ai != AI_NONE || c->burn > 0 || dist_approx((c->x >> 8) - plx(), (c->y >> 8) - ply()) < M(160))) return;
     /* keep about as many parked cars around you as the old small map had (it spread 29 over the whole city) */
     int n = 0;
-    for (int k = SLOT_PARKED0; k < SLOT_PARKED_END; k++) n += cars[k].active && cars[k].ai == AI_NONE;
+    for (int k = SLOT_PARKED0; k < SLOT_PARKED_END && n <= PARKED_NEAR; k++) n += cars[k].active && cars[k].ai == AI_NONE;
     if (c->active) { c->active = 0; n--; }
     if (n < PARKED_NEAR) park_spot(c, M(80), M(140));
 }

@@ -352,6 +352,13 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v3.9
+
+**Fewer slow frames in chases.** In 18 non-stop five-star chases (12,060 frames) 74 frames came late, down from 94, so 99.4% are on time. In normal driving it is 2 late frames, down from 4. The last slow ones come in crowded shoot-outs with several big cars right in front of the camera.
+
+- The game no longer draws the street underneath the solid parts of cars close to you, where nobody can see it.
+- Nothing you see has changed: about 76,000 frames were compared with and without the new trick.
+
 ## What's new in v3.8
 
 **30 fps, finish line for everyday driving.** In 18 test drives (12,060 frames) only 4 frames came late. In non-stop five-star chases 99.2% of the frames are on time (v3.7: 98.4%), and the uneven moments are nearly halved again.
