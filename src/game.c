@@ -2187,6 +2187,7 @@ static void patrol_on(Car *c)
 }
 /* One car a frame: patrol cars join a new chase or are taken off the street far away, and cars left empty in the road
    (robbed, burnt out, their crews gone) go once you can't see them. Never the last car you drove. */
+enum { JAM_LOOKS = 20 };          /* about 18 s: every car has a look every 27 frames */
 __attribute__((noinline)) static void tidy_street(void)
 {
     EWRAM_BSS static u8 rr, last_in;
@@ -2202,9 +2203,14 @@ __attribute__((noinline)) static void tidy_street(void)
         else if (d > M(120)) c->active = 0;
         return;
     }
+    if (c->ai == AI_TRAFFIC && rr < SLOT_PARKED0) {       /* v3.10: wedged for JAM_LOOKS looks: a knot clears behind your back */
+        if (iabs(c->speed) > Q8(M(3))) c->stuck = 0;
+        else if (++c->stuck > JAM_LOOKS && d > M(14) && out_of_view(c->x >> 8, c->y >> 8)) { c->stuck = 0; c->active = 0; }
+        return;
+    }
     if (c->ai != AI_NONE || c->speed != 0 || c->burn > 0 || rr + 1 == last_in) return;
     if (rr >= SLOT_RIVAL0 && mstate == 1) return;         /* a job may still count them */
-    if (d > M(50) && out_of_view(c->x >> 8, c->y >> 8)) c->active = 0;
+    if (d > (wanted ? M(50) : M(14)) && out_of_view(c->x >> 8, c->y >> 8)) c->active = 0;   /* (v3.10: they blocked junctions after a chase) */
 }
 
 /* ------------------------------------------------------------ street crime */

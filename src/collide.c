@@ -224,8 +224,9 @@ ROM_THUMB int world_collide(int *px, int *py, int rad)
     }
     for (int it = 0; it < 4; it++) {
         int nx, ny;
-        if (!nm_water_push(x, y, &nx, &ny)) break;
-        x += (nx * M(0.5)) >> 10; y += (ny * M(0.5)) >> 10; fx += (nx * M(0.5)) >> 2; fy += (ny * M(0.5)) >> 2; hit = 1;
+        int d = nm_water_push(x, y, &nx, &ny);
+        if (!d) break;
+        x += (nx * d) >> 10; y += (ny * d) >> 10; fx += (nx * d) >> 2; fy += (ny * d) >> 2; hit = 1;
     }
     *px = x; *py = y; push_x = fx; push_y = fy;
     return hit;

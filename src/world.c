@@ -288,12 +288,12 @@ __attribute__((section(".romcode"))) void palette_tod(volatile u16 *out, const u
 /* new map: in the water or off the map, push toward the nearest dry ground (searched on 16 rays) */
 int water_out(int x, int y, int *nx, int *ny)
 {
-    for (int r = M(2); r <= M(64); r += M(2))
+    for (int r = 4; r <= M(64); r = r < M(1) ? r * 2 : r < M(2) ? M(2) : r + M(2))   /* (v3.10: 1/4 m first: over the edge by a toe is no 2 m throw) */
         for (int a = 0; a < 4096; a += 256) {
             int c = icos(a), sn = isin(a);
             int qx = x + ((r * c) >> 14), qy = y + ((r * sn) >> 14);
             if ((unsigned)qx < NM_UNITS && (unsigned)qy < NM_UNITS && nm_surface(qx, qy) != NM_WATER) {
-                *nx = c >> 4; *ny = sn >> 4; return M(0.5);
+                *nx = c >> 4; *ny = sn >> 4; return r < M(0.5) ? r : M(0.5);
             }
         }
     int gx = NM_UNITS / 2 - x, gy = NM_UNITS / 2 - y;          /* far out: head for the middle of the map */

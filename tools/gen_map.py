@@ -648,8 +648,91 @@ def segments():
     _SEGS = out
     return out
 
+# ------------------------------------------------------------------ water only where there is a waterway (v3.10)
+def fill_slivers(M):
+    """strips of water under 7 m wide and puddles left between roads become the ground beside them: you fell into them in
+    the middle of a street. The golf ponds stay. Runs after the buildings are placed, so those stay where they are."""
+    N = MW; R = 3
+    wet = M == WATER
+    def spread(a, pad):                       # true where any cell within R is true
+        for ax in (0, 1):
+            b = np.pad(a, [(R, R) if k == ax else (0, 0) for k in (0, 1)], constant_values=pad)
+            a = np.logical_or.reduce([b[k:k + N] if ax == 0 else b[:, k:k + N] for k in range(2 * R + 1)])
+        return a
+    wide = spread(~spread(~wet, False), True) & wet
+    gm = Image.new('L', (N, N), 0); ImageDraw.Draw(gm).polygon(PARKS['golf'], fill=255)
+    thin = wet & ~wide & (np.asarray(gm) == 0)
+    todo = set(map(tuple, np.argwhere(thin))); fill = []
+    while todo:
+        c = todo.pop(); comp = [c]; st = [c]; shore = False
+        while st:
+            y, x = st.pop()
+            for q in ((y + 1, x), (y - 1, x), (y, x + 1), (y, x - 1)):
+                if q in todo: todo.remove(q); comp.append(q); st.append(q)
+                elif 0 <= q[0] < N and 0 <= q[1] < N and wide[q]: shore = True
+        if len(comp) >= 8 or not shore: fill += comp          # (a cell or two along a real shore is only its rounding)
+    # what is left of a waterway between two roads, too small to be a pond
+    seen = np.zeros((N, N), bool); seen[:] = ~wide | (np.asarray(gm) > 0)
+    for y0, x0 in np.argwhere(~seen & ~np.pad(wide, 1)[1:-1, :-2] & ~np.pad(wide, 1)[:-2, 1:-1]):
+        if seen[y0, x0]: continue
+        comp = [(int(y0), int(x0))]; seen[y0, x0] = True
+        for y, x in comp:                     # (grows while it is walked; big water is given up on early)
+            if len(comp) > 200: break
+            for q in ((y + 1, x), (y - 1, x), (y, x + 1), (y, x - 1)):
+                if 0 <= q[0] < N and 0 <= q[1] < N and wide[q] and not seen[q]: seen[q] = True; comp.append(q)
+        if len(comp) <= 200:
+            edge = any(wide[q] and q not in set(comp) for y, x in comp for q in ((y + 1, x), (y - 1, x), (y, x + 1), (y, x - 1)) if 0 <= q[0] < N and 0 <= q[1] < N)
+            if not edge: fill += comp
+    n = len(fill); ground = (LOT, PARK, SAND, GRASS)
+    for c in fill: M[c] = 255
+    while fill:
+        put = []
+        for y, x in fill:
+            near = [int(M[q]) for q in ((y + 1, x), (y - 1, x), (y, x + 1), (y, x - 1)) if 0 <= q[0] < N and 0 <= q[1] < N and int(M[q]) in ground]
+            if near: put.append(((y, x), max(set(near), key=near.count)))
+        if not put: put = [(c, LOT) for c in fill]
+        for c, m in put: M[c] = m
+        fill = [c for c in fill if M[c] == 255]
+    return n
+
+def split_at_shores(M1):
+    """a ground segment has one surface beyond each sidewalk, so it is cut where water starts or stops beside it. (A whole
+    piece took what lay beside its middle: water ran on along streets over dry land, and land over water.) The new
+    pieces go at the end of the list: the others keep their numbers."""
+    segs = segments(); n0 = len(segs)
+    def wet(x, y): return not (0 <= x < MW and 0 <= y < MW) or M1[int(y), int(x)] == WATER
+    for k in range(n0):
+        ax, ay, bx, by, w, cls = segs[k]
+        L = math.hypot(bx - ax, by - ay)
+        if L < 8: continue
+        tx, ty = (bx - ax) / L, (by - ay) / L; n = int(L)
+        st = [tuple(wet(ax + tx * s - ty * sg * (w + 4.5), ay + ty * s + tx * sg * (w + 4.5)) for sg in (-1, 1)) for s in ((i + 0.5) * L / n for i in range(n))]
+        runs = []
+        for i, v in enumerate(st):
+            if runs and runs[-1][0] == v: runs[-1][2] = i + 1
+            else: runs.append([v, i, i + 1])
+        while len(runs) > 1:                  # runs under 4 m join the longer neighbour
+            i = min(range(len(runs)), key=lambda j: runs[j][2] - runs[j][1])
+            if runs[i][2] - runs[i][1] >= 4: break
+            j = i + 1 if i == 0 or (i + 1 < len(runs) and runs[i + 1][2] - runs[i + 1][1] > runs[i - 1][2] - runs[i - 1][1]) else i - 1
+            runs[min(i, j)] = [runs[j][0], runs[min(i, j)][1], runs[max(i, j)][2]]; del runs[max(i, j)]
+            i = 0
+            while i + 1 < len(runs):
+                if runs[i][0] == runs[i + 1][0]: runs[i][2] = runs[i + 1][2]; del runs[i + 1]
+                else: i += 1
+        if len(runs) < 2: continue
+        mid = SEG_ARC[k]
+        for q, (_, i0, i1) in enumerate(runs):
+            t0, t1 = i0 / n, i1 / n
+            sg = (ax + (bx - ax) * t0, ay + (by - ay) * t0, ax + (bx - ax) * t1, ay + (by - ay) * t1, w, cls)
+            arc = mid + L * ((t0 + t1) / 2 - 0.5)
+            if q == 0: segs[k] = sg; SEG_ARC[k] = arc
+            else: segs.append(sg); SEG_ARC.append(arc); SEG_ROAD.append(SEG_ROAD[k])
+    return len(segs) - n0
+
 def build_vector(landm, M1):
     N = MW // 2
+    print('water slivers filled', fill_slivers(M1), 'm2, road pieces added at shores', split_at_shores(M1))
     segs = segments()
     best = np.full((N, N), 1e9, np.float32)          # signed distance to the nearest asphalt (negative inside)
     sid = np.full((N, N), -1, np.int32)
@@ -1085,8 +1168,23 @@ def place_rails(M):
     def mat(x, y):
         xi, yi = int(x), int(y)
         return int(M[yi, xi]) if 0 <= xi < MW and 0 <= yi < MW else WATER
-    asph = (ROAD, ROADC, ROADE)
-    for pts, cls in roads:
+    # other roads' asphalt and sidewalks (v3.10: a bridge's sidewalk is not in the 1 m map, which has water there: rails
+    # of the road it meets ran on across it)
+    near = {}
+    for ri, (pts, cls) in enumerate(roads):
+        r = W[cls] / 2 + (0 if cls == 'highway' else 3.0)
+        for (ax, ay), (bx, by) in zip(pts[:-1], pts[1:]):
+            for cx in range(int((min(ax, bx) - r) // 32), int((max(ax, bx) + r) // 32) + 1):
+                for cy in range(int((min(ay, by) - r) // 32), int((max(ay, by) + r) // 32) + 1): near.setdefault((cx, cy), []).append((ri, ax, ay, bx, by, r))
+    def paved(x, y, me):
+        for ri, ax, ay, bx, by, r in near.get((int(x // 32), int(y // 32)), ()):
+            if ri == me: continue
+            L2 = (bx - ax) ** 2 + (by - ay) ** 2
+            if L2 < 1e-6: continue
+            t = ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / L2
+            if 0 <= t <= 1 and math.hypot(x - ax - (bx - ax) * t, y - ay - (by - ay) * t) < r - 0.3: return True
+        return False
+    for me, (pts, cls) in enumerate(roads):
         w = W[cls] / 2
         hw = cls == 'highway'
         off = w - 0.3 if hw else w + 2.7                      # a little inside the edge: no strip of water shows in front of the rail
@@ -1096,7 +1194,7 @@ def place_rails(M):
         ss = np.linspace(0.0, cum[-1], max(2, int(cum[-1] / 2) + 1))      # to the very ends (v2.33: there were gaps where two roads join)
         for side in (1, -1):
             pts_, oks = [], []
-            for s_ in ss:
+            def sample(s_):
                 i = max(0, min(int(np.searchsorted(cum, s_) - 1), len(seg) - 1))
                 t = (s_ - cum[i]) / max(seg[i], 1e-6)
                 a = P[i] + (P[i + 1] - P[i]) * t; tx, ty = (P[i + 1] - P[i]) / max(seg[i], 1e-6)
@@ -1104,9 +1202,20 @@ def place_rails(M):
                 def at(d): return mat(a[0] + nx * d, a[1] + ny * d)
                 ok = at(so + 1.0) == WATER and at(so + 2.0) == WATER
                 if ok and not hw: ok = at(so - 1.0) in (SIDEWALK, WATER) and at(so - 2.5) in (SIDEWALK, WATER)
-                pts_.append((a[0] + nx * off, a[1] + ny * off, nx, ny)); oks.append(ok)
+                if ok and paved(a[0] + nx * (off + 0.5), a[1] + ny * (off + 0.5), me): ok = None
+                return (a[0] + nx * off, a[1] + ny * off, nx, ny), ok
+            for s_ in ss: p_, ok = sample(s_); pts_.append(p_); oks.append(ok)
+            for k in range(len(ss)):                     # up to the very corner where the other road's pavement starts
+                for d in (1, -1):
+                    if oks[k] is None and 0 <= k + d < len(ss) and oks[k + d]:
+                        g, b_ = ss[k + d], ss[k]
+                        for _ in range(4):
+                            m_ = (g + b_) / 2
+                            if sample(m_)[1]: g = m_
+                            else: b_ = m_
+                        if abs(g - ss[k + d]) > 0.2: pts_[k] = sample(g)[0]; oks[k] = 3; break
             for k in range(1, len(oks) - 1):             # one odd sample (1 m cell rounding) does not break a rail
-                if not oks[k] and oks[k - 1] and oks[k + 1]: oks[k] = 2
+                if oks[k] is False and oks[k - 1] and oks[k + 1]: oks[k] = 2
             run = []
             for p_, ok in zip(pts_ + [None], oks + [False]):
                 if ok: run.append(p_); continue
