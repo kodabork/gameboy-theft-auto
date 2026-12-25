@@ -8,6 +8,14 @@
 #ifdef NEWMAP
 #include "newmap.h"
 #endif
+#ifdef HOST
+#include <assert.h>
+#define PC_ASSERT(x) assert(x)            /* the PC build checks the short cuts against the full test */
+#define CHECK_ALL 1
+#else
+#define PC_ASSERT(x) ((void)0)
+#define CHECK_ALL 0
+#endif
 
 #if !defined(HOST) && !defined(NEWMAP)
 int tm_cell(int u, int v)               /* packed terrain_m (ground.h) */
@@ -219,14 +227,17 @@ ROM_THUMB int world_collide(int *px, int *py, int rad)
     return hit;
 }
 
-FAST3_THUMB int world_point_blocked(int x, int y, int margin)
+ROM_THUMB int world_point_blocked(int x, int y, int margin)
 {
-    if (nm_is_water(x, y)) return 1;
-    NM_NEAR_BLDS(x, y, margin < 0 ? 0 : margin, {
+    const int m = margin < 0 ? 0 : margin, flags = collision_flags(x - m - 1, y - m - 1, x + m + 1, y + m + 1);   /* open ground: nothing to look for (v3.6) */
+    PC_ASSERT((flags & 1) || !nm_is_water(x, y));
+    if ((flags & 1) && nm_is_water(x, y)) return 1;
+    if (!CHECK_ALL && !(flags & 2)) return 0;
+    NM_NEAR_BLDS(x, y, m, {
         if (x <= b->x0 - margin || x >= b->x1 + margin || y <= b->y0 - margin || y >= b->y1 + margin) continue;
         int e = 0;
         for (; e < 4; e++) if ((((x - b->x[e]) * b->nx[e] + (y - b->y[e]) * b->ny[e]) >> 14) >= margin) break;
-        if (e == 4) return 1;
+        if (e == 4) { PC_ASSERT(flags & 2); return 1; }
     });
     return 0;
 }

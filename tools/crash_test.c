@@ -22,7 +22,7 @@ int main(int argc, char **argv)
         int T = -1;
         for (int i = 0; i < ncars; i++) if (i != pl.in_car && i >= SLOT_TRAFFIC0) { T = i; break; }
         Car *C = &cars[T]; *C = *P;
-        C->active = 1; C->ai = AI_NONE; C->speed = 0; C->vx = C->vy = 0; C->kx = C->ky = 0; C->spin = 0; C->dmg = 0; C->police = 0;
+        C->active = 1; C->ai = AI_NONE; C->brk = CAR_AWAKE; C->speed = 0; C->vx = C->vy = 0; C->kx = C->ky = 0; C->spin = 0; C->dmg = 0; C->police = 0;
         C->model = CAR_SEDAN_SILVER; if (side) C->head = (P->head + Q8(1024)) & (Q8(4096) - 1);
         if (oncoming) { C->head = (P->head + Q8(2048)) & (Q8(4096) - 1); C->speed = Q8(M(25)); }
         C->x = P->x + Q8((M(30) * ca) >> 14); C->y = P->y + Q8((M(30) * sa) >> 14);

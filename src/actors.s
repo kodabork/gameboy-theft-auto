@@ -8,8 +8,12 @@
     @ struct Car (game.c has a _Static_assert for each)
     .equ CAR_X,     0
     .equ CAR_Y,     4
-    .equ CAR_HEAD,  8
-    .equ CAR_MODEL, 16
+    .equ CAR_SPEED, 8                   @ kx 12, ky 16, spin 20
+    .equ CAR_HEAD,  24
+    .equ CAR_FLAGS, 28                  @ active, ai, brk, 0
+    .equ CAR_WAS,   32
+    .equ CAR_MODEL, 36
+    .equ CAR_VX,    40
 
 @ ==== which cars touch? (car_car_collisions, once a substep)
 @ void car_contacts(const u8 *near, int n, Car *cars, void (*hit)(Car *, Car *, u32 delta))
@@ -120,8 +124,8 @@ car_contacts:
     addls   r1, r0, r6, lsr #16
     cmpls   r1, lr, lsl #1
     bhi     .Lcapart
-    ldmia   r4, {r0, r1, r2}
-    ldmia   r5, {r3, r7, r8}
+    ldmia   r4, {r0, r1}
+    ldmia   r5, {r3, r7}
     mov     r3, r3, asr #8
     sub     r3, r3, r0, asr #8          @ dx
     mov     r7, r7, asr #8
@@ -132,6 +136,8 @@ car_contacts:
     cmpls   r0, lr, lsl #1
     bhi     .Lcapart
     ldr     lr, =sin_tab
+    ldr     r2, [r4, #CAR_HEAD]
+    ldr     r8, [r5, #CAR_HEAD]
     mov     r2, r2, lsl #12
     mov     r2, r2, lsr #20
     mov     r2, r2, lsl #1
