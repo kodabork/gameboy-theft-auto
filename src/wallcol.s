@@ -1416,78 +1416,100 @@ car_columns:
     bx      lr
 
 @ car_unpack_to(CarStream *cs, const u8 *stop): unpack a near car's pixels until dst reaches stop (v2.36).
-@ The C version and the format are in render.c. Pixels go to EWRAM (16-bit bus), so copies whose two ends are
-@ equally aligned move halfwords; an offset of 2 or more is then safe.
+@ The C version and the format are in render.c. Pixels go to EWRAM (16-bit bus), so copies move halfwords.
     .section .iwram, "ax", %progbits
     .arm
     .align 2
     .global car_unpack_to
     .type car_unpack_to, %function
 car_unpack_to:
-    push    {r0, r4, r5}
-    mov     r2, r1                      @ stop
+    push    {r0, r4-r6, lr}
+    mov     r6, r1                      @ stop
+    sub     r2, r1, #4
     ldmia   r0, {r0, r1}                @ dst, src
-    b       .Lnext
-.Lone:
-    moveq   r3, #0                      @ 120: transparent
-    addne   r3, r3, #224                @ code + 104
-    strb    r3, [r0], #1
-.Lnext:
+.Lu_head:
     cmp     r0, r2
-    bhs     .Lout
-.Lcode:
+    bhs     .Lu_careful
+    .rept 4
     ldrb    r3, [r1], #1
-    subs    r3, r3, #120
-    bls     .Lone
-    subs    r4, r3, #8
-    bhs     .Lcopy
+    cmp     r3, #120
+    bhs     .Lu_other
+    add     r3, r3, #104
+    strb    r3, [r0], #1
+    .endr
+    b       .Lu_head
+.Lu_careful:                              @ the last few: looks before every code
+    cmp     r0, r6
+    bhs     .Lu_out
+    ldrb    r3, [r1], #1
+    cmp     r3, #120
+    bhs     .Lu_other
+    add     r3, r3, #104
+    strb    r3, [r0], #1
+    b       .Lu_careful
+.Lu_other:
+    subs    r4, r3, #128
+    bhs     .Lu_copy
+    subs    r3, r3, #120                @ 120: transparent
+    strbeq  r3, [r0], #1
+    beq     .Lu_head
+.Lu_run:
     ldrb    r12, [r0, #-1]              @ 121..127: the last colour 2..8 times more
 1:  strb    r12, [r0], #1
     subs    r3, r3, #1
     bpl     1b
-    b       .Lnext
-.Lcopy:
+    b       .Lu_head
+@ Copies write whole halfwords; a pixel too many at the end is written over by the next code (or falls into the
+@ padding of the view's place in the arena).
+.Lu_copy:
     ldrb    r12, [r1], #1
     and     r3, r4, #3
-    add     r12, r12, r3, lsl #8        @ distance - 1
-    mov     r4, r4, lsr #2
-    add     r4, r4, #3                  @ length 3..34
+    orr     r12, r12, r3, lsl #8        @ distance - 1
     mvn     r12, r12
     add     r12, r0, r12                @ from
-    eor     r3, r0, r12
-    tst     r3, #1
-    bne     3f
+    mov     r4, r4, lsr #2
+    add     r4, r4, #3                  @ length 3..34
+    add     r5, r0, r4                  @ to
     tst     r0, #1
     ldrbne  r3, [r12], #1
     strbne  r3, [r0], #1
-    subne   r4, r4, #1
-    subs    r4, r4, #4
-    blo     2f
-1:  ldrh    r3, [r12], #2
-    strh    r3, [r0], #2
+    addeq   r4, r4, #1
+    mov     r4, r4, lsr #1              @ halfwords
+    rsb     r3, r4, #0
+    and     r3, r3, #3
+    tst     r12, #1
+    bne     .Lu_odd
+    add     pc, pc, r3, lsl #3
+    nop
+1:  .rept 4
     ldrh    r3, [r12], #2
     strh    r3, [r0], #2
+    .endr
     subs    r4, r4, #4
-    bhs     1b
-2:  tst     r4, #2
-    ldrhne  r3, [r12], #2
-    strhne  r3, [r0], #2
-    tst     r4, #1
-    ldrbne  r3, [r12]
-    strbne  r3, [r0], #1
-    b       .Lnext
-3:  tst     r4, #1
-    ldrbne  r3, [r12], #1
-    strbne  r3, [r0], #1
-    bic     r4, r4, #1
-4:  ldrb    r3, [r12], #1
-    strb    r3, [r0], #1
-    ldrb    r3, [r12], #1
-    strb    r3, [r0], #1
-    subs    r4, r4, #2
-    bne     4b
-    b       .Lnext
-.Lout:
-    pop     {r3, r4, r5}
+    bgt     1b
+    mov     r0, r5
+    b       .Lu_head
+.Lu_odd:                                  @ the two ends differ in alignment: a halfword read gives halves of two written
+    sub     lr, r0, r12
+    cmp     lr, #1
+    beq     2f
+    ldrb    lr, [r12], #1
+    add     pc, pc, r3, lsl #4
+    nop
+1:  .rept 4
+    ldrh    r3, [r12], #2
+    orr     lr, lr, r3, lsl #8
+    strh    lr, [r0], #2
+    mov     lr, r3, lsr #8
+    .endr
+    subs    r4, r4, #4
+    bgt     1b
+    mov     r0, r5
+    b       .Lu_head
+2:  sub     r3, r5, r0                  @ one colour
+    sub     r3, r3, #1
+    b       .Lu_run
+.Lu_out:
+    pop     {r3-r6, lr}
     stmia   r3, {r0, r1}
     bx      lr
