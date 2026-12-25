@@ -1589,12 +1589,6 @@ static void draw_sky(void)
 typedef struct { s16 idx; s16 pad; s32 z; s32 x; } SprEnt;
 u32 skey_[66];                                     /* depth sort keys (IWRAM: hot) after two zeros */
 #define skey (skey_ + 1)
-#ifdef HOST
-static s16 sprx[MAX_SPRITES];
-#define SPR_X(spr, i) sprx[i]
-#else
-#define SPR_X(spr, i) ((Sprite *)(spr))[i].across
-#endif
 
 /* Sprites are stored at full horizontal resolution (240 px). Each logical column
    covers two physical pixels, which are merged into one halfword write. */
@@ -1807,6 +1801,7 @@ CAR_ROM static const u32 *wear_pixels(int id, unsigned outfit, const u8 **pix)
     *pix = at + 4 * w;
     return (const u32 *)at;
 }
+extern u32 unpack_px;
 /* A sprite frame's columns, and its pixels in *pix. Packed and tuned cars come from the arena. */
 CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix)
 {
@@ -1835,6 +1830,7 @@ CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix)
     if (cols) {
         CarStream s = { pixels, car_columns((u32 *)at, src + 2, cols >> 2) };
         car_unpack_to(&s, pixels + (src[0] | (src[1] << 8)));
+        unpack_px += src[0] | (src[1] << 8);
         src = pixels;
         cent = (const u32 *)at;
     }
@@ -1908,7 +1904,10 @@ static inline int car_heading64(int frame)
 #ifndef CAR_LAG
 #define CAR_LAG 2                                   /* -1: always at once (tests) */
 #endif
-EWRAM_BSS static u16 car_shown[64];
+#ifndef SCENE_ASM
+static
+#endif
+EWRAM_BSS u16 car_shown[64];                         /* scene.s asks car_view only when a car needs another one */
 CAR_ROM int car_view(int i, int frame, unsigned mods)
 {
     const int id = frame & 0x3fff, old = car_shown[i], oid = old & 0x3fff;
@@ -1927,6 +1926,7 @@ CAR_ROM int car_view(int i, int frame, unsigned mods)
     car_shown[i] = (u16)frame;
     return frame;
 }
+u32 unpack_px;                                      /* pixels unpacked for this picture, waiting time left out: gba_main.c plans the next frame without them */
 /* unpack about n more pixels of the view being prepared; 0: nothing to do */
 CAR_ROM int car_unpack(int n)
 {
@@ -1946,12 +1946,21 @@ CAR_ROM int car_unpack(int n)
     car_job.key = 0;
     return 1;
 }
+/* how many pixels car_frame_begin will unpack */
+CAR_ROM int car_step(void)
+{
+    if (!car_job.key || car_job.id >= CAR_NSETS * CAR_SET_FRAMES) return 0;   /* people: only in waiting time */
+    int n = (int)(car_job.end - car_job.pixels) >> CAR_SHARE, left = (int)(car_job.end - car_job.s.dst);      /* trucks are up to 14,000 pixels: ready within 2 or 3 frames too */
+    if (n < CAR_STEP) n = CAR_STEP;
+    return n < left ? n : left;
+}
 CAR_ROM void car_frame_begin(void)
 {
     car_tick++;
-    if (!car_job.key || car_job.id >= CAR_NSETS * CAR_SET_FRAMES) return;   /* people: only in waiting time */
-    int n = (int)(car_job.end - car_job.pixels) >> CAR_SHARE;      /* trucks are up to 14,000 pixels: ready within 2 or 3 frames too */
-    car_unpack(n > CAR_STEP ? n : CAR_STEP);
+    if (!car_job.key || car_job.id >= CAR_NSETS * CAR_SET_FRAMES) return;
+    int n = car_step();
+    unpack_px += n;
+    car_unpack(n);
 }
 
 /* n / d for the sprite scale divisors (15 distinct f->upx values): an exact multiply by a cached
@@ -2331,19 +2340,14 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) int render_ground_hidde
     return WALL_Z(c) > izs && y >= WALL_TOP(c);
 }
 #define IS_DECAL(f) ((unsigned)(((f) & 0x7FFF) - BLOOD_POOL) < 15u)   /* pools and splatter */
+#ifdef SCENE_ASM
+/* The list is ready when the scene is built (scene.s, v3.7): only what is in view, sorted. */
+#define PREPARE_SPRITES(spr, n) ((void)(spr), (void)(n))
+#else
 static int sprite_count;
-#ifndef HOST
-/* Assembly (src/sprites.s, v3.6) for up to 64 sprites, which is nearly always: then the ones out of view go first. */
-extern int spr_sort(const Sprite *spr, int n, const Camera *cam);
-_Static_assert(sizeof(Sprite) == 16 && offsetof(Sprite, frame) == 8 && offsetof(Sprite, across) == 14, "sprites.s Sprite");
-_Static_assert(offsetof(Camera, c) == 12 && offsetof(Camera, s) == 16 && offsetof(Camera, focus) == 24 && offsetof(Camera, focus_z) == 28, "sprites.s Camera");
-__attribute__((noinline, section(".romcode"), THUMB_FN))
-#endif
+#define PREPARE_SPRITES(spr, n) prepare_sprites(spr, n)
 static void prepare_sprites(const Sprite *spr, int n)
 {
-#ifndef HOST
-    if (n <= 64) { sprite_count = spr_sort(spr, n, C); return; }
-#endif
     int nv = 0;
     skey[0] = 0;   /* sentinel before the ascending keys */
     for (int i = 0; i < n; i++) {
@@ -2351,11 +2355,12 @@ static void prepare_sprites(const Sprite *spr, int n)
         if (i == C->focus && C->focus_z) { x = 0; z = C->focus_z; }
         else to_cam(spr[i].x, spr[i].y, &x, &z);
         if (z < M(2.0) || z > 4000) continue;
-        if (__builtin_abs(x) * FX > z * 90) continue;
+        /* the widest picture is 60 units to a side; allow 64 */
+        if (__builtin_abs(x) * FX > z * 90 || __builtin_abs(x) * FX > z * 62 + 64 * FX) continue;
         int key = z + (IS_DECAL(spr[i].frame) ? M(3) : 0);   /* decals sort behind things standing on them */
         /* sort compact 32-bit keys (depth, then sprite index) instead of whole records */
         u32 kk = ((u32)key << 8) | (u32)i;
-        SPR_X(spr, i) = (s16)x;
+        ((Sprite *)spr)[i].across = (s16)x;
         /* Only the nearest 64 are drawn. Replace the last entry
            when a closer sprite arrives, preserving the index tie break. */
         if (nv == 64 && kk >= skey[64]) continue;
@@ -2366,6 +2371,7 @@ static void prepare_sprites(const Sprite *spr, int n)
     }
     sprite_count = nv;
 }
+#endif
 
 #if defined(NEWMAP) && !defined(HOST) && !defined(NO_CHASE_CACHE)
 extern const u8 chase_data[];
@@ -2401,7 +2407,7 @@ static FAST_CODE(2) __attribute__((THUMB_FN)) const u8 *chase_pose(int frame, in
 #ifndef HOST
 /* Assembly (src/sprites.s, v3.6) draws the list. What it calls back for, rarely: */
 #define SPR_ROM __attribute__((noinline, section(".romcode"), THUMB_FN))
-_Static_assert(sizeof(Sprite) == 16 && offsetof(Sprite, frame) == 8 && offsetof(Sprite, h) == 10 && offsetof(Sprite, mods) == 12, "sprites.s Sprite");
+_Static_assert(sizeof(Sprite) == 8 && offsetof(Sprite, frame) == 0 && offsetof(Sprite, h) == 2 && offsetof(Sprite, mods) == 4 && offsetof(Sprite, across) == 6, "scene.s, sprites.s Sprite");
 _Static_assert(sizeof(SprFrame) == 12 && offsetof(SprFrame, h) == 1 && offsetof(SprFrame, ox) == 2 && offsetof(SprFrame, oy) == 4 && offsetof(SprFrame, upx) == 6 && offsetof(SprFrame, off) == 8, "sprites.s SprFrame");
 _Static_assert(sizeof(NmBld) == 56 && offsetof(NmBld, h) == 48, "sprites.s .Lroof");
 _Static_assert(FX == 86 && FY == 172 && SCR_W == 120 && SCR_H == 160 && HORIZON == 80 && NEARZ == 8 && LOD_COARSE == 310 && LOD_FINE == 150, "sprites.s constants");
@@ -2433,7 +2439,7 @@ SPR_ROM static void draw_sprites(const Sprite *spr)
     fine_n = 0; wear_next = 0;
     if (!hills_frame) spr_ylim = SCR_H;
     spr_page = (u32)FB - ((u32)col_wiz >> 1) - 2;
-    const struct SprList l = { &skey[sprite_count], spr, hills_frame ? (int)0x80000000 : C->h - href, C->focus, C->h, nm_blds, spr_page };
+    const struct SprList l = { scn.last, spr, hills_frame ? (int)0x80000000 : C->h - href, C->focus, C->h, nm_blds, spr_page };
     spr_draw(&l);
 }
 #else
@@ -2445,12 +2451,8 @@ static void draw_sprites(const Sprite *spr)
     for (int k = nv; k > 0; k--) {
         int i = skey[k] & 255;
         const Sprite *s = &spr[i];
-        int x = SPR_X(spr, i);
+        int x = s->across;
         int z = (int)(skey[k] >> 8) - (IS_DECAL(s->frame) ? M(3) : 0);
-        /* Widest frame reaches 59.58 units from its origin. Allow 64
-           plus two logical columns for rounding and outlines. Cull
-           after sorting so the nearest-64 limit is unchanged. */
-        if ((x < 0 ? -x : x) * FX > z * 62 + 64 * FX) continue;
         /* prepare_sprites bounds |x| by 90*z/FX. The product
            is at most 90*2*65536, well within a signed word. */
         int sx8 = (60 << 8) + ((x * recip_z[z]) >> 9);
@@ -2640,12 +2642,12 @@ __attribute__((section(".romcode"))) void render_prep(const Camera *cam, const S
 #ifdef HILLS
 #ifdef CACHE_CITY
     check_city();
-    if (reuse_city) { prepare_sprites(spr, nspr); return; }
+    if (reuse_city) { PREPARE_SPRITES(spr, nspr); return; }
 #endif
     hill_prep();
 #endif
     prepare_columns();
-    prepare_sprites(spr, nspr);
+    PREPARE_SPRITES(spr, nspr);
 }
 #if defined(NEWMAP) && !defined(HOST)
 #define FB_FLIP_WAIT() do { if (fb_early) fb_flip_wait(); } while (0)

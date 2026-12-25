@@ -24,7 +24,7 @@ extern void irq_handler(void);
 #define PAGE0    ((u16 *)0x06000000)
 #define PAGE1    ((u16 *)0x0600A000)
 
-EWRAM_BSS static Sprite sprs[MAX_SPRITES];
+EWRAM_BSS Sprite sprs[MAX_SPRITES];                 /* scene.s, sprites.s */
 /* Four tiles per iteration, leaving both HBlank DMA channels available. */
 static __attribute__((noinline)) void copy_radar(const u32 *src)
 {
@@ -62,6 +62,10 @@ static u32 now_lines(void)
     return v * 228 + (l >= 160 ? l - 160 : l + 68);
 }
 volatile u32 pace_work;
+extern u32 unpack_px; int car_step(void);      /* render.c */
+#ifndef UNPACK_LINES
+#define UNPACK_LINES(px) ((u32)(px) * 5 >> 9)   /* scanlines: about 12 cycles a pixel */
+#endif
 /* Head start (v2.31). The back page is on screen until the queued frame flips, so drawing used to wait for
    the flip. In the last refresh before it, the rows the beam has passed are never shown again, though:
    draw_buildings starts then and waits, wall by wall, until the beam is below the wall's lowest row. The
@@ -116,6 +120,9 @@ ROM_CODE void fb_row_wait(int row)
 #endif
 #ifndef NEAR_ROOM
 #define NEAR_ROOM 20     /* scanlines to go to the flip for render_near_ahead */
+#endif
+#ifndef PROPS_ROOM
+#define PROPS_ROOM 8     /* and for scene_near_ahead */
 #endif
 #ifndef PACE_R
 #define PACE_R r_ln[0]   /* scanlines the drawing will take: as the last frame (v2.36: was the larger of the last two) */
@@ -474,7 +481,7 @@ int main(void)
     int fixed_clock = (u16)(tm_b - tm_a) > 100;   /* a real timer moves at most 1 tick here */
     g_hud.dlg_all = (u8)fixed_clock;
     last = REG_TM2D;
-    u32 crowd_ln = 0, g_ln[2] = { 0, 0 }, r_ln[2] = { 0, 0 }, e_ln[2] = { 0, 0 }, t_wait = 0;
+    u32 u_ln = 0, crowd_ln = 0, g_ln[2] = { 0, 0 }, r_ln[2] = { 0, 0 }, e_ln[2] = { 0, 0 }, t_wait = 0;
     int pace_n = 2, city_prev = 0;
     int fps_acc = 0, fps_frames = 0, fps = 0, show_fps = 0;
     u16 prev = 0;
@@ -509,7 +516,7 @@ int main(void)
             /* when the pending frame shows: on schedule, at the next VBlank if late, or already shown */
             u32 tk = !flip_req ? flip_vbl * 228 :
                      vbl_n - flip_vbl >= flip_min ? (vbl_n + 1) * 228 : (flip_vbl + flip_min) * 228;
-            u32 g = (g_ln[0] + g_ln[1]) >> 1;
+            u32 g = ((g_ln[0] + g_ln[1]) >> 1) + UNPACK_LINES(car_step());     /* (known: the next piece of a car's view) */
             const int next = frame_n & 7;
             if (city_prev && (!next || rad_next <= next)) g += rad_ln[next == 7];   /* this frame builds a radar eighth */
             if (game_crowd_due()) {                    /* nobody waited last frame: people and cats move now */
@@ -581,6 +588,7 @@ int main(void)
             dt = 819;
         }
 #endif
+        unpack_px = 0;
         /* game logic runs while the previous frame waits for its VBlank flip */
         game_update(keys, dt);
         {   /* day and night: re-tint the palette whenever the minute changes (daylight on the 2D screens) */
@@ -627,14 +635,17 @@ int main(void)
         if ((g_hud.map || g_hud.stats_n || g_hud.menu_n) && scene_last >= 0) sk = scene_last >> 8;   /* menus cut, as before */
         sk = sk << 8 | (g_hud.scene & 0xFF);
         t_wait = now_lines();
-        g_ln[1] = g_ln[0]; g_ln[0] = t_wait - t_top - rad_t;
-        fb_idle = 0;
+        /* car views unpacked are left out: they rarely come in the next frame again, and then it is known (v3.7) */
+        const u32 gu_ln = UNPACK_LINES(unpack_px);
+        g_ln[1] = g_ln[0]; g_ln[0] = t_wait - t_top - rad_t; g_ln[0] = g_ln[0] > gu_ln ? g_ln[0] - gu_ln : 0;
+        fb_idle = 0; unpack_px = 0;
         fb_early = HEAD_START && !GROUND_LIGHTS && city && city_prev && sk == scene_last && fade_lv <= 0 && !(REG_DISPCNT & 0x6000);
         /* The picture can't start yet (the page is on screen until the beam has passed the nearest wall's foot,
            usually about row 120 of its last refresh): move the people and cats of the next update meanwhile. */
         if (city && city_prev && flip_req && t_wait + CROWD_ROOM < (flip_vbl + flip_min) * 228) {
             game_crowd(); crowd_ln = now_lines() - t_wait;
             if (now_lines() + NEAR_ROOM < (flip_vbl + flip_min) * 228) render_near_ahead();
+            if (now_lines() + PROPS_ROOM < (flip_vbl + flip_min) * 228) scene_near_ahead();
             fb_idle = now_lines() - t_wait;
         }
         if (!fb_early) fb_flip_wait();
@@ -708,13 +719,15 @@ int main(void)
         flip_min = (u8)(city && pace_n < 2 ? 2 : pace_n);   /* 3D play at most 30 fps; 2D screens up to 60 */
         city_prev = city;
         {   u32 end = now_lines();
+            u_ln = UNPACK_LINES(unpack_px);
             r_ln[1] = r_ln[0]; r_ln[0] = end - t_wait - fb_idle;
             if (early && fb_idle > 2) {                  /* it did wait: how much was done before the flip? */
                 int e = (int)(r_ln[0] - (end - flip_vbl * 228)) - 2;
                 e_ln[1] = e_ln[0]; e_ln[0] = e < 0 ? 0 : e > 100 ? 100 : (u32)e;
             }
         }
-        pace_work = g_ln[0] + r_ln[0] + crowd_ln;
+        pace_work = g_ln[0] + gu_ln + r_ln[0] + crowd_ln;
+        r_ln[0] = r_ln[0] > u_ln ? r_ln[0] - u_ln : 0;
         flip_req = 1;
         unsigned line = REG_VCOUNT;
         if (line >= 161 && line <= 224 && flip_req && !flipped_this_blank && vbl_n - flip_vbl >= flip_min) {

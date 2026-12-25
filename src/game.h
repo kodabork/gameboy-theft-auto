@@ -82,6 +82,7 @@ int game_title_active(void);
 int game_tod(void);                           /* time of day, minutes 0..1439 */
 int game_daylight_screen(void);               /* title, shop and minigame screens keep daylight colours */
 void game_build_scene(Camera *cam, Sprite *out, int *nout);
+void scene_near_ahead(void);                          /* spare time after it: renew the list of nearby props (v3.7) */
 int game_lights(u32 *tab, u16 *lv, int beam, const Camera *cam);   /* night light pools: WIN1 spans and levels; 1 = on */
 int game_beam(u32 *tab, u16 *lv, const Camera *cam);   /* headlight window span and brightness per scanline; 1 = on */
 

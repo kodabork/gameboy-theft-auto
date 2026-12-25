@@ -29,6 +29,7 @@ int tr_cell(int u, int v) { int i = tring_index(u, v); return i >= 0 ? tring_r[i
 #endif
 
 
+#ifndef SCENE_ASM                                   /* scene.s */
 /* atan2 without division: normalise to 9 bits, then multiply by a reciprocal table */
 int iatan2(int y, int x)
 {
@@ -46,6 +47,7 @@ int iatan2(int y, int x)
     if (y < 0) a = -a;
     return a & 4095;
 }
+#endif
 
 #ifndef HOST
 __attribute__((section(".romcode"), target("thumb")))   /* rare: ROM (v2.31) */

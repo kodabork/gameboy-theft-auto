@@ -61,8 +61,23 @@ typedef struct {
     int focus, focus_z;  /* subject index and exact boom length, zero depth for a free camera */
 } Camera;   /* h: eye height (absolute), gh: ground under it; c,s Q14 */
 
-/* A sprite to draw: world ground position + frame index into spr_frames */
-typedef struct { int x, y; u16 frame; s16 h; u16 mods; s16 across; } Sprite;   /* h: absolute height of the sprite's base (units); mods: garage paint, wheels and body (cars), outfit << 8 (the player); across: how far to the right of the view (render.c) */
+/* A sprite to draw. frame: index into spr_frames, bit 15 mirrored; h: height over the ground it stands on (units);
+   mods: garage paint, wheels and body (cars), outfit << 8 (the player); across: how far to the right of the view.
+   On the GBA scene.s works out where it is in the picture (its depth is in the sorted list, skey_), so the place is not kept (v3.7). */
+#if defined(NEWMAP) && !defined(HOST)
+#define SCENE_ASM
+typedef struct __attribute__((aligned(4))) { u16 frame; s16 h; u16 mods; s16 across; } Sprite;
+extern u32 skey_[66];                                 /* the list, nearest first: depth << 8 | number, after two zeros */
+struct Scene {                                        /* scene.s (game.c game_build_scene) */
+    int x, y, c, s;                                   /* the camera */
+    u32 *last; Sprite *next;                          /* the last of the list, the next free record */
+    int mods, limit;                                  /* of the next sprite; how far view_dist sees */
+    int boom, focus;                                  /* how far the camera is from what it follows (0: nothing), and the number of that */
+};
+extern struct Scene scn;
+#else
+typedef struct { int x, y; u16 frame; s16 h; u16 mods; s16 across; } Sprite;   /* x, y: its place on the ground */
+#endif
 const u32 *car_pixels(int id, unsigned mods, const u8 **pix);
 int car_view(int i, int frame, unsigned mods);        /* the view of car i to draw while the wanted one is unpacked (v2.36) */
 int car_unpack(int n);
