@@ -1,6 +1,7 @@
 /* Collision queries. ARM code in IWRAM (called many times per frame). */
 #ifndef HOST      /* newmap.h comes in through ground.h: this has to stand before the includes */
 #define NM_CODE __attribute__((section(".romcode"), target("thumb")))
+#define THUMB_COLL __attribute__((target("thumb")))
 #endif
 #include "engine.h"
 #include "world.h"
@@ -107,7 +108,7 @@ ROM_THUMB __attribute__((noinline)) static int nm_water_push(int x, int y, int *
 }
 /* signed distance from (x, y) to quad b (units; negative inside) and the outward normal (Q14) of the
    nearest face; outside, the distance is to the nearest point of the nearest face's edge */
-ROM_THUMB __attribute__((noinline)) static int quad_dist(const NmBld *b, int x, int y, int *nx, int *ny)   /* ROM: only on contact */
+FAST_CODE(3) THUMB_COLL static int quad_dist(const NmBld *b, int x, int y, int *nx, int *ny)   /* only on contact; .fast3 (v3.8) */
 {
     int best = -0x7fffffff, k = 0;
     for (int e = 0; e < 4; e++) {
@@ -177,9 +178,9 @@ EWRAM_BSS int push_x, push_y;
 /* The buildings within r of the last few places a car needed them (v3.4): a car keeps its set until it has moved
    4 m, and every car in the same spot shares it. In the order of the table, so the results stay the same. */
 typedef struct { int x, y, r, n; const NmBld *b[24]; } NearSet;
-#define NEAR_SETS 8
+#define NEAR_SETS 16                                          /* (8 until v3.8: a chase has more cars than that) */
 EWRAM_BSS static NearSet near_sets[NEAR_SETS];                /* r = 0: empty */
-ROM_THUMB __attribute__((noinline)) static const NearSet *near_scan(int x, int y, int r)
+FAST_CODE(3) THUMB_COLL static const NearSet *near_scan(int x, int y, int r)
 {
     EWRAM_BSS static u8 turn;
     if (++turn >= NEAR_SETS) turn = 0;
@@ -312,7 +313,7 @@ int car_vs_world(int cx, int cy, int c, int s, int hl, int hw,
         const NearSet *e = near_set(cx, cy, reach);
         for (int k = 0; k < e->n; k++) {
             const NmBld *b = e->b[k];
-            if (b->x1 < cx - reach || b->x0 > cx + reach || b->y1 < cy - reach || b->y0 > cy + reach) continue;
+            if (b->x1 < cx - rx || b->x0 > cx + rx || b->y1 < cy - ry || b->y0 > cy + ry) continue;      /* (the car's own box, v3.8; it was a square of reach) */
             if (nc < 8) cand[nc++] = b;
         }
     }

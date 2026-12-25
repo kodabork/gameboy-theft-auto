@@ -122,10 +122,7 @@ ROM_CODE void fb_row_wait(int row)
     if (t) fb_idle += now_lines() - t;
 }
 #ifndef PACE_LATE
-#define PACE_LATE 48     /* scanlines a frame may be planned past the start of its VBlank: it can flip until row TEAR_ROWS (v3.8) */
-#endif
-#ifndef TEAR_ROWS
-#define TEAR_ROWS 0      /* a frame later than that still flips while the beam is in the top rows (sky), which then show the last frame for one refresh */
+#define PACE_LATE 60     /* scanlines a frame may be planned past the start of its VBlank: main still flips it while nothing is drawn, up to line 224 (v3.8) */
 #endif
 #ifndef PACE_WIN
 #define PACE_WIN 20      /* frames looked back over */
@@ -149,10 +146,10 @@ ROM_CODE void fb_row_wait(int row)
 #define PACE_MARGIN -4   /* the prediction runs a little high: plan 30 fps when it misses by this little (v2.36) */
 #endif
 #ifndef PACE_LOCK
-#define PACE_LOCK 6      /* this many 20 fps frames among them: switch to the 2-3 rhythm (v2.17: 6, was 4) */
+#define PACE_LOCK 8      /* this many 20 fps frames among them: switch to the 2-3 rhythm (v2.17: 6, was 4) */
 #endif
 #ifndef PACE_CALM
-#define PACE_CALM 20     /* frames that fit 30 fps with room to spare before going back (v2.17: 15; v3.3: 20) */
+#define PACE_CALM 8     /* frames that fit 30 fps with room to spare before going back (v2.17: 15; v3.3: 20) */
 #endif
 #ifndef PACE_EASY
 #define PACE_EASY 140    /* scanlines of room that count as an easy frame (five calm ones) (v3.3: 90) */
@@ -750,10 +747,9 @@ int main(void)
         r_ln[0] = r_ln[0] > u_ln ? r_ln[0] - u_ln : 0;
         flip_req = 1;
         unsigned line = REG_VCOUNT;
-        const int top = line < TEAR_ROWS && city && fade_lv <= 0 && foot_view[0] == foot_view[1] && !(beam_on[0] | beam_on[1]);
-        if (((line >= 161 && line <= 224) || top) && flip_req && !flipped_this_blank && vbl_n - flip_vbl >= flip_min) {
+        if (line >= 161 && line <= 224 && flip_req && !flipped_this_blank && vbl_n - flip_vbl >= flip_min) {
             flip_vbl = vbl_n;
-            if (!top) beam_vblank(back == PAGE1);
+            beam_vblank(back == PAGE1);
             REG_DISPCNT ^= 0x0010;
             flip_req = 0;
         }
