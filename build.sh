@@ -83,7 +83,7 @@ clang -g --target=arm-none-eabi -mcpu=arm7tdmi -c src/divmod.s -o build/divmod.o
 clang -g --target=arm-none-eabi -mcpu=arm7tdmi -c src/mix.s -o build/mix.o
 clang -g --target=arm-none-eabi -mcpu=arm7tdmi $HILLS_AS -c src/vfill.s -o build/vfill.o && clang -g --target=arm-none-eabi -mcpu=arm7tdmi $HILLS_AS -c src/wallcol.s -o build/wallcol.o
 grep -E '^#define [A-Z0-9_]+ [0-9]+' src/assets.h > build/pictures.h      # the picture numbers, without the C
-clang -g --target=arm-none-eabi -mcpu=arm7tdmi -x assembler-with-cpp -include build/pictures.h -c src/sprites.s -o build/sprites.o
+clang -g --target=arm-none-eabi -mcpu=arm7tdmi -x assembler-with-cpp -include build/pictures.h -c src/sprites.s -o build/sprites.o && clang -g --target=arm-none-eabi -mcpu=arm7tdmi -x assembler-with-cpp -include build/pictures.h -c src/actors.s -o build/actors.o
 HILLS_O=build/hills.o                                   # hills are on unless EXTRA_CF has -DNO_HILLS
 case "$EXTRA_CF" in *NO_HILLS*) HILLS_O= ;; *) clang -g --target=arm-none-eabi -mcpu=arm7tdmi $HILLS_AS -c src/hills.s -o build/hills.o ;; esac
 if [ -n "$GRID_O" ]; then
@@ -93,7 +93,7 @@ if [ -n "$GRID_O" ]; then
 fi
 clang -g --target=arm-none-eabi -mcpu=arm7tdmi -c src/textures.s -o build/textures_bin.o
 clang -g --target=arm-none-eabi -mcpu=arm7tdmi -c src/sprpack.s -o build/sprpack_bin.o
-ld.lld -T src/gba.ld -o build/steelharbor.elf build/crt0.o build/vfill.o build/wallcol.o build/sprites.o $HILLS_O build/gba_main.o build/game.o build/world.o \
+ld.lld -T src/gba.ld -o build/steelharbor.elf build/crt0.o build/vfill.o build/wallcol.o build/sprites.o build/actors.o $HILLS_O build/gba_main.o build/game.o build/world.o \
     build/render.o build/tables.o build/divmod.o build/libc.o build/assets.o build/sound.o build/mix.o build/hud.o build/collide.o build/terrain.o $GRID_O build/logo.o build/portraits.o build/interiors.o build/outfits.o build/minigames.o build/minigame_art.o build/club_art.o build/textures.o build/textures_bin.o build/hudart.o build/sprpack_bin.o $NM_O
 if command -v llvm-objdump >/dev/null 2>&1; then python3 tools/check_vram.py build/steelharbor.elf; fi
 llvm-objcopy -O binary build/steelharbor.elf build/steelharbor.gba

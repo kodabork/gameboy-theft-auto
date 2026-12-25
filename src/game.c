@@ -1320,11 +1320,19 @@ __attribute__((noinline)) static void collide_pair(Car *A, Car *B, u32 delta)
     }
 }
 
-FAST_CODE(1) static void car_car_collisions(void)
+/* All pairs of near cars, by where they stood when the substep began. On the GBA: actors.s (v3.6), which calls
+   collide_pair only for cars that really touch */
+#if defined(NEWMAP) && !defined(HOST)
+void car_contacts(const u8 *near, int n, Car *all, void (*hit)(Car *, Car *, u32));
+_Static_assert(__builtin_offsetof(Car, x) == 0 && __builtin_offsetof(Car, y) == 4 && __builtin_offsetof(Car, head) == 8 &&
+               __builtin_offsetof(Car, model) == 16 && sizeof(Car) == 80 && MAX_CARS <= 60 && CAR_COUPE_BLUE == 0, "actors.s");
+static inline void car_car_collisions(void) { car_contacts(near_cars, n_near, cars, collide_pair); }
+#else
+static void car_car_collisions(void)
 {
     /* Even two of the longest vehicles fit within 127 units of
        combined reach. Bias both deltas so one mask tests both axes. */
-    EWRAM_BSS static u32 pos[MAX_CARS];
+    static u32 pos[MAX_CARS];
     for (int a = 0; a < n_near; a++) {
         const Car *c = &cars[near_cars[a]];
         pos[a] = (u32)(c->x >> 8) + ((u32)(c->y >> 8) << 16);
@@ -1338,6 +1346,7 @@ FAST_CODE(1) static void car_car_collisions(void)
         }
     }
 }
+#endif
 
 /* is point (x,y) inside car c grown by 'pad'? returns push-out direction + car speed */
 FAST_CODE(2) static int point_vs_car(const Car *c, int x, int y, int pad, int *ox, int *oy)
