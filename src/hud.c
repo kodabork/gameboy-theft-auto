@@ -644,7 +644,7 @@ static void garage_car(int frame)
     int id = frame & 0x7fff;
     const SprFrame *f = &spr_frames[id];
     const u8 *pix;
-    const u32 *cols = car_pixels(id, g_hud.tune, &pix);
+    const u32 *cols = car_pixels(id, g_hud.tune, &pix, 511);
     for (int x = 0; x < f->w; x++) {
         u32 span = cols[x];
         int top = (span >> 16) & 255, end = span >> 24;
@@ -737,7 +737,7 @@ static void niko(int x, int y, int outfit)
     if (spr_frames[id].off & 0xffff) id = SPR_NFRAMES - 1 + (spr_frames[id].off & 0xffff);
     const SprFrame *f = &spr_frames[id];
     const u8 *pix;
-    const u32 *cols = car_pixels(id, outfit << 8, &pix);
+    const u32 *cols = car_pixels(id, outfit << 8, &pix, 511);
     for (int i = 0; i < f->w; i++) {
         int top = cols[i] >> 16 & 255, n = (int)(cols[i] >> 24) - top;
         const u8 *p = pix + (cols[i] & 0xffff);

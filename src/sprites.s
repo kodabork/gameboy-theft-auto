@@ -1182,6 +1182,15 @@ spr_draw:
 
 .Lunpack:                               @ car_pixels(id, mods, &pixels) gives the directory
     mov     r5, r0
+    ldr     r3, [sp, #S_STOP]           @ the last column on the screen: no need to unpack more
+    ldr     r2, [sp, #S_X0]
+    sub     r3, r3, r7
+    add     r3, r3, #4
+    mov     r3, r3, lsr #1
+    mla     r3, r5, r3, r2
+    cmp     r3, r2
+    movlt   r3, r2
+    mov     r3, r3, asr #20
     mov     r0, r10
     mov     r1, r6, lsr #16
     add     r2, sp, #S_PIX

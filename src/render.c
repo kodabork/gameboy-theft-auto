@@ -1700,11 +1700,13 @@ extern void car_unpack_to(CarStream *cs, const u8 *stop);      /* wallcol.s */
 #define CAR_ARENA (240 * 192)
 #define CAR_JOB 0x80000000u                         /* slot key flag: still being unpacked */
 EWRAM_BSS u8 car_arena[CAR_ARENA] __attribute__((aligned(4)));
-EWRAM_BSS static struct { u32 key; u16 at, end; u32 used; } car_slot[CAR_SLOTS];
+/* s, full: a packed view without paint is only unpacked as far as its last column on the screen (v3.7); the rest
+   follows if it ever shows. need: how far that was when it was last drawn, in pixels. */
+EWRAM_BSS static struct { u32 key; u16 at, end; u32 used; CarStream s; u8 *full; int need; } car_slot[CAR_SLOTS];
 EWRAM_BSS static u16 car_head;
 EWRAM_BSS static u32 car_tick;                      /* frames, for car_slot.used */
 /* One view at a time is unpacked ahead, a piece a frame and in spare time (car_view, car_unpack) */
-EWRAM_BSS static struct { u32 key; int slot, id; unsigned mods; CarStream s; u8 *pixels, *end; } car_job;
+EWRAM_BSS static struct { u32 key; int slot, id; unsigned mods; CarStream s; u8 *pixels, *end, *full; } car_job;
 CAR_ROM void car_cache_clear(void)
 {
     for (int i = 0; i < CAR_SLOTS; i++) car_slot[i].key = 0;
@@ -1746,6 +1748,7 @@ CAR_ROM static int car_alloc(u32 key, unsigned need)
         if (used < best) { best = used; slot = i; }
     }
     car_slot[slot].key = key; car_slot[slot].at = at; car_slot[slot].end = car_head = at + need; car_slot[slot].used = car_tick;
+    car_slot[slot].s.dst = car_slot[slot].full = 0;
     return slot;
 }
 /* garage paint and wheels (mods != 0): src to pixels, may be the same place */
@@ -1791,6 +1794,13 @@ static inline unsigned car_need(int id, u32 offset, const u8 *src)
     return (n + 3) & ~3;
 }
 CAR_ROM int car_unpack(int n);
+/* the view under way can be drawn from now on; what is missing of it (car_start: like) is unpacked if it shows */
+CAR_ROM static void car_job_done(void)
+{
+    car_slot[car_job.slot].key = car_job.key;
+    if (!car_job.mods) { car_slot[car_job.slot].s = car_job.s; car_slot[car_job.slot].full = car_job.full; }
+    car_job.key = 0;
+}
 CAR_ROM static void fine_shown(int id);
 /* The player in another outfit (v3.0): Sprite.mods bits 8..10 are 1..7 for outfit_lut[0..6]. The view is copied into
    the arena once with its colours changed: the rows its columns store, one column after the other. */
@@ -1842,8 +1852,8 @@ CAR_ROM static const u32 *wear_pixels(int id, unsigned outfit, const u8 **pix)
     *pix = at + 4 * w;
     return (const u32 *)at;
 }
-/* A sprite frame's columns, and its pixels in *pix. Packed and tuned cars come from the arena. */
-CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix)
+/* A sprite frame's columns, and its pixels in *pix, up to column last at least. Packed and tuned cars come from the arena. */
+CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix, int last)
 {
     if (id >= CAR_NSETS * CAR_SET_FRAMES && mods >> 8) return wear_pixels(id, mods >> 8, pix);
     const u32 *cent = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[id]);
@@ -1860,30 +1870,49 @@ CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix)
     unsigned key = ((id+1) << 8) | mods;
     if (id >= SPR_FINE_PEOPLE || (id >= PED_BOHDAN && id < PED_WOMAN_A)) fine_shown(id);
     if (car_job.key == key) {
-        one_off += car_job.end - car_job.s.dst;
-        while (car_job.key == key) car_unpack(32000);
+        if (mods) {
+            one_off += car_job.end - car_job.s.dst;
+            while (car_job.key == key) car_unpack(32000);
+        } else if (car_slot[car_job.slot].key == (key | CAR_JOB)) car_job_done();
+        else car_job.key = 0;
     }
     int slot = car_find(key);
-    if (slot >= 0) {
-        const u8 *at = car_arena + car_slot[slot].at;
-        *pix = at + cols;
-        return cols ? (const u32 *)at : cent;
+    if (slot < 0) {
+        slot = car_alloc(key, car_need(id, offset, src));
+        u8 *at = car_arena + car_slot[slot].at, *pixels = at + cols;
+        if (cols) {
+            car_slot[slot].s.dst = pixels;
+            car_slot[slot].s.src = car_columns((u32 *)at, src + 2, cols >> 2);
+            car_slot[slot].full = pixels + (src[0] | (src[1] << 8));
+            if (mods) {
+                car_unpack_to(&car_slot[slot].s, car_slot[slot].full);
+                one_off += src[0] | (src[1] << 8);
+                src = pixels;
+            }
+        }
+        if (mods) car_tune(pixels, src, id, mods);
     }
-    unsigned need = car_need(id, offset, src);
-    u8 *at = car_arena + car_slot[car_alloc(key, need)].at, *pixels = at + cols;
-    if (cols) {
-        CarStream s = { pixels, car_columns((u32 *)at, src + 2, cols >> 2) };
-        car_unpack_to(&s, pixels + (src[0] | (src[1] << 8)));
-        one_off += src[0] | (src[1] << 8);
-        src = pixels;
-        cent = (const u32 *)at;
+    const u8 *at = car_arena + car_slot[slot].at;
+    *pix = at + cols;
+    if (!cols) return cent;
+    cent = (const u32 *)at;
+    if (car_slot[slot].full) {
+        int n = car_slot[slot].full - *pix;
+        if (++last < (cols >> 2) - 1) {                            /* (one to spare) */
+            const u32 c = cent[last]; const int rows = (int)(c >> 24) - (int)(c >> 16 & 255);
+            n = (int)(c & 0xffff) + (rows > 0 ? rows : 0);
+        }
+        car_slot[slot].need = n;
+        const u8 *stop = *pix + n;
+        if (car_slot[slot].s.dst < stop) {
+            one_off += stop - car_slot[slot].s.dst;
+            car_unpack_to(&car_slot[slot].s, stop);
+        }
     }
-    if (mods) car_tune(pixels, src, id, mods);
-    *pix = pixels;
     return cent;
 }
 /* start unpacking a view a piece at a time (car_unpack) */
-CAR_ROM static void car_start(int id, unsigned mods)
+CAR_ROM static void car_start(int id, unsigned mods, int like)      /* like: the slot of the view it follows, or -1: how much of it shows */
 {
     u32 offset = *(const u32 *)(spr_pack + ((const u32 *)spr_pack)[id]);
     const u8 *src = spr_pack + (offset & 0x7fffffff);
@@ -1894,10 +1923,15 @@ CAR_ROM static void car_start(int id, unsigned mods)
     if (offset >> 31) {
         const int w = spr_frames[id].w;
         car_job.s.dst = car_job.pixels = at + 4 * w;
-        car_job.end = car_job.pixels + (src[0] | (src[1] << 8));
+        const int n = src[0] | (src[1] << 8);
+        car_job.end = car_job.full = car_job.pixels + n;
+        if (like >= 0 && !mods && car_slot[like].key && car_slot[like].full) {
+            const int all = car_slot[like].full - (car_arena + car_slot[like].at) - 4 * spr_frames[(car_slot[like].key >> 8) - 1].w;
+            if (car_slot[like].need < all - (all >> 3)) car_job.end = car_job.pixels + ((((u32)car_slot[like].need << 8) / (u32)all * n) >> 8);
+        }
         car_job.s.src = car_columns((u32 *)at, src + 2, w);
     } else {
-        car_job.pixels = at; car_job.s.dst = car_job.end = at + need;
+        car_job.pixels = at; car_job.s.dst = car_job.end = car_job.full = at + need;
         car_job.s.src = src;
     }
 }
@@ -1924,7 +1958,7 @@ CAR_ROM int fine_ahead(void)
         if (!have) return 1;
     }
     for (int i = 0; i < fine_n; i++)
-        if (car_find((fine_next[i] + 1u) << 8) < 0) { car_start(fine_next[i], 0); return 1; }
+        if (car_find((fine_next[i] + 1u) << 8) < 0) { car_start(fine_next[i], 0, -1); return 1; }
     return 0;
 }
 CAR_ROM static int car_ready(int id, unsigned mods)
@@ -1963,7 +1997,7 @@ CAR_ROM int car_view(int i, int frame, unsigned mods)
                 if (car_slot[car_job.slot].key == (car_job.key | CAR_JOB)) car_slot[car_job.slot].key = 0;
                 car_job.key = 0;
             }
-            if (!car_job.key) car_start(id, mods);
+            if (!car_job.key) car_start(id, mods, (old ^ frame) & 0x8000 ? -1 : car_find((oid + 1) << 8 | mods));
             return old;
         }
         /* It has turned too far to wait. The view under way, if that is near enough, takes only what is left of it. */
@@ -1992,8 +2026,7 @@ CAR_ROM int car_unpack(int n)
         if (car_job.mods) return 1;
     }
     if (car_job.mods) car_tune(car_job.pixels, car_job.s.src, car_job.id, car_job.mods);
-    car_slot[car_job.slot].key = car_job.key;
-    car_job.key = 0;
+    car_job_done();
     return 1;
 }
 /* how many pixels car_frame_begin will unpack */
@@ -2177,7 +2210,7 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned 
     const u32 *cent = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[f - spr_frames]);
     const u8 *pix;
     int more = 0;                                      /* further bands of rows (tools/split_rows.py: air left out) */
-    if ((mods & ~192u) | (cent[0] >> 31)) cent = car_pixels(f - spr_frames, mods, &pix);
+    if ((mods & ~192u) | (cent[0] >> 31)) cent = car_pixels(f - spr_frames, mods, &pix, 511);
     else { more = cent[0] >> 28; pix = spr_pack + (cent[0] & 0x07FFFFFF); cent++; }   /* bit 27: also there in pairs (tools/pixel_pairs.py) */
     /* source columns of the pair: ((((px << 8) + 128 - xl) * i4) >> 4) >> 16, stepped by an exact add */
     u32 xhalf = 256u * i4;
@@ -2342,7 +2375,7 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) void blit_outline(const
     if (lim > spr_ylim) lim = spr_ylim;
 #endif
     const u8 *pix;
-    const u32 *cent = car_pixels(f - spr_frames, mods, &pix);
+    const u32 *cent = car_pixels(f - spr_frames, mods, &pix, 511);
     if (p0 < 1) p0 = 1;
     if (p1 > SCR_W * 2 - 1) p1 = SCR_W * 2 - 1;
     if (p0 < p1) {

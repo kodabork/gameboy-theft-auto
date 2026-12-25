@@ -78,7 +78,7 @@ extern struct Scene scn;
 #else
 typedef struct { int x, y; u16 frame; s16 h; u16 mods; s16 across; } Sprite;   /* x, y: its place on the ground */
 #endif
-const u32 *car_pixels(int id, unsigned mods, const u8 **pix);
+const u32 *car_pixels(int id, unsigned mods, const u8 **pix, int last);
 int car_view(int i, int frame, unsigned mods);        /* the view of car i to draw while the wanted one is unpacked (v2.36) */
 int car_unpack(int n);
 int fine_ahead(void);                                /* spare time: n more pixels of it */
