@@ -1592,7 +1592,7 @@ EWRAM_BSS static u8 clear_sky[2][SCR_W];
 u8 *sky_rows;
 int sky_heading[2];
 static inline int sky_page(void) { return (unsigned)FB != 0x06000000; }
-static inline void sky_damage(int first, int end, int top)
+static __attribute__((noinline, section(".romcode"), THUMB_FN)) void sky_damage(int first, int end, int top)   /* rare: ROM */
 {
     if (top <= HORIZON)
         for (int c = first; c < end; c++)
@@ -2178,7 +2178,7 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned 
     const u8 *pix;
     int more = 0;                                      /* further bands of rows (tools/split_rows.py: air left out) */
     if ((mods & ~192u) | (cent[0] >> 31)) cent = car_pixels(f - spr_frames, mods, &pix);
-    else { more = cent[0] >> 28; pix = spr_pack + (cent[0] & 0x0FFFFFFF); cent++; }
+    else { more = cent[0] >> 28; pix = spr_pack + (cent[0] & 0x07FFFFFF); cent++; }   /* bit 27: also there in pairs (tools/pixel_pairs.py) */
     /* source columns of the pair: ((((px << 8) + 128 - xl) * i4) >> 4) >> 16, stepped by an exact add */
     u32 xhalf = 256u * i4;
     int pad = (f - spr_frames < CAR_NSETS * CAR_SET_FRAMES) ? 2 : SPR_PAD_R;
@@ -2653,7 +2653,7 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
 
 /* The depth buffers and visibility list are private to the renderer. None
    of this work writes to either video page, so it can precede the flip. */
-static __attribute__((noinline)) void prepare_columns(void)
+static __attribute__((noinline, section(".romcode"), THUMB_FN)) void prepare_columns(void)
 {
 #if defined(NEWMAP) && !defined(HOST)
     extern void reset_columns(u8 *, u32 *, u8 *);
@@ -2707,7 +2707,7 @@ __attribute__((section(".romcode"))) void render_prep(const Camera *cam, const S
 #else
 #define FB_FLIP_WAIT() do { } while (0)
 #endif
-void render_frame(u16 *fb, const Camera *cam, const Sprite *spr, int nspr)
+FAST_CODE(3) __attribute__((THUMB_FN)) void render_frame(u16 *fb, const Camera *cam, const Sprite *spr, int nspr)   /* what it calls returns with bx */
 {
 #ifndef HILL_RENDERONLY
     C = cam;

@@ -62,6 +62,12 @@ static u32 now_lines(void)
     return v * 228 + (l >= 160 ? l - 160 : l + 68);
 }
 volatile u32 pace_work;
+#ifdef PACE_LOG                 /* tests: what the planner thought of each frame, and when it was ready */
+volatile s32 pace_dbg[16];
+#define PLOG(i, v) (pace_dbg[i] = (s32)(v))
+#else
+#define PLOG(i, v) ((void)0)
+#endif
 extern u32 one_off; int car_step(void); extern int car_room;      /* render.c */
 #ifndef ROOM_LEFT
 #define ROOM_LEFT 6      /* scanlines */
@@ -534,6 +540,7 @@ int main(void)
             u32 start = t_top + g > tk - e ? t_top + g : tk - e;
             u32 fin = start + rr + (PACE_MARGIN);
             int n = fin <= tk ? 1 : (int)((fin - tk + 227) / 228);
+            PLOG(0, tk); PLOG(1, t_top); PLOG(2, g); PLOG(3, rr); PLOG(4, e); PLOG(5, fin); PLOG(6, n); PLOG(7, lock3);
             int lo = city_prev ? 2 : 1;
             if (n < lo) n = lo;
             if (n > 4) n = 4;
@@ -732,6 +739,7 @@ int main(void)
             }
         }
         pace_work = g_ln[0] + gu_ln + r_ln[0] + crowd_ln;
+        PLOG(8, pace_n); PLOG(9, now_lines()); PLOG(10, r_ln[0]); PLOG(11, g_ln[0]); PLOG(12, fb_idle); PLOG(13, u_ln); PLOG(14, gu_ln); PLOG(15, e_ln[0]);
         r_ln[0] = r_ln[0] > u_ln ? r_ln[0] - u_ln : 0;
         flip_req = 1;
         unsigned line = REG_VCOUNT;

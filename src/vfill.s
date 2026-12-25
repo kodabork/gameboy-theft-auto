@@ -583,7 +583,8 @@ sky_columns:
     and     r12, r0, #255               @ Mode 4 pages are 256-byte aligned
     cmp     r12, #240
     blo     .Lskycol
-    pop     {r4-r11, pc}
+    pop     {r4-r11, lr}
+    bx      lr                          @ (called from Thumb: render_frame)
 
 @ On short turns compare the two exact bearings. The lookup is
 @ symmetric, so for negative turns index it by the old bearing.
@@ -685,7 +686,8 @@ reset_columns:
     stmia   r2!, {r8-r9}              @ 8 byte-sized ground limits
     subs    r12, r12, #1
     bne     4b
-    pop     {r4-r11, pc}
+    pop     {r4-r11, lr}
+    bx      lr
     .ltorg
 .endif
 

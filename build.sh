@@ -56,8 +56,13 @@ if [ ! -f build/sprpack.bin ] || [ ! -f build/mods.bin ] || [ ! -f build/chase.b
    [ tools/chase_views.py -nt build/borough.stamp ] || [ tools/pack_masks.py -nt build/borough.stamp ] ||
    [ -n "$(find art/borough art/fleet/views -newer build/borough.stamp -print -quit)" ]; then
     python3 tools/borough.py
-    python3 tools/split_rows.py src/assets.c src/assets.h build/sprpack.bin build/sprpack.bin
+    python3 tools/split_rows.py src/assets.c src/assets.h build/sprpack.bin build/sprpack_rows.bin
     touch build/borough.stamp
+fi
+# trees, lamps and the marker light also get their pixels in ready-made pairs (half a second)
+if [ ! -f build/pairs.stamp ] || [ build/borough.stamp -nt build/pairs.stamp ] || [ tools/pixel_pairs.py -nt build/pairs.stamp ]; then
+    python3 tools/pixel_pairs.py src/assets.c src/assets.h build/sprpack_rows.bin build/sprpack.bin
+    touch build/pairs.stamp
 fi
 NM_O=
 if [ -n "$NEWMAP" ]; then

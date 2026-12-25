@@ -44,7 +44,10 @@
     .equ S_CAMH,   96
     .equ S_BLDS,   100
     .equ S_PAGE,   104
-    .equ S_SIZE,   108                  @ (with the nine saved registers a multiple of 8)
+    .equ S_LIM0,   108                  @ source position of screen row S_RE
+    .equ S_DIR2,   112                  @ ready-made pairs of pixels (tools/pixel_pairs.py): this band's directory
+    .equ S_PIX2,   116                  @ and their pixels
+    .equ S_SIZE,   124                  @ (with the nine saved registers a multiple of 8)
 
     .equ HILLY,    0x80000000
     .equ MAGNIFY,  0xB800               @ fewer source rows a row than this: each is read once and repeated
@@ -264,6 +267,7 @@ spr_draw:
     sub     r3, r1, r3
     str     r3, [sp, #S_ROW0]
     mla     r3, r9, r8, r3
+    str     r3, [sp, #S_LIM0]
     and     r2, r4, #0xff00
     cmp     r3, r2, lsl #8              @ lo: cut off before the picture's last row,
     cmphs   r9, #MAGNIFY                @ much magnified
@@ -297,10 +301,11 @@ spr_draw:
     str     r5, [sp, #S_BANDS]
     and     r4, r4, #255
     str     r4, [sp, #S_WIDTH]
-    bic     r2, r2, #0xf0000000
+    tst     r2, #0x08000000
+    bic     r2, r2, #0xf8000000
     add     r2, r2, r1
     str     r2, [sp, #S_PIX]
-
+    bne     .Lready
 .Lbandstart:
     ldr     r5, [sp, #S_EDGE]
     tst     r5, #2
@@ -309,8 +314,11 @@ spr_draw:
     ldr     lr, [sp, #S_STOP]
     tst     r5, #4
     movne   lr, r7
+    tst     r5, #16
+    movne   lr, #0
     str     lr, [sp, #S_END]
     b       .Lpair
+    .ltorg
 
 @ ---- rows ------------------------------------------------------------------------------------------------------------
 @ Other rows than the last pair's. r2 = first row - wanted, r4 = end - wanted (source positions), r12 wanted first row,
@@ -375,6 +383,10 @@ spr_draw:
     mla     r4, r9, r6, r3
     add     lr, sp, #S_V
     stmia   lr, {r3-r6}
+    cmp     r1, #1
+    beq     .Lpairs
+    cmp     r0, r1
+    beq     .Lone
     cmp     r9, #MAGNIFY
     blo     .Lmagnify
 
@@ -402,7 +414,7 @@ spr_draw:
 .Lpair:
     ldmia   sp, {r1-r6, lr}
     cmp     r7, lr
-    beq     .Lband
+    bhs     .Lband
     ldr     r0, [r7], #4
     cmp     r1, r0
     tsths   r0, #256
@@ -419,6 +431,7 @@ spr_draw:
     ldr     r0, [r11, r0, lsl #2]
     ldr     r1, [r11, r12, lsl #2]
     cmp     r0, r1
+    beq     .Lsame
     movlo   lr, r0, lsr #24
     movhs   lr, r1, lsr #24
     sub     r4, r4, lr, lsl #16
@@ -491,11 +504,251 @@ spr_draw:
     bcc     4b
     b       .Lmload
 
+@ Both pixels show the same column (the picture is stretched): one read, and a byte written to VRAM fills both. A new
+@ source row is read on the carry; it also calls .Lhole if that pixel is see-through. lr is then the next row's place in
+@ the loop.
+.Lsame:
+    and     r12, r0, #0xff0000
+    mov     lr, r0, lsr #24
+    sub     r4, r4, lr, lsl #16
+    mov     r0, r0, lsl #16
+    add     r0, r2, r0, lsr #16
+    sub     r0, r0, r12, lsr #16
+    mov     r1, r0
+    sub     r2, r3, r12
+    cmp     r2, r9
+    cmplo   r4, r9
+    bhs     .Lrows
+.Lone:
+    cmp     r9, #0x10000
+    bhs     .Ldraw                      @ (shrunk: two columns with the same pixels)
+    add     r5, r5, r7, lsr #1
+    add     r0, r0, r3, lsr #16
+    mov     r3, r3, lsl #16
+    rsb     r4, r6, #0
+    and     r4, r4, #7
+    add     r4, r4, r4, lsl #2
+    cmp     r0, r0                      @ the way in is the end of the row before: carry set, so it reads
+    add     pc, pc, r4, lsl #2
+    nop
+    ldrbcs  r2, [r0], #1
+    rsbscs  r12, r2, #0
+    blcs    .Lhole
+1:  .rept 8
+    strb    r2, [r5], #240
+    adds    r3, r3, r9, lsl #16
+    ldrbcs  r2, [r0], #1
+    rsbscs  r12, r2, #0
+    blcs    .Lhole
+    .endr
+.Loneend:
+    subs    r6, r6, #8
+    bgt     1b
+    b       .Lpair
+.Lhole:
+    adr     r1, .Loneend
+1:  cmp     r1, lr
+    subeq   lr, lr, #160
+    subseq  r6, r6, #8
+    ble     .Lpair
+    add     r5, r5, #240
+    add     lr, lr, #20
+    adds    r3, r3, r9, lsl #16
+    bcc     1b
+    ldrb    r2, [r0], #1
+    cmp     r2, #0
+    beq     1b
+    bx      lr
+
+@ ---- ready-made pairs of pixels --------------------------------------------------------------------------------------
+@ Trees, lamps and the like (tools/pixel_pairs.py). r3 = the picture's directory, r9 less than 2 rows a row.
+.Lready:
+    movs    lr, r9, lsr #17
+    tsteq   r6, #0x8000                 @ (nor mirrored)
+    bne     .Lbandstart
+    ldr     r2, [r3, #-8]
+    add     r2, r1, r2
+    ldr     r4, [r2], #4
+    add     r4, r1, r4
+    add     r5, sp, #S_DIR2
+    stmia   r5, {r2, r4}
+    ldr     r5, [sp, #S_EDGE]
+    orr     r5, r5, #16
+    str     r5, [sp, #S_EDGE]
+.Lreadyband:                            @ any of its rows in sight?
+    ldr     r2, [sp, #S_DIR2]
+    ldr     r2, [r2]
+    mov     r4, r2, lsr #24
+    and     r2, r2, #0xff0000
+    ldr     r5, [sp, #S_LIM0]
+    cmp     r2, r5
+    bge     .Lrightdone
+    ldr     r5, [sp, #S_VMIN]
+    cmp     r5, r4, lsl #16
+    blt     .Lbandstart
+    b       .Lrightdone
+
+.Lreadycut:                             @ a wall in front of it, or a guard rail somewhere
+    bl      .Llimit
+    addle   r8, r8, r10, lsl #1
+    ble     .Lreadypair
+    ldr     r12, [sp, #S_LIM]
+    b       1f
+.Lreadypair:
+    ldr     lr, [sp, #S_STOP]
+    ldr     r1, [sp, #S_W]
+    cmp     r7, lr
+    beq     .Lbandend
+    ldr     r0, [r7], #4
+    ldr     r12, [sp, #S_LIM0]
+    cmp     r1, r0
+    tsths   r0, #256
+    bne     .Lreadycut
+1:  mov     r0, r8, lsr #20             @ r12 = source position of the first row not to be drawn
+    add     r1, r8, r10
+    add     r8, r1, r10
+    rsbs    r1, r0, r1, lsr #20         @ 0, 1 or 2 columns to the next one
+    beq     .Lreadyone
+    ldr     lr, [sp, #S_DIR2]
+    add     lr, lr, r0, lsl #3
+    ldr     r2, [lr, r1, lsl #2]
+    ldr     lr, [sp, #S_PIX2]
+    mov     r1, #1
+    mov     r0, r2, lsl #16
+    add     r0, lr, r0, lsr #15
+    and     r3, r2, #0xff0000
+    sub     r0, r0, r3, lsr #15         @ row 0 of the pairs
+2:  mov     r2, r2, lsr #24
+    cmp     r12, r2, lsl #16
+    movgt   r12, r2, lsl #16            @ r12 = the end of its rows
+    ldr     r2, [sp, #S_VMIN]
+    cmp     r3, r2
+    movlt   r3, r2                      @ r3 = the first
+    cmp     r3, r12
+    bge     .Lreadypair
+    mov     r2, r12
+    mov     r12, r3
+    add     lr, sp, #S_V
+    ldmia   lr, {r3-r6}
+    sub     r4, r4, r2
+    sub     r2, r3, r12
+    cmp     r2, r9
+    cmplo   r4, r9
+    bhs     .Ltop
+    cmp     r1, #1
+    beq     .Lpairs
+    b       .Lone
+.Lreadyone:                             @ both pixels show one column: as it is stored for everything else
+    ldr     r2, [r11, r0, lsl #2]
+    ldr     lr, [sp, #S_PIX]
+    mov     r0, r2, lsl #16
+    add     r0, lr, r0, lsr #16
+    and     r3, r2, #0xff0000
+    sub     r0, r0, r3, lsr #16
+    mov     r1, r0
+    b       2b
+
+@ r0 row 0 of the pairs, r3 source position, r5 S_DST, r6 rows. A pair with a see-through pixel is below 256.
+.Lpairs:
+    add     r5, r5, r7, lsr #1
+    mov     r2, r3, lsr #16
+    add     r0, r0, r2, lsl #1
+    mov     r3, r3, lsl #16
+    rsb     r4, r6, #0
+    and     r4, r4, #7
+    cmp     r9, #0x10000
+    bhs     .Lpairs2
+    add     r4, r4, r4, lsl #2          @ less than a row a row: as in .Lone
+    cmp     r0, r0
+    add     pc, pc, r4, lsl #2
+    nop
+    ldrhcs  r2, [r0], #2
+    rsbscs  r12, r2, #255
+    blcs    .Lhalf1
+1:  .rept 8
+    strh    r2, [r5], #240
+    adds    r3, r3, r9, lsl #16
+    ldrhcs  r2, [r0], #2
+    rsbscs  r12, r2, #255
+    blcs    .Lhalf1
+    .endr
+.Lpairs1end:
+    subs    r6, r6, #8
+    bgt     1b
+    b       .Lreadypair
+.Lhalf1:                                @ one pixel or none, for as many rows as show it
+    adr     r1, .Lpairs1end
+    cmp     r2, #120
+    beq     3f
+    tst     r2, #128
+    bic     r2, r2, #128
+    add     r2, r2, #104
+    movne   r2, r2, lsl #8
+    movne   r4, #0xff
+    moveq   r4, #0xff00
+1:  cmp     r1, lr
+    subeq   lr, lr, #160
+    subseq  r6, r6, #8
+    ble     .Lreadypair
+    ldrh    r12, [r5]
+    and     r12, r12, r4
+    orr     r12, r12, r2
+    strh    r12, [r5], #240
+    add     lr, lr, #20
+    adds    r3, r3, r9, lsl #16
+    bcc     1b
+2:  ldrh    r2, [r0], #2
+    cmp     r2, #256
+    blo     .Lhalf1
+    bx      lr
+3:  cmp     r1, lr
+    subeq   lr, lr, #160
+    subseq  r6, r6, #8
+    ble     .Lreadypair
+    add     r5, r5, #240
+    add     lr, lr, #20
+    adds    r3, r3, r9, lsl #16
+    bcc     3b
+    b       2b
+
+.Lpairs2:                               @ 1..2 rows a row
+    add     r4, r4, r4, lsl #1
+    add     pc, pc, r4, lsl #3
+    nop
+1:  .rept 8
+    ldrh    r2, [r0], #2
+    adds    r3, r3, r9, lsl #16
+    addcs   r0, r0, #2
+    cmp     r2, #256
+    strhhs  r2, [r5], #240
+    bllo    .Lhalf2
+    .endr
+    subs    r6, r6, #8
+    bgt     1b
+    b       .Lreadypair
+.Lhalf2:
+    cmp     r2, #120
+    addeq   r5, r5, #240
+    bxeq    lr
+    ldrh    r12, [r5]
+    tst     r2, #128
+    bic     r2, r2, #128
+    add     r2, r2, #104
+    andeq   r12, r12, #0xff00
+    andne   r12, r12, #0xff
+    orreq   r12, r12, r2
+    orrne   r12, r12, r2, lsl #8
+    strh    r12, [r5], #240
+    bx      lr
+
 @ ---- the end of the pairs --------------------------------------------------------------------------------------------
 .Lband:
+    cmp     lr, #0
+    beq     .Lreadypair
     ldr     lr, [sp, #S_STOP]
     cmp     r7, lr
     bne     .Lchecked
+.Lbandend:
     ldr     r5, [sp, #S_EDGE]
     tst     r5, #1
     bne     .Lright
@@ -508,7 +761,14 @@ spr_draw:
     add     r11, r11, r4, lsl #2
     ldr     r7, [sp, #S_FIRST]
     ldr     r8, [sp, #S_X0]
-    b       .Lbandstart
+    ldr     r5, [sp, #S_EDGE]
+    tst     r5, #16
+    beq     .Lbandstart
+    ldr     r2, [sp, #S_DIR2]
+    add     r2, r2, r4, lsl #3
+    add     r2, r2, #4
+    str     r2, [sp, #S_DIR2]
+    b       .Lreadyband
 .Lchecked:                              @ every pair comes this way: S_END is always the next one
     ldr     r0, [r7], #4
     str     r7, [sp, #S_END]

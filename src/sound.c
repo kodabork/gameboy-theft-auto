@@ -594,7 +594,7 @@ static __attribute__((noinline)) void mix_gun(GunVoice *v) /* crack, body and ta
         int e = v->ebo - (((v->ebo >> v->kbo) << 3) + 8); v->ebo = e < 0 ? 0 : e;
     }
 }
-static __attribute__((noinline)) void mix_step(void)
+static FAST_CODE(3) __attribute__((THUMB_FN)) void mix_step(void)
 {
     au32 *o = (au32 *)acc;
     #pragma clang loop unroll(disable)
@@ -670,7 +670,7 @@ static ROM_FN void mix_all(s8 *out, u32 estep)
     }
     snd_pack((u32 *)out, (const u32 *)acc);
 }
-static void mix(s8 *out)
+static FAST_CODE(3) __attribute__((THUMB_FN)) void mix(s8 *out)
 {
     int ev = g_snd.engine_vol;
     if ((unsigned)ev > 64) ev = ev < 0 ? 0 : 64;
@@ -686,7 +686,7 @@ static void mix(s8 *out)
     if (others) mix_all(out, estep); else mix_engine_only(out, estep);
 }
 
-void sound_vblank(void)
+FAST_CODE(3) __attribute__((THUMB_FN)) void sound_vblank(void)     /* the plan; the loops it calls are ARM in IWRAM */
 {
     /* restart DMA on the buffer mixed last frame, then mix the next one */
     REG16(0x040000C6) = 0;
