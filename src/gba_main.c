@@ -121,6 +121,12 @@ ROM_CODE void fb_row_wait(int row)
     }
     if (t) fb_idle += now_lines() - t;
 }
+#ifndef PACE_LATE
+#define PACE_LATE 48     /* scanlines a frame may be planned past the start of its VBlank: it can flip until row TEAR_ROWS (v3.8) */
+#endif
+#ifndef TEAR_ROWS
+#define TEAR_ROWS 0      /* a frame later than that still flips while the beam is in the top rows (sky), which then show the last frame for one refresh */
+#endif
 #ifndef PACE_WIN
 #define PACE_WIN 20      /* frames looked back over */
 #endif
@@ -539,7 +545,8 @@ int main(void)
             u32 e = !city_prev ? 0 : PACE_E;
             u32 start = t_top + g > tk - e ? t_top + g : tk - e;
             u32 fin = start + rr + (PACE_MARGIN);
-            int n = fin <= tk ? 1 : (int)((fin - tk + 227) / 228);
+            u32 fit = city_prev ? fin - (PACE_LATE) : fin;     /* a frame may be ready a little after its VBlank began (below) */
+            int n = fit <= tk ? 1 : (int)((fit - tk + 227) / 228);
             PLOG(0, tk); PLOG(1, t_top); PLOG(2, g); PLOG(3, rr); PLOG(4, e); PLOG(5, fin); PLOG(6, n); PLOG(7, lock3);
             int lo = city_prev ? 2 : 1;
             if (n < lo) n = lo;
@@ -743,9 +750,10 @@ int main(void)
         r_ln[0] = r_ln[0] > u_ln ? r_ln[0] - u_ln : 0;
         flip_req = 1;
         unsigned line = REG_VCOUNT;
-        if (line >= 161 && line <= 224 && flip_req && !flipped_this_blank && vbl_n - flip_vbl >= flip_min) {
+        const int top = line < TEAR_ROWS && city && fade_lv <= 0 && foot_view[0] == foot_view[1] && !(beam_on[0] | beam_on[1]);
+        if (((line >= 161 && line <= 224) || top) && flip_req && !flipped_this_blank && vbl_n - flip_vbl >= flip_min) {
             flip_vbl = vbl_n;
-            beam_vblank(back == PAGE1);
+            if (!top) beam_vblank(back == PAGE1);
             REG_DISPCNT ^= 0x0010;
             flip_req = 0;
         }

@@ -348,7 +348,7 @@ __attribute__((noinline, section(".romcode"))) static void gun_trigger(int type,
 
 /* v3.3: every half of acc holds its sample + 0x8000 while mixing. Then no sum ever borrows from the other half, so the busy
    voices add two samples with one load and one store (the rare ones still add halfword by halfword). */
-static s16 acc[SAMPLES] __attribute__((aligned(4)));
+s16 acc[SAMPLES] __attribute__((aligned(4)));
 typedef u32 __attribute__((may_alias)) au32;
 #define ACC_BIAS 0x80008000u
 /* ------------------------------------------------------------ effect synth */
@@ -604,7 +604,13 @@ static FAST_CODE(0) __attribute__((THUMB_FN)) void mix_step(void)
         step_env -= 120;
     }
 }
-static FAST_CODE(3) __attribute__((THUMB_FN)) void mix_sfx(SfxVoice *v)
+#ifdef __arm__
+extern void snd_sfx(SfxVoice *v);                           /* mix.s; it reads the fields at these offsets */
+_Static_assert(__builtin_offsetof(SfxVoice, env) == 12 && __builtin_offsetof(SfxVoice, lp) == 16 && __builtin_offsetof(SfxVoice, wave) == 20 && __builtin_offsetof(SfxVoice, glide) == 22 && SAMPLES == 176, "snd_sfx");
+_Static_assert(W_SINE == 0 && W_SQUARE == 1 && W_NOISE_LO == 2 && W_NOISE_HI == 3 && W_TRI == 4, "snd_sfx");
+#define mix_sfx snd_sfx
+#else
+static void mix_sfx(SfxVoice *v)                            /* the reference */
 {
         u32 *const rp = &rng; u32 rng = *rp;                /* a local copy: smaller and quicker */
         int i;
@@ -636,6 +642,7 @@ static FAST_CODE(3) __attribute__((THUMB_FN)) void mix_sfx(SfxVoice *v)
         *rp = rng;
         v->ph = ph; v->f = f; v->env = env; v->lp = lp;
 }
+#endif
 /* What starts, and which voices sound: run once a VBlank, so it is Thumb in ROM and leaves the IWRAM to the loops (v3.3) */
 #define ROM_FN __attribute__((noinline, section(".romcode"), THUMB_FN))
 static ROM_FN void mix_start(void)
