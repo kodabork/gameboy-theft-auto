@@ -488,6 +488,17 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
 - Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
 
+## Knots, stray water, rail ends (v3.10, owner: "Keep testing the game, find issues and fix them")
+- Found with the playthrough bot (`## RESCUE` places counted per 60 m cell). 10 seeds of the whole story: rescues 170 -> 121; chapters passed on the first try 303 -> 313 of 510 (noise).
+- `tidy_street`: a traffic car under 3 m/s for `JAM_LOOKS` 20 looks in a row (about 18 s; `Car.stuck`, unused by traffic until now) goes when out of view and over 14 m away. Cars left empty go at 14 m too while you are not wanted (50 m in a chase).
+- gen_map.py, all after the buildings are placed, so buildings, shops and trees stay where they were:
+  - `fill_slivers`: water under 7 m wide and leftovers under 200 m2 become ground (not the golf ponds).
+  - `split_at_shores`: a ground segment has ONE surface beyond each sidewalk, taken at its middle. It is now cut where water starts or stops beside it; the new pieces (58) go at the END of the segment list so numbers stay the same.
+  - `place_rails` `paved`: a rail ends where another road's sidewalk starts. The 1 m map has water, not sidewalk, on bridges, so it can't be asked.
+- `water_out` (world.c) looks 1/4 and 1/2 m around first and returns how far to push; `world_collide` pushes by that. It used to throw you 2 m whatever the depth.
+- What is left of the bot's stuck places is its own driving, and parked cars in its way on foot.
+- Keep in mind when reading a picture of the map made from `nm_bstart`: rails are filed under the chunk of their middle, so a search of one chunk shows gaps that are not there.
+
 ## Street cover (v3.9, owner: "fix the last chase dips")
 - 18 seeded drives, v3.8 -> v3.9: normal 4 -> 2 late frames of 12,060 (22 -> 18 rhythm breaks); five-star chase 94 -> 74 (173 -> 135 breaks). Work in the six heaviest chase stretches 603.7k -> 595.8k cycles a frame; 561.8k fit, so another 6% would have to go there.
 - **The street is not drawn under solid parts of close cars.** `tools/cover_blocks.py` writes `build/cover.bin` (two solid blocks, x0 x1 y0 y1, for each of the 66 near views of every car; build.sh makes it after borough.py). `street_cover` (render.c, `.fast3`) turns the blocks of cars nearer than 20 m into row ranges and column masks (`nm_cover`, at most 10), only for columns with no nearer wall or rail (`cols_clear`, nmrun.s). `nm_ground` leaves those columns out of its run lists; `F_BOTTOM` is the next row where a block starts or stops.

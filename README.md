@@ -352,6 +352,17 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v3.10
+
+Bug fixes, found by letting a test player play the whole story again and looking at every place it got stuck.
+
+- **Traffic knots clear.** Cars that lock up across a road, above all on the Cliffside bridge, are taken away once you
+  can't see them. The same goes for police cars left empty at a junction after a chase.
+- **No more stray water in the streets.** By the creek there were strips of water 2 metres wide along the
+  pavement and a few puddles. Stepping in one threw you 2 metres sideways. They are solid ground now, and stepping over a
+  real shoreline puts you back gently.
+- **Guard rails stop at the corner.** Eight rails by the creek stuck out across the pavement of the next bridge.
+
 ## What's new in v3.9
 
 **Fewer slow frames in chases.** In 18 non-stop five-star chases (12,060 frames) 74 frames came late, down from 94, so 99.4% are on time. In normal driving it is 2 late frames, down from 4. The last slow ones come in crowded shoot-outs with several big cars right in front of the camera.
