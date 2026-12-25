@@ -1629,7 +1629,14 @@ static void draw_sky(void)
 
 /* -------------------------------------------------------------- sprites */
 typedef struct { s16 idx; s16 pad; s32 z; s32 x; } SprEnt;
-u32 skey[65]; EWRAM_BSS s16 sprx[MAX_SPRITES];     /* depth sort keys (IWRAM: hot) */
+u32 skey_[66];                                     /* depth sort keys (IWRAM: hot) after two zeros */
+#define skey (skey_ + 1)
+#ifdef HOST
+static s16 sprx[MAX_SPRITES];
+#define SPR_X(spr, i) sprx[i]
+#else
+#define SPR_X(spr, i) ((Sprite *)(spr))[i].across
+#endif
 
 /* Sprites are stored at full horizontal resolution (240 px). Each logical column
    covers two physical pixels, which are merged into one halfword write. */
@@ -2367,8 +2374,18 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) int render_ground_hidde
 }
 #define IS_DECAL(f) ((unsigned)(((f) & 0x7FFF) - BLOOD_POOL) < 12u)
 static int sprite_count;
-static __attribute__((noinline)) void prepare_sprites(const Sprite *spr, int n)
+#ifndef HOST
+/* Assembly (src/sprites.s, v3.6) for up to 64 sprites, which is nearly always: then the ones out of view go first. */
+extern int spr_sort(const Sprite *spr, int n, const Camera *cam);
+_Static_assert(sizeof(Sprite) == 16 && offsetof(Sprite, frame) == 8 && offsetof(Sprite, across) == 14, "sprites.s Sprite");
+_Static_assert(offsetof(Camera, c) == 12 && offsetof(Camera, s) == 16 && offsetof(Camera, focus) == 24 && offsetof(Camera, focus_z) == 28, "sprites.s Camera");
+__attribute__((noinline, section(".romcode"), THUMB_FN))
+#endif
+static void prepare_sprites(const Sprite *spr, int n)
 {
+#ifndef HOST
+    if (n <= 64) { sprite_count = spr_sort(spr, n, C); return; }
+#endif
     int nv = 0;
     skey[0] = 0;   /* sentinel before the ascending keys */
     for (int i = 0; i < n; i++) {
@@ -2380,7 +2397,7 @@ static __attribute__((noinline)) void prepare_sprites(const Sprite *spr, int n)
         int key = z + (IS_DECAL(spr[i].frame) ? M(3) : 0);   /* decals sort behind things standing on them */
         /* sort compact 32-bit keys (depth, then sprite index) instead of whole records */
         u32 kk = ((u32)key << 8) | (u32)i;
-        sprx[i] = (s16)x;
+        SPR_X(spr, i) = (s16)x;
         /* Only the nearest 64 are drawn. Replace the last entry
            when a closer sprite arrives, preserving the index tie break. */
         if (nv == 64 && kk >= skey[64]) continue;
@@ -2470,7 +2487,7 @@ static void draw_sprites(const Sprite *spr)
     for (int k = nv; k > 0; k--) {
         int i = skey[k] & 255;
         const Sprite *s = &spr[i];
-        int x = sprx[i];
+        int x = SPR_X(spr, i);
         int z = (int)(skey[k] >> 8) - (IS_DECAL(s->frame) ? M(3) : 0);
         /* Widest frame reaches 59.58 units from its origin. Allow 64
            plus two logical columns for rounding and outlines. Cull

@@ -55,6 +55,94 @@
     bx      r12
     .endm
 
+@ int spr_sort(const Sprite *spr, int n, const Camera *): the sprites in view, sorted by depth (skey); how many.
+@ render.c prepare_sprites is the reference, and does it when there are more than 64.
+    .global spr_sort
+spr_sort:
+    push    {r4-r11, lr}
+    ldmia   r2, {r4-r11}                @ Camera: x r4, y r5, c r7, s r8, focus r10, focus_z r11
+    push    {r11}
+    cmp     r11, #0
+    mvneq   r10, #0
+    mov     r11, r1                     @ n
+    ldr     r6, =skey_
+    mov     r9, #0                      @ number
+    str     r9, [r6], #4
+    str     r9, [r6]                    @ r6 = the last key
+    cmp     r11, #0
+    beq     .Lsdone
+.Lsone:
+    ldmia   r0, {r1, r2}
+    cmp     r9, r10
+    beq     .Lsfocus
+    sub     r1, r1, r4
+    sub     r2, r2, r5
+    mul     r3, r7, r1
+    mla     r3, r8, r2, r3
+    mov     r12, r3, asr #14            @ depth, 2 to 250 m
+    sub     lr, r12, #32
+    cmp     lr, #3968
+    bhi     .Lsnext
+    mul     r3, r8, r1
+    mul     lr, r7, r2
+    sub     r3, r3, lr
+    mov     r3, r3, asr #14             @ to the right
+.Lsx:
+    cmp     r3, #0
+    movge   r1, r3
+    rsblt   r1, r3, #0
+    mov     r2, #43                     @ out of view: |x| * 43 > z * 45, or > z * 31 + 64 * 43
+    mul     lr, r1, r2                  @ (the widest picture is 60 units to a side)
+    cmp     r12, #196
+    addls   r1, r12, r12, lsl #3
+    addls   r1, r1, r1, lsl #2
+    rsbhi   r1, r12, r12, lsl #5
+    addhi   r1, r1, #2752
+    cmp     lr, r1
+    bhi     .Lsnext
+    ldrh    lr, [r0, #8]
+    strh    r3, [r0, #14]
+    bic     lr, lr, #0x8000
+    cmp     lr, #0x3E80
+    bhs     .Lsstain
+.Lskey:
+    orr     r12, r9, r12, lsl #8
+    mov     r2, r6
+1:  ldmda   r2, {r1, r3}                @ two keys move up at a time
+    cmp     r1, r12
+    stmiahi r2, {r1, r3}
+    subhi   r2, r2, #8
+    bhi     1b
+    cmp     r3, r12
+    strhi   r3, [r2, #4]
+    strhi   r12, [r2]
+    strls   r12, [r2, #4]
+    add     r6, r6, #4
+.Lsnext:
+    add     r9, r9, #1
+    add     r0, r0, #16
+    cmp     r9, r11
+    blo     .Lsone
+.Lsdone:
+    ldr     r0, =skey_ + 4
+    sub     r0, r6, r0
+    mov     r0, r0, lsr #2
+    pop     {r3-r11, lr}
+    bx      lr
+.Lsfocus:                               @ what the camera follows: straight ahead, at the boom's length
+    ldr     r12, [sp]
+    mov     r3, #0
+    sub     lr, r12, #32
+    cmp     lr, #3968
+    bhi     .Lsnext
+    b       .Lsx
+.Lsstain:                               @ stains sort behind things standing on them
+    ldr     r1, =BLOOD_POOL
+    sub     lr, lr, r1
+    cmp     lr, #12
+    addlo   r12, r12, #48
+    b       .Lskey
+
 @ void spr_blit(int picture, int sx8, int sb8, int z, int mirrored, unsigned mods): one picture (blit_outline, spr_kit)
     .global spr_blit
 spr_blit:
@@ -70,7 +158,7 @@ spr_blit:
     orr     r6, r6, r2, lsl #16
     ldr     r2, =recip_z
     ldr     r2, [r2, r5, lsl #2]
-    ldr     r0, =skey                   @ the end of the list: nothing after this one
+    ldr     r0, =skey_                  @ the end of the list: nothing after this one
     str     r0, [sp, #S_KEY]
     ldr     r0, =spr_page
     ldr     r0, [r0]
@@ -98,9 +186,7 @@ spr_draw:
     ldrh    r6, [r0, #8]                @ frame, bit 15: mirrored
     ldrsh   r7, [r0, #10]               @ height over its own ground
     ldrh    r8, [r0, #12]               @ mods
-    ldr     r1, =sprx
-    add     r1, r1, r4, lsl #1
-    ldrsh   r9, [r1]                    @ how far to the right
+    ldrsh   r9, [r0, #14]               @ how far to the right
     bic     r10, r6, #0x8000
     cmp     r10, #0x3E80                @ stains, trees, street props, cats, water towers, lights
     bhs     .Lspecial
