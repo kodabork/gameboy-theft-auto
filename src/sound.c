@@ -34,7 +34,7 @@ static int crash_env, crash_lp, step_env, step_lp, door_env, hit_env, nitro_lp, 
 static u32 siren_ph, siren_lfo;
 static int eng_vol_s;
 
-static inline int noise(void) { rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; return (int)(rng & 255) - 128; }
+#define noise() ({ rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5; (int)(rng & 255) - 128; })     /* a macro: Thumb and ARM code both use it in place */
 
 
 
@@ -594,7 +594,7 @@ static __attribute__((noinline)) void mix_gun(GunVoice *v) /* crack, body and ta
         int e = v->ebo - (((v->ebo >> v->kbo) << 3) + 8); v->ebo = e < 0 ? 0 : e;
     }
 }
-static FAST_CODE(3) __attribute__((THUMB_FN)) void mix_step(void)
+static FAST_CODE(0) __attribute__((THUMB_FN)) void mix_step(void)
 {
     au32 *o = (au32 *)acc;
     #pragma clang loop unroll(disable)
@@ -604,8 +604,9 @@ static FAST_CODE(3) __attribute__((THUMB_FN)) void mix_step(void)
         step_env -= 120;
     }
 }
-static __attribute__((noinline)) void mix_sfx(SfxVoice *v)
+static FAST_CODE(3) __attribute__((THUMB_FN)) void mix_sfx(SfxVoice *v)
 {
+        u32 *const rp = &rng; u32 rng = *rp;                /* a local copy: smaller and quicker */
         int i;
         u32 ph = v->ph, f = v->f; const u32 f1 = v->f1; int env = v->env, lp = v->lp;
         const int w = v->wave, kd = v->decay, kg = v->glide;
@@ -614,13 +615,15 @@ static __attribute__((noinline)) void mix_sfx(SfxVoice *v)
 #define MIX_VOICE(sample, vol, un) do { \
             for (i = 0; i < SAMPLES && env >= 256; i += 4) { \
                 const int e = (vol); \
-                _Pragma(un) for (int q = 4; q; q--) { ph += f; *o++ += (sample); } \
+                _Pragma(un) for (int q = 2; q; q--) {               /* two samples a word, as everywhere here */ \
+                    u32 a = *o; ph += f; a += (u32)(sample); ph += f; a += (u32)(sample) << 16; *o++ = a; \
+                } \
                 if (kg) f += (u32)(((int)(f1 - f) >> kg) << 2); \
                 env -= ((env >> kd) | 1) << 2; \
             } \
         } while (0)
         /* v2.30: the fade and the pitch slide step every 4 samples (0.4 ms), as the guns' do */
-        s16 *o = acc;
+        au32 *o = (au32 *)acc;
         switch (w) {
         case W_SINE: MIX_VOICE((sin_tab[ph >> 20] * e) >> 14, env >> 8, "clang loop unroll(disable)"); break;
         case W_SQUARE: MIX_VOICE((int)ph < 0 ? e : -e, (100 * (env >> 8)) >> 7, "clang loop unroll(disable)"); break;
@@ -630,6 +633,7 @@ static __attribute__((noinline)) void mix_sfx(SfxVoice *v)
         }
 #undef MIX_VOICE
         if (i < SAMPLES) env = 0;
+        *rp = rng;
         v->ph = ph; v->f = f; v->env = env; v->lp = lp;
 }
 /* What starts, and which voices sound: run once a VBlank, so it is Thumb in ROM and leaves the IWRAM to the loops (v3.3) */
@@ -686,7 +690,7 @@ static FAST_CODE(3) __attribute__((THUMB_FN)) void mix(s8 *out)
     if (others) mix_all(out, estep); else mix_engine_only(out, estep);
 }
 
-FAST_CODE(3) __attribute__((THUMB_FN)) void sound_vblank(void)     /* the plan; the loops it calls are ARM in IWRAM */
+__attribute__((noinline, section(".romcode"), THUMB_FN)) void sound_vblank(void)     /* the plan; the loops it calls are ARM in IWRAM */
 {
     /* restart DMA on the buffer mixed last frame, then mix the next one */
     REG16(0x040000C6) = 0;

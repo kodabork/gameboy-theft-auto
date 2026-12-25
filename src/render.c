@@ -1591,7 +1591,7 @@ static void draw_ground(void)
 EWRAM_BSS static u8 clear_sky[2][SCR_W];
 u8 *sky_rows;
 int sky_heading[2];
-static inline int sky_page(void) { return (unsigned)FB != 0x06000000; }
+static inline __attribute__((always_inline)) int sky_page(void) { return (unsigned)FB != 0x06000000; }
 static __attribute__((noinline, section(".romcode"), THUMB_FN)) void sky_damage(int first, int end, int top)   /* rare: ROM */
 {
     if (top <= HORIZON)
@@ -1599,7 +1599,7 @@ static __attribute__((noinline, section(".romcode"), THUMB_FN)) void sky_damage(
             if (sky_rows[c] > top) sky_rows[c] = top;
 }
 #endif
-static void draw_sky(void)
+static __attribute__((noinline, section(".romcode"), THUMB_FN)) void draw_sky(void)
 {
     int heading = iatan2(C->s, C->c) >> 2;
 #ifndef HOST
