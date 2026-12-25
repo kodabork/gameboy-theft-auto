@@ -352,6 +352,16 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v3.7
+Closer still to a steady 30, same picture.
+- **Frames that arrive on time**, in emulator tests over 18 random drives: 99.5% in normal driving (v3.6: 98.4%) and 98.4% in five-star chases (v3.6: 94.9%). That is 29.8 and 29.6 fps; the most the screen can show is 29.9.
+- **Fewer uneven steps:** 24 instead of 153 in normal driving and 314 instead of 777 in five-star chases, over about 12,000 frames each.
+- **Close-up cars cost less.** Only the part of a car that is on the screen is unpacked, and unpacking is quicker.
+- **Trees, street lamps, water towers and the marker light** are stored ready to draw.
+- **Traffic, and the choice of which cars, people and props are in view,** now run in hand-written code too.
+- **More than twice the free working memory**, which makes long sessions safer.
+- **Fixed:** on crowded night streets the farthest car or rooftop was left out more often than needed.
+
 ## What's new in v3.6.1
 
 - **A little less blood.** Bursts, splatter and pools are about a fifth smaller, stains on the ground are a shade darker, and fewer drops fly.

@@ -38,7 +38,7 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
 |---|---|
 | `src/game.c` | All game logic: player, cars, traffic, police, peds, weapons, damage and explosions, missions and story, cutscenes, save, menus. Thumb code in ROM. |
 | `src/render.c` | Mode 4 renderer (120x160 logical): floor-cast ground, per-column walls, sky, sprites with mirror flip (bit 15 of the frame number). On the GBA the drawing itself is assembly (next row); the C versions here are the reference and draw the PC build. |
-| `src/wallcol.s`, `nmrun.s`, `sprites.s`, `actors.s` | v3.6, ARM: buildings, ground, sprites, and the moving of cars and people. See "One routine per job" below. |
+| `src/wallcol.s`, `nmrun.s`, `sprites.s`, `actors.s`, `scene.s` | v3.6, ARM: buildings, ground, sprites, the moving of cars and people, and what is in view. See "One routine per job" below. |
 | `src/collide.c`, `src/sound.c` | ARM code in IWRAM. `sound.c` is the mixer. |
 | `src/hud.c` | HUD: OBJ 8x8 text glyphs, framebuffer rects, radar, title, pause menu, dialogue/letterbox. |
 | `src/gba_main.c` | Main loop. The page flip happens in the VBlank IRQ (`flip_req`, `divmod.s`). Buttons are latched every VBlank (`key_latch`). |
@@ -487,6 +487,20 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - `drive()` steering ramp: `steer_q` (-256..256) moves toward the d-pad at 2600/s (4300/s back to centre, twice as fast when reversing direction); the turn rate is `omega * steer_q / 256`. Handbrake detection still uses the raw d-pad. Reset on foot.
 - Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
 - Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
+
+## Fewer slow frames (v3.7, owner: "Just tell me when it's 30fps with no dips")
+- 18 seeded drives, v3.6 -> v3.7: normal 29.63 -> 29.79 fps, 153 -> 24 rhythm breaks; five-star chase 29.12 -> 29.63 fps, 777 -> 314. Frames that take a third refresh: 0.5% and 1.6% (max possible 29.86 fps). IWRAM `__bss_end` 0x72D8, lowest stack in four 20-minute soaks 0x7810 (1,336 bytes apart).
+- **`src/scene.s`**: which cars, people and props are in view, with their places, straight into the sorted list (`skey_`). On the GBA a `Sprite` is 8 bytes without x, y (`SCENE_ASM`, engine.h); game.c has the C reference for the PC build. At most 64 sprites are drawn; those beside the view no longer count, so crowded night streets lose fewer far ones.
+- **`car_traffic`** (actors.s): the whole turn of an ordinary traffic car; rare cases go to `car_think`. Change it together with `update_traffic`, `obstacle_ahead`, `ped_ahead` (reference).
+- `near_list` comes from `near_pick`, from 280 units behind the camera.
+- **Pixel pairs** (`tools/pixel_pairs.py`, after split_rows.py: `build/sprpack_rows.bin` -> `build/sprpack.bin`, `build/pairs.stamp`): trees, lamps, water towers and the marker beam also exist as ready-made pairs of pixels (+272 KB). Bit 27 of a picture's pixel offset says so: mask offsets with 0x07FFFFFF. The tool's head describes the format; sprites.s `.Lready` draws it (not mirrored, fewer than 2 rows a row).
+- **Close cars:** `car_pixels(id, mods, &pix, last)` unpacks a view only up to column `last`; `car_slot[].s` remembers where its stream goes on. `car_start(.., like)` prepares as much of the next view as showed of this one. Painted cars are always unpacked whole. `car_unpack_to` writes halfwords also between ends of different alignment and may write one pixel past `stop`, inside the slot's padding.
+- **Planning** (gba_main.c): `one_off` = pixels unpacked for this frame only, left out of the forecast; `car_room` = pixels this frame still has time for. `EXTRA_CF=-DPACE_LOG` fills `pace_dbg[16]` with each frame's plan.
+- To compare pictures of two builds, build both with `-DCAR_LAG=-1`: otherwise close cars turn a step depending on waiting time.
+- Once-a-frame code left IWRAM (`prepare_columns`, `draw_sky`, `mix_sfx`, `mix` and others). C functions called from two VRAM banks must not share a helper: the linker shares its jump (`noise` is a macro for that reason).
+- Tables that assembly reads with `ldr` or `ldm` need `aligned(4)`.
+- **What is left:** slow frames in chases are 10 to 150 scanlines over the 456 available: a big street tree close by, plus close cars, blood and gunfire. The planner is right about nearly all of them (1 of 58 would have fitted). Ideas: skip walls hidden behind a tree crown (about 20 lines), effect voices in assembly.
+- **Tried and dropped:** leaving a radar eighth to the next frame when time is short (only 7 lines each, no gain); a new packing in pairs for cars (hardly smaller or quicker than the present stream).
 
 ## One routine per job, in assembly (v3.6, owner: "Keep optimizing!!!", "add more blood splatter")
 - 18 seeded drives, v3.5 -> v3.6: normal 28.32 -> 29.63 fps, 1536 -> 153 rhythm breaks; five-star chase 24.86 -> 29.12 fps, 2827 -> 777. The screen can show 29.86 at most. Seeds 1-6: busy cycles 565.9k -> 504.1k and 657.6k -> 550.7k. IWRAM `__bss_end` 0x75C4, lowest stack in four 20-minute soaks 0x7818: **596 bytes apart, so free some IWRAM before adding more.**
