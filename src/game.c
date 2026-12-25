@@ -81,17 +81,20 @@ typedef struct {
 #define IS_WRECK(c) ((c)->model == CAR_WRECK)
 
 typedef struct {
-    int x, y, head, phase, speed;
-    u16 model; u8 bx, by, corner, cw;
-    u8 active, down, pool, type, state, run, aim;
-    s16 timer, hp, cd, stun; /* stun: reeling from a hit (1/256 s) */
+    int x, y;
+    u8 active, down, state, type;    /* actors.s reads these as one word: an ordinary walker is 1, 0, S_WALK, P_CIV */
+    int head, phase, speed;
+    u16 wtx, wty;    /* new map: the walking target worked out by ped_arm */
+    s16 timer; u8 wok, reach;        /* wok: the target is valid (cleared whenever the ped is not walking; 2: waiting at the kerb); reach: how near counts as there */
+    s16 stun; u8 run, aim;           /* stun: reeling from a hit (1/256 s) */
+    u16 model; u8 bx, by, corner, cw, pool;
+    s16 hp, cd;
     int fx, fy;      /* threat / goal point (units) */
     int rvx, rvy, rvz, rh;   /* ragdoll: velocity (q8 units/s) and height above the ground (q8 units) */
     u16 rang; s16 rspin; u8 rag, rbounce;   /* tumble pitch (4096/turn), spin (per s), flying?, bounces */
     s8 tgt; u8 crim;  /* street crime: target ped (or 100 + car), criminal flag (2 = armed) */
 #ifdef NEWMAP
     u16 ne, nk; u8 nd, sr;   /* new map: road edge, next point, going against the edge's points, on the left of the way it walks */
-    u16 wtx, wty; u8 wok;    /* the walking target worked out by ped_arm (wok: valid; cleared whenever the ped is not walking) */
 #endif
 } Ped;
 
@@ -402,25 +405,24 @@ static void spawn_traffic_near(Car *c)
 #ifndef NO_PEDSTOP
 #define NO_PEDSTOP 0
 #endif
-/* Positions are fixed from nearby_lists through traffic steering.
-   Keep the frequent rejection test contiguous and defer the Ped read. */
-typedef struct { int x, y; const Ped *ped; } NearbyPed;
-EWRAM_BSS static NearbyPed ped_near[MAX_PEDS];
-static int n_ped_near;
-/* a pedestrian in the car's path within its stopping distance (plus a margin): traffic brakes for people */
+/* a pedestrian in the car's path within its stopping distance (plus a margin): traffic brakes for people. Only about
+   one car a frame looks, so it goes through everyone itself (v3.6: a list of those near the player took three times as long) */
 FAST_CODE(3) static int ped_ahead(const Car *c)
 {
     int hx = icos(c->head >> 8), hy = isin(c->head >> 8);
     int cx = c->x >> 8, cy = c->y >> 8;
     int sp = c->speed >> 8; if (sp < 0) sp = 0;
     int look = M(6) + (sp * 13 >> 4);                       /* 6 m + 0.8 s of travel (looks come every 4th frame) */
-    for (int k = 0; k < n_ped_near; k++) {
-        int dx = ped_near[k].x - cx, dy = ped_near[k].y - cy;
-        if (iabs(dx) > look + M(2) || iabs(dy) > look + M(2)) continue;
+    const int lim = look + M(2);
+    for (const Ped *p = peds; p < peds + MAX_PEDS; p++) {
+        int x = p->x >> 8, dx = x - cx;
+        if ((unsigned)(dx + lim) > 2u * lim) continue;
+        int y = p->y >> 8, dy = y - cy;
+        if (iabs(dy) > lim || !p->active || p->down) continue;
         int fwd = (dx * hx + dy * hy) >> 14;
         if (fwd <= 0 || fwd >= look) continue;
+        if (dist_approx(x - plx(), y - ply()) >= M(80)) continue;
         int lat = (dx * hy - dy * hx) >> 14, lat2 = lat;
-        const Ped *p = ped_near[k].ped;
         if (p->state != S_IDLE) {                           /* moving: where it will be in about a second (walk 1.4 m/s, run 4) */
             int a = p->head >> 8, d = p->run || p->state == S_FLEE ? M(4) : M(2.8);   /* run 1 s, walk 2 s ahead */
             lat2 += (d * ((icos(a) * hy - isin(a) * hx) >> 14)) >> 14;
@@ -1530,6 +1532,7 @@ static void ped_arm(Ped *p)                       /* time allowed to reach the t
     int d = dist_approx(tx - (p->x >> 8), ty - (p->y >> 8)), v = p->speed >> 8; if (v < M(0.8)) v = M(0.8);
     int t = d * 512 / v + 3 * 256;
     p->timer = (s16)(t > 32000 ? 32000 : t);
+    p->reach = (u8)(p->nk == 0 || p->nk == nm_nedges[p->ne].n - 1 ? M(2) + ((p - peds) & 3) * 12 : M(1));   /* corners: near enough (rails and building corners), and not all on one spot */
 }
 static void ped_nav_step(Ped *p);
 /* v3.2.2: people cross a street in turns. Near a bridge a dozen of them walked across its mouth in an endless file, traffic
@@ -1600,6 +1603,7 @@ static int ped_nav_rejoin(Ped *p)
 #endif
 /* drop a pedestrian onto a sidewalk near the player but out of sight-range */
 
+static u8 ped_holes;
 static void place_ped_near(Ped *p, int min_d)
 {
 #ifdef NEWMAP
@@ -1640,6 +1644,7 @@ static void place_ped_near(Ped *p, int min_d)
         p->down = 0; p->pool = 0; p->state = S_WALK; p->hp = 100; p->run = 0; p->aim = 0; p->active = 1; p->rag = 0; p->crim = 0; p->tgt = -1;
         return;
     }
+    ped_holes = 1;
     return;
 #endif
     int pbx = plx() >> 10, pby = ply() >> 10;
@@ -1852,10 +1857,12 @@ static void ped_shoot_at_player(Ped *p, int dt, int d)
 
 static void street_mug(Ped *p, int i, int dt);
 static void street_copchase(Ped *p, int dt);
-EWRAM_BSS static u32 car_xy[MAX_CARS];
+#ifdef HOST
+static
+#endif
+u32 car_xy[MAX_CARS], car_cells[16];      /* in IWRAM; actors.s reads them too */
 /* Each row marks occupied 16 m squares. Wrap every 256 m, so
    distant aliases can add candidates but never hide a contact. */
-EWRAM_BSS static u16 car_cells[16];
 FAST_CODE(1) static void pack_car_positions(void)
 {
     for (int row = 0; row < 16; row++) car_cells[row] = 0;
@@ -1867,7 +1874,7 @@ FAST_CODE(1) static void pack_car_positions(void)
         int x = v->x >> 8, y = v->y >> 8;
         car_xy[k] = (u32)x + ((u32)y << 16);
         /* The 9 m box crosses at most one boundary on either axis. */
-        u16 mask = (1u << (((x - M(4.5)) >> 8) & 15)) |
+        u32 mask = (1u << (((x - M(4.5)) >> 8) & 15)) |
                    (1u << (((x + M(4.5)) >> 8) & 15));
         car_cells[((y - M(4.5)) >> 8) & 15] |= mask;
         car_cells[((y + M(4.5)) >> 8) & 15] |= mask;
@@ -1885,149 +1892,185 @@ static inline int out_of_view(int x, int y)
     int xs = (dx * vw_s - dy * vw_c) >> 14;
     return __builtin_abs(xs) * FX > (z > 0 ? z : 0) * 95 + M(10) * FX;   /* well off either side */
 }
-FAST_CODE(2) static void update_peds(int dt0)
+/* v3.6: one person's turn in three parts. peds_walk (actors.s) goes through the street people and moves the ordinary
+   walkers itself, the far ones in every fourth frame; everybody else, and every walker who has something to decide, comes
+   here. The PC build does all of it here: the reference for the assembly. */
+/* cars: slow ones shove pedestrians aside, fast ones knock them down (dpl: how far away the player was; k: the first
+   of the near cars to look at) */
+FAST_CODE(2) static void ped_cars(Ped *p, int dpl, int k)
+{
+    int x = p->x >> 8, y = p->y >> 8;
+    u32 origin = (u32)x + ((u32)y << 16) - 0x00800080u;
+    for (; k < n_near; k++) {
+        if ((car_xy[k] - origin) & 0xff00ff00u) continue;
+        int c = near_cars[k];
+        int ox, oy;
+        int qx = (cars[c].x >> 8) - x, qy = (cars[c].y >> 8) - y;
+        if ((unsigned)(qx + M(4.5)) > 2u*M(4.5) ||
+            (unsigned)(qy + M(4.5)) > 2u*M(4.5)) continue;
+        if (!point_vs_car(&cars[c], x, y, M(0.3), &ox, &oy)) continue;
+        int vx, vy; car_vel(&cars[c], &vx, &vy);
+        int sp = dist_approx(vx, vy);
+        if (pl.in_car != c && sp > Q8(M(4))) {         /* traffic: only what the car drives into counts, not a brush along its side */
+            int d = dist_approx(qx, qy) + 1;
+            sp = (vx * -qx + vy * -qy) / d;                  /* rare (contacts only): a plain division is fine */
+        } else if (pl.in_car == c && sp > Q8(M(2))) {     /* v3.2: your car: the bumper knocks people down, its sides only push them away */
+            int nx = ox - x, ny = oy - y, along = nx * (vx >> 8) + ny * (vy >> 8), across = nx * (vy >> 8) - ny * (vx >> 8);
+            if (along < iabs(across)) sp = 0;
+            else if (sp <= Q8(M(5))) { sp = 0; if (p->stun < 90) { p->stun = 90; p->rang = 512; hit_sound(x, y); } }     /* a nudge: they stagger */
+        }
+        if (sp > Q8(M(4))) {
+            int fling = sp / 4096 / 3 + 1; if (fling > 6) fling = 6;
+#ifdef HOST
+            if (pl.in_car != c) { extern int dbg_npc_kills; dbg_npc_kills++; }
+#endif
+            kill_ped(p, vx, vy, pl.in_car == c, fling);
+            if (pl.in_car == c || dpl < M(25)) g_snd.crash = pl.in_car == c ? 26 : 14;
+            if (pl.in_car == c) { cars[c].vx = cars[c].vx * 7 / 8; cars[c].vy = cars[c].vy * 7 / 8; }
+            break;
+        }
+        p->x = Q8(ox); p->y = Q8(oy);
+    }
+}
+FAST_CODE(2) static void ped_update(Ped *p, int i, int dt0)
+{
+    const int pbx = plx(), pby = ply();
+    int x = p->x >> 8, y = p->y >> 8;
+    /* measured here, not with the lists: missions and respawns move people and the player in between (v2.36) */
+    int dpl = dist_approx(x - pbx, y - pby);
+    int dt = dt0;
+    if (dpl > M(45) && p->state == S_WALK && !p->down) {      /* distant walkers: quarter rate */
+        if (((frame_no + i) & 3) != 0) return;
+        dt = dt0 * 4;
+    }
+    if (p->down && p->rag) {             /* ragdoll flight, bounces and slide */
+        update_ragdoll(p, dt0);
+        return;
+    }
+    if (p->down) {
+        p->timer -= dt >> 6;
+        int age = 30 * 256 - p->timer;
+        p->pool = (u8)(age < 256 ? 0 : age < 2 * 256 ? 1 : age < 4 * 256 ? 2 : 3);
+        if (p->timer <= 0 || (dpl > M(110) && age > 512)) {
+            if (i < PED_CIV_END) place_ped_near(p, M(50)); else p->active = 0;
+        }
+        return;
+    }
+    p->aim = 0;
+    if (p->stun > 0) { p->stun = (s16)(p->stun > dt >> 6 ? p->stun - (dt >> 6) : 0); if (p->cd < 70) p->cd = 70; return; }
+    if (i == PED_ACTOR && !cut_on && dpl > M(60)) { p->active = 0; return; }
+    /* keep the street population around the player */
+    if (i < PED_CIV_END && p->state != S_CHASE && dpl > M(95)) { place_ped_near(p, M(50)); return; }
+#ifdef NEWMAP
+    if (p->state != S_WALK && !(p->state == S_IDLE && p->wok == 2)) p->wok = 0;
+#endif
+    switch (p->state) {
+    case S_WALK: {
+#ifdef NEWMAP
+        if (!p->wok && !ped_nav_rejoin(p)) { p->state = S_IDLE; break; }   /* back to walking: on to the nearest sidewalk */
+        int dx = p->wtx - x, dy = p->wty - y;
+        p->timer -= dt >> 6;
+        {   const NmEdge *e_ = &nm_nedges[p->ne]; int corner = p->nk == 0 || p->nk == e_->n - 1;
+            int r_ = corner ? M(2) + (i & 3) * 12 : M(1);                  /* corners: near enough (rails and building corners), and not all on one spot */
+            if (dx * dx + dy * dy < r_ * r_ || p->timer <= 0) { ped_nav_advance(p); break; }   /* there (or stuck): the next point */
+        }
+#else
+        int tx, ty; ped_corner(p, p->corner, &tx, &ty);
+        int dx = tx - x, dy = ty - y;
+        if (dx * dx + dy * dy < M(1) * M(1)) { p->corner = (p->corner + (p->cw ? 1 : 3)) & 3; break; }
+#endif
+#ifdef HOST
+        assert(i >= PED_CIV_END || p->type != P_CIV || p->speed <= Q8(M(3)));      /* actors.s: walkers never run */
+#endif
+        ped_move(p, iatan2(dy, dx), p->speed, dt, 0);
+        if (p->type == P_COP && wanted > 0 && dpl < M(55)) p->state = S_CHASE;
+        if (p->type == P_GUARD && dpl < M(24)) p->state = S_CHASE;
+        if (p->type == P_TARGET && dpl < M(12)) { p->state = S_FLEE; p->timer = 20 * 256; p->fx = plx(); p->fy = ply(); }
+        break; }
+    case S_IDLE:
+#ifdef NEWMAP
+        if (p->wok == 2) {                            /* at the kerb, waiting to cross */
+            p->head = Q8(iatan2(p->wty - y, p->wtx - x));
+            if (p->type == P_COP && wanted > 0 && dpl < M(55)) p->state = S_CHASE;
+            else if (may_cross(p)) { p->state = S_WALK; ped_arm(p); }
+            break;
+        }
+#endif
+        if (p->type == P_GUARD && dpl < M(24)) p->state = S_CHASE;
+        if (p->type == P_TARGET && dpl < M(12)) { p->state = S_FLEE; p->timer = 20 * 256; p->fx = plx(); p->fy = ply(); }
+        break;
+    case S_FLEE: {
+        p->timer -= dt >> 6;
+        int away = iatan2(y - p->fy, x - p->fx);
+        ped_move(p, away, p->crim ? Q8(M(4.4)) : Q8(M(5.2)), dt, 1);
+        if (p->timer <= 0) {
+            p->state = (p->type == P_TARGET) ? S_IDLE : S_WALK;
+            /* re-route on the nearest block */
+#ifdef NEWMAP
+            ped_nav_rejoin(p);
+#else
+            p->bx = (u8)clampi((x - M(13)) >> 10, 0, NB - 1); p->by = (u8)clampi((y - M(13)) >> 10, 0, NB - 1);
+#endif
+        }
+        break; }
+    case S_MUG:                                   /* a street criminal goes for a victim (or a car) */
+        street_mug(p, i, dt);
+        break;
+    case S_COPCHASE:                              /* a cop goes after a street criminal */
+        street_copchase(p, dt);
+        break;
+    case S_CHASE: {
+        int armed = (p->type == P_GUARD) || (p->type == P_COP && wanted >= 2);
+        if (p->type == P_COP && wanted == 0) { p->state = S_WALK; break; }
+        if (pl.dead_t > 0) { p->state = S_IDLE; break; }
+        if (armed && dpl < M(18) && dpl > M(3) &&          /* no clear shot: keep coming */
+            !(p->cd <= 0 && wall_between(x, y, plx(), ply()))) { ped_shoot_at_player(p, dt, dpl); break; }
+        if (dpl > M(1.4)) ped_move(p, iatan2(ply() - y, plx() - x), Q8(M(5.0)), dt, 1);
+        if (p->type == P_COP && wanted == 1 && dpl < M(1.8) && pl.in_car < 0) pl.arrest_t += dt;
+        if (p->type == P_GUARD && dpl > M(40)) p->state = S_IDLE;
+        if (i >= PED_CREW0 && i < PED_MISSION0 && dpl > M(120)) p->active = 0;
+        break; }
+    }
+    if (dpl > M(70)) return;
+    x = p->x >> 8; y = p->y >> 8;
+    if (car_cells[(y >> 8) & 15] & (1u << ((x >> 8) & 15))) ped_cars(p, dpl, 0);
+}
+static u8 ped_holes = 1;                 /* a street person's slot may be empty (place_ped_near found no sidewalk) */
+static __attribute__((noinline)) void update_peds(int dt0)
 {
     {   /* a street person who could not be placed (no sidewalk within reach: a bridge, the sea, a highway)
            tries again, one slot a frame, so the streets fill back up once there are streets nearby */
         static u8 retry;
-        if (frame_no & 1) for (int k = 0; k < PED_CIV_END; k++) {
-            if (++retry >= PED_CIV_END) retry = 0;
-            if (!peds[retry].active) { place_ped_near(&peds[retry], M(50)); break; }
-        }
-    }
-    const int pbx = plx(), pby = ply();
-    for (int i = 0; i < MAX_PEDS; i++) {
-        Ped *p = &peds[i];
-        if (!p->active) continue;
-        int x = p->x >> 8, y = p->y >> 8;
-        /* measured here, not with the lists: missions and respawns move people and the player in between (v2.36) */
-        int dpl = dist_approx(x - pbx, y - pby);
-        int dt = dt0;
-        if (dpl > M(45) && p->state == S_WALK && !p->down) {      /* distant walkers: quarter rate */
-            if (((frame_no + i) & 3) != 0) continue;
-            dt = dt0 * 4;
-        }
-        if (p->down && p->rag) {             /* ragdoll flight, bounces and slide */
-            update_ragdoll(p, dt0);
-            continue;
-        }
-        if (p->down) {
-            p->timer -= dt >> 6;
-            int age = 30 * 256 - p->timer;
-            p->pool = (u8)(age < 256 ? 0 : age < 2 * 256 ? 1 : age < 4 * 256 ? 2 : 3);
-            if (p->timer <= 0 || (dpl > M(110) && age > 512)) {
-                if (i < PED_CIV_END) place_ped_near(p, M(50)); else p->active = 0;
+        if (ped_holes && (frame_no & 1)) {
+            int k = 0;
+            for (; k < PED_CIV_END; k++) {
+                if (++retry >= PED_CIV_END) retry = 0;
+                if (!peds[retry].active) { place_ped_near(&peds[retry], M(50)); break; }
             }
-            continue;
+            if (k == PED_CIV_END) ped_holes = 0;
         }
-        p->aim = 0;
-        if (p->stun > 0) { p->stun -= dt >> 6; if (p->cd < 70) p->cd = 70; continue; }
-        if (i == PED_ACTOR && !cut_on && dpl > M(60)) { p->active = 0; continue; }
-        /* keep the street population around the player */
-        if (i < PED_CIV_END && p->state != S_CHASE && dpl > M(95)) { place_ped_near(p, M(50)); continue; }
-#ifdef NEWMAP
-        if (p->state != S_WALK && !(p->state == S_IDLE && p->wok == 2)) p->wok = 0;
-#endif
-        switch (p->state) {
-        case S_WALK: {
-#ifdef NEWMAP
-            if (!p->wok && !ped_nav_rejoin(p)) { p->state = S_IDLE; break; }   /* back to walking: on to the nearest sidewalk */
-            int dx = p->wtx - x, dy = p->wty - y;
-            p->timer -= dt >> 6;
-            {   const NmEdge *e_ = &nm_nedges[p->ne]; int corner = p->nk == 0 || p->nk == e_->n - 1;
-                int r_ = corner ? M(2) + (i & 3) * 12 : M(1);                  /* corners: near enough (rails and building corners), and not all on one spot */
-                if (dx * dx + dy * dy < r_ * r_ || p->timer <= 0) { ped_nav_advance(p); break; }   /* there (or stuck): the next point */
-            }
-#else
-            int tx, ty; ped_corner(p, p->corner, &tx, &ty);
-            int dx = tx - x, dy = ty - y;
-            if (dx * dx + dy * dy < M(1) * M(1)) { p->corner = (p->corner + (p->cw ? 1 : 3)) & 3; break; }
-#endif
-            ped_move(p, iatan2(dy, dx), p->speed, dt, 0);
-            if (p->type == P_COP && wanted > 0 && dpl < M(55)) p->state = S_CHASE;
-            if (p->type == P_GUARD && dpl < M(24)) p->state = S_CHASE;
-            if (p->type == P_TARGET && dpl < M(12)) { p->state = S_FLEE; p->timer = 20 * 256; p->fx = plx(); p->fy = ply(); }
-            break; }
-        case S_IDLE:
-#ifdef NEWMAP
-            if (p->wok == 2) {                            /* at the kerb, waiting to cross */
-                p->head = Q8(iatan2(p->wty - y, p->wtx - x));
-                if (p->type == P_COP && wanted > 0 && dpl < M(55)) p->state = S_CHASE;
-                else if (may_cross(p)) { p->state = S_WALK; ped_arm(p); }
-                break;
-            }
-#endif
-            if (p->type == P_GUARD && dpl < M(24)) p->state = S_CHASE;
-            if (p->type == P_TARGET && dpl < M(12)) { p->state = S_FLEE; p->timer = 20 * 256; p->fx = plx(); p->fy = ply(); }
-            break;
-        case S_FLEE: {
-            p->timer -= dt >> 6;
-            int away = iatan2(y - p->fy, x - p->fx);
-            ped_move(p, away, p->crim ? Q8(M(4.4)) : Q8(M(5.2)), dt, 1);
-            if (p->timer <= 0) {
-                p->state = (p->type == P_TARGET) ? S_IDLE : S_WALK;
-                /* re-route on the nearest block */
-#ifdef NEWMAP
-                ped_nav_rejoin(p);
-#else
-                p->bx = (u8)clampi((x - M(13)) >> 10, 0, NB - 1); p->by = (u8)clampi((y - M(13)) >> 10, 0, NB - 1);
-#endif
-            }
-            break; }
-        case S_MUG:                                   /* a street criminal goes for a victim (or a car) */
-            street_mug(p, i, dt);
-            break;
-        case S_COPCHASE:                              /* a cop goes after a street criminal */
-            street_copchase(p, dt);
-            break;
-        case S_CHASE: {
-            int armed = (p->type == P_GUARD) || (p->type == P_COP && wanted >= 2);
-            if (p->type == P_COP && wanted == 0) { p->state = S_WALK; break; }
-            if (pl.dead_t > 0) { p->state = S_IDLE; break; }
-            if (armed && dpl < M(18) && dpl > M(3) &&          /* no clear shot: keep coming */
-                !(p->cd <= 0 && wall_between(x, y, plx(), ply()))) { ped_shoot_at_player(p, dt, dpl); break; }
-            if (dpl > M(1.4)) ped_move(p, iatan2(ply() - y, plx() - x), Q8(M(5.0)), dt, 1);
-            if (p->type == P_COP && wanted == 1 && dpl < M(1.8) && pl.in_car < 0) pl.arrest_t += dt;
-            if (p->type == P_GUARD && dpl > M(40)) p->state = S_IDLE;
-            if (i >= PED_CREW0 && i < PED_MISSION0 && dpl > M(120)) p->active = 0;
-            break; }
-        }
-        /* cars: slow ones shove pedestrians aside, fast ones knock them down */
-        if (dpl > M(70)) continue;
-        x = p->x >> 8; y = p->y >> 8;
-        if (!(car_cells[(y >> 8) & 15] & (1u << ((x >> 8) & 15)))) continue;
-        u32 origin = (u32)x + ((u32)y << 16) - 0x00800080u;
-        for (int k = 0; k < n_near; k++) {
-            if ((car_xy[k] - origin) & 0xff00ff00u) continue;
-            int c = near_cars[k];
-            int ox, oy;
-            int qx = (cars[c].x >> 8) - x, qy = (cars[c].y >> 8) - y;
-            if ((unsigned)(qx + M(4.5)) > 2u*M(4.5) ||
-                (unsigned)(qy + M(4.5)) > 2u*M(4.5)) continue;
-            if (!point_vs_car(&cars[c], x, y, M(0.3), &ox, &oy)) continue;
-            int vx, vy; car_vel(&cars[c], &vx, &vy);
-            int sp = dist_approx(vx, vy);
-            if (pl.in_car != c && sp > Q8(M(4))) {         /* traffic: only what the car drives into counts, not a brush along its side */
-                int d = dist_approx(qx, qy) + 1;
-                sp = (vx * -qx + vy * -qy) / d;                  /* rare (contacts only): a plain division is fine */
-            } else if (pl.in_car == c && sp > Q8(M(2))) {     /* v3.2: your car: the bumper knocks people down, its sides only push them away */
-                int nx = ox - x, ny = oy - y, along = nx * (vx >> 8) + ny * (vy >> 8), across = nx * (vy >> 8) - ny * (vx >> 8);
-                if (along < iabs(across)) sp = 0;
-                else if (sp <= Q8(M(5))) { sp = 0; if (p->stun < 90) { p->stun = 90; p->rang = 512; hit_sound(x, y); } }     /* a nudge: they stagger */
-            }
-            if (sp > Q8(M(4))) {
-                int fling = sp / 4096 / 3 + 1; if (fling > 6) fling = 6;
 #ifdef HOST
-                if (pl.in_car != c) { extern int dbg_npc_kills; dbg_npc_kills++; }
+        if (!ped_holes) for (int k = 0; k < PED_CIV_END; k++) assert(peds[k].active);
 #endif
-                kill_ped(p, vx, vy, pl.in_car == c, fling);
-                if (pl.in_car == c || dpl < M(25)) g_snd.crash = pl.in_car == c ? 26 : 14;
-                if (pl.in_car == c) { cars[c].vx = cars[c].vx * 7 / 8; cars[c].vy = cars[c].vy * 7 / 8; }
-                break;
-            }
-            p->x = Q8(ox); p->y = Q8(oy);
-        }
     }
+#if defined(NEWMAP) && !defined(HOST)
+    struct PedArgs {
+        int px, py; struct { u32 dt6, dt, turn; } step[2];      /* 1/256 s, ticks, the most they turn: every frame, every fourth */
+        u32 frame; int end, ncars;
+        void (*other)(Ped *, int, int), (*cars)(Ped *, int, int);
+    } a = { plx(), ply(), { { dt0 >> 6, dt0, (1000 * dt0 >> 14) + 1 }, { dt0 * 4 >> 6, dt0 * 4, (4000 * dt0 >> 14) + 1 } },
+            frame_no, PED_CIV_END, n_near, ped_update, ped_cars };
+    void peds_walk(Ped *, const struct PedArgs *);
+    _Static_assert(__builtin_offsetof(Ped, active) == 8 && __builtin_offsetof(Ped, down) == 9 && __builtin_offsetof(Ped, state) == 10 &&
+                   __builtin_offsetof(Ped, type) == 11 && __builtin_offsetof(Ped, head) == 12 && __builtin_offsetof(Ped, speed) == 20 &&
+                   __builtin_offsetof(Ped, wtx) == 24 && __builtin_offsetof(Ped, timer) == 28 && __builtin_offsetof(Ped, wok) == 30 &&
+                   __builtin_offsetof(Ped, stun) == 32 && sizeof(Ped) == 88 && sizeof a == 52 && S_WALK == 0 && P_CIV == 0 && TICKS == 16384, "actors.s");
+    peds_walk(peds, &a);
+    int i = PED_CIV_END;
+#else
+    int i = 0;
+#endif
+    for (; i < MAX_PEDS; i++) if (peds[i].active) ped_update(&peds[i], i, dt0);
     update_drops(dt0);
 #ifdef NEWMAP
     furn_update(dt0);
@@ -5473,16 +5516,6 @@ static VIEW_CODE void nearby_lists(int pbx, int pby)
         if (d < M(70)) near_cars[n++] = (u8)i;
     }
     n_near = n;
-    NearbyPed *near = ped_near;
-    for (Ped *p = peds; p < peds + MAX_PEDS; p++) {
-        int x = p->x >> 8, dx = __builtin_abs(x-pbx);
-        if (dx >= M(80)) continue;
-        int y = p->y >> 8, dy = __builtin_abs(y-pby);
-        int d = dx > dy ? dx + (dy>>1) : dy + (dx>>1);
-        if (d >= M(80) || !p->active || p->down) continue;
-        near->x = x; near->y = y; near->ped = p; near++;
-    }
-    n_ped_near = near - ped_near;
 }
 
 /* every car's driving for this frame (the car loop of game_update): Thumb in VRAM */
