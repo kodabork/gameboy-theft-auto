@@ -1751,6 +1751,10 @@ def street_details(segs, sid, inside_n, blds):
     print('street details: shaded segments', nsh, 'of', len(segs), 'shadow variants', len(ZVAR))
     return b''.join(out), zb
 
+def lit_faces(nrm):
+    """the lit faces of a building, a bit each: those that look more north or south than east or west (render.c)"""
+    return sum((abs(ny) > abs(nx)) << k for k, (nx, ny) in enumerate(nrm))
+
 def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs=(), navcounts=None, shops=(), dist=(b'', []), segx=b'', zvar=b'', furn=()):
     import struct
     r = random.Random(5)
@@ -1805,16 +1809,15 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
             base = min(h_at(HC, x, y) for x, y in c)
             bb += struct.pack('<8H4H8h4HHhBBBB', *[v for p in ci for v in p][0::2], *[v for p in ci for v in p][1::2], min(xs), min(ys), max(xs), max(ys),
                               *[n[0] for n in nrm], *[n[1] for n in nrm], *lens, int(round(b['h'] * U)), int(round(base * U)) - 4,
-                              MATN['CONCRETE'], MATN['CONCRETE'], RAIL_STYLE, 2 | skip << 4)
+                              MATN['CONCRETE'], lit_faces(nrm), RAIL_STYLE, 2 | skip << 4)
             continue
         if b.get('club'):                                 # the golf clubhouse: fixed look, no random draws
-            mats, wm = None, None
+            mats = None
         else:
-            mats, wm = WALL_MATS[b['d']]
+            mats = WALL_MATS[b['d']][0]
         h = b['h']
-        if mats is None: mat, wmat = MATN['BROWN'], MATN['TRIM']
-        else: mat = MATN[r.choice(mats)]; wmat = MATN[wm]
-        if b['d'] == 'downtown' and h > 40 and r.random() < 0.5: mat, wmat = MATN['GLASS'], MATN['SILVER']
+        mat = MATN['BROWN'] if mats is None else MATN[r.choice(mats)]
+        if b['d'] == 'downtown' and h > 40 and r.random() < 0.5: mat = MATN['GLASS']
         base = min(h_at(HC, x, y) for x, y in c)
         ci = [(int(round(x * U)), int(round(y * U))) for x, y in c]
         nrm, lens = [], []
@@ -1828,7 +1831,7 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
         # a wooden water tower on some older, mid-height roofs (old town, the Heights, Brookside, downtown walk-ups)
         flags = int(mat != MATN['GLASS'] and 12 <= h <= 36 and min(lens) >= 9 * U and b['d'] in ('oldtown', 'heights', 'brookside', 'downtown') and r.random() < 0.3)
         bb += struct.pack('<8H4H8h4HHhBBBB', *[v for p in ci for v in p][0::2], *[v for p in ci for v in p][1::2], min(xs), min(ys), max(xs), max(ys),
-                          *[n[0] for n in nrm], *[n[1] for n in nrm], *lens, int(round(h * U)), int(round(base * U)) - 4, mat, wmat, style, flags)
+                          *[n[0] for n in nrm], *[n[1] for n in nrm], *lens, int(round(h * U)), int(round(base * U)) - 4, mat, lit_faces(nrm), style, flags)
         # the tower stands on its building's roof: height over the building's base, and the building's index, so the
         # renderer can stand it on the same base it draws the walls on (on a hill that is not the ground under the tower)
         if flags & 1: towers[bk].append((sum(p[0] for p in ci) >> 2, sum(p[1] for p in ci) >> 2, int(round(h * U)), bi_))

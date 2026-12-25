@@ -23,7 +23,7 @@ typedef struct {
     s16 nx[4], ny[4];                  /* outward unit normal of edge k (Q14) */
     u16 len[4];                        /* edge lengths (units) */
     u16 h; s16 base;                   /* height, ground level of the pad (units) */
-    u8 mat, wmat, style, flags;
+    u8 mat, light, style, flags;       /* light: bit k = edge k is a lit wall (it looks more north or south than east or west) */
 } NmBld;
 typedef struct { u16 x, y; } NmTree;
 /* road network (gen_map.py build_nav): nodes at junctions, edges = road pieces between two nodes */

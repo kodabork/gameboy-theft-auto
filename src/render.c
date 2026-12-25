@@ -56,7 +56,9 @@ static int cols_left;
 #endif
 EWRAM_BSS s16 col_ltop[SCR_W];   /* EWRAM: only guard rails and sprite columns read them */
 EWRAM_BSS s32 col_liz[SCR_W];   /* the nearest low wall (guard rail) in front of the nearest tall wall: things behind it show above it */
+#ifdef HOST
 static int wall_low;         /* draw_buildings: the wall being drawn is a guard rail */
+#endif
 EWRAM_BSS static u32 gtog[SCR_H + 1][4];   /* per row, the columns where ground starts or stops. On the GBA only for ground between two walls of a
                                               column (wall_gap); nm_ground makes lists of the others from cols_ (v3.6) */
 #ifndef HOST
@@ -369,15 +371,19 @@ typedef struct {
 } WallTile;
 typedef struct { const WallTile *st[4], *gr[8], *co; } WallStyle;
 static EWRAM_BSS WallTile wall_tiles[sizeof tex_tiles / sizeof tex_tiles[0]];
-static EWRAM_BSS WallStyle wall_styles[sizeof tex_styles / sizeof tex_styles[0]];
+EWRAM_BSS WallStyle wall_styles[sizeof tex_styles / sizeof tex_styles[0]];
 _Static_assert(offsetof(WallTile, columns) == 4 && offsetof(WallTile, shu) == 0 && offsetof(WallTile, pixels) == 8, "wallcol.s tile layout");
 _Static_assert(offsetof(WallStyle, gr) == 16 && offsetof(WallStyle, co) == 48, "wallcol.s style layout");
 #endif
 #ifndef HOST
-/* the arguments of wall_span: ten words it keeps in registers, then the rest */
-struct WallArgs { u8 *c; s32 iz, oc16, izstep, doc; u32 dst, wiz; s32 hc, camh; u8 *end;
-                  s32 len4, uz, uzstep; const WallStyle *style; s32 seed, light, pal; };
-_Static_assert(sizeof(struct WallArgs) == 68 && HORIZON == 80 && SCR_W == 120 && !FOG_CHECKER, "wallcol.s wall_span");
+/* what city_draw (wallcol.s) keeps in its frame, in this order */
+struct CityArgs { int x, y, c, s, x2, y2, c1, s1, ac, as; const u8 *boxes; int level; const u8 *top; int eye; const s16 *hp;
+                  u32 dst, wiz; s32 camh, rows; const u32 *keys; };
+_Static_assert(sizeof(struct CityArgs) == 80 && HORIZON == 80 && SCR_W == 120 && SCR_H == 160 && NEARZ == 8 && FX == 86 && !FOG_CHECKER, "wallcol.s city_draw");
+_Static_assert(sizeof(NmBld) == 56 && offsetof(NmBld, x0) == 16 && offsetof(NmBld, len) == 40 && offsetof(NmBld, h) == 48 && offsetof(NmBld, mat) == 52 &&
+               offsetof(NmBld, light) == 53 && offsetof(NmBld, style) == 54 && offsetof(NmBld, flags) == 55, "wallcol.s city_draw");
+_Static_assert(sizeof(WallStyle) == 52 && offsetof(HillT, hp) == 0 && offsetof(HillT, y) == 216 && WALL_FOG_COUNT == 68, "wallcol.s");
+void city_draw(const struct CityArgs *);
 #else
 typedef struct { const WallStyle *TS; int H, camh, seed; int bay, shu, kmax; const WallTile *Tst; int gb; const WallTile *Tgr; } WallK;   /* bay..Tst: storey tile of the last bay */
 static __attribute__((noinline)) void tex_column(WallK *K, u16 *p, int rs, int re, int izc, u32 dvt, int v, int row, int tu)
@@ -450,6 +456,9 @@ HILL_FN void wall_gap(int c, int start, int end)
     }
 }
 #endif
+#if defined(HOST) || !defined(NEWMAP)
+/* One face of a building, from its left end (x0, z0) to its right one in camera space. The new map's ROM has this in
+   city_draw (wallcol.s); there and here a face whose right end is not to the right of its left one is seen from behind. */
 static __attribute__((noinline)) void draw_wall(int x0, int z0, int u0, int x1, int z1, int u1,
                       int L, int H, int B, int mat, int wmat, int light, int seed, int style)
 {
@@ -466,11 +475,13 @@ static __attribute__((noinline)) void draw_wall(int x0, int z0, int u0, int x1, 
     /* x*FX*256/z == x*recip_z[z]/512 (FY = 2*FX): a multiply instead of two divisions */
     int sx0 = (60 << 8) + (int)(((s64)x0 * recip_z[z0]) >> 9);
     int sx1 = (60 << 8) + (int)(((s64)x1 * recip_z[z1]) >> 9);
+#ifndef NEWMAP
     if (sx0 > sx1) {
         int t;
         t = sx0; sx0 = sx1; sx1 = t; t = x0; x0 = x1; x1 = t;
         t = z0; z0 = z1; z1 = t;     t = u0; u0 = u1; u1 = t;
     }
+#endif
     int c0 = (sx0 + 127) >> 8, c1 = (sx1 + 127) >> 8;
     if (c0 < 0) c0 = 0;
     if (c1 > SCR_W) c1 = SCR_W;
@@ -505,21 +516,6 @@ static __attribute__((noinline)) void draw_wall(int x0, int z0, int u0, int x1, 
 #else
 #define OC_STEP
 #endif
-#ifndef HOST
-    if (fb_early) {                                  /* the last frame's page is still on screen: only rows the beam has passed */
-        /* the largest iz of any column: the ends, and the first and last column as wall_span steps them (a wall seen
-           edge-on has a rounded step that overshoots its own end by up to 2x; found by a soak test, v2.33) */
-        int m = iz0 > iz1 ? iz0 : iz1, e = iz + (c1 - 1 - c0) * izstep; if (m < 64) m = 64;
-        if (m < iz) m = iz; if (m < e) m = e;
-        fb_row_wait(HORIZON + ((camh * m) >> 16));
-    }
-    _Static_assert(WALL_FOG_COUNT == 68, "wall_span fog limit");
-    extern void wall_span(const struct WallArgs *);
-    const struct WallArgs a = { col_ymax + c0, iz, oc16, izstep, doc,
-        ((u32)FB - SCR_W * 2 - 2 * (u32)col_ymax) | (wall_low != 0), (u32)col_wiz - 4 * (u32)col_ymax, hc, camh, col_ymax + c1,
-        L * 4, uz, uzstep, &wall_styles[style], seed, light * 64 + 8, WPAL(mat, 0, light) };
-    wall_span(&a);
-#else
     int ua = 0, ub = 0, blk = -1, cstart = 0;
     u32 dva = 0, dvb = 0; int izb_last = -1;             /* dvb = K / izb_last: reused when the next block starts there */
 
@@ -602,8 +598,8 @@ static __attribute__((noinline)) void draw_wall(int x0, int z0, int u0, int x1, 
         const int du = du4 >> mip, row = mip * 4 + (du >= 10) + (du >= 22) + (du >= 44);
         tex_column(&K, col + rs * SCR_W, rs, re, izc, dvt, (light * 4 + fl) * 4 + mip, row, (u * 5) >> 3);
     }
-#endif
 }
+#endif
 
 #ifndef NEWMAP
 typedef struct { s16 idx; s16 key; } SortEnt;
@@ -747,44 +743,32 @@ __attribute__((section(".romcode"), target("thumb"), noinline)) void render_near
     }
 }
 #endif
+#ifndef HOST
+__attribute__((noinline, section(".romcode"), target("thumb"))) static void draw_buildings(void)
+{
+    int level = href;                                /* no building's foot stands higher */
+    if (hills_frame) {
+        level = hp_tab[0];
+        for (int i = 1; i <= 16; i++) if (hp_tab[i] > level) level = hp_tab[i];
+    }
+    visk[visible_count + 1] = ~0u;
+    const struct CityArgs a = { C->x, C->y, C->c, C->s, 2 * C->x, 2 * C->y, C->c, C->s, __builtin_abs(C->c), __builtin_abs(C->s),
+        (const u8 *)nm_blds + 16, level - C->h, col_ymax, C->h, hills_frame ? hp_tab : 0,
+        (u32)FB - SCR_W * 2 - 2 * (u32)col_ymax, (u32)col_wiz - 4 * (u32)col_ymax, C->h - href,
+        fb_early ? 0 : 0x7fffffff, visk + 1 };
+    city_draw(&a);
+}
+#else
+/* The same picture as city_draw. Buildings behind nearer walls are not picked out first here: their walls draw nothing. */
 static __attribute__((noinline)) void draw_buildings(void)
 {
-    const int cx = C->x, cy = C->y;
-    int nv = visible_count;
-#ifndef HOST
-    /* what next_open (vfill.s) needs, in this order */
-    struct OpenArgs { int cx2, cy2, c, s, ac, as; const u8 *boxes; int dh; const u8 *top; } a = {
-        2 * cx, 2 * cy, C->c, C->s, __builtin_abs(C->c), __builtin_abs(C->s), (const u8 *)nm_blds + 16, href - C->h, col_ymax };
-    _Static_assert(sizeof(NmBld) == 56 && __builtin_offsetof(NmBld, x0) == 16 && __builtin_offsetof(NmBld, h) == 48, "next_open");
-    extern const u32 *next_open(const u32 *, const struct OpenArgs *);
-    visk[nv + 1] = ~0u;
-#endif
-    {
-    for (const u32 *v = visk + 1; ; v++) {
-#ifndef HOST
-        if (!hills_frame) v = next_open(v, &a);
-#endif
-        if (v > visk + nv) break;
+    for (const u32 *v = visk + 1; v <= visk + visible_count; v++) {
         int bi = (int)(*v & 0xFFFFF);
         const NmBld *b = &nm_blds[bi];
-        int qx[4], qz[4];                                /* the corners in camera space (the faces' end points) */
-#ifdef HOST
-#pragma clang loop unroll(disable)
-        for (int q = 0; q < 4; q++) to_cam(b->x[q], b->y[q], &qx[q], &qz[q]);
-#else
-        extern void project_quad(const NmBld *, const Camera *, int *, int *);
-        project_quad(b, C, qx, qz);
-#endif
-#ifndef HOST
-        extern int quad_base(const int *, const int *, const s16 *, int, int, const u8 *);
-        int BB = quad_base(qx,qz,hills_frame ? hp_tab : 0,href,b->h-C->h,col_ymax);
-        if (BB == 32768) continue;
-#else
-        /* Keep the exact near-plane decision before clipping an edge
-           that crosses the eye. Fully forward faces clip in screen space. */
-        if (qz[0] < NEARZ || qz[1] < NEARZ || qz[2] < NEARZ || qz[3] < NEARZ) {
+        int qx[4], qz[4], behind = 0;                    /* the corners in camera space (the faces' end points) */
+        for (int q = 0; q < 4; q++) { to_cam(b->x[q], b->y[q], &qx[q], &qz[q]); behind |= qz[q] < NEARZ; }
+        if (behind) {                                    /* all behind the camera, or right or left of the view? */
             unsigned outside = 7;
-#pragma clang loop unroll(disable)
             for (int q = 0; q < 4; q++) {
                 if (qz[q] >= NEARZ) outside &= ~1u;
                 if (qx[q]*FX <= qz[q]*62) outside &= ~2u;
@@ -792,62 +776,27 @@ static __attribute__((noinline)) void draw_buildings(void)
             }
             if (outside) continue;
         }
-#ifdef HILLS
         int BB = href;                                   /* hills: the lowest profile height under its corners */
         if (hills_frame) {
             BB = 0x7fff;
-#pragma clang loop unroll(disable)
             for (int q = 0; q < 4; q++) {
                 int zz = qz[q];
                 if (zz < 0) zz = 0; if (zz > 4095) zz = 4095;
-                const s16 *hp = hp_tab + (zz >> 8);
-                int h = hp[0] + (((hp[1] - hp[0]) * (zz & 255)) >> 8);
+                int h = hp_at(zz);
                 if (h < BB) BB = h;
             }
         }
-#else
-        const int BB = b->base;
-#endif
-        if (qz[0] >= NEARZ && qz[1] >= NEARZ && qz[2] >= NEARZ && qz[3] >= NEARZ) {
-            /* every corner in front: hidden in every column it spans? Each face's own test in draw_wall
-               looks at a part of these columns against a top no higher than the building's highest
-               corner top, with the same sums, so it would fail too */
-#ifdef HILLS
-            const int hc = b->h - (C->h - BB);
-#else
-            const int hc = b->h - C->h;
-#endif
-            int sl = 0x7fffffff, sr = -0x7fffffff, ytmin = 0x7fffffff;
-#pragma clang loop unroll(disable)
-            for (int q = 0; q < 4; q++) {
-                int z = qz[q] > 4095 ? 4095 : qz[q], iz = recip_z[z];
-                int sx = (60 << 8) + (int)(((s64)qx[q] * iz) >> 9);
-                if (sx < sl) sl = sx;
-                if (sx > sr) sr = sx;
-                int yt = HORIZON - ((hc * iz) >> 16);
-                if (yt < ytmin) ytmin = yt;
-            }
-            int c0 = (sl + 127) >> 8, c1 = (sr + 127) >> 8;
-            if (c0 < 0) c0 = 0;
-            if (c1 > SCR_W) c1 = SCR_W;
-            if (ytmin < 0) ytmin = 0;
-            int c = c0;
-            while (c < c1 && col_ymax[c] <= ytmin) c++;
-            if (c >= c1) continue;
-        }
-#endif
         for (int e = 0; e < 4; e++) {
-            if ((cx - b->x[e]) * b->nx[e] + (cy - b->y[e]) * b->ny[e] <= 0) continue;   /* camera behind this face */
+            const int e1 = (e + 1) & 3, L = b->len[e];
             if (b->flags & (16 << e)) continue;                                        /* a guard rail's end where the next piece joins */
-            int e1 = (e + 1) & 3, xa = qx[e], za = qz[e], xb = qx[e1], zb = qz[e1], L = b->len[e];
-            int nx = b->nx[e] < 0 ? -b->nx[e] : b->nx[e], ny = b->ny[e] < 0 ? -b->ny[e] : b->ny[e];
+            if ((qz[e] < NEARZ) != (qz[e1] < NEARZ) && qx[e] * qz[e1] >= qx[e1] * qz[e]) continue;   /* cut by the near plane: seen from behind? */
             wall_low = b->flags & 2;
-            draw_wall(xa, za, 0, xb, zb, L, L, b->h, BB, b->mat, b->wmat, ny > nx, bi * (3 + 2 * e), b->style);
+            draw_wall(qx[e], qz[e], 0, qx[e1], qz[e1], L, L, b->h, BB, b->mat, 0, b->light >> e & 1, bi * (3 + 2 * e), b->style);
         }
-    }
     }
     wall_low = 0;
 }
+#endif
 #else
 static void draw_buildings(void)
 {
