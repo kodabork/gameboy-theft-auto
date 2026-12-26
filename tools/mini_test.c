@@ -4,6 +4,9 @@
 #include "game.c"
 #include "minigames.c"
 const unsigned char spr_pixels[1 << 25];
+#ifdef NEWMAP
+unsigned char tex_pixels[1 << 24];
+#endif
 unsigned char terrain_m[TMAP_W * TMAP_W], terrain_r[TMAP_W * TMAP_W], radar_map[RADAR_MAP_W * RADAR_MAP_W];
 int throw_once(int sx, int spin, int pw, int aimv);
 int main(int argc, char **argv)
