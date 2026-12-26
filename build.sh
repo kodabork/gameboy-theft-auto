@@ -83,6 +83,7 @@ if [ -n "$NEWMAP" ]; then
     NM_O="build/newmap.o build/newmap_bin.o build/nmrun.o"
 fi
 CF="$EXTRA_CF -g --target=arm-none-eabi -mcpu=arm7tdmi -mfloat-abi=soft -O2 -fomit-frame-pointer -ffreestanding -fno-exceptions -fno-unwind-tables -fno-asynchronous-unwind-tables -fno-stack-protector -Wall -Wno-unused-function"
+python3 tools/headfont.py src/headfont.h
 python3 tools/make_logo.py src/assets.c src/logo.c build/logo_preview.png > /dev/null
 python3 tools/make_portraits.py src/assets.c src/portraits.c > /dev/null
 [ src/interiors.c -nt tools/golf_sprite.py ] && [ src/interiors.c -nt tools/make_interiors.py ] && [ src/interiors.c -nt build/base/assets.c ] || python3 tools/make_interiors.py src/assets.c src/interiors.c build/interiors_preview.png > /dev/null

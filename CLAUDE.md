@@ -488,6 +488,12 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
 - Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
 
+## Heading lettering (v3.12, owner: "the price is right font")
+- `tools/headfont.py`: the alphabet (`G`), 14 px capitals laid out by hand from Pricedown's shapes (4 px stems, 2 px gaps), tails on A H M N Q R (`tails()`: never on a word's last letter, at least three letters apart; hud.c `head_glyph` has the same rule). It writes `src/headfont.h` (only hud.c includes it). `word()` = a line as an image, `big()` = larger lettering straight from the font (Wasted, Busted, Minigames in make_logo.py).
+- The font is `art/fonts/pricedow.ttf` (from Ubuntu's fonts-larabie-deco); its licence must stay beside it.
+- hud.c `head`, `head_center`, `head_width` (x, y = the outline's corner, 20 rows, drawn into the picture, HUD colours only, so night never tints it); minigames use `text_c(.., 2)` -> `hud_head`. **Every big text goes through these**: don't use `text(.., 2)` for new headings. Letters it has: A-Z, 0-9, `! ? $ + - . : '`.
+- The PC build draws the money's green digits half black; the GBA doesn't.
+
 ## Around the game: saves, options, credits, letters, rain (v3.11, owner: "Do all those recommendations")
 - **Saves:** three slots x two copies (`opt.slot * 2 + k`, 1024 bytes each) and `opt` (volumes, tips, rain, last slot) at SRAM 6144. `extra` (letters found, tips given, own checksum) lies behind `SaveData` in each copy. Title: `title_sub` 2 new, 3 continue, 4 + slot "REPLACE?". `slots_look` reads the lines for the menu.
 - **Pause menu:** RESUME, MAP, SAVE GAME, GARAGE (3), STATS, CONTROLS, OPTIONS, QUIT TO TITLE. `pause_sub` 1 controls, 2 options, 3 quit?. The stats page has all 16 lines it can hold.

@@ -4,6 +4,7 @@
 #include "game.h"
 #include "assets.h"
 #include "logo.h"
+#include "headfont.h"
 #include "portraits.h"
 #include "interiors.h"
 #include "club_art.h"
@@ -236,6 +237,49 @@ static void blit_img(const Img *im, int x0, int y0)     /* palette-index image, 
         if (sx < xe) { int v = src[sx]; if (v) { volatile u16 *q = row + (sx >> 1); *q = (u16)((*q & 0xFF00) | v); } }
     }
 }
+/* The big headings (PAUSED, STATS, ...) in the "Price Is Right" face: tools/headfont.py. Drawn into the picture.
+   A letter with a tail runs it under the next one; tails go where word() in headfont.py puts them. */
+static const HeadGlyph *head_glyph(const char *s, int i, int *last)
+{
+    int k = s[i] - 32;
+    if (k < 0 || k > 63 || head_index[k] == 255) return 0;
+    if (head_tail[k] && s[i + 1] >= 'A' && s[i + 1] <= 'Z' && i - *last > 2) { *last = i; return &head_glyphs[head_tail[k]]; }
+    return &head_glyphs[head_index[k]];
+}
+static int head_width(const char *s)
+{
+    int w = 1, last = -9;
+    for (int i = 0; s[i]; i++) { const HeadGlyph *g = head_glyph(s, i, &last); w += g ? g->adv : HEAD_SPACE; }
+    return w;
+}
+static void head(int x, int y, const char *s, int col)      /* x, y: the corner of the outline */
+{
+    int last = -9;
+    for (int i = 0; s[i]; i++) {
+        const HeadGlyph *g = head_glyph(s, i, &last);
+        if (!g) { x += HEAD_SPACE; continue; }
+        if (x >= 0 && x + g->w <= 240 && y >= 0 && y + HEAD_H <= 160) {
+            const u8 *src = g->px;
+            for (int r = 0; r < HEAD_H; r++) {
+                volatile u16 *q = FBH + (y + r) * 120 + (x >> 1);
+                int n = g->w;
+                if (x & 1) { int v = *src++; n--; if (v) *q = (u16)((*q & 0x00FF) | (v == 1 ? col : v) << 8); q++; }
+                for (; n > 1; n -= 2, src += 2, q++) {
+                    int a = src[0], b = src[1];
+                    if (!(a | b)) continue;
+                    if (a == 1) a = col;
+                    if (b == 1) b = col;
+                    if (a && b) *q = (u16)(a | b << 8);
+                    else if (a) *q = (u16)((*q & 0xFF00) | a);
+                    else *q = (u16)((*q & 0x00FF) | b << 8);
+                }
+                if (n) { int v = *src++; if (v) *q = (u16)((*q & 0xFF00) | (v == 1 ? col : v)); }
+            }
+        }
+        x += g->adv;
+    }
+}
+static void head_center(int y, const char *s, int col) { head(120 - head_width(s) / 2, y, s, col); }
 extern u16 ol_buf[];                            /* render.c: a whole-screen buffer, free on the 2D screens */
 #define GARAGE_KEY 0x7f000000
 static int shop_key = -1;                       /* what ol_buf holds for the shop screen (-1: nothing) */
@@ -302,6 +346,7 @@ void hud_blit(const Img *im, int x, int y) { blit_img(im, x, y); }
 void hud_blit_to(u16 *dst, const Img *im, int x, int y) { u16 *o = FBH; FBH = dst; blit_img(im, x, y); FBH = o; }   /* into a 240x160 buffer */
 void hud_rect(int x, int y, int w, int h, int c) { rect(x, y, w, h, c); }
 void hud_text(int x, int y, const char *s, int col, int scale) { text_f(x, y, s, col, scale); }
+int hud_head(int y, const char *s, int col) { if (head_width(s) > 240) return 0; head_center(y, s, col); return 1; }
 void hud_px(int x, int y, int c) { put_px(x, y, c); }
 
 
@@ -599,7 +644,7 @@ static void floor_draw(void)
     rect(0, 98, 240, 62, COL_BLACK);
     rect(0, 98, 240, 1, COL_YELLOW);
     if (h->floor_mode == 1) {
-        text_center(104, h->dj, COL_YELLOW, 2);
+        head_center(101, h->dj, COL_YELLOW);
         text_center(123, "LEFT/RIGHT CHANGE MUSIC", COL_WHITE, 1);
         text_center(135, "TAP THE D-PAD IN THE GOLD ZONE", COL_YELLOW, 1);
         text_center(148, "A DANCE    B BACK", COL_WHITE, 1);
@@ -611,13 +656,13 @@ static void floor_draw(void)
     text(170, 103, h->floor_mode == 3 ? "BEST" : "STREAK", COL_WHITE, 1);
     fmt_int(buf, h->streak); text(215, 103, buf, COL_YELLOW, 1);
     if (h->floor_mode == 3) {
-        text_center(116, h->hits >= 9 ? "CROWD LOVES IT!" : "KEEP PRACTICING", COL_YELLOW, 2);
+        head_center(113, h->hits >= 9 ? "CROWD LOVES IT!" : "KEEP PRACTICING", COL_YELLOW);
         text_center(134, h->hits >= 9 ? "ENERGY BOOST  +25 HP" : "9 HITS FOR +25 HP", COL_WHITE, 1);
         text_center(148, "LEFT/RIGHT MUSIC   A RETRY   B BACK", COL_WHITE, 1);
         text_center(103, h->dj, COL_YELLOW, 1);
         return;
     }
-    text_center(102, h->cue < 0 ? "READY" : dirs[h->cue], COL_YELLOW, 2);
+    head_center(100, h->cue < 0 ? "READY" : dirs[h->cue], COL_YELLOW);
     rect(24, 126, 192, 2, COL_WHITE);
     rect(90, 123, 61, 8, COL_YELLOW);
     int x = 24 + h->timing * 3 / 4;
@@ -696,7 +741,7 @@ static void garage_draw(void)
         FBH = keep; shop_key = GARAGE_KEY; held_car = car; held_tune = h->tune;
     }
     copy_screen(ol_buf, FBH);
-    text(7, 3, h->tuning ? "CUSTOMS" : "GARAGE", COL_WHITE, 2);
+    head(6, 1, h->tuning ? "CUSTOMS" : "GARAGE", COL_WHITE);
     text(166, 7, label, COL_YELLOW, 1);
     if (h->tuning) {
         rect(0, 106, 240, 54, COL_BLACK);
@@ -715,7 +760,7 @@ static void garage_draw(void)
         text(125, 110, "BODY", COL_WHITE, 1);
         rect(154, 111, 77, 5, 9);
         rect(154, 111, 77*h->condition/100, 5, h->condition < 35 ? COL_RED : COL_YELLOW);
-    } else text_center(53, "EMPTY BAY", COL_WHITE, 2);
+    } else head_center(51, "EMPTY BAY", COL_WHITE);
     for (int i = 0; i < GARAGE_BAYS; i++) {
         int x = 6+38*i;
         rect(x, 122, 35, 11, i == bay ? COL_YELLOW : 9);
@@ -760,7 +805,7 @@ static void city_pause(void)
     const int ink = WPAL(MAT_GLASS, 0, 0);
     rect(30, 10, 180, 140, COL_BLACK);
     rect(32, 12, 176, 24, slate);
-    const int end = 59 + text_width(g_hud.menu_title, 2);
+    const int end = 59 + head_width(g_hud.menu_title);
     for (int i = 0; i < 12; i++) {
         int x = 148 + 5*i, h = towers[i];
         if (x < end) continue;
@@ -771,7 +816,7 @@ static void city_pause(void)
     rect(32, 35, 176, 1, COL_YELLOW);
     rect(42, 17, 3, 13, COL_YELLOW);
     rect(48, 17, 3, 13, COL_YELLOW);
-    text(59, 17, g_hud.menu_title, COL_WHITE, 2);
+    head(58, 15, g_hud.menu_title, COL_WHITE);
     for (int i = 0; i < g_hud.menu_n; i++) {
         int selected = i == g_hud.menu_sel;
         int y = 40 + 11*i;
@@ -813,14 +858,14 @@ void hud_draw(u16 *fb)
             return;
         }
         blit_img(&img_logo, (240 - img_logo.w) / 2, 2);         /* the owner's logo, "New York" included */
-        int step = g_hud.menu_n > 2 ? 17 : 19;
+        const int step = 20;                     /* a letter and its tail */
         for (int i = 0; i < g_hud.menu_n; i++) {
             const Img *im = lab[g_hud.title_id[i]][i == g_hud.menu_sel];
             int y = img_logo.h + 3 + i * step;
             int left = (240 - im->w) / 2;
             if (i == g_hud.menu_sel) {
                 /* Mirrored chevrons stay clear of the logo and labels. */
-                int cy = y + im->h / 2;
+                int cy = y + 8;
                 for (int j = -4; j <= 4; j++) {
                     int dx = (j < 0 ? -j : j) + 5;
                     rect(left-dx-2, cy+j, 4, 2, COL_BLACK);
@@ -879,7 +924,7 @@ void hud_draw(u16 *fb)
         mini_draw();
         if (g_hud.menu_n) {
             shade_band(46, 122);
-            text_center(50, g_hud.menu_title, COL_YELLOW, 2);
+            head_center(48, g_hud.menu_title, COL_YELLOW);
             draw_menu(72);
             if (g_hud.menu_note) text_center(110, g_hud.menu_note, COL_WHITE, 1);
         }
@@ -943,11 +988,11 @@ void hud_draw(u16 *fb)
             }
         } else {                                 /* hold-up: the take so far */
             buf[0] = '$'; fmt_int(buf + 1, g_hud.shop_cash);
-            text_f(120 - text_width(buf, 3) / 2, 116, buf, COL_YELLOW, 3);
+            head_center(117, buf, COL_YELLOW);
         }
         if (g_hud.shop_line) text_f(120 - text_width(g_hud.shop_line, 1) / 2, 152, g_hud.shop_line, COL_WHITE, 1);
         if (g_hud.shop_note) { rect(0, 2, 240, 11, COL_BLACK); text_f(120 - text_width(g_hud.shop_note, 1) / 2, 4, g_hud.shop_note, COL_WHITE, 1); }
-        if (g_hud.shop_big) { rect(40, 40, 160, 30, COL_BLACK); text_f(120 - text_width(g_hud.shop_big, 3) / 2, 44, g_hud.shop_big, COL_YELLOW, 3); }
+        if (g_hud.shop_big) { rect(40, 40, 160, 30, COL_BLACK); head_center(47, g_hud.shop_big, COL_YELLOW); }
         return;
     }
     if (g_hud.credits) {                         /* the credits roll over the city */
@@ -961,13 +1006,13 @@ void hud_draw(u16 *fb)
     if (g_hud.map) { map_draw(); return; }
     if (g_hud.stats_n) {                         /* pause menu > STATS */
         rect(12, 0, 216, 160, COL_BLACK);
-        text_center(3, g_hud.stats_title, COL_YELLOW, 2);
-        rect(14, 19, 212, 1, COL_YELLOW);
+        rect(14, 18, 212, 1, COL_YELLOW);
         for (int i = 0; i < g_hud.stats_n; i++) {
             int y = 23 + i*9;
             if (!(i & 1)) rect(14, y-1, 212, 9, WPAL(MAT_ASPHALT, 0, 0));
             text(20, y, g_hud.stats_line[i], COL_WHITE, 1);
         }
+        head_center(1, g_hud.stats_title, COL_YELLOW);              /* last: its tail hangs over the line */
         return;
     }
     if (g_hud.menu_n) {                          /* pause menu */
@@ -1055,8 +1100,8 @@ void hud_draw(u16 *fb)
     } else if (g_hud.big_t > 0 && g_hud.big) {
         const char *t = g_hud.big; char a[16]; int k = 0;           /* "ACT ONE: THE DREAM": two lines */
         while (t[k] && t[k] != ':' && k < 15) { a[k] = t[k]; k++; }
-        if (t[k] == ':') { a[k] = 0; text_center(66, a, COL_WHITE, 1); t += k + 2; }
-        text_center(76 - (t == g_hud.big) * 12, t, g_hud.big_color ? COL_YELLOW : COL_RED, 2);
+        if (t[k] == ':') { a[k] = 0; text_center(64, a, COL_WHITE, 1); t += k + 2; }
+        head_center(74 - (t == g_hud.big) * 12, t, g_hud.big_color ? COL_YELLOW : COL_RED);
     }
 }
 

@@ -352,6 +352,10 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v3.12
+- **The big headings are in the "Price Is Right" lettering** (the real typeface, Pricedown by Ray Larabie), to match the logo: PAUSED, STATS, CONTROLS, OPTIONS, QUIT?, NEW GAME, CONTINUE, GARAGE, CUSTOMS, the title menu, the act titles, WASTED, BUSTED, MISSION PASSED and FAILED, the shops' big sums, the dance floor and the bowling and golf banners. At Game Boy size the real letters clog up, so each one was laid out by hand on the pixel grid.
+- The bowling alley's own banner no longer shows through its pause menu.
+
 ## What's new in v3.11
 
 The things a finished game has around the game itself.

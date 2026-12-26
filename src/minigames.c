@@ -22,7 +22,8 @@ void hud_px(int x, int y, int c);
 static int iabs_(int v) { return v < 0 ? -v : v; }
 static char *put_int(char *p, int v) { char t[12]; int n = 0; if (v < 0) { *p++ = '-'; v = -v; } do { t[n++] = (char)('0' + v % 10); v /= 10; } while (v); while (n) *p++ = t[--n]; *p = 0; return p; }
 static char *put_str(char *p, const char *s) { while (*s) *p++ = *s++; *p = 0; return p; }
-static void text_c(int y, const char *s, int col, int scale) { int n = 0; while (s[n]) n++; if (n * 6 * scale > 236) scale = 1; hud_text(120 - n * 3 * scale, y, s, col, scale); }
+int hud_head(int y, const char *s, int col);            /* a centred heading; 0: too wide */
+static void text_c(int y, const char *s, int col, int scale) { if (scale == 2 && hud_head(y - 3, s, col)) return; int n = 0; while (s[n]) n++; if (n * 6 * scale > 236) scale = 1; hud_text(120 - n * 3 * scale, y, s, col, scale); }
 
 EWRAM_BSS static int game_kind, result, phase_t;          /* game_kind: 1 bowling, 2 pool; result: 0 playing, 1 won, 2 lost */
 EWRAM_BSS static const char *banner; EWRAM_BSS static int banner_t;
@@ -418,7 +419,7 @@ static void bowl_draw(void)
         hud_rect(40, 141, 160, 7, COL_WHITE); hud_rect(41, 142, power * 158 / 100, 5, power > 80 ? COL_RED : COL_YELLOW);
         text_c(150, "A: THROW    B: AIM", COL_WHITE, 1);
     }
-    if (banner_t > 0 && banner) { hud_rect(0, 64, 240, 20, COL_BLACK); text_c(67, banner, COL_YELLOW, 2); }
+    if (banner_t > 0 && banner && !g_hud.menu_n) { hud_rect(0, 64, 240, 20, COL_BLACK); text_c(67, banner, COL_YELLOW, 2); }
     if (bst == B_CPU) { q = put_str(buf, cpu_name); put_str(q, " IS BOWLING..."); text_c(100, buf, COL_WHITE, 1); }
     if (bst == B_DONE && phase_t > 3 * TICKS) text_c(100, "A: CONTINUE", COL_WHITE, 1);
 }
