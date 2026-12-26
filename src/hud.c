@@ -77,7 +77,7 @@ static int text_width(const char *s, int scale)
 /* On hardware, small text goes out as 8x8 OBJ glyphs: free for the CPU. */
 EWRAM_BSS TxtObj g_txt[MAX_TXT]; int g_ntxt; EWRAM_BSS int g_icon;
 static void text_draw(int x, int y, const char *s, const char *from, int col, int scale);
-static __attribute__((noinline)) void text(int x, int y, const char *s, int col, int scale)
+FAST_CODE(2) static __attribute__((noinline)) void text(int x, int y, const char *s, int col, int scale)
 {
     if (scale > 1) { text_draw(x, y, s, s, col, scale); return; }
     const u32 at = (u32)(y & 255), tile = 592u | (col == COL_WHITE ? 2u << 12 : col == COL_YELLOW ? 3u << 12 : 4u << 12);

@@ -356,6 +356,7 @@ for fps. Rebuild without those flags for normal play.
 - **The big headings are in the "Price Is Right" lettering** (the real typeface, Pricedown by Ray Larabie), to match the logo: PAUSED, STATS, CONTROLS, OPTIONS, QUIT?, NEW GAME, CONTINUE, GARAGE, CUSTOMS, the title menu, the act titles, WASTED, BUSTED, MISSION PASSED and FAILED, the shops' big sums, the dance floor and the bowling and golf banners. At Game Boy size the real letters clog up, so each one was laid out by hand on the pixel grid.
 - **The pixel text is gone everywhere.** Menus, conversations, messages, shops, stats, the map, the minigames and the credits now use a bold, smooth, road-sign style alphabet with proper letter widths. The clock, money, ammo and speed figures were redrawn to match, and the arrows in the menus are solid.
 - A race counts down with big 3, 2, 1 figures in the heading lettering, and big titles sit in the right place when you are on foot.
+- The credits no longer list the car model artists by user name. Their credit is in `art/fleet/CREDITS.md` and `art/borough/CREDITS.md`.
 - The bowling alley's own banner no longer shows through its pause menu.
 
 ## What's new in v3.11
