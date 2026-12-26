@@ -54,9 +54,11 @@ See the top of `tools/make_story.py` for the format. A job is an intro, steps, s
 - **Cutscenes:** in-engine, letterboxed. Portraits stay off unless the owner supplies art.
 
 ## Systems
-- **Title screen:** a "GTA" wordmark with NEW GAME / CONTINUE.
-- **Pause menu (START):** resume, save, radio, quit to title.
-- **Saving:** battery SRAM, plus an autosave after every job. Two copies take turns, so a save cut short never loses the one before. You can't save during a job or while wanted. Loading puts you back in the car you saved in, or on foot with no car.
+- **Title screen:** the owner's logo with NEW GAME, CONTINUE and MINIGAMES.
+- **Pause menu (START):** resume, map, save, garage, stats, controls, options, quit to title.
+- **Roman's letters (v3.11):** the 50 letters he wrote home and never sent, hidden in all eight districts; his lines are in `src/letters.h`.
+- **The ending (v3.11):** after the last chapter the credits roll over the city, then your stats.
+- **Saving:** three games on battery SRAM, plus an autosave after every job. Two copies take turns, so a save cut short never loses the one before. You can't save during a job or while wanted. Loading puts you back in the car you saved in, or on foot with no car.
 - **A crash alone never kills the player**, but a car that blows up with you inside does (WASTED). A burning car gives you at least 4 s and you can bail out at any speed.
 - **Car damage, from 0 to 1000:** smokes from 650, burns from 880 and then explodes. Gunfire, rams and blasts all count.
 - **Repairs, parts and the garage:** at any workshop or safehouse; the pause menu's garage is for looking only.
