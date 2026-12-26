@@ -551,7 +551,8 @@ static void map_draw(void)
     for (int i = 0; i < g_hud.map_n; i++) {                  /* jobs on top */
         int x, y; map_to_screen(g_hud.map_x[i], g_hud.map_y[i], &x, &y);
         int t = g_hud.map_t[i];
-        if (t < 10) map_mark(x, y, 2, blink ? (t == 5 ? map_icol[2] : COL_YELLOW) : t == 5 ? COL_WHITE : COL_RED);
+        if (t == 6) map_mark(x, y, 1, COL_WHITE);                 /* one of Roman's letters */
+        else if (t < 10) map_mark(x, y, 2, blink ? (t == 5 ? map_icol[2] : COL_YELLOW) : t == 5 ? COL_WHITE : COL_RED);
     }
     if (!same) {
         map_arrow(ax, ay, g_hud.pang);
@@ -755,8 +756,10 @@ static void city_pause(void)
     const int ink = WPAL(MAT_GLASS, 0, 0);
     rect(30, 10, 180, 140, COL_BLACK);
     rect(32, 12, 176, 24, slate);
+    const int end = 59 + text_width(g_hud.menu_title, 2);
     for (int i = 0; i < 12; i++) {
         int x = 148 + 5*i, h = towers[i];
+        if (x < end) continue;
         rect(x, 35-h, 5, h, COL_BLACK);
         rect(x, 35-h, 1, h, ink);
         if (h >= 10) rect(x+2, 32-h, 1, 3, COL_BLACK);
@@ -795,6 +798,7 @@ void hud_draw(u16 *fb)
     if (g_hud.title) {                           /* title screen: pre-drawn artwork */
         static const Img *const lab[7][2] = { { &img_new, &img_new_s }, { &img_cont, &img_cont_s }, { &img_mini, &img_mini_s },
             { &img_bowl, &img_bowl_s }, { &img_pool, &img_pool_s }, { &img_golf, &img_golf_s }, { &img_back, &img_back_s } };
+        if (g_hud.title == 3) { city_pause(); return; }      /* the three saved games */
         if (g_hud.title == 2) {                  /* the minigames list: a heading instead of the logo */
             shade_band(14, 150);
             blit_img(&img_mtitle, (240 - img_mtitle.w) / 2, 22);
@@ -942,10 +946,18 @@ void hud_draw(u16 *fb)
         if (g_hud.shop_big) { rect(40, 40, 160, 30, COL_BLACK); text_f(120 - text_width(g_hud.shop_big, 3) / 2, 44, g_hud.shop_big, COL_YELLOW, 3); }
         return;
     }
+    if (g_hud.credits) {                         /* the credits roll over the city */
+        int y = 161 - g_hud.credits;
+        for (int i = 0; i < g_hud.credit_n && y < 156; i++, y += 11) {
+            const char *l = g_hud.credit_l[i];
+            if (y >= 2 && *l) text_center(y, l + (*l == '*'), *l == '*' ? COL_YELLOW : COL_WHITE, 1);
+        }
+        return;
+    }
     if (g_hud.map) { map_draw(); return; }
     if (g_hud.stats_n) {                         /* pause menu > STATS */
         rect(12, 0, 216, 160, COL_BLACK);
-        text_center(3, "STATS", COL_YELLOW, 2);
+        text_center(3, g_hud.stats_title, COL_YELLOW, 2);
         rect(14, 19, 212, 1, COL_YELLOW);
         for (int i = 0; i < g_hud.stats_n; i++) {
             int y = 23 + i*9;
@@ -1113,6 +1125,7 @@ static __attribute__((noinline)) void radar_icons(u32 *t, int c, int s, int px0,
             {0x1011101, 0x0100010}, /* o#ooo#o */
             {0x1011101, 0x0100010}, /* o#ooo#o */
         };
+        static const IconRow mail[5] = { {0x1111111, 0}, {0x1011101, 0x0100010}, {0x1101011, 0x0010100}, {0x1110111, 0x0001000}, {0x1111111, 0} };
         static const IconRow own[3][5] = {       /* a house, a spanner, a shirt */
             { {0x0001000, 0}, {0x0011100, 0}, {0x0111110, 0}, {0x0110110, 0x0001000}, {0x0110110, 0x0001000} },
             { {0x0100010, 0}, {0x0110110, 0}, {0x0011100, 0}, {0x0001000, 0}, {0x0001000, 0} },
@@ -1122,13 +1135,13 @@ static __attribute__((noinline)) void radar_icons(u32 *t, int c, int s, int px0,
             int f = (dx * c + dy * s) >> 14, rr = (dx * s - dy * c) >> 14;
             int x = rr / SCALE, y = -f / SCALE;
             if (x * x + y * y > (R - 5) * (R - 5)) continue;
-            int health = g_hud.pk_t[i] == 2, shop = g_hud.pk_t[i] >= 10;
+            int health = g_hud.pk_t[i] == 2, letter = g_hud.pk_t[i] == 6, shop = g_hud.pk_t[i] >= 10;
             /* shops: a storefront with an awning, coloured by type (gun red, store green, pawn yellow, cars white) */
             static const u8 shop_col[11] = { 14, 7, 6, 5, 8, 9, 15, 4, 4, 8, 9 };   /* = the pause map colours */
             const int type = (g_hud.pk_t[i] - 10) & 31;
-            const IconRow *ic = !shop ? health ? aid : gun : type >= 8 ? own[type - 8] : store;
-            u32 bg = shop ? type == 8 && g_hud.pk_t[i] >= 42 ? 7 : shop_col[type] : 4;   /* your own homes are green */
-            u32 fg = shop ? 1 : health ? 14 : g_hud.pk_t[i] == 5 ? 8 : 13;
+            const IconRow *ic = !shop ? letter ? mail : health ? aid : gun : type >= 8 ? own[type - 8] : store;
+            u32 bg = shop ? type == 8 && g_hud.pk_t[i] >= 42 ? 7 : shop_col[type] : letter ? 5 : 4;   /* your own homes are green */
+            u32 fg = shop ? 1 : health || letter ? 14 : g_hud.pk_t[i] == 5 ? 8 : 13;
             for (int j = 0; j < 5; j++) {
                 u32 mask = (ic[j].bg | ic[j].fg) * 15;
                 radar_strip(t, 29+x, 30+y+j, mask, ic[j].bg*bg | ic[j].fg*fg);

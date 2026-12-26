@@ -283,6 +283,23 @@ __attribute__((section(".romcode"))) void palette_tod(volatile u16 *out, const u
     }
 }
 
+/* v3.11: rain makes the light flat and grey and closes the sky; the credits dim the city behind the letters. */
+__attribute__((section(".romcode"))) void palette_mood(volatile u16 *out, int rain, int dim)
+{
+    u8 sky[256 / 8]; for (int i = 0; i < 32; i++) sky[i] = 0;
+    for (int i = 0; i < 16; i++) sky[sky_slots[i] >> 3] |= (u8)(1 << (sky_slots[i] & 7));
+    for (int i = 0; i < 252; i++) {
+        u32 c = out[i]; int r = c & 31, g = c >> 5 & 31, b = c >> 10 & 31;
+        if (rain) {
+            int l = (r * 5 + g * 9 + b * 2) >> 4, grey = i >= 250 || (sky[i >> 3] >> (i & 7) & 1) ? rain * 14 : rain * 6, k = 256 - rain * 2;
+            r = ((r * 256 + (l - r) * grey) * k + 0x8000) >> 16; g = ((g * 256 + (l - g) * grey) * k + 0x8000) >> 16; b = ((b * 256 + (l + 1 - b) * grey) * k + 0x8000) >> 16;
+        }
+        if (b > 31) b = 31;
+        if (dim) { r = r * 9 >> 4; g = g * 9 >> 4; b = b * 10 >> 4; }
+        out[i] = (u16)(r | g << 5 | b << 10);
+    }
+}
+
 #ifdef NEWMAP
 #include "newmap.h"
 /* new map: in the water or off the map, push toward the nearest dry ground (searched on 16 rays) */

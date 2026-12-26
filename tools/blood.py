@@ -5,6 +5,7 @@ Replaces pictures in the finished sprite set, in the existing palette (nothing e
   BLOOD_SPLAT  3 heights of the eye: splatter with a ragged middle, fingers and spots (was FX_SIREN and the old drop)
   BLOOD_DROP   one flying drop (was the unused FX_MARKER)
   BLOOD_BURST  3 steps of the burst at a hit (was the unused PROP_BENCH)
+  FX_LETTER    a hidden letter: an airmail envelope (v3.11)
 Run by build.sh after street_props.py, on build/assets.bin; running it again gives the same pictures.
   python3 tools/blood.py build/base/assets.c build/base/assets.h build/assets.bin [preview.png]
 """
@@ -112,6 +113,23 @@ def burst(step):
     return picture(shape, -1.45, 1.45, -1.45, 1.45, s, level=(1, 5), solid=0.36), s
 
 
+def letter():
+    """FX_LETTER (v3.11), one of Roman's unsent letters: an airmail envelope, in its own colours (r, g, b), None = clear"""
+    W, G, R, B, D = (247, 247, 247), (206, 206, 214), (214, 33, 41), (41, 74, 156), (107, 107, 123)
+    w, h = 22, 15
+    a = [[W] * w for _ in range(h)]
+    for y in range(h):
+        for x in range(w):
+            if x in (0, w - 1) or y in (0, h - 1): a[y][x] = (R, R, W, B, B, W)[(x + y) % 6]
+            elif y == h - 2: a[y][x] = G
+    for x in range(15, 20):
+        for y in range(2, 7): a[y][x] = D if x in (15, 19) or y in (2, 6) else R           # the stamp
+    for y, n in ((8, 9), (10, 11)):
+        for x in range(5, 5 + n): a[y][x] = D                                                # the address
+    for x in range(2, 7): a[3][x] = G
+    return a, -w // 2, -h
+
+
 def pictures():
     out = {}
     for e, (deg, s) in enumerate(EYES):
@@ -144,6 +162,10 @@ if __name__ == '__main__':
         h, w = a.shape; assert w < 256 and h < 256 and ox >= -128 and oy >= -128
         table[at[name] + k] = (w, h, ox, oy, int(round(s * 16 * 256)), len(blob))
         blob += np.array(ramp, np.uint8)[a].T.tobytes()
+    a, ox, oy = letter(); at['FX_LETTER'] = pools + 17                      # the last spare number after FX_MARKER
+    while len(blob) & 3: blob.append(0)
+    table[at['FX_LETTER']] = (len(a[0]), len(a), ox, oy, int(round(0.034 * 16 * 256)), len(blob))
+    blob += np.array([[1 + int(((rgb - np.array(c)) ** 2).sum(1).argmin()) for c in row] for row in a], np.uint8).T.tobytes()
     open(bfile, 'wb').write(blob)
     lines = body.split('{', 1)[0]
     open(cfile, 'w').write(head + 'spr_frames' + lines + '{\n' + '\n'.join('  {%d,%d,%d,%d,%d,%d},' % t for t in table) + '\n};' + tail)

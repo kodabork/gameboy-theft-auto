@@ -3181,7 +3181,15 @@ static int gstate = 0;                        /* GS_* */
 #endif
 EWRAM_BSS static struct { u8 homes, fits, outfit, last_home, biz[12]; } life;
 EWRAM_BSS static u8 prog[8];               /* jobs done in the main story (0) and each side story */
+/* Options (v3.11): for all games, kept beside them in save memory. */
+EWRAM_BSS static struct { u32 magic; u8 music, sfx, tips, rain, slot, pad[3]; u32 sum; } opt;
+#define NLETTERS NM_N_LETTERS
+EWRAM_BSS static struct { u8 letters[8]; u32 tips; u32 sum; } extra;      /* saved behind the game: Roman's letters found, tips given */
+static int letters_found(void) { int n = 0; for (int i = 0; i < NLETTERS; i++) n += extra.letters[i >> 3] >> (i & 7) & 1; return n; }
+EWRAM_BSS static int credits_t, credits_due, credit_min;
+EWRAM_BSS static u8 scene_track, slot_used;
 static int save_read(void);
+static void opt_read(void), slots_look(void);
 static void save_write(void);
 static void garage_visit(void);
 static void job_start(int id);
@@ -3702,6 +3710,11 @@ static void cutscene(const Page *pg, int n, int then, int model)
     }
     int face = iatan2(ey - ay, ex - ax);
     a->active = 1; a->down = 0; a->hp = 100; a->cd = 0; a->type = P_CIV; a->model = (u16)model; a->state = S_IDLE;
+    scene_track = TRACK_WARM;                    /* what plays under it: darker when one of these is in the room */
+    for (int i = 0; i < n; i++) {
+        static const char *const dark[6] = { "MORAN", "TESTA", "BELLOSI", "LEV", "MERCER", "KANE" };
+        for (int k = 0; k < 6; k++) { const char *p = pg[i].who, *q = dark[k]; while (p && *p && *p == *q) p++, q++; if (p && !*p && !*q) scene_track = TRACK_DARK; }
+    }
     a->x = Q8(ax); a->y = Q8(ay); a->head = Q8(face); a->speed = Q8(M(1.4)); a->run = 0; a->aim = 0; a->phase = 0;
     a->bx = (u8)clampi(ax >> 10, 0, NB - 1); a->by = (u8)clampi(ay >> 10, 0, NB - 1);
     a->corner = (u8)(rnd() & 3); a->cw = (u8)(rnd() & 1);
@@ -3885,7 +3898,7 @@ static void reward(int money, const char *text)
 {
     story_clear();
     pl.money += money; st.earned += money;
-    g_snd.sfx |= SFX_PASS;
+    if (g_snd.music_vol) g_snd.jingle = 1; else g_snd.sfx |= SFX_PASS;
     big(text, 1, 4); g_hud.big_img = 3;
     time_left = -1; g_hud.race_total = 0;
     mstate = 0; phase = 0; kerb_away = 0; job_hold = 1;
@@ -4535,7 +4548,7 @@ static void story_after(void)
 {
     /* the title of an act when it begins */
     for (unsigned i = 0; i < sizeof acts / sizeof acts[0]; i++) if (prog[0] == acts[i].at) act_due = acts[i].title;
-    if (prog[0] == NMAIN) act_due = "THE END";
+    if (prog[0] == NMAIN) { act_due = "THE END"; credits_due = 1; }
 }
 
 /* ------------------------------------------------------------ respawn */
@@ -4822,7 +4835,7 @@ static void spawn_props(void)
 
 void game_init(void)
 {
-    has_save = save_read() != 0;
+    opt_read(); slots_look();
     gstate = GS_TITLE; menu_sel = has_save ? 1 : 0;
     world_generate();
     for (int i = 0; i < MAX_CARS; i++) cars[i].active = 0;
@@ -4884,7 +4897,7 @@ void game_init(void)
 #endif
 #define SAVE_SLOT 1024                         /* SRAM bytes a copy */
 #ifdef HOST
-static u8 sram_sim[2 * SAVE_SLOT];
+static u8 sram_sim[8 * SAVE_SLOT];
 #define SRAM_B(i) sram_sim[i]
 #else
 #define SRAM_B(i) (((volatile u8 *)0x0E000000)[i])
@@ -4988,10 +5001,34 @@ static u32 save_sum(const SaveData *d)
     for (unsigned i = 0; i < sizeof *d - 4; i++) h = (h ^ b[i]) * 16777619u;
     return h;
 }
+/* Three games of two copies each, then the options (v3.11). */
+#define NSLOTS 3
+#define OPT_AT (2 * NSLOTS * SAVE_SLOT)
+#define OPT_MAGIC 0x31504f47u
+static u32 bytes_sum(const void *p, int n) { const u8 *b = p; u32 h = 2166136261u; while (n--) h = (h ^ *b++) * 16777619u; return h; }
+static void opt_write(void)
+{
+    opt.magic = OPT_MAGIC; opt.sum = bytes_sum(&opt, (int)sizeof opt - 4);
+    const u8 *b = (const u8 *)&opt;
+    for (unsigned i = 0; i < sizeof opt; i++) SRAM_B(OPT_AT + i) = b[i];
+}
+static void opt_apply(void) { g_snd.music_vol = opt.music; g_snd.sfx_vol = opt.sfx; }
+static void opt_read(void)
+{
+    u8 *b = (u8 *)&opt;
+    for (unsigned i = 0; i < sizeof opt; i++) b[i] = SRAM_B(OPT_AT + i);
+    if (opt.magic != OPT_MAGIC || opt.sum != bytes_sum(&opt, (int)sizeof opt - 4) || opt.music > 4 || opt.sfx > 2 || opt.slot >= NSLOTS) {
+        for (unsigned i = 0; i < sizeof opt; i++) b[i] = 0;
+        opt.music = 4; opt.sfx = 2; opt.tips = opt.rain = 1;
+    }
+    opt_apply();
+}
+_Static_assert(sizeof(SaveData) + sizeof extra <= SAVE_SLOT, "save size");
 static int save_slot(int k)                      /* read copy k into disk; 1 = it is whole */
 {
     u8 *b = (u8 *)&disk;
-    for (unsigned i = 0; i < sizeof disk; i++) b[i] = SRAM_B(k * SAVE_SLOT + i);
+    const int at = (opt.slot * 2 + k) * SAVE_SLOT;
+    for (unsigned i = 0; i < sizeof disk; i++) b[i] = SRAM_B(at + i);
     return disk.magic == SAVE_MAGIC && disk.sum == save_sum(&disk);
 }
 static int save_read(void)                       /* the newest whole copy into disk: 1 + its slot, 0 = no save */
@@ -4999,6 +5036,12 @@ static int save_read(void)                       /* the newest whole copy into d
     u32 s0 = save_slot(0) ? disk.seq : 0;
     if (save_slot(1) && disk.seq > s0) return 2;
     return s0 ? save_slot(0) : 0;
+}
+static void extra_read(int k)                     /* what is saved behind copy k (nothing in a game from before v3.11) */
+{
+    const int at = (opt.slot * 2 + k) * SAVE_SLOT + (int)sizeof disk; u8 *b = (u8 *)&extra;
+    for (unsigned i = 0; i < sizeof extra; i++) b[i] = SRAM_B(at + i);
+    if (extra.sum != bytes_sum(&extra, (int)sizeof extra - 4)) for (unsigned i = 0; i < sizeof extra; i++) b[i] = 0;
 }
 static void save_write(void)
 {
@@ -5022,12 +5065,50 @@ static void save_write(void)
     d->life = life; d->garage = garage; d->setups = setups; d->st = st; d->cst = cst;
     d->sum = save_sum(d);
     const u8 *b = (const u8 *)d;
-    for (unsigned i = 0; i < sizeof *d; i++) SRAM_B(to * SAVE_SLOT + i) = b[i];
+    const int at = (opt.slot * 2 + to) * SAVE_SLOT;
+    extra.sum = bytes_sum(&extra, (int)sizeof extra - 4);
+    { const u8 *e = (const u8 *)&extra; for (unsigned i = 0; i < sizeof extra; i++) SRAM_B(at + (int)sizeof *d + i) = e[i]; }
+    for (unsigned i = 0; i < sizeof *d; i++) SRAM_B(at + i) = b[i];
+    slot_used |= (u8)(1 << opt.slot);
 }
 
 /* ------------------------------------------------------------ title / pause / dialog */
+/* Per cent of the game done: the story 50, side jobs 20, letters 15, homes, ten businesses and a win at each of the
+   two tables 5 each */
+static int complete(const u8 *prg, int letters, int homes, const u8 *biz, int wins)
+{
+    int side = 0, all = 0, h = 0, b = 0;
+    for (int c = 1; c < NCHAINS; c++) { side += prg[c]; all += chains[c].n; }
+    for (int i = 0; i < 8; i++) h += homes >> i & 1;
+    for (int i = 0; i < 96; i++) b += biz[i >> 3] >> (i & 7) & 1;
+    if (b > 10) b = 10;
+    return (500 * prg[0] / NMAIN + 200 * side / all + 150 * letters / NLETTERS + 50 * h / 8 + 5 * b + 25 * wins) / 10;
+}
+static int wins_of(const Stats *s) { return (s->pool_wins > 0) + (s->bowl_wins > 0); }
+/* the menu of saved games: a line for each, and a note about the one you are on */
+EWRAM_BSS static char slot_line[NSLOTS][28], slot_note[NSLOTS][36];
+static char *str_to(char *q, const char *a) { while (*a) *q++ = *a++; *q = 0; return q; }
+static void slots_look(void)
+{
+    const u8 now = opt.slot;
+    slot_used = 0;
+    for (int s = 0; s < NSLOTS; s++) {
+        opt.slot = (u8)s;
+        char *q = str_to(slot_line[s], "GAME "); *q++ = (char)('1' + s); q = str_to(q, "  ");
+        int k = save_read();
+        if (!k) { str_to(q, "EMPTY"); str_to(slot_note[s], "NOTHING SAVED HERE"); continue; }
+        slot_used |= (u8)(1 << s); extra_read(k - 1);
+        if (disk.prog[0] >= NMAIN) str_to(q, "STORY DONE");
+        else { q = str_to(q, "CHAPTER "); q = num_str(q, disk.prog[0] + 1); *q = 0; }
+        q = num_str(slot_note[s], complete(disk.prog, letters_found(), disk.life.homes, disk.life.biz, wins_of(&disk.st))); q = str_to(q, "%   ");
+        q = num_str(q, disk.st.play_s / 3600); q = str_to(q, "H "); q = num_str(q, disk.st.play_s / 60 % 60); q = str_to(q, "M   $"); q = num_str(q, disk.money); *q = 0;
+    }
+    opt.slot = now; has_save = slot_used != 0;
+}
 static void new_game_state(void)
 {
+    { u8 *z = (u8 *)&extra; for (unsigned i = 0; i < sizeof extra; i++) z[i] = 0; }
+    credits_t = credits_due = 0; g_hud.credits = 0;
     for (int i = 0; i < MAX_STAINS; i++) stains[i].kind = 0;
     for (int i = 0; i < GARAGE_BAYS; i++) garage.bay[i] = setups.bay[i] = 0;
     setups.driven = g_hud.tuning = 0;
@@ -5076,7 +5157,9 @@ static void new_game_state(void)
 static void load_game(void)                        /* the record in disk (save_read) */
 {
     const SaveData *d = &disk;
+    int k = save_read() - 1;
     new_game_state();
+    if (k >= 0) extra_read(k);
     pl.money = d->money; pl.hp = d->hp > 0 ? d->hp : 100;
     pl.owned = d->owned; pl.weapon = d->weapon;
     for (int i = 0; i < 6; i++) pl.ammo[i] = d->ammo[i];
@@ -5109,10 +5192,11 @@ static void load_game(void)                        /* the record in disk (save_r
 static int stats_page, map_page;
 static void stats_show(void)                       /* fills g_hud.stats_line[] for the STATS page */
 {
-    EWRAM_BSS static char lines[16][32];
+    EWRAM_BSS static char lines[16][40];
     int n = 0;
     #define LINE(label) do { char *q_ = lines[n]; const char *a_ = label; while (*a_) *q_++ = *a_++; while (q_ - lines[n] < 22) *q_++ = ' '; cur = q_; } while (0)
     char *cur;
+    LINE("GAME COMPLETE"); cur = num_str(cur, complete(prog, letters_found(), life.homes, life.biz, wins_of(&st))); *cur++ = '%'; *cur = 0; n++;
     LINE("TIME PLAYED"); cur = num_str(cur, st.play_s / 3600); *cur++ = 'H'; *cur++ = ' '; cur = num_str(cur, st.play_s / 60 % 60); *cur++ = 'M'; *cur = 0; n++;
     LINE("STORY / SIDE JOBS"); cur = num_str(cur, prog[0]); *cur++ = '/'; cur = num_str(cur, NMAIN); *cur++ = ' '; cur = num_str(cur, side_done()); *cur++ = '/'; num_str(cur, side_total()); n++;
     { int homes = 0, biz = 0; for (int i = 0; i < 8; i++) homes += life.homes >> i & 1; for (int i = 0; i < nshops; i++) biz += biz_owned(i);
@@ -5120,8 +5204,7 @@ static void stats_show(void)                       /* fills g_hud.stats_line[] f
     LINE("INCOME EVERY 4 MIN"); *cur++ = '$'; num_str(cur, biz_income()); n++;
     LINE("DRIVEN / WALKED KM"); cur = num_str(cur, st.car_m / 1000); *cur++ = '.'; cur = num_str(cur, st.car_m / 100 % 10); *cur++ = ' '; *cur++ = '/'; *cur++ = ' ';
     cur = num_str(cur, st.foot_m / 1000); *cur++ = '.'; cur = num_str(cur, st.foot_m / 100 % 10); *cur = 0; n++;
-    LINE("PEOPLE KILLED"); num_str(cur, st.kills); n++;
-    LINE("COPS KILLED"); num_str(cur, st.cops); n++;
+    LINE("PEOPLE / COPS KILLED"); cur = num_str(cur, st.kills); *cur++ = ' '; *cur++ = '/'; *cur++ = ' '; num_str(cur, st.cops); n++;
     LINE("VIGILANTE TAKEDOWNS"); num_str(cur, st.vigil); n++;
     LINE("CARS DESTROYED"); num_str(cur, st.cars); n++;
     LINE("HIGHEST WANTED"); num_str(cur, st.max_wanted); n++;
@@ -5129,10 +5212,21 @@ static void stats_show(void)                       /* fills g_hud.stats_line[] f
     LINE("STORES ROBBED"); cur = num_str(cur, st.robs); *cur++ = ' '; *cur++ = '$'; num_str(cur, st.robbed); n++;
     LINE("POOL / BOWLING WINS"); cur = num_str(cur, st.pool_wins); *cur++ = ' '; *cur++ = '/'; *cur++ = ' '; num_str(cur, st.bowl_wins); n++;
     LINE("CLUB TIPS / DANCES"); *cur++ = '$'; cur = num_str(cur, cst.tips); *cur++ = ' '; *cur++ = '/'; *cur++ = ' '; num_str(cur, cst.dances); n++;
-    LINE("CASH"); *cur++ = '$'; num_str(cur, pl.money < 0 ? 0 : pl.money); n++;
+    LINE("LETTERS FOUND"); cur = num_str(cur, letters_found()); *cur++ = '/'; num_str(cur, NLETTERS); n++;
     #undef LINE
     for (int i = 0; i < n; i++) g_hud.stats_line[i] = lines[i];
-    g_hud.stats_n = n;
+    g_hud.stats_n = n; g_hud.stats_title = "STATS";
+}
+static void controls_show(void)
+{
+    static const char *const l[] = {
+        "IN A CAR", "  A  GAS         B  BRAKE, BACK", "  A + R          HANDBRAKE", "  L              NITRO", "  R              GET OUT",
+        "  UP, DOWN       RADIO", "  SELECT         HORN",
+        "ON FOOT", "  UP, DOWN       WALK", "  B + UP         RUN", "  A              PUNCH, FIRE", "  L              NEXT WEAPON", "  R              GET IN A CAR",
+        "START            MENU, MAP, SAVE" };
+    int n = 0;
+    for (; n < (int)(sizeof l / sizeof l[0]); n++) g_hud.stats_line[n] = l[n];
+    g_hud.stats_n = n; g_hud.stats_title = "CONTROLS";
 }
 /* Look for an unobstructed space on the nearest street. Nothing changes
    until we have both a free vehicle slot and a safe position. */
@@ -5245,7 +5339,7 @@ static void garage_menu(u16 keys, u16 pressed, int dt)
         pressed = 0;
     }
     if (pressed & KEY_B) {
-        h->garage_open = 0; menu_sel = 5;
+        h->garage_open = 0; menu_sel = 3;
         if (!h->garage_locked) { h->menu_n = 0; gstate = GS_PLAY; kerb_away = 0; }   /* opened at a door: back to the street */
         h->garage_locked = 0;
         return;
@@ -5284,7 +5378,7 @@ static void garage_menu(u16 keys, u16 pressed, int dt)
 
 static void garage_visit(void)                   /* at a safehouse or workshop: the garage you can use */
 {
-    gstate = GS_PAUSE; menu_sel = 5; stats_page = map_page = 0;
+    gstate = GS_PAUSE; menu_sel = 3; stats_page = map_page = 0;
     g_hud.garage_open = 1; g_hud.garage_locked = 0; g_hud.angle = 384;
     g_hud.menu_note = garage_block();
     garage_menu(0, 0, 0);
@@ -5303,6 +5397,88 @@ static void hud_basics(void)
     g_hud.car_hp = pl.in_car >= 0 ? 100 - cars[pl.in_car].dmg / 10 : -1;
     g_hud.timer_s = time_left >= 0 ? (time_left + TICKS - 1) / TICKS : -1;
     g_hud.pressure = story_pressure();
+}
+
+static void game_new(void)
+{
+    opt_write();
+    new_game_state(); cutscene(st_intro, NPAGES(st_intro), 0, PED_BOHDAN); act_due = acts[0].title;
+}
+static void game_continue(void)
+{
+    if (!save_read()) return;
+    opt_write();
+    load_game(); gstate = GS_PLAY; int id = chain_job(0); msg("GAME LOADED", id >= 0 ? mission_name(id) : "FREE ROAM", 3);
+}
+/* title_sub 2: which game to start over, 3: which to go on with, 4 + slot: sure? */
+static void slots_menu(u16 pressed)
+{
+    int n = NSLOTS + 1, ok = pressed & (KEY_A | KEY_START), back = pressed & KEY_B;
+    g_hud.title = 3;
+    if (title_sub >= 4) {
+        n = 2; g_hud.menu_title = "REPLACE?";
+        g_hud.menu_item[0] = "NO, KEEP IT"; g_hud.menu_item[1] = "YES, START OVER";
+        g_hud.menu_note = slot_note[title_sub - 4];
+    } else {
+        g_hud.menu_title = title_sub == 2 ? "NEW GAME" : "CONTINUE";
+        for (int i = 0; i < NSLOTS; i++) g_hud.menu_item[i] = slot_line[i];
+        g_hud.menu_item[NSLOTS] = "BACK";
+    }
+    g_hud.menu_n = n;
+    if ((pressed & KEY_UP) && menu_sel > 0) { menu_sel--; g_snd.step = 1; }
+    if ((pressed & KEY_DOWN) && menu_sel < n - 1) { menu_sel++; g_snd.step = 1; }
+    if (title_sub < 4) g_hud.menu_note = menu_sel < NSLOTS ? slot_note[menu_sel] : 0;
+    g_hud.menu_sel = menu_sel;
+    if (!ok && !back) return;
+    g_snd.door = 1;
+    if (title_sub >= 4) {
+        int s = title_sub - 4;
+        if (back || menu_sel == 0) { title_sub = 2; menu_sel = s; } else { title_sub = 0; opt.slot = (u8)s; game_new(); }
+    } else if (back || menu_sel == NSLOTS) { menu_sel = title_sub == 3; title_sub = 0; }
+    else if (title_sub == 3) { if (slot_used >> menu_sel & 1) { title_sub = 0; opt.slot = (u8)menu_sel; game_continue(); } }
+    else if (slot_used >> menu_sel & 1) { title_sub = 4 + menu_sel; menu_sel = 0; }
+    else { title_sub = 0; opt.slot = (u8)menu_sel; game_new(); }
+}
+static char *bar5(char *q, int v, int most)           /* a level: < 3 > */
+{
+    if (!v) return str_to(q, "< OFF >");
+    if (v == most) return str_to(q, "< FULL >");
+    *q++ = '<'; *q++ = ' '; q = num_str(q, v); return str_to(q, " >");
+}
+EWRAM_BSS static int pause_sub;                                  /* 1 controls, 2 options, 3 quit? */
+static void options_menu(u16 pressed)
+{
+    EWRAM_BSS static char b[4][28];
+    static const char *const views[VIEW_COUNT] = { "< CLOSE >", "< MEDIUM >", "< FAR >" };
+    const int change = pressed & (KEY_RIGHT | KEY_A) ? 1 : pressed & KEY_LEFT ? -1 : 0;
+    if ((pressed & KEY_UP) && menu_sel > 0) { menu_sel--; g_snd.step = 1; }
+    if ((pressed & KEY_DOWN) && menu_sel < 7) { menu_sel++; g_snd.step = 1; }
+    if (change) {
+        g_snd.step = 1;
+        switch (menu_sel) {
+        case 0: radio_step(change); g_hud.radio_t = 0; break;
+        case 1: opt.music = (u8)((opt.music + 5 + change) % 5); break;
+        case 2: opt.sfx = (u8)((opt.sfx + 3 + change) % 3); break;
+        case 3: drive_view = (drive_view + VIEW_COUNT + change) % VIEW_COUNT; break;
+        case 4: foot_view = (foot_view + VIEW_COUNT + change) % VIEW_COUNT; break;
+        case 5: opt.tips ^= 1; break;
+        case 6: opt.rain ^= 1; break;
+        }
+        opt_apply();
+    }
+    str_to(str_to(b[0], "RADIO: "), g_snd.radio_on ? station_name[g_snd.station] : "OFF");
+    bar5(str_to(b[1], "MUSIC    "), opt.music, 4);
+    str_to(str_to(b[2], "EFFECTS  "), opt.sfx == 2 ? "< FULL >" : opt.sfx ? "< HALF >" : "< OFF >");
+    str_to(str_to(b[3], "CAR CAMERA   "), views[drive_view]);
+    EWRAM_BSS static char c[3][28];
+    str_to(str_to(c[0], "FOOT CAMERA  "), views[foot_view]);
+    str_to(str_to(c[1], "TIPS         "), opt.tips ? "< ON >" : "< OFF >");
+    str_to(str_to(c[2], "RAIN         "), opt.rain ? "< ON >" : "< OFF >");
+    for (int i = 0; i < 4; i++) g_hud.menu_item[i] = b[i];
+    g_hud.menu_item[4] = c[0]; g_hud.menu_item[5] = c[1]; g_hud.menu_item[6] = c[2]; g_hud.menu_item[7] = "BACK";
+    g_hud.menu_n = 8; g_hud.menu_title = "OPTIONS"; g_hud.menu_sel = menu_sel;
+    g_hud.menu_note = "LEFT, RIGHT: CHANGE  B: BACK";
+    if ((pressed & (KEY_B | KEY_START)) || ((pressed & KEY_A) && menu_sel == 7)) { opt_write(); pause_sub = 0; menu_sel = 6; menu_note = 0; g_snd.door = 1; }
 }
 
 static __attribute__((noinline)) void meta_update(u16 keys, u16 pressed, int dt)
@@ -5377,6 +5553,7 @@ static __attribute__((noinline)) void meta_update(u16 keys, u16 pressed, int dt)
         g_hud.title = 1;
         /* main menu: NEW GAME, CONTINUE (with a save), MINIGAMES; the minigames list: bowling, pool, golf, back */
         u8 ids[4]; int n = 0;
+        if (title_sub >= 2) { slots_menu(pressed); return; }
         if (title_sub) { ids[0] = 3; ids[1] = 4; ids[2] = 5; ids[3] = 6; n = 4; }
         else { ids[n++] = 0; if (has_save) ids[n++] = 1; ids[n++] = 2; }
         for (int i = 0; i < n; i++) { g_hud.title_id[i] = ids[i]; g_hud.menu_item[i] = ""; }
@@ -5391,8 +5568,12 @@ static __attribute__((noinline)) void meta_update(u16 keys, u16 pressed, int dt)
             g_snd.door = 1;
             int id = ids[menu_sel];
             if (id == 1) {
-                if (save_read()) { load_game(); gstate = GS_PLAY; int id = chain_job(0); msg("GAME LOADED", id >= 0 ? mission_name(id) : "FREE ROAM", 3); }
-            } else if (id == 0) { new_game_state(); cutscene(st_intro, NPAGES(st_intro), 0, PED_BOHDAN); act_due = acts[0].title; }
+                int one = slot_used == 1 ? 0 : slot_used == 2 ? 1 : slot_used == 4 ? 2 : -1;
+                if (one >= 0) { opt.slot = (u8)one; game_continue(); } else { title_sub = 3; menu_sel = opt.slot; }
+            } else if (id == 0) {
+                if (!slot_used) { opt.slot = 0; game_new(); }
+                else { title_sub = 2; menu_sel = !(slot_used & 1) ? 0 : !(slot_used & 2) ? 1 : !(slot_used & 4) ? 2 : opt.slot; }
+            }
             else if (id == 2) { title_sub = 1; menu_sel = 0; }
             else if (id == 6) { title_sub = 0; menu_sel = has_save ? 2 : 1; }
             else {                                       /* a friendly game straight from the title: no money on it */
@@ -5409,7 +5590,23 @@ static __attribute__((noinline)) void meta_update(u16 keys, u16 pressed, int dt)
             if (g_hud.garage_open || gstate != GS_PAUSE) return;
             pressed = 0; up = down = 0;
         }
-        if (stats_page) { stats_show(); if (pressed & (KEY_A | KEY_B | KEY_START)) { stats_page = 0; g_snd.door = 1; } return; }
+        if (stats_page) { stats_show(); if (pressed & (KEY_A | KEY_B | KEY_START)) { if (stats_page == 2) gstate = GS_PLAY; stats_page = 0; g_snd.door = 1; } return; }   /* 2: after the credits */
+        if (pause_sub == 1) { controls_show(); if (pressed & (KEY_A | KEY_B | KEY_START)) { pause_sub = 0; g_snd.door = 1; } return; }
+        if (pause_sub == 2) { options_menu(pressed); return; }
+        if (pause_sub == 3) {
+            g_hud.menu_item[0] = "KEEP PLAYING"; g_hud.menu_item[1] = "QUIT TO TITLE";
+            g_hud.menu_n = 2; g_hud.menu_title = "QUIT?"; g_hud.menu_note = "WHAT YOU DIDN'T SAVE IS LOST";
+            if (up) menu_sel = 0;
+            if (down) menu_sel = 1;
+            if (up || down) g_snd.step = 1;
+            g_hud.menu_sel = menu_sel;
+            if (pressed & (KEY_A | KEY_B | KEY_START)) {
+                g_snd.door = 1; pause_sub = 0;
+                if (menu_sel == 1 && !(pressed & KEY_B)) { slots_look(); gstate = GS_TITLE; title_sub = 0; menu_sel = has_save ? 1 : 0; }
+                else menu_sel = 7;
+            }
+            return;
+        }
         if (map_page) {                           /* the whole city: every shop and the next job marker */
             int n = 0;
             for (int i = 0; i < nshops && n < MAX_MAP_ICONS; i++) { g_hud.map_x[n] = shops[i].x; g_hud.map_y[n] = shops[i].y; g_hud.map_t[n++] = (u8)(10 + shops[i].type + (home_owned(i) ? 32 : 0)); }
@@ -5417,6 +5614,8 @@ static __attribute__((noinline)) void meta_update(u16 keys, u16 pressed, int dt)
                 for (int c = NCHAINS - 1; c >= 0 && n < MAX_MAP_ICONS; c--)
                     if (open_marker(c) >= 0) { g_hud.map_x[n] = open_job.x[c]; g_hud.map_y[n] = open_job.y[c]; g_hud.map_t[n++] = c ? 5 : 1; }
             } else for (int i = 0; i < nmb && n < MAX_MAP_ICONS; i++) { g_hud.map_x[n] = (wpos16)mb_x[i]; g_hud.map_y[n] = (wpos16)mb_y[i]; g_hud.map_t[n++] = (u8)mb_c[i]; }
+            if (letters_found() >= 40) for (int i = 0; i < NLETTERS && n < MAX_MAP_ICONS; i++)
+                if (!(extra.letters[i >> 3] >> (i & 7) & 1)) { g_hud.map_x[n] = nm_letters[i].x; g_hud.map_y[n] = nm_letters[i].y; g_hud.map_t[n++] = 6; }
             g_hud.map_n = n; g_hud.map = 1; g_hud.menu_n = 0;
             g_hud.px = plx(); g_hud.py = ply(); g_hud.pang = cam_ang >> 8;
             /* zoom (L out, R in: 4 steps from the whole city to the streets round you), pan with the pad,
@@ -5439,26 +5638,13 @@ static __attribute__((noinline)) void meta_update(u16 keys, u16 pressed, int dt)
             if (pressed & (KEY_A | KEY_B | KEY_START)) { map_page = 0; g_hud.map = 0; g_snd.door = 1; }
             return;
         }
-        static const char *const views[VIEW_COUNT] = { "CAMERA < CLOSE >", "CAMERA < MEDIUM >", "CAMERA < FAR >" };
-        static const char *const items[8] = { "RESUME", "MAP", "SAVE GAME", "", "STATS", "GARAGE", "", "QUIT TO TITLE" };
+        static const char *const items[8] = { "RESUME", "MAP", "SAVE GAME", "GARAGE", "STATS", "CONTROLS", "OPTIONS", "QUIT TO TITLE" };
         for (int i = 0; i < 8; i++) g_hud.menu_item[i] = items[i];
-        EWRAM_BSS static char rbuf[24];
-        { const char *a = "RADIO: ", *b = g_snd.radio_on ? station_name[g_snd.station] : "OFF"; int n = 0; while (*a) rbuf[n++] = *a++; while (*b && n < 23) rbuf[n++] = *b++; rbuf[n] = 0; }
-        g_hud.menu_item[3] = rbuf;
         g_hud.menu_n = 8; g_hud.menu_title = "PAUSED";
         g_hud.menu_note = menu_note == 1 ? "GAME SAVED" : menu_note == 2 ? "CAN'T SAVE DURING A JOB OR CHASE" : 0;
         if (up && menu_sel > 0) { menu_sel--; g_snd.step = 1; }
         if (down && menu_sel < 7) { menu_sel++; g_snd.step = 1; }
         g_hud.menu_sel = menu_sel;
-        int *current_view = pl.in_car >= 0 ? &drive_view : &foot_view;
-        if (menu_sel == 6 && (pressed & (KEY_LEFT | KEY_RIGHT | KEY_A))) {
-            *current_view = (*current_view + (pressed & KEY_LEFT ? VIEW_COUNT-1 : 1)) % VIEW_COUNT;
-            g_snd.step = 1;
-            menu_note = 0;
-            pressed &= ~KEY_A;
-        }
-        g_hud.menu_item[6] = views[*current_view];
-        if (menu_sel == 6) g_hud.menu_note = pl.in_car >= 0 ? "DRIVING CAMERA" : "ON FOOT CAMERA";
         if (pressed & KEY_START) { gstate = GS_PLAY; return; }
         if (pressed & KEY_B) { gstate = GS_PLAY; return; }
         if (pressed & KEY_A) {
@@ -5467,15 +5653,16 @@ static __attribute__((noinline)) void meta_update(u16 keys, u16 pressed, int dt)
             case 0: gstate = GS_PLAY; break;
             case 1: map_page = 1; break;
             case 2: if (mstate == 1 || wanted > 0 || pl.dead_t > 0) menu_note = 2; else { save_write(); has_save = 1; menu_note = 1; } break;
-            case 3: radio_step(1); g_hud.radio_t = 0; break;
             case 4: stats_page = 1; break;
-            case 5:
+            case 5: pause_sub = 1; break;
+            case 6: pause_sub = 2; menu_sel = 0; break;
+            case 3:
                 g_hud.garage_open = 1; g_hud.angle = 384;
                 g_hud.garage_locked = SAFE0 < 1000;      /* from the pause menu you can only look */
                 g_hud.menu_note = 0;
                 garage_menu(0, 0, 0);
                 break;
-            case 7: gstate = GS_TITLE; title_sub = 0; menu_sel = has_save ? 1 : 0; g_snd.radio_on = 0; break;
+            case 7: pause_sub = 3; menu_sel = 0; break;
             }
         }
         return;
@@ -5517,8 +5704,21 @@ int game_tod(void)
 {
     static u32 last = ~0u; static int tod;                      /* asked for several times a frame: divide once a second (v2.31) */
     const u32 now = (u32)(st.play_s + st.slept);
+    if (credits_t) return credit_min;
     if (now != last) { last = now; tod = (int)((9 * 60 + now) % 1440); }
     return tod;
+}
+/* The weather (v3.11): each five minutes of play may bring a shower of about three. It follows from the clock alone. */
+int game_rain(void)
+{
+#ifdef DEBUG_RAIN
+    return gstate == GS_TITLE || credits_t || game_daylight_screen() ? 0 : 16;
+#endif
+    if (!opt.rain || credits_t || gstate == GS_TITLE || game_daylight_screen()) return 0;
+    const u32 s = (u32)(st.play_s + st.slept), slot = s / 300, t = s - slot * 300;
+    if (!slot || ((slot * 2654435761u) >> 16) % 4) return 0;
+    const int up = (int)t - 30, down = 230 - (int)t, v = up < down ? up : down;
+    return v < 0 ? 0 : v > 16 ? 16 : v;
 }
 int game_daylight_screen(void) { return gstate == GS_TITLE || gstate == GS_SHOP || gstate == GS_MINI || (gstate == GS_PAUSE && (map_page || g_hud.garage_open)); }
 
@@ -5697,8 +5897,110 @@ void game_crowd(void)
     update_cats(dt);
 }
 
+/* ------------------------------------------------------------ letters, tips, credits (v3.11) */
+#include "letters.h"
+#include "credits.h"
+EWRAM_BSS static int letter_near;                /* 1 + the letter within reach of the eye, 0 none */
+static __attribute__((noinline)) void letters_update(void)
+{
+    const int x = plx(), y = ply();
+    int best = M(60);
+    if ((frame_no & 7) == 0) {
+        letter_near = 0;
+        for (int i = 0; i < NLETTERS; i++) {
+            if (extra.letters[i >> 3] >> (i & 7) & 1) continue;
+            int dx = nm_letters[i].x - x, dy = nm_letters[i].y - y;
+            if (iabs(dx) > M(60) || iabs(dy) > M(60)) continue;
+            int d = dist_approx(dx, dy); if (d < best) { best = d; letter_near = 1 + i; }
+        }
+    }
+    if (!letter_near || pl.dead_t > 0) return;
+    int i = letter_near - 1;
+    if (dist_approx(nm_letters[i].x - x, nm_letters[i].y - y) > (pl.in_car >= 0 ? M(2.6) : M(1.6))) return;
+    extra.letters[i >> 3] |= (u8)(1 << (i & 7)); letter_near = 0;
+    EWRAM_BSS static char head[40];
+    int n = letters_found(), cash = n == 50 ? 20000 : n == 10 ? 1000 : n == 20 ? 2000 : n == 30 ? 4000 : n == 40 ? 6000 : 200;
+    char *q = str_to(head, "ROMAN'S LETTER "); q = num_str(q, n); q = str_to(q, " OF 50   +$"); q = num_str(q, cash); *q = 0;
+    pl.money += cash; st.earned += cash; g_snd.sfx |= SFX_PICKUP | SFX_CASH;
+    msg(head, letter_text[n - 1], 7);
+    if (n == 10) big("LETTERS ON YOUR RADAR", 1, 4);
+    if (n == 40) big("THE REST ARE ON THE MAP", 1, 4);
+    if (n == 50) { big("ALL FIFTY LETTERS", 1, 5); if (g_snd.music_vol) g_snd.jingle = 1; pl.owned |= 31; for (int k = 1; k < 6; k++) pl.ammo[k] += k == 5 ? 20 : 200; }
+}
+/* A line of advice the first time it is of use; each once a game. */
+static __attribute__((noinline)) void tips_update(int dt)
+{
+    static const struct { const char *a, *b; } tip[] = {
+        { "A: GAS    B: BRAKE AND REVERSE", "UP AND DOWN CHANGE THE RADIO" },
+        { "HOLD B TO RUN    R: TAKE A CAR", "START: MAP, SAVE, CONTROLS" },
+        { "HANDBRAKE: HOLD A AND PRESS R", "HOLD L FOR NITRO" },
+        { "L: NEXT WEAPON    A: FIRE", "YOU AIM AT WHOEVER IS AFTER YOU" },
+        { "STARS MEAN COPS. BREAK AWAY", "AND STAY OUT OF THEIR SIGHT" },
+        { "YOUR CAR IS IN BAD SHAPE", "STOP AT A WORKSHOP TO FIX IT" },
+        { "YOU'RE HURT. FOOD, A BED OR", "A RED CROSS PUTS YOU RIGHT" },
+        { "THE GAME SAVES AFTER EVERY JOB", "OR SAVE YOURSELF: START, SAVE GAME" },
+        { "ROMAN LOST SOME LETTERS IN TOWN", "LOOK IN YARDS, PARKS AND BEACHES" },
+        { "SAVE FOR A HOME OR A BUSINESS", "BUSINESSES PAY YOU AS YOU PLAY" } };
+    EWRAM_BSS static int gap;
+    if (gap > 0) { gap -= dt; return; }
+    if (!opt.tips || g_hud.dlg_all || g_hud.msg_t > 0 || g_hud.big_t > 0 || talk_n || pl.dead_t > 0 || (frame_no & 15)) return;
+    const Car *c = pl.in_car >= 0 ? &cars[pl.in_car] : 0;
+    const int quiet = !wanted && mstate != 1;
+    const u32 due = (c && st.play_s >= 6) | (!c) << 1 | (c && st.play_s >= 45 && c->speed > Q8(M(9))) << 2 | (!c && pl.weapon) << 3 | (wanted > 0) << 4 |
+                    (c && c->dmg > 500 && c->dmg < CAR_FIRE && quiet) << 5 | (pl.hp < 40 && quiet) << 6 | (prog[0] >= 1 && quiet) << 7 |
+                    (prog[0] >= 2 && quiet) << 8 | (pl.money >= 2500 && quiet) << 9;
+    const u32 left = due & ~extra.tips;
+    for (int i = 0; i < 10; i++) if (left >> i & 1) { extra.tips |= 1u << i; msg(tip[i].a, tip[i].b, 5); gap = 12 * TICKS; break; }
+}
+/* The end of the story: the credits over seven places in the city at seven times of day, with its own cars and people.
+   You are stood out of sight beside each street so that the city lives round it, and put back afterwards. */
+#define SHOTS 7
+#define ROLL 22                                  /* pixels a second */
+EWRAM_BSS static struct { Car car; int x, y, head, cam, in_car, hp, sx, sy, cx, cy, ca, shot; } cr;
+static void credits_start(void)
+{
+    credits_due = 0; credits_t = 1; cr.shot = -1;
+    cr.x = pl.x; cr.y = pl.y; cr.head = pl.head; cr.cam = cam_ang; cr.in_car = pl.in_car; cr.hp = pl.hp;
+    if (pl.in_car >= 0) cr.car = cars[pl.in_car];
+    pl.in_car = -1; pl.moving = 0; pl.aim_t = 0; wanted = 0; heat = 0;
+}
+static __attribute__((noinline)) void credits_update(u16 pressed, int dt)
+{
+    static const struct { u8 d, u, v; u16 min; } at[SHOTS] = {
+        { NM_D_OLDTOWN, 50, 50, 18 * 60 + 20 }, { NM_D_DOWNTOWN, 45, 50, 21 * 60 }, { NM_D_SEASIDE, 50, 40, 19 * 60 }, { NM_D_HEIGHTS, 50, 50, 5 * 60 + 50 },
+        { NM_D_BROOKSIDE, 50, 50, 8 * 60 }, { NM_D_CLIFFSIDE, 50, 50, 12 * 60 }, { NM_D_DOWNTOWN, 60, 30, 18 * 60 + 50 } };
+    const int len = ((NCREDITS * 11 + 170) / ROLL + 1) * TICKS, part = len / SHOTS;
+    credits_t += dt;
+    int shot = credits_t / part; if (shot >= SHOTS) shot = SHOTS - 1;
+    if (credits_t >= len || (credits_t > TICKS && (pressed & (KEY_A | KEY_B | KEY_START)))) {
+        credits_t = 0; g_hud.credits = 0;
+        pl.x = cr.x; pl.y = cr.y; pl.head = cr.head; cam_ang = cr.cam; pl.in_car = cr.in_car; pl.hp = cr.hp;
+        if (pl.in_car >= 0) cars[pl.in_car] = cr.car;
+        g_hud.scene++; gstate = GS_PAUSE; stats_page = 2; pause_sub = 0; map_page = 0;
+        return;
+    }
+    if (shot != cr.shot) {
+        cr.shot = shot; g_hud.scene++;
+        mpos(M(2000 + at[shot].d * 200 + at[shot].u), M(at[shot].v), MP_WALK, &cr.sx, &cr.sy);
+        mpos(M(2000 + at[shot].d * 200 + at[shot].u), M(at[shot].v), MP_LANE, &cr.cx, &cr.cy); cr.ca = mp_head;
+        credit_min = at[shot].min;
+    }
+    pl.x = Q8(cr.sx); pl.y = Q8(cr.sy); pl.hp = 100; pl.dead_t = 0; pl.arrest_t = 0; g_hud.hurt_t = 0; g_hud.msg_t = 0; wanted = 0;
+    u32 live[LIVE_WORDS];
+    think_keys = 0;
+    cars_go(live, car_fresh(live, cars_look(live)), dt);
+    crowd_dt = dt;
+    update_damage(dt); recycle_parked(); tidy_street();
+    pl.x = Q8(cr.sx); pl.y = Q8(cr.sy);
+    g_snd.engine_vol = 0; g_snd.skid = 0; g_snd.horn = 0; g_snd.siren = 0; g_snd.nitro = 0;
+    g_hud.credits = 1 + credits_t / 64 * ROLL / (TICKS / 64); g_hud.credit_l = credit_lines; g_hud.credit_n = NCREDITS;
+    hud_basics(); g_hud.in_car = 0; g_hud.speed_mph = 0;
+}
+
 void game_update(u16 keys, int dt)
 {
+    g_snd.track = (u8)(credits_t ? TRACK_END : gstate == GS_TITLE ? TRACK_TITLE : gstate == GS_DIALOG && cut_on ? scene_track   : TRACK_RADIO);
+    g_snd.rain = (u8)((game_rain() + 5) / 7);
     game_crowd();
     if (dt > TICKS / 8) dt = TICKS / 8;
     frame_no++; frame_time += dt;
@@ -5723,6 +6025,8 @@ void game_update(u16 keys, int dt)
         if (pl.dead_t <= 0) respawn_player();
     }
     if (gstate != GS_PLAY) { meta_update(keys, pressed, dt); return; }
+    if (credits_t) { credits_update(pressed, dt); return; }
+    if (credits_due && mstate == 0 && g_hud.big_t <= 0 && g_hud.msg_t <= 0 && pl.dead_t <= 0) { credits_start(); return; }
 #ifdef DEBUG_TOUR                              /* test builds: every 40 frames the car stands somewhere else on the map (the keys choose where) */
     {
         void game_debug_block(int, int, int);
@@ -5731,7 +6035,7 @@ void game_update(u16 keys, int dt)
         if (++n % 40 == 0) { r = r * 1664525 + 1013904223; game_debug_block(6 + (r >> 6) % 180, 6 + (r >> 15) % 180, r >> 30); cars[pl.in_car >= 0 ? pl.in_car : 0].dmg = 0; pl.hp = 100; wanted = 0; }
     }
 #endif
-    if ((pressed & KEY_START) && !(keys & KEY_SELECT)) { gstate = GS_PAUSE; menu_sel = 0; menu_note = 0; return; }
+    if ((pressed & KEY_START) && !(keys & KEY_SELECT)) { gstate = GS_PAUSE; menu_sel = 0; menu_note = 0; pause_sub = 0; return; }
     g_hud.menu_n = 0; g_hud.dlg_l1 = 0; g_hud.title = 0; g_hud.shop = 0; g_hud.mini = 0; g_hud.stats_n = 0; stats_page = 0; map_page = 0; g_hud.map = 0;
     {   /* R gets in and out (A + R in a car = handbrake). v3.2: held while the car still rolls, it stops the car first */
         EWRAM_BSS static int leaving;
@@ -5838,6 +6142,7 @@ void game_update(u16 keys, int dt)
         pl.x = cars[pl.in_car].x; pl.y = cars[pl.in_car].y;       /* crashes never hurt the driver */
     }
     update_pickups(dt);
+    letters_update(); tips_update(dt);
     update_rockets(dt);
     recycle_parked();
     tidy_street();
@@ -5978,6 +6283,10 @@ void game_update(u16 keys, int dt)
         int dx = pickups[i].x - g_hud.px, dy = pickups[i].y - g_hud.py;
         if (iabs(dx) > M(72) || iabs(dy) > M(72)) continue;
         g_hud.pk_x[np] = (wpos16)pickups[i].x; g_hud.pk_y[np] = (wpos16)pickups[i].y; g_hud.pk_t[np++] = pickups[i].type;
+    }
+    if (letter_near && np < MAX_PK_BLIPS) {                     /* a letter: close by, or anywhere on the radar once you have ten */
+        const NmLetter *l = &nm_letters[letter_near - 1];
+        if (dist_approx(l->x - g_hud.px, l->y - g_hud.py) < M(letters_found() >= 10 ? 60 : 30)) { g_hud.pk_x[np] = l->x; g_hud.pk_y[np] = l->y; g_hud.pk_t[np++] = 6; }
     }
     int nlocal = nearby_shops(g_hud.px, g_hud.py);
     for (int k = 0; k < nlocal && np < MAX_PK_BLIPS; k++) {
@@ -6826,11 +7135,18 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
 #endif
     }
 
+    if (credits_t) {                                             /* gliding along the street over the traffic */
+        int t = (credits_t - cr.shot * (((NCREDITS * 11 + 170) / ROLL + 1) * TICKS / SHOTS)) / 256, ca = (cr.ca + 100 - t / 6) & 4095, go = t * M(1.5) / 64;
+        cam->c = icos(ca); cam->s = isin(ca);
+        cam->x = cr.cx + ((icos(cr.ca) * go) >> 14); cam->y = cr.cy + ((isin(cr.ca) * go) >> 14);
+        cam->gh = ground_h(cam->x, cam->y); cam->h = cam->gh + M(4.5); cam_rel_h = M(4.5);
+    }
+
     cm = cam;
     vw.x = cam->x; vw.y = cam->y; vw.c = cam->c; vw.s = cam->s; vw.ok = 1;
     /* Project the subject directly on the camera axis. Reconstructing it
        from integral world coordinates makes it wobble as the boom turns. */
-    int chase = gstate != GS_TITLE && !(gstate == GS_DIALOG && cut_on);
+    int chase = gstate != GS_TITLE && !credits_t && !(gstate == GS_DIALOG && cut_on);
     cam->focus = -1;
     cam->focus_z = chase ? cam_dist : 0;
 #ifdef SCENE_ASM
@@ -6841,7 +7157,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
 #endif
     int view;
     SCENE_LIMIT(0x7fffffff);
-    if (pl.in_car < 0 && view_dist(plx(), ply(), &view) >= 0) {
+    if (pl.in_car < 0 && !credits_t && view_dist(plx(), ply(), &view) >= 0) {
         if (chase) view = a;
         const int rel = ((pl.head >> 8) - view) & 4095, dir = ((rel + 256) >> 9) & 7;
         int f, lift = 0;
@@ -6946,6 +7262,11 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         if (dd < 0 || dd > M(50)) continue;
         int bob = (isin((int)(frame_no * 40 + i * 300)) * 3) >> 14;
         push_h(pickups[i].x, pickups[i].y, FX_PICKUP + pickups[i].type, M(0.5) + bob);
+    }
+    if (letter_near) {
+        const NmLetter *l = &nm_letters[letter_near - 1];
+        int dd = view_dist(l->x, l->y, 0);
+        if (dd >= 0 && dd < M(60)) push_h(l->x, l->y, FX_LETTER, M(0.45) + ((isin((int)(frame_no * 40)) * 3) >> 14));
     }
 #ifdef NEWMAP
     if (prop_moved(PROP_MOVE, PROP_TURN)) props_gather();

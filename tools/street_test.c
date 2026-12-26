@@ -238,6 +238,52 @@ int main(int argc, char **argv)
         assert(g_snd.engine_rpm == (6500 * handling[5].note >> 4));
         return 0;
     }
+    if (argc > 1 && !strcmp(argv[1], "extras")) {
+        /* v3.11: Roman's letters, 100 per cent, three saved games, the credits, the weather */
+        for (int i = 0; i < NLETTERS; i++) assert(strlen(letter_text[i]) <= 40);
+        for (int i = 0; i < NCREDITS; i++) assert(strlen(credit_lines[i]) <= 41);
+        while (gstate == GS_DIALOG) { game_update(KEY_A, TICKS / 30); game_update(0, TICKS / 30); }
+        cars[pl.in_car].ai = AI_NONE; pl.in_car = -1;
+        int cash = pl.money;
+        for (int i = 0; i < NLETTERS; i++) {
+            const NmLetter *l = &nm_letters[i];
+            assert(!world_point_blocked(l->x, l->y, 4));
+            pl.x = Q8(l->x); pl.y = Q8(l->y); pl.hp = 100; wanted = 0;
+            for (int f = 0; f < 8 && letters_found() == i; f++) game_update(0, TICKS / 30);
+            assert(letters_found() == i + 1);
+        }
+        assert(pl.money - cash == 45 * 200 + 1000 + 2000 + 4000 + 6000 + 20000);
+        u8 all[NCHAINS] = {0}, biz[12] = {0}; assert(complete(all, 0, 0, biz, 0) == 0); memset(biz, 255, sizeof biz); all[0] = NMAIN;
+        for (int c = 1; c < NCHAINS; c++) all[c] = chains[c].n;
+        assert(complete(all, NLETTERS, 255, biz, 2) == 100 && complete(all, NLETTERS - 1, 255, biz, 2) < 100);
+        /* the slots do not touch each other, and a letter belongs to its game */
+        for (int k = 0; k < NSLOTS; k++) { opt.slot = (u8)k; pl.money = 100 + k; memset(extra.letters, 0, 8); extra.letters[0] = (u8)((1 << k) - 1); save_write(); save_write(); }
+        opt.music = 1; opt.sfx = 0; opt.rain = 0; opt.slot = 2; opt_write();
+        opt.music = 4; opt.slot = 0; opt_read(); assert(opt.music == 1 && opt.sfx == 0 && !opt.rain && opt.slot == 2);
+        slots_look(); assert(slot_used == 7 && opt.slot == 2);
+        for (int k = 0; k < NSLOTS; k++) { opt.slot = (u8)k; assert(save_read()); load_game(); assert(pl.money == 100 + k && letters_found() == k); }
+        sram_sim[6144 + 1] ^= 7; opt_read(); assert(opt.music == 4 && opt.sfx == 2);
+        /* the credits run to the end by themselves and put you back in your car, which must not have moved */
+        for (int skip = 0; skip < 2; skip++) {
+            game_new(); while (gstate == GS_DIALOG) { game_update(KEY_A, TICKS / 30); game_update(0, TICKS / 30); }
+            mstate = 0; g_hud.msg_t = g_hud.big_t = 0; credits_due = 1;
+            Car was = cars[pl.in_car]; int px = pl.x, py = pl.y, car = pl.in_car, f = 0, shown = 0; Camera cam; int n; static Sprite sp[MAX_SPRITES];
+            do {
+                game_update(skip && f > 60 && (f & 1) ? KEY_START : 0, TICKS / 30); game_build_scene(&cam, sp, &n); assert(pl.hp > 0);
+                shown |= credits_t; assert(!credits_t || game_rain() == 0);
+            } while (++f < 4000 && (credits_t || credits_due));
+            assert(shown && f < (skip ? 80 : 2500) && gstate == GS_PAUSE && stats_page);
+            assert(pl.in_car == car && pl.x == px && pl.y == py && cars[car].x == was.x && cars[car].model == was.model);
+            for (int i = 0; i < 6 && gstate != GS_PLAY; i++) { game_update(KEY_A, TICKS / 30); game_update(0, TICKS / 30); }
+            assert(gstate == GS_PLAY);
+        }
+        /* it never rains at the start; showers begin and end softly and take a tenth to a quarter of the time */
+        opt.rain = 1; st.slept = 0; int wet = 0, last = 0;
+        for (int t = 0; t < 36000; t++) { st.play_s = t; int r = game_rain(); assert(r >= 0 && r <= 16 && r - last <= 1 && last - r <= 1 && (t > 300 || !r)); wet += r > 0; last = r; }
+        assert(wet > 3600 && wet < 9000); opt.rain = 0; assert(!game_rain());
+        printf("Letters, 100 per cent, saved games, options, credits and weather passed (rain %d%% of the time)\n", wet / 360);
+        return 0;
+    }
     if (argc > 1 && !strcmp(argv[1], "longrun")) {
         static Sprite sprites[MAX_SPRITES];
         static u32 radar[64 * 8], beam[SCR_H];
@@ -407,18 +453,18 @@ int main(int argc, char **argv)
         assert(pl.money == 3141 && st.play_s == 19 && cst.tips == 80);
         assert(pl.in_car == 0 && !garage.bay[0]);
         assert(drive_view == VIEW_CLOSE && foot_view == VIEW_MEDIUM);
-        gstate = GS_PAUSE; menu_sel = 6;
+        gstate = GS_PAUSE; pause_sub = 2; menu_sel = 3;
         meta_update(0, KEY_LEFT, 0); assert(drive_view == VIEW_FAR);
         meta_update(0, KEY_A, 0); assert(drive_view == VIEW_CLOSE && gstate == GS_PAUSE);
         meta_update(0, KEY_RIGHT, 0); assert(drive_view == VIEW_MEDIUM);
         meta_update(0, KEY_RIGHT, 0); assert(drive_view == VIEW_FAR);
-        pl.in_car = -1;
+        menu_sel = 4;
         meta_update(0, KEY_LEFT, 0);
         assert(foot_view == VIEW_CLOSE && drive_view == VIEW_FAR);
-        pl.in_car = 0;
+        pause_sub = 0;
         gstate = GS_PLAY;
         /* from the pause menu the garage is for looking only */
-        gstate = GS_PAUSE; menu_sel = 5;
+        gstate = GS_PAUSE; menu_sel = 3;
         meta_update(0, KEY_A, 0); assert(g_hud.garage_open && g_hud.garage_locked);
         meta_update(0, KEY_SELECT, 0); assert(!g_hud.tuning);
         meta_update(0, KEY_A, 0); assert(pl.in_car == 0 && !garage.bay[0] && gstate == GS_PAUSE);

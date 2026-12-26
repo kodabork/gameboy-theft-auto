@@ -85,6 +85,8 @@ extern const u8 nm_zones[];            /* nmzones.s */
 #define nm_wstart NM_T(u16, TOWER_START)
 #define nm_towers NM_T(NmTower, TOWERS)
 
+typedef struct { u16 x, y; u8 d, a; u16 b; } NmLetter;        /* one of Roman's lost letters: where, and in which district */
+#define nm_letters NM_T(NmLetter, LETTERS)
 void nm_init(void);
 
 /* the chunk under a world point (units, already known to be on the map) */

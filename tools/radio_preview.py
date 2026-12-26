@@ -7,8 +7,9 @@ tab = {m.group(1): [int(v, 0) for v in m.group(3).replace('\n', '').split(',') i
        for m in re.finditer(r'static const u8 (\w+)\[(\d+)\] = \{(.*?)\};', src, re.S)}
 for k, v in tab.items():
     if len(v) == 1: tab[k] = v * 32
+    if k.startswith('ps_') and len(v) == 32: tab[k] = v + [0] * 32      # the jingle ends after two bars
 waves = [[int(x, 16) for x in re.findall(r'0x([0-9A-F]{8})', row)] for row in re.findall(r'\{ (0x[0-9A-F]{8}, 0x[0-9A-F]{8}, 0x[0-9A-F]{8}, 0x[0-9A-F]{8}) \}', src)]
-body = re.search(r'stations\[NSTATIONS\] = \{(.*?)\n\};', src, re.S).group(1)
+body = re.search(r'stations\[NSTATIONS \+ NTRACKS\] = \{(.*?)\n\};', src, re.S).group(1)
 stations = []
 for line in body.strip().splitlines():
     f = [x.strip() for x in line.strip().strip('{},').split(',')]

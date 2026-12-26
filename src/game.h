@@ -50,7 +50,7 @@ typedef struct {
     const char *radio_name; int radio_t;         /* station name, shown briefly after a change */
 #define MAX_PK_BLIPS 16
     wpos16 pk_x[MAX_PK_BLIPS], pk_y[MAX_PK_BLIPS]; u8 pk_t[MAX_PK_BLIPS]; int npk;   /* pickups on the radar (type: 2 = health) */
-#define MAX_MAP_ICONS 90
+#define MAX_MAP_ICONS 96
     int map;                                     /* pause menu > MAP: the whole city on screen */
     wpos16 map_x[MAX_MAP_ICONS], map_y[MAX_MAP_ICONS]; u8 map_t[MAX_MAP_ICONS]; int map_n;   /* 10 + shop type (+ 32: yours), 1 job, 2 goal, 3 target, 5 side job */
     int map_cx, map_cy, map_upp;                 /* the map view: centre (units) and units per screen pixel */
@@ -62,6 +62,9 @@ typedef struct {
     const char *part, *option, *effect, *bill;   /* bill: what the chosen parts cost */
     int garage_locked;                           /* only looking: not at a safehouse or workshop */
     int shop_fit;                                /* Niko stands in the room: 1 + his outfit (safehouse, clothes shop) */
+    const char *stats_title;                     /* STATS or CONTROLS */
+    int credits;                                 /* rolling credits: how far they have come (pixels + 1), 0 = none */
+    const char *const *credit_l; int credit_n;
 } GameHud;
 void hud_draw(u16 *fb);
 int hud_map_span(void);                          /* the map's width (units) and its first unit */
@@ -80,6 +83,7 @@ int game_crowd_due(void);                       /* people and cats still to move
 void game_crowd(void);
 int game_title_active(void);
 int game_tod(void);                           /* time of day, minutes 0..1439 */
+int game_rain(void);                          /* how hard it rains, 0..16 */
 int game_daylight_screen(void);               /* title, shop and minigame screens keep daylight colours */
 void game_build_scene(Camera *cam, Sprite *out, int *nout);
 void scene_near_ahead(void);                          /* spare time after it: renew the list of nearby props (v3.7) */

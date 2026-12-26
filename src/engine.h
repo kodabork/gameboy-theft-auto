@@ -119,6 +119,7 @@ void palette_build(u16 *pal);
 #define PAL_GRADE 1
 #endif
 void palette_grade(u16 *pal);                    /* v2.13 colour grade of the day palette, once at boot */
+void palette_mood(volatile u16 *out, int rain, int dim);   /* after palette_tod: an overcast sky and duller light (0..16), or all of it darker (credits) */
 void palette_tod(volatile u16 *out, const u16 *day, int minute);   /* time-of-day re-tint of the day palette */
 int tod_daylight(int minute);
 

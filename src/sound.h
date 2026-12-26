@@ -1,6 +1,7 @@
 #ifndef SOUND_H
 #define SOUND_H
 #define NSTATIONS 10
+#include "engine.h"
 typedef struct {
     volatile int engine_rpm, engine_vol;   /* vol 0..64 */
     volatile int horn, skid;               /* horn 0/1, skid 0..48 */
@@ -9,8 +10,13 @@ typedef struct {
     volatile int station;                  /* radio station 0..NSTATIONS-1 */
     volatile int nitro, hit, siren;        /* nitro whoosh on/off, body-hit thud (volume 8..64; 1 = full), siren */
     volatile int sfx;                      /* one-shot effects: OR in SFX_* bits */
+    volatile u8 track;                     /* music over the radio (v3.11): TRACK_*, 0 = the radio */
+    volatile u8 jingle;                    /* set to 1: the mission-passed tune, once; sound.c clears it */
+    volatile u8 music_vol, sfx_vol;        /* 0 (off) .. 4, 0 (off) .. 2 (full) */
+    volatile u8 rain;                      /* the hiss of rain, 0 off .. 3 */
     volatile int shot, shot_vol;           /* shot: 1 pistol 2 SMG 3 shotgun 4 rifle 5 explosion 6 rocket launch; vol 0..64 (0 = full) */
 } SoundState;
+enum { TRACK_RADIO, TRACK_TITLE, TRACK_WARM, TRACK_DARK, TRACK_END, NTRACKS = 5 };     /* the fifth song is the jingle */
 extern SoundState g_snd;
 /* Position within two beats, in 16.16 sixteenth notes. */
 extern volatile unsigned music_phase;

@@ -224,7 +224,39 @@ static const u8 he_lead_b[64] = {
     64,67,71,76, 71,67,64,67, 71,76,79,76, 71,67,71,76,  69,72,76,81, 76,72,69,72, 76,72,69,64, 69,0,0,0 };
 static const u8 he_chords_b[12] = { 50,53,57, 55,59,62, 52,55,59, 57,60,64 };
 
-static const Station stations[NSTATIONS] = {
+/* Music that is not the radio's (v3.11): the title theme (noir, 96 BPM), quiet scenes (66 BPM), dark ones (76 BPM),
+   the credits (104 BPM) and the two bars after a job. Same format; the two scene songs play with a softer bass. */
+static const u8 tt_bass[64] = { 45,0,0,0,0,0,45,0,52,0,0,0,45,0,43,0,41,0,0,0,0,0,41,0,48,0,0,0,41,0,40,0,38,0,0,0,0,0,38,0,45,0,0,0,50,0,48,0,40,0,0,0,0,0,40,0,47,0,0,0,44,0,47,0 };
+static const u8 tt_lead[64] = { 69,0,0,0,72,0,0,0,76,0,0,0,74,0,72,0,77,0,0,0,0,0,76,0,72,0,0,0,69,0,0,0,74,0,0,0,77,0,0,0,81,0,0,0,79,0,77,0,76,0,0,0,0,0,0,0,80,0,0,0,76,0,0,0 };
+static const u8 tt_chords[12] = { 57,60,64,53,57,60,50,53,57,52,56,59 };
+static const u8 tt_drums[32] = { 1,0,3,0,2,0,3,0,0,0,1,0,2,0,3,3,1,0,3,0,2,0,3,0,0,1,1,0,2,0,4,0 };
+static const u8 tt_bass_b[64] = { 48,0,0,0,0,0,48,0,55,0,0,0,48,0,47,0,43,0,0,0,0,0,43,0,50,0,0,0,43,0,42,0,41,0,0,0,0,0,41,0,48,0,0,0,41,0,0,0,40,0,0,0,0,0,40,0,47,0,0,0,40,0,44,0 };
+static const u8 tt_lead_b[64] = { 79,0,0,0,0,0,76,0,72,0,0,0,76,0,0,0,74,0,0,0,0,0,71,0,67,0,0,0,71,0,74,0,72,0,0,0,0,0,69,0,65,0,0,0,69,0,72,0,71,0,0,0,68,0,0,0,71,0,0,0,76,0,0,0 };
+static const u8 tt_chords_b[12] = { 60,64,67,55,59,62,53,57,60,52,56,59 };
+static const u8 wm_bass[64] = { 48,0,0,0,0,0,0,0,43,0,0,0,0,0,0,0,45,0,0,0,0,0,0,0,40,0,0,0,0,0,0,0,41,0,0,0,0,0,0,0,48,0,0,0,0,0,0,0,43,0,0,0,0,0,0,0,47,0,0,0,0,0,0,0 };
+static const u8 wm_lead[64] = { 67,0,0,0,72,0,0,0,76,0,0,0,0,0,0,0,74,0,0,0,72,0,0,0,69,0,0,0,0,0,0,0,69,0,0,0,72,0,0,0,77,0,0,0,76,0,0,0,74,0,0,0,0,0,0,0,71,0,0,0,0,0,0,0 };
+static const u8 wm_chords[12] = { 60,64,67,57,60,64,53,57,60,55,59,62 };
+static const u8 wm_bass_b[64] = { 45,0,0,0,0,0,0,0,52,0,0,0,0,0,0,0,41,0,0,0,0,0,0,0,48,0,0,0,0,0,0,0,38,0,0,0,0,0,0,0,45,0,0,0,0,0,0,0,43,0,0,0,0,0,0,0,50,0,0,0,47,0,0,0 };
+static const u8 wm_lead_b[64] = { 76,0,0,0,0,0,74,0,72,0,0,0,0,0,0,0,72,0,0,0,0,0,69,0,65,0,0,0,0,0,0,0,69,0,0,0,0,0,74,0,77,0,0,0,0,0,0,0,74,0,0,0,0,0,71,0,67,0,0,0,0,0,0,0 };
+static const u8 wm_chords_b[12] = { 57,60,64,53,57,60,50,53,57,55,59,62 };
+static const u8 dk_bass[64] = { 38,0,0,38,0,0,0,0,38,0,0,38,0,0,41,0,38,0,0,38,0,0,0,0,38,0,0,38,0,0,36,0,46,0,0,46,0,0,0,0,46,0,0,46,0,0,41,0,45,0,0,45,0,0,0,0,45,0,0,45,0,0,40,0 };
+static const u8 dk_lead[64] = { 62,0,0,0,0,0,0,0,65,0,0,0,64,0,0,0,62,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,65,0,0,0,0,0,0,0,70,0,0,0,69,0,0,0,69,0,0,0,0,0,0,0,61,0,0,0,64,0,0,0 };
+static const u8 dk_chords[12] = { 50,53,57,50,53,57,46,50,53,45,49,52 };
+static const u8 dk_drums[32] = { 1,0,0,0,0,0,0,0,0,0,0,0,3,0,0,0,1,0,0,0,0,0,0,0,0,0,0,0,3,0,0,0 };
+static const u8 dk_bass_b[64] = { 43,0,0,43,0,0,0,0,43,0,0,43,0,0,38,0,38,0,0,38,0,0,0,0,38,0,0,38,0,0,41,0,46,0,0,46,0,0,0,0,46,0,0,46,0,0,41,0,45,0,0,45,0,0,0,0,45,0,0,45,0,0,45,0 };
+static const u8 dk_lead_b[64] = { 70,0,0,0,0,0,0,0,67,0,0,0,65,0,0,0,65,0,0,0,0,0,0,0,62,0,0,0,0,0,0,0,62,0,0,0,0,0,0,0,65,0,0,0,70,0,0,0,69,0,0,0,0,0,0,0,0,0,0,0,61,0,0,0 };
+static const u8 dk_chords_b[12] = { 43,46,50,50,53,57,46,50,53,45,49,52 };
+static const u8 en_bass[64] = { 48,0,0,48,0,0,55,0,48,0,0,48,0,0,52,0,43,0,0,43,0,0,50,0,43,0,0,43,0,0,47,0,45,0,0,45,0,0,52,0,45,0,0,45,0,0,48,0,41,0,0,41,0,0,48,0,41,0,0,41,0,0,43,0 };
+static const u8 en_lead[64] = { 76,0,0,0,79,0,0,0,84,0,0,0,83,0,79,0,79,0,0,0,0,0,74,0,71,0,0,0,74,0,0,0,72,0,0,0,76,0,0,0,81,0,0,0,79,0,76,0,77,0,0,0,0,0,76,0,72,0,0,0,69,0,72,0 };
+static const u8 en_chords[12] = { 60,64,67,55,59,62,57,60,64,53,57,60 };
+static const u8 en_bass_b[64] = { 45,0,0,45,0,0,52,0,45,0,0,45,0,0,48,0,41,0,0,41,0,0,48,0,41,0,0,41,0,0,45,0,48,0,0,48,0,0,55,0,48,0,0,48,0,0,47,0,43,0,0,43,0,0,50,0,43,0,0,47,0,0,50,0 };
+static const u8 en_lead_b[64] = { 81,0,0,0,0,0,79,0,76,0,0,0,72,0,0,0,77,0,0,0,0,0,76,0,72,0,0,0,69,0,0,0,79,0,0,0,0,0,76,0,72,0,0,0,76,0,0,0,74,0,0,0,79,0,0,0,83,0,0,0,79,0,0,0 };
+static const u8 en_chords_b[12] = { 57,60,64,53,57,60,60,64,67,55,59,62 };
+static const u8 ps_bass[32] = { 48,0,0,0,48,0,0,52,0,0,55,0,0,0,0,0,43,0,43,0,45,0,47,0,48,0,0,0,0,0,0,0 };
+static const u8 ps_lead[32] = { 67,0,67,0,72,0,0,76,0,0,79,0,0,0,0,0,79,0,79,0,81,0,83,0,84,0,0,0,0,0,0,0 };
+static const u8 ps_chords[12] = { 60,64,67,60,64,67,60,64,67,60,64,67 };
+static const u8 ps_drums[32] = { 1,0,0,0,2,0,0,1,0,0,2,0,0,0,0,0,2,0,2,0,2,0,2,0,1,0,4,0,0,0,0,0 };
+static const Station stations[NSTATIONS + NTRACKS] = {
     { 6730, 0x44, 0, hb_bass, hb_lead, hb_chords, hb_drums, 0xA780 | 0x0040, 0x6180 | 0x0080, hb_bass_b, hb_lead_b, hb_chords_b },
     { 9071, 0x88, 1, kk_bass, kk_lead, kk_chords, kk_drums, 0x8180 | 0x0080, 0x5180 | 0x0040, kk_bass_b, kk_lead_b, kk_chords_b },
     { 10241, 0x11, 1, ir_bass, ir_lead, ir_chords, ir_drums, 0xB780 | 0x0080, 0x7380 | 0x00C0, ir_bass_b, ir_lead_b, ir_chords_b },
@@ -235,6 +267,11 @@ static const Station stations[NSTATIONS] = {
     { 12582, 0x55, 1, ri_bass, ri_lead, ri_chords, ri_drums, 0xB680 | 0x00C0, 0x7280 | 0x00C0, ri_bass_b, ri_lead_b, ri_chords_b },
     { 8485, 0x22, 1, fu_bass, fu_lead, fu_chords, fu_drums, 0x9280 | 0x0040, 0x5180 | 0x0040, fu_bass_b, fu_lead_b, fu_chords_b },
     { 6145, 0x01, 2, he_bass, he_lead, he_chords, he_drums, 0x7380 | 0x0080, 0x4500 | 0x0080, he_bass_b, he_lead_b, he_chords_b },
+    { 7022, 0x44, 0, tt_bass, tt_lead, tt_chords, tt_drums, 0x9700 | 0x0080, 0x5280 | 0x0040, tt_bass_b, tt_lead_b, tt_chords_b },
+    { 4828, 0x55, 2, wm_bass, wm_lead, wm_chords, he_drums, 0x5700 | 0x0080, 0x2300 | 0x0080, wm_bass_b, wm_lead_b, wm_chords_b },
+    { 5559, 0x01, 2, dk_bass, dk_lead, dk_chords, dk_drums, 0x4700 | 0x0040, 0x2500 | 0x0080, dk_bass_b, dk_lead_b, dk_chords_b },
+    { 7608, 0x44, 0, en_bass, en_lead, en_chords, tt_drums, 0x9600 | 0x0080, 0x5280 | 0x0040, en_bass_b, en_lead_b, en_chords_b },
+    { 10095, 0x11, 0, ps_bass, ps_lead, ps_chords, ps_drums, 0xB700 | 0x0080, 0x7380 | 0x0080, ps_bass, ps_lead, ps_chords },
 };
 /* bass wavetables: soft saw, square-ish growl, round sine-like */
 static const u32 bass_waves[3][4] = {
@@ -265,17 +302,48 @@ static __attribute__((noinline, section(".romcode"), THUMB_FN)) void psg_silence
     REG16(0x04000064) = 0x8000; REG16(0x0400006C) = 0x8000; REG16(0x0400007C) = 0x8000;
 }
 
+/* Volumes (v3.11): the hardware mixes, so they cost nothing. Music 0..4 is the PSG's master level, effects 0..2 the
+   sampled channel's off / half / full. */
+EWRAM_BSS static int vol_set, hiss, hiss_set, radio_step_at, radio_loop_at;
+static const u8 psg_level[5] = { 7, 1, 3, 5, 7 };             /* music off: the level is the rain's */
+static __attribute__((noinline, section(".romcode"), THUMB_FN)) void set_volumes(void)
+{
+    const int mv = g_snd.music_vol > 4 ? 4 : g_snd.music_vol, sv_ = g_snd.sfx_vol > 2 ? 2 : g_snd.sfx_vol;
+    if (vol_set == 1 + mv + sv_ * 8) return;
+    vol_set = 1 + mv + sv_ * 8; hiss_set = 0;
+    REG16(0x04000080) = 0xFF00 | psg_level[mv] * 0x11;
+    REG16(0x04000082) = sv_ == 2 ? 0x0306 : sv_ == 1 ? 0x0302 : 0x0002;
+}
+/* Rain: a steady hiss on the noise channel. A drum hit borrows the channel; the hiss is back a moment later. */
+static __attribute__((noinline, section(".romcode"), THUMB_FN)) void rain_tick(void)
+{
+    static const u8 up[5] = { 1, 6, 3, 2, 1 };                 /* the same loudness at every music level */
+    int v = g_snd.sfx_vol ? g_snd.rain * up[g_snd.music_vol > 4 ? 4 : g_snd.music_vol] : 0;
+    if (hiss > 0) { if (--hiss == 0) hiss_set = 0; return; }
+    if (v > 15) v = 15;
+    if (hiss_set == v + 1) return;
+    if (!v && !hiss_set) { hiss_set = 1; return; }
+    hiss_set = v + 1;
+    REG16(0x04000078) = (u16)(v << 12); REG16(0x0400007C) = 0x8000 | 0x0021;
+}
 /* runs once per VBlank: tiny, so it lives in ROM to save IWRAM */
 __attribute__((noinline, section(".romcode"), THUMB_FN)) static void music_tick(void)
 {
-    if (!g_snd.radio_on) {
-        if (mus_step >= 0) { psg_silence(); mus_step = -1; }
+    set_volumes();
+    rain_tick();
+    int st = g_snd.jingle ? NSTATIONS + NTRACKS - 1 : g_snd.track ? NSTATIONS + g_snd.track - 1 : g_snd.radio_on ? g_snd.station : -1;
+    if (!g_snd.music_vol) { st = -1; g_snd.jingle = 0; }
+    if (cur_station >= 0 && cur_station < NSTATIONS && st != cur_station) { radio_step_at = cur_station << 8 | (mus_step + 1); radio_loop_at = mus_loop; }
+    if (st < 0) {
+        if (cur_station >= 0) { psg_silence(); hiss_set = 0; mus_step = -1; cur_station = -1; }
         return;
     }
-    int st = g_snd.station; if ((unsigned)st >= NSTATIONS) st = 0;
-    if (st != cur_station) {             /* retune: new wavetable, start the loop over */
-        psg_silence(); load_wave(stations[st].wave);
+    if (st >= NSTATIONS + NTRACKS) st = 0;
+    if (st != cur_station) {             /* retune: new wavetable, start the loop over; the radio goes on where another tune cut in */
+        psg_silence(); hiss_set = 0; load_wave(stations[st].wave);
         cur_station = st; mus_step = -1; mus_acc = 0; chord_tog = 0; mus_loop = 0;
+        if (st == radio_step_at >> 8) { mus_step = (radio_step_at & 255) - 1; mus_loop = radio_loop_at; }
+        radio_step_at = 0xffff;
     }
     const Station *S = &stations[st];
     mus_acc += S->step;
@@ -284,6 +352,7 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) static void music_tick(
     if (mus_acc < 65536 && mus_step >= 0) return;
     mus_acc &= 0xFFFF;
     mus_step = (mus_step + 1) & 63;
+    if (mus_step == 32 && st == NSTATIONS + NTRACKS - 1) { g_snd.jingle = 0; return; }        /* two bars, then whatever played before */
     if (mus_step == 0) mus_loop++;
     int s = mus_step, chorus = (mus_loop & 3) == 2;    /* verse, verse, chorus, verse */
     const u8 *lead = chorus ? S->lead_b : S->lead, *bass = chorus ? S->bass_b : S->bass, *chords = chorus ? S->chords_b : S->chords;
@@ -299,10 +368,11 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) static void music_tick(
     }
     if (bass[s]) {
         REG16(0x04000070) = 0x0080;
-        REG16(0x04000072) = 0x2000;                     /* 100% */
+        REG16(0x04000072) = st == NSTATIONS + TRACK_WARM - 1 || st == NSTATIONS + TRACK_DARK - 1 ? 0x4000 : 0x2000;      /* 50% under a talk, else 100% */
         REG16(0x04000074) = 0x8000 | psg_wave[bass[s] - 12];
     }
     int d = S->drums[s & 31];
+    if (d) hiss = 7;
     if (d == 1)      { REG16(0x04000078) = 0xB200; REG16(0x0400007C) = 0x8000 | 0x0071; }  /* kick */
     else if (d == 2) { REG16(0x04000078) = 0xA200; REG16(0x0400007C) = 0x8000 | 0x0051; }  /* snare */
     else if (d == 3) { REG16(0x04000078) = 0x5100; REG16(0x0400007C) = 0x8000 | 0x0010; }  /* closed hat */
@@ -317,7 +387,7 @@ __attribute__((section(".romcode"))) void sound_init(void)   /* runs once: ROM, 
     REG16(0x04000100) = (u16)(65536 - 1596);   /* timer 0: 10512 Hz */
     REG16(0x04000102) = 0x0080;
     REG32(0x040000C0) = 0x040000A0;      /* DMA1 dest = FIFO A */
-    g_snd.radio_on = 1;
+    g_snd.radio_on = 1; g_snd.music_vol = 4; g_snd.sfx_vol = 2;
 }
 
 /* ------------------------------------------------------------ gunfire voices */

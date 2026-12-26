@@ -33,6 +33,7 @@ cd ../build
 ./street_test bays
 ./street_test player
 ./street_test kits
+./street_test extras
 ./street_test boost
 ./street_test longrun
 ./street_test fleet

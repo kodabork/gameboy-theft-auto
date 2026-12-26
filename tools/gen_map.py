@@ -7,7 +7,7 @@
 # Usage: python3 tools/gen_map.py build/newmap  (writes preview.png, stats, and the binary tables)
 import math, bisect, random, sys, os, json
 import numpy as np
-from PIL import Image, ImageDraw
+from PIL import Image, ImageDraw, ImageFilter
 
 MW = 3072
 GRASS_, WATER, SAND, GRASS, DIRT, ROAD, ROADC, ROADE, PATH, GRAVEL = range(10)
@@ -1860,11 +1860,62 @@ def street_details(segs, sid, inside_n, blds):
     print('street details: shaded segments', nsh, 'of', len(segs), 'shadow variants', len(ZVAR))
     return b''.join(out), zb
 
+def place_letters(M, blds, trees, furn, shops, start, n=50):
+    """v3.11: Roman's unsent letters, hidden off the street: back yards, courts, parks, beaches. Each spot can be reached
+    on foot from the start, is at least 6 m from the nearest road and clear of walls, trees and furniture; in every
+    district they lie as far from each other as they can. (x, y, district), district by district."""
+    r = random.Random(1911)
+    wall = Image.new('L', (MW, MW), 0); dr = ImageDraw.Draw(wall)
+    for b in blds: dr.polygon([(x, y) for x, y in b['c']], fill=255, outline=255)
+    near = np.asarray(wall.filter(ImageFilter.MaxFilter(3))) > 0               # where a person does not fit
+    tight = np.asarray(wall.filter(ImageFilter.MaxFilter(5))) > 0
+    # what can be walked to: 2 m cells, from the start
+    side = MW // 2
+    shut = (near | (M == WATER)).reshape(side, 2, side, 2).any(axis=(1, 3))
+    seen = bytearray(shut.astype(np.uint8).tobytes())
+    todo = [int(start[1]) // 2 * side + int(start[0]) // 2]
+    assert not seen[todo[0]]
+    ok = np.zeros(side * side, bool)
+    while todo:
+        k = todo.pop()
+        if seen[k]: continue
+        seen[k] = 1; ok[k] = True
+        x = k % side
+        if x: todo.append(k - 1)
+        if x < side - 1: todo.append(k + 1)
+        if k >= side: todo.append(k - side)
+        if k < side * (side - 1): todo.append(k + side)
+    ok = ok.reshape(side, side).repeat(2, 0).repeat(2, 1)
+    road = np.isin(M, [ROAD, ROADC, ROADE]).astype(np.uint8) * 255
+    road = np.asarray(Image.fromarray(road).filter(ImageFilter.MaxFilter(13))) > 0
+    wet = np.asarray(Image.fromarray((M == WATER).astype(np.uint8) * 255).filter(ImageFilter.MaxFilter(5))) > 0
+    good = ok & ~tight & ~road & ~wet & np.isin(M, [LOT, PARK, SAND, GRASS])
+    ys, xs = np.nonzero(good)
+    props = {}
+    for t in list(trees) + list(furn): props.setdefault((int(t[0]) // 8, int(t[1]) // 8), []).append((t[0], t[1]))
+    def clear(x, y):
+        return all(math.hypot(a - x, b - y) > 2.5 for i in (-1, 0, 1) for j in (-1, 0, 1) for a, b in props.get((int(x) // 8 + i, int(y) // 8 + j), ()))
+    cand = {d: [] for d in DIST_IDS}
+    for k in r.sample(range(len(xs)), min(len(xs), 60000)):
+        x, y = xs[k] + 0.5, ys[k] + 0.5; d = district_at(x, y)
+        if d and len(cand[d]) < 900 and clear(x, y): cand[d].append((x, y))
+    quota = {d: n // len(DIST_IDS) + (i < n % len(DIST_IDS)) for i, d in enumerate(sorted(DIST_IDS, key=lambda d: -(DIST_AREA(d))))}
+    out = []
+    for i, d in enumerate(DIST_IDS):
+        c = cand[d]; pick = []
+        assert len(c) >= quota[d], (d, len(c))
+        while len(pick) < quota[d]:
+            pick.append(max(c, key=lambda p: min([math.hypot(p[0] - q[0], p[1] - q[1]) for q in pick + [(s[0], s[1]) for s in shops]] or [0])) if pick else c[0])
+        out += [(x, y, i) for x, y in pick]
+    return out
+
+def DIST_AREA(d): return abs(area(DIST[d]))
+
 def lit_faces(nrm):
     """the lit faces of a building, a bit each: those that look more north or south than east or west (render.c)"""
     return sum((abs(ny) > abs(nx)) << k for k, (nx, ny) in enumerate(nrm))
 
-def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs=(), navcounts=None, shops=(), dist=(b'', []), segx=b'', zvar=b'', furn=()):
+def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs=(), navcounts=None, shops=(), dist=(b'', []), segx=b'', zvar=b'', furn=(), letters=()):
     import struct
     r = random.Random(5)
     parts = []                                            # (name, bytes)
@@ -1968,6 +2019,7 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
             ('bld_start', bstart), ('blds', bytes(bb)), ('tree_start', tstart), ('trees', tb), ('tree_kind', tk),
             ('lamp_start', lstart), ('lamps', lb), ('hmap', HC.tobytes()), ('radar_index', radar_index.tobytes()), ('radar_tiles', radar_tiles.tobytes()), ('shops', shb), ('dist_chunk', dist[0]), ('tower_start', wstart), ('towers', bytes(wb))] + list(navsecs)
     secs += [('furn_start', fstart), ('furn', fb)]
+    secs.append(('letters', b''.join(struct.pack('<HHBBH', int(round(x * U)), int(round(y * U)), d, 0, 0) for x, y, d in letters)))
     secs.append(('collision', collision_grid(chunks, table, side, bb)))
     HDR = 8 + 8 * len(secs)
     out = bytearray(); offs = []
@@ -1979,7 +2031,7 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
     for (name, data), (o, n) in zip(secs, offs):
         out += b'\0' * (o - len(out)); out += data
     open(path, 'wb').write(out)
-    counts = dict(segs=len(segs), chunks=len(chunks), blds=len(bflat), trees=len(tflat), lamps=len(lflat), shops=len(shops), furn=len(fflat))
+    counts = dict(segs=len(segs), chunks=len(chunks), blds=len(bflat), trees=len(tflat), lamps=len(lflat), shops=len(shops), furn=len(fflat), letters=len(letters))
     if navcounts: counts.update(navcounts)
     print('blob', path, len(out), 'bytes', counts)
     # the header the game reads: section order and counts
@@ -2075,7 +2127,9 @@ if __name__ == '__main__':
     print('furniture', len(furn), [sum(1 for f in furn if f[3] == k) for k in range(16)])
     segx, zvar = street_details(segs, sid, inside_n, blds)
     blds = blds + rails
-    write_blob(os.path.join(out, 'newmap.bin'), sys.argv[2] if len(sys.argv) > 2 else os.path.join(out, 'newmap_gen.h'), chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs, navcounts, shops, district_chunks(M), segx, zvar, furn)
+    letters = place_letters(M, blds, trees, furn, shops, START)
+    print('letters', [(round(x), round(y), DIST_IDS[d]) for x, y, d in letters])
+    write_blob(os.path.join(out, 'newmap.bin'), sys.argv[2] if len(sys.argv) > 2 else os.path.join(out, 'newmap_gen.h'), chunks, table, segs, side, blds, trees, lamps, HC, radar, navsecs, navcounts, shops, district_chunks(M), segx, zvar, furn, letters)
     Image.fromarray((HC.astype(np.float32) * 2).clip(0, 255).astype(np.uint8)).save(os.path.join(out, 'heights.png'))
     for name, (x0, y0) in (('oldtown', (1000, 1950)), ('downtown', (1050, 1150)), ('brook', (1900, 1500)), ('hills', (1150, 380)), ('shore', (850, 1300))):
         decode_preview(chunks, table, segs, side, x0 + OFS - 64, y0 + OFS - 64, 128, 4).save(os.path.join(out, 'dec_%s.png' % name))

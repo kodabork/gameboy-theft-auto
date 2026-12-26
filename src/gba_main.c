@@ -239,6 +239,29 @@ static void make_tiles(void)
     PAL_OBJ[7 * 16 + 1] = hud_art_pal[6]; PAL_OBJ[7 * 16 + 2] = hud_art_pal[2]; PAL_OBJ[7 * 16 + 3] = hud_art_pal[7];   /* the big digits in green */
 }
 
+/* Rain (v3.11): 24 hardware sprites of 8 x 32 with two drops each, behind the letters and gauges. No drawing, no blending
+   work: the display does it. y0..y1: the rows of the picture they may use. */
+#define RAIN_N 24
+static ROM_CODE void rain_objs(int lv, int y0, int y1)
+{
+    EWRAM_BSS static int shown;
+    if (!lv && !shown) return;
+    if (!shown) for (int t = 0; t < 4; t++) for (int y = 0; y < 8; y++) {
+        const int k = t * 8 + y; u32 row = 0;
+        if (k < 13) row = 4u << (4 * (7 - k / 5));
+        else if (k >= 17 && k < 28) row = 4u << (4 * (3 - (k - 17) / 5));
+        OBJ_TILES[(153 + t) * 8 + y] = row;
+    }
+    shown = lv;
+    for (int i = 0; i < RAIN_N; i++) {
+        const int at = 126 - i; volatile u16 *o = OAM + at * 4;
+        if (at < 24 + g_ntxt) break;
+        const u32 t = vbl_n * 9 + (u32)i * 83, fall = t >> 8, h = (fall * 7 + (u32)i) * 2654435761u;
+        const int y = (int)(t & 255) - 32, x = (int)(h >> 24) - (y * 3 >> 3) + 24;
+        if (i * 16 >= lv * RAIN_N || y < y0 || y + 32 > y1) { o[0] = 0x0200; continue; }
+        o[1] = (u16)((x & 511) | 0x4000); o[2] = (u16)((512 + 153) | 7 << 12); o[0] = (u16)((y & 255) | 0x0400 | 0x8000);
+    }
+}
 static void text_objs(void)
 {
     /* The weapon icon: the 8 tiles after the other HUD art hold the one in use, the rest of that room is code (v3.5) */
@@ -612,13 +635,20 @@ int main(void)
             /* Full daylight and deep night have constant palettes. */
             if (m >= 450 && m <= 1050) m = 720;
             else if (m < 270 || m >= 1260) m = 0;
-            if (m != tod_shown) { tod_shown = m; palette_tod(PAL_BG, day_pal, m); }
+            const int rain = game_rain(), dim = g_hud.credits != 0;
+            #define CITY_PAL() do { palette_tod(PAL_BG, day_pal, m); if (rain || dim) palette_mood(PAL_BG, rain, dim); } while (0)
+            EWRAM_BSS static int pal_scene;                /* a cut to somewhere else: the colours change once the screen is dark */
+            if (pal_scene != g_hud.scene) pal_scene = g_hud.scene;
+            else if ((m | rain << 11 | dim << 16) != tod_shown) {
+                tod_shown = m | rain << 11 | dim << 16; CITY_PAL();
+                PAL_OBJ[7 * 16 + 4] = m == 0 ? 0x3DCD : 0x6318;          /* the drops */
+            }
             static int map_pal;                  /* the city map borrows sky entries 1..6 for its markers */
             if (g_hud.map) { for (int i = 0; i < 7; i++) PAL_BG[1 + i] = map_marker_rgb[i]; map_pal = 1; }
-            else if (map_pal) { map_pal = 0; palette_tod(PAL_BG, day_pal, m); }
+            else if (map_pal) { map_pal = 0; CITY_PAL(); }
             static int mpal;                     /* golf loads its own greens over the city's entries 8.. */
             if (mini_pal_n) { for (int i = 0; i < mini_pal_n; i++) PAL_BG[8 + i] = mini_pal[i]; mpal = 1; }
-            else if (mpal) { mpal = 0; palette_tod(PAL_BG, day_pal, m); }
+            else if (mpal) { mpal = 0; CITY_PAL(); }
         }
         Camera cam; int nobj;
         int city = !g_hud.shop && !g_hud.mini && !g_hud.map && !g_hud.garage_open;
@@ -690,7 +720,7 @@ int main(void)
         int pend, dc;                                    /* the page to draw: the hidden one, or the shown one if a flip is due */
         do { pend = flip_req; dc = REG_DISPCNT; } while (pend != flip_req);
         u16 *back = ((dc >> 4 ^ pend) & 1) ? PAGE0 : PAGE1;
-        int hide = g_hud.title || g_hud.dlg_l1 || g_hud.menu_n || g_hud.shop || g_hud.mini || g_hud.stats_n || g_hud.map || g_hud.garage_open;
+        int hide = g_hud.title || g_hud.dlg_l1 || g_hud.menu_n || g_hud.shop || g_hud.mini || g_hud.stats_n || g_hud.map || g_hud.garage_open || g_hud.credits;
         int pitch = !hide && !g_hud.in_car;
         {   int pg = back == PAGE0 ? 0 : 1;              /* this page shows with frame-select = pg */
 #if GROUND_LIGHTS
@@ -772,6 +802,8 @@ int main(void)
         }
         set_sprite(7, 116, 150, g_hud.near_car && !hide ? 10 : -1);
         if (!reuse_text) text_objs();
+        {   const int talk = g_hud.dlg_l1 != 0;
+            rain_objs(!city || (hide && !talk) ? 0 : game_rain(), talk ? 0 : -31, talk ? 107 : 190); }
         {   /* cutscene portrait: a 64x64 8bpp sprite at tiles 896.., colours in OBJ palette 96..255 */
             static int face_loaded = -1;
             volatile u16 *o = OAM + 127 * 4;
