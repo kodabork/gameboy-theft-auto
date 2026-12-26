@@ -170,7 +170,7 @@ imgs = [
     ('img_new_s', headfont.word('NEW GAME', Y)),
     ('img_cont', headfont.word('CONTINUE', W)),
     ('img_cont_s', headfont.word('CONTINUE', Y)),
-    ('img_press', label('PRESS A', 10, (0.92, 0.92, 0.95), 3)),
+    ('img_c1', headfont.big('1', 34, Y)), ('img_c2', headfont.big('2', 34, Y)), ('img_c3', headfont.big('3', 34, Y)),   # a race's count-down
     ('img_mini', headfont.word('MINIGAMES', W)),
     ('img_mini_s', headfont.word('MINIGAMES', Y)),
     ('img_bowl', headfont.word('BOWLING', W)),

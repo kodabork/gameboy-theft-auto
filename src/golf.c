@@ -786,7 +786,7 @@ static void golf_draw(void)
             q = put_str(b, clubs[gclub].name); q = put_str(q, " "); q = put_int(q, to_yd(clubs[gclub].carry)); q = put_str(q, "YD   ");
             q = put_str(q, lies[lie]); q = put_str(q, "   PIN "); q = put_int(q, to_yd(dm)); put_str(q, "YD");
             hud_text(4, 142, b, COL_YELLOW, 1);
-            hud_text(4, 151, "LEFT/RIGHT AIM  UP/DOWN CLUB  A: ADDRESS", COL_WHITE, 1);
+            hud_text(4, 151, "LEFT/RIGHT AIM  UP/DOWN CLUB  A: READY", COL_WHITE, 1);
         } else if (gst == G_PUTT) {
             int ft = dist_m(gbx, gby, P8(h->px), P8(h->py)) * 328 / 100;
             s32 ddx = (gbx - P8(h->px)) >> 4, ddy = (gby - P8(h->py)) >> 4;

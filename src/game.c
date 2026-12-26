@@ -5929,7 +5929,7 @@ static __attribute__((noinline)) void letters_update(void)
     pl.money += cash; st.earned += cash; g_snd.sfx |= SFX_PICKUP | SFX_CASH;
     msg(head, letter_text[n - 1], 7);
     if (n == 10) big("LETTERS ON YOUR RADAR", 1, 4);
-    if (n == 40) big("THE REST ARE ON THE MAP", 1, 4);
+    if (n == 40) big("REST ARE ON THE MAP", 1, 4);
     if (n == 50) { big("ALL FIFTY LETTERS", 1, 5); if (g_snd.music_vol) g_snd.jingle = 1; pl.owned |= 31; for (int k = 1; k < 6; k++) pl.ammo[k] += k == 5 ? 20 : 200; }
 }
 /* A line of advice the first time it is of use; each once a game. */

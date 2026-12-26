@@ -6,7 +6,7 @@ from PIL import Image, ImageDraw, ImageFont
 
 OUT_C, OUT_H, PREV = sys.argv[1:4]
 PAL = [(0, 0, 0), (255, 255, 255), (8, 8, 10), (200, 200, 205), (140, 140, 148), (80, 80, 88),
-       (110, 215, 90), (30, 90, 30), (255, 205, 40), (150, 95, 10), (230, 40, 40), (110, 10, 14),
+       (110, 215, 90), (76, 150, 64), (255, 205, 40), (150, 95, 10), (230, 40, 40), (110, 10, 14),
        (255, 140, 140), (70, 160, 240), (20, 60, 120), (40, 40, 46)]
 WHITE, BLACK, LGREY, MGREY, DGREY, GREEN, DGREEN, GOLD, DGOLD, RED, DRED, PINK, BLUE, DBLUE, PANEL = range(1, 16)
 
@@ -33,24 +33,29 @@ def tiles_of(img):
     return out
 
 # ------------------------------------------------------------------ big digits (8 x 16 each)
-FONT = '/usr/share/fonts/opentype/inter/Inter-ExtraBold.otf'
+# v3.12: laid out by hand like the small text (tools/textfont.py): 2 pixel strokes, rounded corners ('+' = softer)
+F_, O_, L_, R_, T_, B_ = '######', '##  ##', '##    ', '    ##', '+####+', '#####+'
+BIG = {
+ '0': [(T_, 1), (F_, 1), (O_, 8), (F_, 1), (T_, 1)],
+ '1': [('  ##', 1), (' ###', 1), ('####', 1), ('  ##', 9)],
+ '2': [(T_, 1), (F_, 1), (O_, 2), (R_, 1), ('   +##', 1), ('  +##+', 1), (' +##+ ', 1), ('+##+  ', 1), ('##+   ', 1), (F_, 2)],
+ '3': [(T_, 1), (F_, 1), (O_, 1), (R_, 2), ('  ####', 1), ('  ####', 1), (R_, 2), (O_, 1), (F_, 1), (T_, 1)],
+ '4': [('  +###', 1), ('  ####', 1), (' +#+##', 1), (' ## ##', 1), ('+#+ ##', 1), ('## +##', 1), ('##  ##', 1), (F_, 2), (R_, 3)],
+ '5': [(F_, 2), (L_, 2), (B_, 1), (F_, 1), (R_, 3), (O_, 1), (F_, 1), (T_, 1)],
+ '6': [(T_, 1), (F_, 1), (O_, 1), (L_, 1), (B_, 1), (F_, 1), (O_, 4), (F_, 1), (T_, 1)],
+ '7': [(F_, 2), (R_, 1), ('   +##', 1), ('   ##+', 2), ('  +## ', 1), ('  ##+ ', 2), (' +##  ', 1), (' ##   ', 2)],
+ '8': [(T_, 1), (F_, 1), (O_, 3), (T_, 1), (F_, 1), (O_, 3), (F_, 1), (T_, 1)],
+ '9': [(T_, 1), (F_, 1), (O_, 4), (F_, 1), ('+#####', 1), (R_, 1), (O_, 1), (F_, 1), (T_, 1)],
+ '$': [('  ##  ', 1), (T_, 1), (F_, 1), ('##    ', 2), (B_, 1), ('+#####', 1), (R_, 2), (F_, 1), (T_, 1), ('  ##  ', 1)],
+ ':': [('  ', 3), ('##', 2), ('  ', 3), ('##', 2), ('  ', 2)],
+}
 def big_glyph(ch, fill, dark):
-    S = 4                                                    # draw large, then shrink to 6 x 13
-    im = Image.new('L', (6 * S * 2, 16 * S), 0); d = ImageDraw.Draw(im)
-    f = ImageFont.truetype(FONT, 15 * S)
-    bb = f.getbbox(ch); w = bb[2] - bb[0]; h = bb[3] - bb[1]
-    d.text(((im.width - w) // 2 - bb[0], (im.height - h) // 2 - bb[1]), ch, fill=255, font=f)
-    a = np.asarray(im).astype(np.float32) / 255
-    ys, xs = np.nonzero(a > 0.3)
-    a = a[ys.min():ys.max() + 1, xs.min():xs.max() + 1]
-    tw = 6 if ch not in (':',) else 2
-    small = np.asarray(Image.fromarray((a * 255).astype(np.uint8)).resize((tw, 12), Image.BOX)).astype(np.float32) / 255
-    m = np.zeros((16, 8), bool); m[2:14, 1:1 + tw] = small > 0.42
-    if ch == ':': m[2:14, :] = False; m[5:7, 3:5] = True; m[10:12, 3:5] = True
+    rows = [r for r, n in BIG[ch] for _ in range(n)]; w = len(rows[0]); x = 1 + (6 - w + 1) // 2
+    assert len(rows) == 12, ch
     img = np.zeros((16, 8), np.uint8)
-    img[outline(m)] = BLACK; img[m] = fill
-    shade = m.copy(); shade[:9] = False; img[shade] = dark   # lower half a shade darker: a printed, embossed look
-    img[m & ~shade] = fill
+    for y, r in enumerate(rows):
+        for k, c in enumerate(r): img[2 + y, x + k] = {'#': fill, '+': dark, ' ': 0}[c]
+    img[outline(img > 0)] = BLACK
     return img
 DIGITS = '0123456789$:'
 big_white = [big_glyph(c, WHITE, LGREY) for c in DIGITS]

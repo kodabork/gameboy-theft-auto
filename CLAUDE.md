@@ -492,7 +492,13 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - `tools/headfont.py`: the alphabet (`G`), 14 px capitals laid out by hand from Pricedown's shapes (4 px stems, 2 px gaps), tails on A H M N Q R (`tails()`: never on a word's last letter, at least three letters apart; hud.c `head_glyph` has the same rule). It writes `src/headfont.h` (only hud.c includes it). `word()` = a line as an image, `big()` = larger lettering straight from the font (Wasted, Busted, Minigames in make_logo.py).
 - The font is `art/fonts/pricedow.ttf` (from Ubuntu's fonts-larabie-deco); its licence must stay beside it.
 - hud.c `head`, `head_center`, `head_width` (x, y = the outline's corner, 20 rows, drawn into the picture, HUD colours only, so night never tints it); minigames use `text_c(.., 2)` -> `hud_head`. **Every big text goes through these**: don't use `text(.., 2)` for new headings. Letters it has: A-Z, 0-9, `! ? $ + - . : '`.
-- The PC build draws the money's green digits half black; the GBA doesn't.
+- On foot the GBA shows the picture 256/228 larger but hardware text not: place drawn headings with `foot_row(y)`, keep them under 213 px wide. gbaprof's pictures apply that zoom since v3.12.
+
+## Small text (v3.12, owner: "get rid of the pixeley text everywhere ... just something readable")
+- `tools/textfont.py`: FreeSans Bold fitted to 7 rows with two softer steps at the edges (`HAND` = letters drawn by hand), one 8x8 OBJ tile a letter -> `src/textfont.h` (`font` as 4bpp tiles, `font_step` widths, `font_of`, `font_soft` = palette entries of the softer steps for text drawn into the picture). build.sh runs it each time.
+- Letters have their own widths: always measure with `text_width` / `measure()`. Two or more spaces make a column (the text after them starts where it would at 6 px a letter), so padded tables still line up. Lines of 35 letters come out at 222 px at most.
+- `text()` (hud.c, ROM now) sends OBJ letters, `text_draw` draws the rest into the picture from a whole word on. Palette banks 2 white, 3 yellow, 4 red: entries 1 full, 3 = 3/4, 4 = 3/8, 2 outline.
+- The big clock and money digits are laid out in `BIG` (make_hudart.py); the speedometer uses the small text's figures. Don't bring dot-matrix letters back anywhere. Still in small dots: the radar's N E S W and the shop signs on the buildings (part of the wall textures).
 
 ## Around the game: saves, options, credits, letters, rain (v3.11, owner: "Do all those recommendations")
 - **Saves:** three slots x two copies (`opt.slot * 2 + k`, 1024 bytes each) and `opt` (volumes, tips, rain, last slot) at SRAM 6144. `extra` (letters found, tips given, own checksum) lies behind `SaveData` in each copy. Title: `title_sub` 2 new, 3 continue, 4 + slot "REPLACE?". `slots_look` reads the lines for the menu.

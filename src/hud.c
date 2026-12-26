@@ -18,46 +18,9 @@
 #define COL_WHITE 254
 #define COL_BLACK 255
 
-/* 5x7 glyphs, one byte per row (low 5 bits, MSB = left) */
-static const u8 font[][7] = {
-    /* ' ' */ {0,0,0,0,0,0,0},
-    /* '!' */ {4,4,4,4,4,0,4},
-    /* '$' */ {4,15,20,14,5,30,4},
-    /* '*' */ {4,21,14,31,14,21,4},
-    /* '+' */ {0,4,4,31,4,4,0},
-    /* '-' */ {0,0,0,31,0,0,0},
-    /* '.' */ {0,0,0,0,0,12,12},
-    /* '/' */ {1,1,2,4,8,16,16},
-    /* '0' */ {14,17,19,21,25,17,14}, {4,12,4,4,4,4,14}, {14,17,1,2,4,8,31}, {31,2,4,2,1,17,14},
-    {2,6,10,18,31,2,2}, {31,16,30,1,1,17,14}, {6,8,16,30,17,17,14}, {31,1,2,4,8,8,8},
-    {14,17,17,14,17,17,14}, {14,17,17,15,1,2,12},
-    /* ':' */ {0,12,12,0,12,12,0},
-    /* '?' */ {14,17,1,2,4,0,4},
-    /* 'A' */ {14,17,17,31,17,17,17}, {30,17,17,30,17,17,30}, {14,17,16,16,16,17,14}, {28,18,17,17,17,18,28},
-    {31,16,16,30,16,16,31}, {31,16,16,30,16,16,16}, {14,17,16,23,17,17,15}, {17,17,17,31,17,17,17},
-    {14,4,4,4,4,4,14}, {7,2,2,2,2,18,12}, {17,18,20,24,20,18,17}, {16,16,16,16,16,16,31},
-    {17,27,21,21,17,17,17}, {17,25,25,21,19,19,17}, {14,17,17,17,17,17,14}, {30,17,17,30,16,16,16},
-    {14,17,17,17,21,18,13}, {30,17,17,30,20,18,17}, {15,16,16,14,1,1,30}, {31,4,4,4,4,4,4},
-    {17,17,17,17,17,17,14}, {17,17,17,17,17,10,4}, {17,17,17,21,21,21,10}, {17,17,10,4,10,17,17},
-    {17,17,10,4,4,4,4}, {31,1,2,4,8,16,31},
-    /* '(' */ {2,4,8,8,8,4,2}, /* ')' */ {8,4,2,2,2,4,8}, /* ',' */ {0,0,0,0,12,4,8},
-    /* ''' */ {4,4,8,0,0,0,0}, /* '>' */ {8,4,2,1,2,4,8},
-    /* '%' */ {17,17,2,4,8,17,17}, /* '<' */ {2,4,8,16,8,4,2},
-};
+#include "textfont.h"                           /* font, font_step, font_soft: tools/textfont.py */
 
-static int glyph_index(char ch)
-{
-    if (ch >= 'a' && ch <= 'z') ch -= 32;
-    switch (ch) {
-    case '!': return 1; case '$': return 2; case '*': return 3; case '+': return 4;
-    case '-': return 5; case '.': return 6; case '/': return 7; case ':': return 18; case '?': return 19;
-    case '(': return 46; case ')': return 47; case ',': return 48; case '\'': return 49; case '>': return 50;
-    case '%': return 51; case '<': return 52;
-    }
-    if (ch >= '0' && ch <= '9') return 8 + ch - '0';
-    if (ch >= 'A' && ch <= 'Z') return 20 + ch - 'A';
-    return 0;
-}
+static inline int glyph_index(char ch) { return font_of[(ch - 32) & 63]; }
 
 static u16 *FBH;
 
@@ -97,66 +60,73 @@ static void rect(int x, int y, int w, int h, int c)
     if (x < x1) fill_pairs(FBH + y * SCR_W + (x >> 1), (x1 - x) >> 1, y1 - y, (u32)c * 0x01010101u);
 }
 
-static int text_width(const char *s, int scale) { int n = 0; while (*s++) n++; return n * 6 * scale; }
+/* Letters have their own widths. Two or more spaces make a column: the text after them starts where it would with 6 pixels a letter. */
+static int text_width(const char *s, int scale)
+{
+    int x = 0;
+    for (const char *p = s; *p; ) {
+        if (p[0] == ' ' && p[1] == ' ') {
+            while (*p == ' ') { p++; x += font_step[0]; }
+            if (x < (int)(p - s) * 6) x = (int)(p - s) * 6;
+        } else x += font_step[glyph_index(*p++)];
+    }
+    return x * scale;
+}
 
 #ifndef HOST
-/* On hardware, small text (scale 1-2) goes out as 8x8 OBJ glyphs: free for the CPU. */
+/* On hardware, small text goes out as 8x8 OBJ glyphs: free for the CPU. */
 EWRAM_BSS TxtObj g_txt[MAX_TXT]; int g_ntxt; EWRAM_BSS int g_icon;
-FAST_CODE(2) static void text(int x, int y, const char *s, int col, int scale);
-static void text_fb(int x, int y, const char *s, int col, int scale);
-static void text(int x, int y, const char *s, int col, int scale)
+static void text_draw(int x, int y, const char *s, const char *from, int col, int scale);
+static __attribute__((noinline)) void text(int x, int y, const char *s, int col, int scale)
 {
-    if (scale > 2) { text_fb(x, y, s, col, scale); return; }
-    int bank = col == COL_WHITE ? 2 : col == COL_YELLOW ? 3 : col == COL_RED ? 4 : 5;
-    const char *const from = s;
-    const u32 at = (u32)((y & 255) | (scale > 1 ? 0x0300 : 0)), tile = 592u | (u32)bank << 12;
-    for (; *s; s++, x += 6 * scale) {
-        int g = glyph_index(*s);
-        if (g == 0) continue;
-        if (g_ntxt >= MAX_TXT) {                 /* out of hardware glyphs: draw the rest, from the start of the word (a glyph's edge would cover the next letter) */
-            for (; s > from && s[-1] != ' '; s--, x -= 6 * scale) g_ntxt--;
-            text_fb(x, y, s, col, scale); return;
+    if (scale > 1) { text_draw(x, y, s, s, col, scale); return; }
+    const u32 at = (u32)(y & 255), tile = 592u | (col == COL_WHITE ? 2u << 12 : col == COL_YELLOW ? 3u << 12 : 4u << 12);
+    const char *word = s; int word_n = g_ntxt; const int x0 = x;
+    for (const char *p = s; *p; ) {
+        if (*p == ' ') {
+            const char *q = p; while (*p == ' ') { p++; x += font_step[0]; }
+            if (p - q > 1 && x < x0 + (int)(p - s) * 6) x = x0 + (int)(p - s) * 6;
+            word = p; word_n = g_ntxt;
+            continue;
         }
+        if (g_ntxt >= MAX_TXT) {                 /* out of hardware glyphs: draw the rest, from the start of the word (a glyph's edge would cover the next letter) */
+            g_ntxt = word_n; text_draw(x0, y, s, word, col, 1); return;
+        }
+        const int g = glyph_index(*p++);
         TxtObj *o = &g_txt[g_ntxt++];
-        o->a01 = at | (u32)(x & 511) << 16; o->a2 = tile + (u32)g;
+        o->a01 = at | (u32)((x - 1) & 511) << 16; o->a2 = tile + (u32)g;      /* a tile's first column is the outline's */
+        x += font_step[g];
     }
 }
-void hud_glyph_tile(int g, u32 *tile)       /* 4bpp: 1 = colour, 2 = shadow */
-{
-    u8 px[8][8] = {{0}};
-    /* v2.8: a dark outline round each letter (sides, bottom, corners; the tile has no row above the
-       glyph), plus the old drop shadow below and right, so text reads over bright streets */
-    for (int r = 0; r < 7; r++) for (int b = 0; b < 5; b++)
-        if (font[g][r] & (16 >> b))
-            for (int dy = -1; dy <= 2; dy++) for (int dx = -1; dx <= 1; dx++) {
-                if (dy == 2 && dx < 0) continue;     /* outline 1 px, shadow 1 more below (columns stay within the 6 px pitch + 1) */
-                int y = r + dy, x = b + 1 + dx;
-                if (y >= 0 && y < 8 && x >= 0 && x < 8) px[y][x] = 2;
-            }
-    for (int r = 0; r < 7; r++) for (int b = 0; b < 5; b++)
-        if (font[g][r] & (16 >> b)) px[r][b + 1] = 1;
-    for (int y = 0; y < 8; y++) { u32 row = 0; for (int x = 0; x < 8; x++) row |= (u32)px[y][x] << (x * 4); tile[y] = row; }
-}
+void hud_glyph_tile(int g, u32 *tile) { for (int y = 0; y < 8; y++) tile[y] = font[g][y]; }
 _Static_assert(80 + sizeof font / sizeof font[0] <= 136, "font overlaps gauge tiles");
 int hud_nglyphs(void) { return (int)(sizeof font / sizeof font[0]); }
-#define text text_fb
 #endif
-static void text(int x, int y, const char *s, int col, int scale)
+/* text drawn into the picture, the part of it before `from` left out */
+static void text_draw(int x, int y, const char *s, const char *from, int col, int scale)
 {
-    for (; *s; s++, x += 6 * scale) {
-        const u8 *g = font[glyph_index(*s)];
-        for (int pass = 0; pass < 2; pass++)           /* shadow, then colour */
-        for (int r = 0; r < 7; r++)
-        for (int b = 0; b < 5; b++)
-            if (g[r] & (16 >> b))
-                for (int sy = 0; sy < scale; sy++)
-                for (int sx = 0; sx < scale; sx++)
-                    put_px(x + b * scale + sx + (pass ? 0 : 1), y + r * scale + sy + (pass ? 0 : 1), pass ? col : COL_BLACK);
+    const u8 *soft = font_soft[col == COL_WHITE ? 0 : col == COL_YELLOW ? 1 : 2];
+    const u8 ink[5] = { 0, (u8)col, COL_BLACK, soft[0], soft[1] };
+    const int x0 = x;
+    for (const char *p = s; *p; ) {
+        if (p[0] == ' ' && p[1] == ' ') {
+            while (*p == ' ') { p++; x += font_step[0] * scale; }
+            if (x < x0 + (int)(p - s) * 6 * scale) x = x0 + (int)(p - s) * 6 * scale;
+            continue;
+        }
+        const int g = glyph_index(*p++);
+        if (p > from) for (int r = 0; r < 8; r++) {
+            u32 row = font[g][r];
+            for (int b = -1; row; b++, row >>= 4) if (row & 15)
+                for (int sy = 0; sy < scale; sy++) for (int sx = 0; sx < scale; sx++)
+                    put_px(x + b * scale + sx, y + r * scale + sy, ink[row & 15]);
+        }
+        x += font_step[g] * scale;
     }
 }
 
-#ifndef HOST
-#undef text
+#ifdef HOST
+static void text(int x, int y, const char *s, int col, int scale) { text_draw(x, y, s, s, col, scale); }
 #endif
 /* HUD art sprite: tile index into hud_art_tiles, shape 0 8x8, 1 8x16, 2 32x16 */
 static void spr(int x, int y, int tile, int shape)
@@ -623,11 +593,11 @@ static void map_draw(void)
     text(4, 4, "MAP", COL_YELLOW, 1);
     text(202, 4, "SHOPS", COL_YELLOW, 1);
     for (int i = 0; i < MAP_KINDS; i++) {
-        int px = i < 7 ? 2 : MAP_X0 + MAP_PX + 2, py = 22 + (i < 7 ? i : i - 7) * 13;
+        int px = i < 7 ? 2 : MAP_X0 + MAP_PX + 1, py = 22 + (i < 7 ? i : i - 7) * 13;
         static const u8 mini[3][5] = { { 4, 14, 31, 27, 27 }, { 17, 27, 14, 4, 4 }, { 27, 31, 14, 14, 14 } };
         if (!same) for (int j = 0; j < 5; j++) for (int k = 0; k < 5; k++)
             if (i < 3 || i > 5 || mini[i - 3][j] >> k & 1) put_px(px + k, py + j, map_icol[i]);
-        text(px + 7, py, names[i], COL_WHITE, 1);
+        text(px + 7 - (i >= 7), py, names[i], COL_WHITE, 1);
     }
     text(2, 120, "PAD", COL_YELLOW, 1); text(2, 130, "MOVE", COL_WHITE, 1);
     text(MAP_X0 + MAP_PX + 2, 120, "L/R", COL_YELLOW, 1); text(MAP_X0 + MAP_PX + 2, 130, "ZOOM", COL_WHITE, 1);
@@ -765,7 +735,7 @@ static void garage_draw(void)
         int x = 6+38*i;
         rect(x, 122, 35, 11, i == bay ? COL_YELLOW : 9);
         char digit[2] = { '1'+i, 0 };
-        text(x+4, 124, digit, i == bay ? COL_BLACK : COL_WHITE, 1);
+        text(x+4, 124, digit, COL_WHITE, 1);
         if (h->bays[i]) {
             int ink = i == bay ? COL_BLACK : COL_WHITE;
             rect(x+18, 125, 7, 2, ink); rect(x+15, 127, 13, 3, ink);
@@ -833,6 +803,14 @@ static void city_pause(void)
     text_center(136, note ? note : "A SELECT     B BACK", note ? COL_YELLOW : COL_WHITE, 1);
 }
 
+/* On foot the GBA shows the picture 256 / 228 larger, hardware letters not: the row to draw on so that it is seen at row y. */
+static int foot_row(int y)
+{
+#ifndef HOST
+    if (!g_hud.in_car) return y * 228 >> 8;
+#endif
+    return y;
+}
 void hud_draw(u16 *fb)
 {
     FBH = fb;
@@ -877,7 +855,7 @@ void hud_draw(u16 *fb)
             blit_img(im, left, y);   /* just under the logo */
         }
         if (g_hud.menu_n > 2) return;            /* three items fill the space of the hint */
-        blit_img(&img_press, (240 - img_press.w) / 2, 143);
+        text_center(145, "PRESS A", COL_WHITE, 1);
         return;
     }
     if (g_hud.dlg_l1) {                          /* story dialogue: RPG-style box with the speaker's portrait */
@@ -1068,9 +1046,9 @@ void hud_draw(u16 *fb)
             if (g_hud.weapon > 0) { fmt_int(buf, g_hud.ammo); text(XL - 3 - text_width(buf, 1), 20, buf, COL_WHITE, 1); }   /* left of the money */
         }
     }
-    if (g_hud.in_car && g_hud.car_hp >= 0) text(68, 150, "NOS", COL_WHITE, 1);   /* label for the nitro bar (OBJs from x 88) */
+    if (g_hud.in_car && g_hud.car_hp >= 0) { text(65, 150, "NOS", COL_WHITE, 1); text(216, 150, "MPH", COL_WHITE, 1); }   /* label for the nitro bar (OBJs from x 88) */
     /* race progress / countdown */
-    if (g_hud.countdown > 0) { buf[0] = (char)('0' + g_hud.countdown); buf[1] = 0; text_center(50, buf, COL_YELLOW, 4); }
+    if (g_hud.countdown > 0) { static const Img *const n[3] = { &img_c1, &img_c2, &img_c3 }; const Img *im = n[(g_hud.countdown - 1) % 3]; blit_img(im, 120 - im->w / 2, foot_row(48)); }
     if (g_hud.race_total) {
         p = buf; const char *w = "CHECKPOINT "; while (*w) *p++ = *w++;
         p = fmt_int(p, g_hud.race_cp + 1 > g_hud.race_total ? g_hud.race_total : g_hud.race_cp + 1); *p++ = '/'; fmt_int(p, g_hud.race_total);
@@ -1095,13 +1073,13 @@ void hud_draw(u16 *fb)
     if (g_hud.big_t > 0 && g_hud.big_img) {         /* pre-drawn banner (WASTED, BUSTED, MISSION PASSED) */
         static const Img *const ban[4] = { &img_wasted, &img_busted, &img_passed, &img_failed };
         const Img *im = ban[(g_hud.big_img - 1) & 3];
-        blit_img(im, (240 - im->w) / 2, 56);
-        if (g_hud.big_img >= 3 && g_hud.big) text_center(56 + im->h + 3, g_hud.big, COL_WHITE, 1);   /* the job and its pay, or why it failed */
+        blit_img(im, (240 - im->w) / 2, foot_row(56));
+        if (g_hud.big_img >= 3 && g_hud.big) text_center(56 + im->h + 3 + (g_hud.in_car ? 0 : im->h >> 3), g_hud.big, COL_WHITE, 1);   /* the job and its pay, or why it failed */
     } else if (g_hud.big_t > 0 && g_hud.big) {
         const char *t = g_hud.big; char a[16]; int k = 0;           /* "ACT ONE: THE DREAM": two lines */
         while (t[k] && t[k] != ':' && k < 15) { a[k] = t[k]; k++; }
         if (t[k] == ':') { a[k] = 0; text_center(64, a, COL_WHITE, 1); t += k + 2; }
-        head_center(74 - (t == g_hud.big) * 12, t, g_hud.big_color ? COL_YELLOW : COL_RED);
+        head_center(foot_row(74 - (t == g_hud.big) * 12), t, g_hud.big_color ? COL_YELLOW : COL_RED);
     }
 }
 

@@ -165,47 +165,13 @@ void key_latch(void) { key_seen |= (u16)(~REG_KEYINPUT & 0x03FF); }
 /* tells emulators and flash carts that this cartridge has 32 KB of battery SRAM */
 __attribute__((used, aligned(4))) const char sram_tag[] = "SRAM_V113";
 
-/* Six rows with single-pixel counters. These share the same 8x8
-   hardware tiles for the speedometer, FPS display and enter prompt. */
-static const u8 glyph[12][6] = {
-    {14,27,27,27,27,14}, {4,12,4,4,4,14}, {30,3,6,12,24,31},
-    {30,3,14,3,3,30}, {6,14,22,31,6,6}, {31,24,30,3,3,30},
-    {14,24,30,27,27,14}, {31,3,6,12,12,12}, {14,27,14,27,27,14},
-    {14,27,27,15,3,14}, {30,27,30,28,30,27}, {31,24,30,24,24,24}
-};
-
 static void make_tiles(void)
 {
-    for (int g = 0; g < 12; g++) {
-        u8 px[8][8] = {{0}};
-        for (int y = 0; y < 6; y++)
-        for (int x = 0; x < 5; x++)
-            if (glyph[g][y] & (16 >> x)) {
-                for (int oy = 0; oy < 3; oy++)
-                for (int ox = 0; ox < 3; ox++)
-                    if (!px[y + oy][x + ox]) px[y + oy][x + ox] = 2;
-                px[y+1][x+1] = 1;
-            }
-        for (int y = 0; y < 8; y++) {
-            u32 row = 0;
-            for (int x = 0; x < 8; x++) row |= (u32)px[y][x] << (x * 4);
-            OBJ_TILES[g * 8 + y] = row;
-        }
-    }
     PAL_OBJ[1] = 0x7FFF; PAL_OBJ[2] = 0x1461;
-    /* Speed units in the two free tiles just before the radar. */
-    static const char mph[5][16] = {
-        "#...# ###  #.#", "##.## #..# #.#", "#.#.# ###  ###",
-        "#...# #    #.#", "#...# #    #.#"
-    };
-    for (int y = 0; y < 8; y++) for (int half = 0; half < 2; half++) {
-        u32 bits = 0;
-        for (int x = 0; x < 8; x++) {
-            int i = x + 8*half;
-            int ink = y >= 1 && y <= 5 && i && mph[y-1][i-1] == '#';
-            bits |= (u32)(ink ? 4 : y == 7 ? 5 : 2) << (4*x);
-        }
-        OBJ_TILES[(14+half)*8+y] = bits;
+    /* The speedometer, the frame counter and the "get in" sign: 0-9, B and F of the small text. */
+    for (int g = 0; g < 12; g++) {
+        u32 t[8]; hud_glyph_tile(g < 10 ? 8 + g : g == 10 ? 21 : 25, t);
+        for (int y = 0; y < 8; y++) OBJ_TILES[g * 8 + y] = t[y];
     }
     /* Eight individually shaded boost cells. The dark inset stays visible
        over pale road surfaces even with an empty tank. */
@@ -231,7 +197,9 @@ static void make_tiles(void)
     /* HUD text glyphs (tiles 592..), palette banks 2 white, 3 yellow, 4 red, 5 black */
     for (int g = 0; g < hud_nglyphs(); g++) { u32 t[8]; hud_glyph_tile(g, t); for (int y = 0; y < 8; y++) OBJ_TILES[(80 + g) * 8 + y] = t[y]; }
     static const u16 tcol[4] = { 0x7FFF, 0x03FF, 0x10DF, 0x0000 };
-    for (int b = 0; b < 4; b++) { PAL_OBJ[(2 + b) * 16 + 1] = tcol[b]; PAL_OBJ[(2 + b) * 16 + 2] = 0x0421; }
+    for (int b = 0; b < 4; b++) { PAL_OBJ[(2 + b) * 16 + 1] = tcol[b]; PAL_OBJ[(2 + b) * 16 + 2] = 0x0421;
+        PAL_OBJ[(2 + b) * 16 + 3] = (u16)((tcol[b] >> 1 & 0x3DEF) + (tcol[b] >> 2 & 0x1CE7)); PAL_OBJ[(2 + b) * 16 + 4] = (u16)((tcol[b] >> 2 & 0x1CE7) + (tcol[b] >> 3 & 0x0C63)); }   /* softer steps: 3/4, 3/8 */
+    OAM[16 * 4] = 0x0200;                        /* not used since v3.12 */
     OAM[3] = 128; OAM[7] = 0; OAM[11] = 0; OAM[15] = 128;      /* affine 0: 2x */
     /* HUD art (big digits, stars, heart; weapon icons in text_objs): tiles 160.. (OBJ tile 672..), palette bank 6 */
     for (int t = 0; t < HA_ICON; t++) for (int y = 0; y < 8; y++) OBJ_TILES[(160 + t) * 8 + y] = hud_art_tiles[t][y];
@@ -289,7 +257,7 @@ static void set_sprite(int i, int x, int y, int glyph_id)
     if (glyph_id < 0) { o[0] = 0x0200; return; }      /* hidden */
     o[0] = (u16)(y & 255);
     o[1] = (u16)(x & 511);
-    o[2] = (u16)(512 + glyph_id);
+    o[2] = (u16)(512 + glyph_id + (glyph_id < 12 ? 2 << 12 : 0));      /* the small text: white */
 }
 
 /* Two 32x8 objects per gauge. Local tiles 136..151 sit between
@@ -798,13 +766,9 @@ int main(void)
         gauge(0, hide ? -1 : g_hud.hp < 0 ? 0 : g_hud.hp, g_hud.hurt_t > 0);
         gauge(1, hide ? -1 : g_hud.car_hp, 0);
         if (g_hud.in_car && !hide) {
-            draw_number(4, 198, 150, g_hud.speed_mph, 3);
-            OAM[16*4] = 0x4000 | 150;  /* horizontal 16x8 */
-            OAM[16*4+1] = 219;
-            OAM[16*4+2] = 512 + 14;
+            draw_number(4, 193, 150, g_hud.speed_mph, 3);
         } else {
             for (int i = 4; i < 7; i++) set_sprite(i, 0, 0, -1);
-            OAM[16*4] = 0x0200;
         }
         set_sprite(7, 116, 150, g_hud.near_car && !hide ? 10 : -1);
         if (!reuse_text) text_objs();

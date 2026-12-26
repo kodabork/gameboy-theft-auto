@@ -740,7 +740,13 @@ static void dump_page(long fl)
     fprintf(f, "P6 240 160 255\n");
     int page = (*(u16 *)&io[0] & 0x10) ? 0xA000 : 0;
     static u16 scr[160][240];
-    for (int i = 0; i < 240 * 160; i++) scr[i / 240][i % 240] = *(u16 *)&pal[vram[page + i] * 2];
+    {   int pa = *(int16_t *)&io[0x20], pd = *(int16_t *)&io[0x26]; s32 x0 = *(s32 *)&io[0x28] << 4 >> 4, y0 = *(s32 *)&io[0x2C] << 4 >> 4;   /* the walking view is shown larger (BG2 affine) */
+        if (pa <= 0 || pd <= 0) { pa = pd = 256; x0 = y0 = 0; }
+        for (int y = 0; y < 160; y++) for (int x = 0; x < 240; x++) {
+            int sx = (x0 + x * pa) >> 8, sy = (y0 + y * pd) >> 8;
+            scr[y][x] = (unsigned)sx < 240 && (unsigned)sy < 160 ? *(u16 *)&pal[vram[page + sy * 240 + sx] * 2] : *(u16 *)&pal[0];
+        }
+    }
     /* windows 0/1 with brightness increase on BG2; window spans may come from an HBlank DMA 0 table
        (line 0 uses the registers, line y the table entry y-1) */
     {
