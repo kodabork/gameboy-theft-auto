@@ -1269,7 +1269,7 @@ __attribute__((noinline)) static void car_explode(Car *c)
 }
 
 /* fires and wrecks: `burning` is set wherever a car may have caught fire, so that the 60 slots need no look every frame (v3.6) */
-static void update_damage(int dt)
+__attribute__((always_inline)) static inline void update_damage(int dt)
 {
     if (burning) {
         burning = 0;
@@ -4720,7 +4720,7 @@ static void spawn_parked(void)
     for (int n = SLOT_PARKED0; n < SLOT_PARKED_END; n++)
         if (n >= SLOT_PARKED0 + PARKED_NEAR || !park_spot(&cars[n], M(12), M(150))) cars[n].active = 0;
 }
-static void recycle_parked(void)
+__attribute__((always_inline)) static inline void recycle_parked(void)
 {
     static int rr;
     int i = SLOT_PARKED0 + rr;
@@ -5109,6 +5109,9 @@ static void new_game_state(void)
 {
     { u8 *z = (u8 *)&extra; for (unsigned i = 0; i < sizeof extra; i++) z[i] = 0; }
     credits_t = credits_due = 0; g_hud.credits = 0;
+#ifdef DEBUG_CREDITS
+    credits_due = 1; mstate = 0;
+#endif
     for (int i = 0; i < MAX_STAINS; i++) stains[i].kind = 0;
     for (int i = 0; i < GARAGE_BAYS; i++) garage.bay[i] = setups.bay[i] = 0;
     setups.driven = g_hud.tuning = 0;
@@ -5709,7 +5712,7 @@ int game_tod(void)
     return tod;
 }
 /* The weather (v3.11): each five minutes of play may bring a shower of about three. It follows from the clock alone. */
-int game_rain(void)
+static int rain_look(void)
 {
 #ifdef DEBUG_RAIN
     return gstate == GS_TITLE || credits_t || game_daylight_screen() ? 0 : 16;
@@ -5720,6 +5723,8 @@ int game_rain(void)
     const int up = (int)t - 30, down = 230 - (int)t, v = up < down ? up : down;
     return v < 0 ? 0 : v > 16 ? 16 : v;
 }
+EWRAM_BSS u8 rain_now;
+int game_rain(void) { return rain_now; }
 int game_daylight_screen(void) { return gstate == GS_TITLE || gstate == GS_SHOP || gstate == GS_MINI || (gstate == GS_PAUSE && (map_page || g_hud.garage_open)); }
 
 /* back to the title's minigames list after a game played from the title */
@@ -5769,7 +5774,7 @@ FAST_CODE(3) SHARED void car_think(int i, int dt, u32 e)
 }
 /* a traffic slot left empty (no free spot when it was recycled): try again, one slot a frame. The new car takes its turn
    in this frame already, in the order of the slots */
-static int car_fresh(u32 *live, int n)
+__attribute__((always_inline)) static inline int car_fresh(u32 *live, int n)
 {
     static int rs;
     rs = (rs + 1) % NTRAFFIC;
@@ -5903,16 +5908,16 @@ void game_crowd(void)
 EWRAM_BSS static int letter_near;                /* 1 + the letter within reach of the eye, 0 none */
 static __attribute__((noinline)) void letters_update(void)
 {
+    if (frame_no & 1) return;
     const int x = plx(), y = ply();
-    int best = M(60);
-    if ((frame_no & 7) == 0) {
-        letter_near = 0;
-        for (int i = 0; i < NLETTERS; i++) {
-            if (extra.letters[i >> 3] >> (i & 7) & 1) continue;
-            int dx = nm_letters[i].x - x, dy = nm_letters[i].y - y;
-            if (iabs(dx) > M(60) || iabs(dy) > M(60)) continue;
-            int d = dist_approx(dx, dy); if (d < best) { best = d; letter_near = 1 + i; }
-        }
+    /* two of them every other frame: all fifty looked at in under two seconds */
+    EWRAM_BSS static int look;
+    for (int k = 0; k < 2; k++) {
+        const int i = look; look = i + 1 < NLETTERS ? i + 1 : 0;
+        const int dx = nm_letters[i].x - x, dy = nm_letters[i].y - y;
+        const int out = iabs(dx) > M(60) || iabs(dy) > M(60) || (extra.letters[i >> 3] >> (i & 7) & 1);
+        if (letter_near == i + 1) { if (out) letter_near = 0; }
+        else if (!out && (!letter_near || dist_approx(dx, dy) < dist_approx(nm_letters[letter_near - 1].x - x, nm_letters[letter_near - 1].y - y))) letter_near = i + 1;
     }
     if (!letter_near || pl.dead_t > 0) return;
     int i = letter_near - 1;
@@ -5942,8 +5947,9 @@ static __attribute__((noinline)) void tips_update(int dt)
         { "ROMAN LOST SOME LETTERS IN TOWN", "LOOK IN YARDS, PARKS AND BEACHES" },
         { "SAVE FOR A HOME OR A BUSINESS", "BUSINESSES PAY YOU AS YOU PLAY" } };
     EWRAM_BSS static int gap;
-    if (gap > 0) { gap -= dt; return; }
-    if (!opt.tips || g_hud.dlg_all || g_hud.msg_t > 0 || g_hud.big_t > 0 || talk_n || pl.dead_t > 0 || (frame_no & 15)) return;
+    if (frame_no & 15) return;
+    if (gap > 0) { gap -= 16 * dt; return; }
+    if (!opt.tips || g_hud.dlg_all || g_hud.msg_t > 0 || g_hud.big_t > 0 || talk_n || pl.dead_t > 0) return;
     const Car *c = pl.in_car >= 0 ? &cars[pl.in_car] : 0;
     const int quiet = !wanted && mstate != 1;
     const u32 due = (c && st.play_s >= 6) | (!c) << 1 | (c && st.play_s >= 45 && c->speed > Q8(M(9))) << 2 | (!c && pl.weapon) << 3 | (wanted > 0) << 4 |
@@ -5955,7 +5961,7 @@ static __attribute__((noinline)) void tips_update(int dt)
 /* The end of the story: the credits over seven places in the city at seven times of day, with its own cars and people.
    You are stood out of sight beside each street so that the city lives round it, and put back afterwards. */
 #define SHOTS 7
-#define ROLL 22                                  /* pixels a second */
+#define ROLL 30                                  /* pixels a second: one a frame */
 EWRAM_BSS static struct { Car car; int x, y, head, cam, in_car, hp, sx, sy, cx, cy, ca, shot; } cr;
 static void credits_start(void)
 {
@@ -6000,7 +6006,10 @@ static __attribute__((noinline)) void credits_update(u16 pressed, int dt)
 void game_update(u16 keys, int dt)
 {
     g_snd.track = (u8)(credits_t ? TRACK_END : gstate == GS_TITLE ? TRACK_TITLE : gstate == GS_DIALOG && cut_on ? scene_track   : TRACK_RADIO);
-    g_snd.rain = (u8)((game_rain() + 5) / 7);
+    {   EWRAM_BSS static int at, in;                          /* looked at anew each second, or when the screen changes */
+        const int now = st.play_s + st.slept, scr = gstate << 4 | (credits_t != 0) << 2 | opt.rain << 1 | game_daylight_screen();
+        if (now != at || scr != in) { at = now; in = scr; rain_now = (u8)rain_look(); g_snd.rain = (u8)((rain_now + 5) / 7); }
+    }
     game_crowd();
     if (dt > TICKS / 8) dt = TICKS / 8;
     frame_no++; frame_time += dt;

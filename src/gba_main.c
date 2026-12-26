@@ -241,18 +241,19 @@ static void make_tiles(void)
 
 /* Rain (v3.11): 24 hardware sprites of 8 x 32 with two drops each, behind the letters and gauges. No drawing, no blending
    work: the display does it. y0..y1: the rows of the picture they may use. */
+EWRAM_BSS static int still; EWRAM_BSS static const char *still_title;
 #define RAIN_N 24
+extern u8 rain_now;                             /* game.c */
+EWRAM_BSS static u8 rain_up;                    /* the level the sprites show */
 static ROM_CODE void rain_objs(int lv, int y0, int y1)
 {
-    EWRAM_BSS static int shown;
-    if (!lv && !shown) return;
-    if (!shown) for (int t = 0; t < 4; t++) for (int y = 0; y < 8; y++) {
+    if (!rain_up) for (int t = 0; t < 4; t++) for (int y = 0; y < 8; y++) {
         const int k = t * 8 + y; u32 row = 0;
         if (k < 13) row = 4u << (4 * (7 - k / 5));
         else if (k >= 17 && k < 28) row = 4u << (4 * (3 - (k - 17) / 5));
         OBJ_TILES[(153 + t) * 8 + y] = row;
     }
-    shown = lv;
+    rain_up = (u8)lv;
     for (int i = 0; i < RAIN_N; i++) {
         const int at = 126 - i; volatile u16 *o = OAM + at * 4;
         if (at < 24 + g_ntxt) break;
@@ -635,7 +636,7 @@ int main(void)
             /* Full daylight and deep night have constant palettes. */
             if (m >= 450 && m <= 1050) m = 720;
             else if (m < 270 || m >= 1260) m = 0;
-            const int rain = game_rain(), dim = g_hud.credits != 0;
+            const int rain = rain_now, dim = g_hud.credits != 0;
             #define CITY_PAL() do { palette_tod(PAL_BG, day_pal, m); if (rain || dim) palette_mood(PAL_BG, rain, dim); } while (0)
             EWRAM_BSS static int pal_scene;                /* a cut to somewhere else: the colours change once the screen is dark */
             if (pal_scene != g_hud.scene) pal_scene = g_hud.scene;
@@ -728,7 +729,11 @@ int main(void)
 #else
             beam_on[pg] = 0; (void)pg;
 #endif
-            if (city) {
+            /* Stats and controls do not change: once both video pages hold them, leave them (they ran at 10 fps, v3.11) */
+            still = !g_hud.stats_n || still_title != g_hud.stats_title ? 0 : still < 2 ? still + 1 : 2;
+            still_title = g_hud.stats_n ? g_hud.stats_title : 0;
+            if (still == 2) { if (fb_early) fb_flip_wait(); }
+            else if (city) {
                 render_frame(back, &cam, sprs, nobj);   /* full-screen 2D screens skip the 3D view */
 #if GROUND_LIGHTS
                 if (game_lights(beam_tab[pg], beam_lv[pg], beam_on[pg], &cam)) beam_on[pg] = 1;   /* after the walls are known */
@@ -747,7 +752,8 @@ int main(void)
             g_hud.msg_t <= 0 && g_hud.big_t <= 0;
         int reuse_text = plain && plain_last && last_minute == g_hud.clock_min &&
             last_money == g_hud.money;
-        if (!reuse_text) {
+        if (still == 2) plain_last = 0;
+        else if (!reuse_text) {
             hud_draw(back + (pitch ? (FOOT_Y >> 8) * SCR_W : 0));
             plain_last = plain;
             last_minute = g_hud.clock_min;
@@ -803,7 +809,7 @@ int main(void)
         set_sprite(7, 116, 150, g_hud.near_car && !hide ? 10 : -1);
         if (!reuse_text) text_objs();
         {   const int talk = g_hud.dlg_l1 != 0;
-            rain_objs(!city || (hide && !talk) ? 0 : game_rain(), talk ? 0 : -31, talk ? 107 : 190); }
+            if (rain_now | rain_up) rain_objs(!city || (hide && !talk) ? 0 : rain_now, talk ? 0 : -31, talk ? 107 : 190); }
         {   /* cutscene portrait: a 64x64 8bpp sprite at tiles 896.., colours in OBJ palette 96..255 */
             static int face_loaded = -1;
             volatile u16 *o = OAM + 127 * 4;

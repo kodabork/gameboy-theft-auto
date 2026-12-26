@@ -20,22 +20,22 @@ for f in ('art/fleet/CREDITS.md', 'art/borough/CREDITS.md'):
             assert name, line
             if name not in artists: artists.append(name)
     if 'fleet' in f and 'SPAEHLING' not in artists: artists.append('SPAEHLING')
-lines, row = [], ''
-for a in artists:
-    if row and len(row) + 3 + len(a) > 36: lines.append(row); row = ''
-    row = row + '   ' + a if row else a
-lines.append(row)
+lines = [x for a in artists for x in (a, '')]     # one to a line and room between: the screen has 96 letters (see below)
 
 TEXT = ["*GAMEBOY THEFT AUTO", "*NEW YORK", '', '', "A GAME BY", 'KODABORK', '', '',
         '*THE PEOPLE OF NEW YORK', '', 'NIKO', 'ROMAN', 'MARTA', 'JINX', 'INES', 'ZOYA', 'DANNY', 'RICO', 'DEE', 'RUDY', '',
-        '*AND THE ONES WHO HAD IT COMING', '', 'VICTOR MORAN', 'TESTA', 'BELLOSI', 'KANE', 'COLE MERCER', 'LEV', '',
-        '*AND', '', 'STEVE THE ROACH', 'AS HIMSELF', '', '',
-        '*CAR MODELS', 'SKETCHFAB AND OBJAVERSE, CC BY 4.0', 'CHANGED FOR THIS GAME', ''] + lines + ['', '',
-        '*PEOPLE', 'MAKEHUMAN', '', '*STREET FURNITURE AND LIGHT', 'POLY HAVEN', '', '*WALLS AND ROOFS', 'AMBIENTCG', '', '',
-        'NO CATS WERE HARMED.', 'ONE PUDDLE WAS SWUM IN.', '', '', '', '*THANK YOU FOR PLAYING', '', 'THE CITY IS STILL YOURS']
+        '*AND THE ONES WHO HAD IT COMING', '', 'VICTOR MORAN', 'TESTA', 'BELLOSI', 'KANE', 'COLE MERCER', 'LEV', '', '',
+        '*AND', '', 'STEVE THE ROACH', 'AS HIMSELF', '', '', '', '',
+        '*CAR MODELS', '', 'FROM SKETCHFAB AND OBJAVERSE', 'CC BY 4.0, CHANGED FOR THIS GAME', '', '', '', ''] + lines + ['', '',
+        '*PEOPLE', 'MAKEHUMAN', '', '', '*STREET FURNITURE AND LIGHT', 'POLY HAVEN', '', '', '*WALLS AND ROOFS', 'AMBIENTCG', '', '', '', '',
+        'NO CATS WERE HARMED.', 'ONE PUDDLE WAS SWUM IN.', '', '', '', '', '*THANK YOU FOR PLAYING', '', 'THE CITY IS STILL YOURS']
 for t in TEXT:
     assert len(t.lstrip('*')) <= 38 and re.fullmatch(r"[A-Z0-9 .'\-+*,:!?()/%$<>]*", t), t
+# Letters are hardware sprites, 96 at most; what is over is drawn into the picture, which took the roll to 7 fps
+n = [len(t.lstrip('*').replace(' ', '')) for t in TEXT]
+worst = max(sum(n[i:i + 14]) for i in range(len(n)))
+assert worst <= 96, [(sum(n[i:i + 14]), TEXT[i:i + 14]) for i in range(len(n)) if sum(n[i:i + 14]) > 96]
 with open(sys.argv[1], 'w') as f:
     f.write('/* written by tools/make_credits.py; the car artists come from art/fleet and art/borough CREDITS.md */\n')
     f.write('static const char *const credit_lines[] = {\n' + ''.join('    "%s",\n' % t for t in TEXT) + '};\n#define NCREDITS %d\n' % len(TEXT))
-print('credits:', len(TEXT), 'lines,', len(artists), 'car artists')
+print('credits:', len(TEXT), 'lines,', len(artists), 'car artists, at most', worst, 'letters at once')

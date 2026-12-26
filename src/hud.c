@@ -107,11 +107,15 @@ static void text(int x, int y, const char *s, int col, int scale)
 {
     if (scale > 2) { text_fb(x, y, s, col, scale); return; }
     int bank = col == COL_WHITE ? 2 : col == COL_YELLOW ? 3 : col == COL_RED ? 4 : 5;
+    const char *const from = s;
     const u32 at = (u32)((y & 255) | (scale > 1 ? 0x0300 : 0)), tile = 592u | (u32)bank << 12;
     for (; *s; s++, x += 6 * scale) {
         int g = glyph_index(*s);
         if (g == 0) continue;
-        if (g_ntxt >= MAX_TXT) { text_fb(x, y, s, col, scale); return; }   /* out of hardware glyphs: draw the rest */
+        if (g_ntxt >= MAX_TXT) {                 /* out of hardware glyphs: draw the rest, from the start of the word (a glyph's edge would cover the next letter) */
+            for (; s > from && s[-1] != ' '; s--, x -= 6 * scale) g_ntxt--;
+            text_fb(x, y, s, col, scale); return;
+        }
         TxtObj *o = &g_txt[g_ntxt++];
         o->a01 = at | (u32)(x & 511) << 16; o->a2 = tile + (u32)g;
     }

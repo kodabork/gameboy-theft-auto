@@ -304,7 +304,7 @@ static __attribute__((noinline, section(".romcode"), THUMB_FN)) void psg_silence
 
 /* Volumes (v3.11): the hardware mixes, so they cost nothing. Music 0..4 is the PSG's master level, effects 0..2 the
    sampled channel's off / half / full. */
-EWRAM_BSS static int vol_set, hiss, hiss_set, radio_step_at, radio_loop_at;
+EWRAM_BSS static int vol_look, vol_set, hiss, hiss_set, radio_step_at, radio_loop_at;
 static const u8 psg_level[5] = { 7, 1, 3, 5, 7 };             /* music off: the level is the rain's */
 static __attribute__((noinline, section(".romcode"), THUMB_FN)) void set_volumes(void)
 {
@@ -329,8 +329,8 @@ static __attribute__((noinline, section(".romcode"), THUMB_FN)) void rain_tick(v
 /* runs once per VBlank: tiny, so it lives in ROM to save IWRAM */
 __attribute__((noinline, section(".romcode"), THUMB_FN)) static void music_tick(void)
 {
-    set_volumes();
-    rain_tick();
+    if ((++vol_look & 15) == 0) set_volumes();
+    if (g_snd.rain || hiss || hiss_set != 1) rain_tick();
     int st = g_snd.jingle ? NSTATIONS + NTRACKS - 1 : g_snd.track ? NSTATIONS + g_snd.track - 1 : g_snd.radio_on ? g_snd.station : -1;
     if (!g_snd.music_vol) { st = -1; g_snd.jingle = 0; }
     if (cur_station >= 0 && cur_station < NSTATIONS && st != cur_station) { radio_step_at = cur_station << 8 | (mus_step + 1); radio_loop_at = mus_loop; }

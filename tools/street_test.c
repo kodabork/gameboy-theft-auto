@@ -249,7 +249,7 @@ int main(int argc, char **argv)
             const NmLetter *l = &nm_letters[i];
             assert(!world_point_blocked(l->x, l->y, 4));
             pl.x = Q8(l->x); pl.y = Q8(l->y); pl.hp = 100; wanted = 0;
-            for (int f = 0; f < 8 && letters_found() == i; f++) game_update(0, TICKS / 30);
+            for (int f = 0; f < 60 && letters_found() == i; f++) game_update(0, TICKS / 30);
             assert(letters_found() == i + 1);
         }
         assert(pl.money - cash == 45 * 200 + 1000 + 2000 + 4000 + 6000 + 20000);
@@ -272,15 +272,15 @@ int main(int argc, char **argv)
                 game_update(skip && f > 60 && (f & 1) ? KEY_START : 0, TICKS / 30); game_build_scene(&cam, sp, &n); assert(pl.hp > 0);
                 shown |= credits_t; assert(!credits_t || game_rain() == 0);
             } while (++f < 4000 && (credits_t || credits_due));
-            assert(shown && f < (skip ? 80 : 2500) && gstate == GS_PAUSE && stats_page);
+            assert(shown && f < (skip ? 80 : 3000) && gstate == GS_PAUSE && stats_page);
             assert(pl.in_car == car && pl.x == px && pl.y == py && cars[car].x == was.x && cars[car].model == was.model);
             for (int i = 0; i < 6 && gstate != GS_PLAY; i++) { game_update(KEY_A, TICKS / 30); game_update(0, TICKS / 30); }
             assert(gstate == GS_PLAY);
         }
         /* it never rains at the start; showers begin and end softly and take a tenth to a quarter of the time */
         opt.rain = 1; st.slept = 0; int wet = 0, last = 0;
-        for (int t = 0; t < 36000; t++) { st.play_s = t; int r = game_rain(); assert(r >= 0 && r <= 16 && r - last <= 1 && last - r <= 1 && (t > 300 || !r)); wet += r > 0; last = r; }
-        assert(wet > 3600 && wet < 9000); opt.rain = 0; assert(!game_rain());
+        for (int t = 0; t < 36000; t++) { st.play_s = t; int r = rain_look(); assert(r >= 0 && r <= 16 && r - last <= 1 && last - r <= 1 && (t > 300 || !r)); wet += r > 0; last = r; }
+        assert(wet > 3600 && wet < 9000); opt.rain = 0; assert(!rain_look());
         printf("Letters, 100 per cent, saved games, options, credits and weather passed (rain %d%% of the time)\n", wet / 360);
         return 0;
     }

@@ -22,7 +22,7 @@ written from scratch in C. It's inspired by the GTA IV look but has no Rockstar 
 | Up / Down | Change radio station | Walk forward / back (Down + B: turn right round) |
 | R | Get out (hold it while rolling to brake first; any speed if the car is burning); with A held it is the handbrake | Get in the nearest car (any car) |
 | SELECT | Horn | |
-| START | Pause menu (map, save, radio, stats, garage, camera, quit) | Same |
+| START | Pause menu (map, save, garage, stats, controls, options, quit) | Same |
 | SELECT + START | Toggle FPS counter (off at startup) | |
 
 ## Camera settings and rendering
@@ -30,7 +30,7 @@ written from scratch in C. It's inspired by the GTA IV look but has no Rockstar 
 Driving starts in **Close**. On foot, a new game starts in **Medium**.
 On foot, Close, Medium and Far zoom along the same sight line: 5, 5.6 and
 6.25 metres back. Driving: 7.5, 8.4 and 9.5 metres back (since v2.3).
-Use **Start → Camera** to change the current view, then save to keep
+Use **Start → Options** to change either view, then save to keep
 both settings. Older saves keep their previous distance for walking
 and start in Close for driving.
 
@@ -124,7 +124,7 @@ continue at the same mission.
 On foot, hold **Left** or **Right** while standing still to see Niko
 from every side. Walk forward about 0.75 m and the camera begins to
 swing behind him. Backing up keeps the viewing angle. Use **Start →
-Camera** to change the distance for the current mode.
+Options** to change the distance for the current mode.
 
 ## License
 This project is under the **PolyForm Noncommercial License 1.0.0** (see `LICENSE.md`). You may play it,
@@ -221,7 +221,7 @@ the officer's cap and badge, the suit and tie, and contrasting sleeve bands.
 During a tumble, the knees tuck and the arms move independently. A backward
 landing now keeps its direction through the slide and into the resting pose.
 
-On foot, **Start → Camera** still offers Close, Medium and Far. The camera
+On foot, **Start → Options** still offers Close, Medium and Far. The camera
 sits higher and six degrees toward the right shoulder, with the player slightly
 left of center. The player sprites are rendered from 22° above instead of 17°.
 The driving camera and save format are unchanged.
@@ -239,7 +239,7 @@ A folded red hood and contrasting sleeve bands make the upper body easier to
 follow as the character turns. The new run cycle includes a bent supporting
 knee, a heel lift and a brief airborne phase. Walking uses a wider arm swing.
 
-Choose **Start → Camera → Close** to inspect the model. Hold **Up** to walk
+Choose **Start → Options → Foot camera: Close** to inspect the model. Hold **Up** to walk
 and **Up + B** to run. The new poses use the existing animation slots. Movement
 speed, saves, the street cast and minigame models are unchanged.
 
@@ -248,15 +248,15 @@ speed, saves, the street cast and minigame models are unchanged.
 The street player now wears a blue jacket with a contrasting collar, faded
 jeans and leather boots. All 401 poses use higher-resolution sprites. The
 revised stride gives the ankles more flex and the elbows more room to swing.
-The player keeps the same outfit when knocked down. Try **START → CAMERA →
-Close** and hold **Up + B** to see the run cycle.
+The player keeps the same outfit when knocked down. Try **START → OPTIONS**,
+foot camera Close, and hold **Up + B** to see the run cycle.
 
 This preview retains Test 10's pedestrians, props and cars. Golf and the other
 minigames use their own artwork. Save data and controls are unchanged.
 
 ### Test 10 • Camera options and garage customs
 
-Open **START → CAMERA** and press left, right or A to cycle through **Close**,
+Open **START → OPTIONS** and press left, right or A to cycle through **Close**,
 **Medium** and **Far**. Driving and walking remember separate choices. The chase camera pulls back
 with speed and limits rotation during a slide. The camera can still move in near
 walls and banks. Use **Save Game** to keep your choice.
@@ -351,6 +351,25 @@ Run `tools/test_gameplay.sh` for the host gameplay tests. Use `tools/bench.sh pa
 for the standard 460-frame drive. For a dedicated automatic drive on hardware, build with
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
+
+## What's new in v3.11
+
+The things a finished game has around the game itself.
+
+- **Three saved games.** NEW GAME and CONTINUE show all three, each with its chapter, percentage, hours and money. Starting
+  over an old game asks first, and so does QUIT TO TITLE. (Saves from older versions don't load.)
+- **Options.** Music volume, effects volume, car camera, foot camera, tips and rain. The cameras are
+  saved with your game, everything else at once for all games.
+- **A CONTROLS page** in the pause menu, and ten short **tips** that appear once each, the first time you need them.
+- **Music outside the radio.** A title theme, quiet music under story scenes (warm or dark, depending on who is talking), a
+  short tune when you pass a job, and an end theme.
+- **A real ending.** After the last chapter the credits roll over seven places in the city, from dawn to night, and end on your stats.
+- **Roman's letters.** He lost 50 of them all over the city: in yards, parks, on beaches, on the golf course. Each one is $200 and
+  a line from Roman. Every tenth pays much more, 10 make them show from farther away on the radar, 40 put the rest on the pause
+  map, and all 50 bring $20,000 and every gun.
+- **How much of the game is done,** in per cent, at the top of the stats page: story, side jobs, letters, homes, businesses and
+  a win at pool and bowling.
+- **Rain.** Now and then a shower of about three minutes, with a grey sky and the sound of it. Switch it off under OPTIONS.
 
 ## What's new in v3.10
 
