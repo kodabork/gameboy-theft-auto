@@ -611,7 +611,7 @@ static __attribute__((noinline)) void update_traffic(int i, int dt, int nearp)
 #endif
     int diff; steer_to(c, ax, ay, 1100, dt, &diff);
     int target = coast ? Q8(M(12)) : Q8(M(9));
-    if (i == SLOT_MISSION) target = tail_mode ? Q8(M(10)) : Q8(M(17));
+    if (i == SLOT_MISSION) target = tail_mode ? Q8(M(10)) >> (tail_mode - 1) : Q8(M(17));
     if (i == crim_car) target = Q8(M(16));                    /* a carjacker making off */   /* a fleeing (or unaware, tailed) mission car */
     if (diff > 6 || diff < -6) target = Q8(M(5));
     if (blocked) {                                     /* a car ahead: stop; after a long wait only creep (a jam breaks, nobody is rammed) */
@@ -4444,9 +4444,10 @@ static void story_update(int dt)
             int dd = dist_approx((mc->x >> 8) - plx(), (mc->y >> 8) - ply());
             if (!swave) break;
             EWRAM_BSS static int apart;
+            tail_mode = dd > M(95) ? 3 : dd > M(65) ? 2 : 1;          /* v3.13: a slow stretch when you fall behind, so one bump doesn't cost the job */
             if (dd <= M(110)) apart = 0;
             else if ((apart += dt) < dt * 2) msg("YOU'RE LOSING THEM!", 0, 2);
-            if (dd > M(170) || apart > 6 * TICKS) { mission_fail("YOU LOST THEM"); break; }
+            if (dd > M(190) || apart > 12 * TICKS) { mission_fail("YOU LOST THEM"); break; }
             if (dd < M(13) && pl.in_car >= 0 && iabs(cars[pl.in_car].speed) > Q8(M(2))) { scount += dt; if (scount > 3 * TICKS) { mission_fail("YOU WERE SPOTTED"); break; } if (scount < dt * 2) msg("TOO CLOSE! BACK OFF", 0, 2); }
             else scount = 0;
             stimer += dt;

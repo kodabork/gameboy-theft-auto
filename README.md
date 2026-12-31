@@ -373,6 +373,7 @@ From playing it on the real thing, and from what the first testers said.
 - **You can store and fetch your cars during a job.** Only a car that is part of the job, a police car, or having the police after
   you stops you, and the garage now says which.
 - **Sixteen cars no longer look twisted from behind.** Their models stood up to 4.6 degrees askew.
+- **Following somebody is fairer.** The car you follow slows down when you fall behind, so one bump or a missed turn doesn't lose it.
 - The bowling pins are in full view when the ball arrives; they used to hide behind the score bar.
 - Opening the map no longer shows it for a moment with the menu's words and the wrong colours.
 - The game starts up from flash cart menus that hand over in an unusual state (it could stay on a blank screen).

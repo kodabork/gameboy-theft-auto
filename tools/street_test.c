@@ -232,10 +232,14 @@ int main(int argc, char **argv)
         Car *c = &cars[pl.in_car];
         c->model = garage_frame(5, 0) & 0x7fff;
         c->mods = 3 << 8;
-        c->head = 0; c->vx = Q8(M(63)); c->vy = 0;
-        nitro = 1000;
-        game_update(KEY_A | KEY_L, TICKS / 30);
-        assert(g_snd.engine_rpm == (6500 * handling[5].note >> 4));
+        const int x = c->x, y = c->y, top = 6500 * handling[5].note >> 4;
+        for (int i = 0; i < 60; i++) {                      /* the note glides up (v3.13) and never past the top */
+            c->x = x; c->y = y; c->head = 0; c->vx = Q8(M(63)); c->vy = 0; c->spin = 0;
+            nitro = 1000;
+            game_update(KEY_A | KEY_L, TICKS / 30);
+            assert(g_snd.engine_rpm <= top);
+        }
+        assert(g_snd.engine_rpm > top - 8);
         return 0;
     }
     if (argc > 1 && !strcmp(argv[1], "extras")) {
