@@ -6,6 +6,7 @@ Replaces pictures in the finished sprite set, in the existing palette (nothing e
   BLOOD_DROP   one flying drop (was the unused FX_MARKER)
   BLOOD_BURST  3 steps of the burst at a hit (was the unused PROP_BENCH)
   FX_LETTER    a hidden letter: an airmail envelope (v3.11)
+  FX_GARAGE    the gate of green light to park in at a safehouse or workshop (v3.13)
 Run by build.sh after street_props.py, on build/assets.bin; running it again gives the same pictures.
   python3 tools/blood.py build/base/assets.c build/base/assets.h build/assets.bin [preview.png]
 """
@@ -130,6 +131,23 @@ def letter():
     return a, -w // 2, -h
 
 
+def garage():
+    """FX_GARAGE (v3.13): a gate of light as wide as a parking bay, standing on a frame on the ground. Thick bars with a
+    white core, open in the middle, so what is behind it stays in sight. 0 clear, 1 dark green, 2 green, 3 white"""
+    W, H, D = 152, 84, 22                                # pixels: width, height, the bay's far edge above its near one
+    a = np.zeros((H, W), int)
+    def bar(x0, x1, y0, y1, c): a[H - y1:H - y0, x0:x1] = c
+    for y in range(D):                                    # the frame on the ground: far edge and sides
+        x = y * 11 // 20
+        a[H - 1 - y, x:x + 9] = 2; a[H - 1 - y, W - x - 9:W - x] = 2
+    x = D * 11 // 20
+    a[H - D - 1:H - D + 2, x:W - x] = 2
+    for x0, x1, y0, y1 in ((0, W, 0, 8), (0, W, H - 9, H), (0, 9, 0, H), (W - 9, W, 0, H)): bar(x0, x1, y0, y1, 1)
+    for x0, x1, y0, y1 in ((1, W - 1, 1, 7), (1, W - 1, H - 8, H - 1), (1, 8, 1, H - 1), (W - 8, W - 1, 1, H - 1)): bar(x0, x1, y0, y1, 2)
+    for x0, x1, y0, y1 in ((3, W - 3, 3, 5), (3, W - 3, H - 6, H - 3), (3, 6, 3, H - 3), (W - 6, W - 3, 3, H - 3)): bar(x0, x1, y0, y1, 3)
+    return a, -W // 2, -H
+
+
 def pictures():
     out = {}
     for e, (deg, s) in enumerate(EYES):
@@ -166,6 +184,11 @@ if __name__ == '__main__':
     while len(blob) & 3: blob.append(0)
     table[at['FX_LETTER']] = (len(a[0]), len(a), ox, oy, int(round(0.034 * 16 * 256)), len(blob))
     blob += np.array([[1 + int(((rgb - np.array(c)) ** 2).sum(1).argmin()) for c in row] for row in a], np.uint8).T.tobytes()
+    a, ox, oy = garage(); at['FX_GARAGE'] = number('PROP_BENCH') + 3
+    while len(blob) & 3: blob.append(0)
+    table[at['FX_GARAGE']] = (a.shape[1], a.shape[0], ox, oy, int(round(0.035 * 16 * 256)), len(blob))
+    green = [0] + [1 + int(((rgb - np.array(c)) ** 2).sum(1).argmin()) for c in ((41, 82, 41), (66, 156, 74), (247, 247, 247))]
+    blob += np.array(green, np.uint8)[a].T.tobytes()
     open(bfile, 'wb').write(blob)
     lines = body.split('{', 1)[0]
     open(cfile, 'w').write(head + 'spr_frames' + lines + '{\n' + '\n'.join('  {%d,%d,%d,%d,%d,%d},' % t for t in table) + '\n};' + tail)

@@ -18,7 +18,7 @@ import sys
 
 import numpy as np
 
-KINDS = ('TREE', 'LAMP', 'PROP_STREETTREE', 'PROP_WATERTOWER', 'FX_BEAM')
+KINDS = ('TREE', 'LAMP', 'PROP_STREETTREE', 'PROP_WATERTOWER', 'FX_BEAM', 'FX_GARAGE')
 FLAG, BASE, LIMIT = 1 << 27, (1 << 27) - 1, 65536
 
 

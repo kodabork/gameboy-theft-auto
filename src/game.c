@@ -942,21 +942,22 @@ static __attribute__((noinline)) void drive(Car *c, u16 keys, int dt)
             fwd += ga / 64 * dt / (TICKS / 64);
     }
     if (fwd > vmax) fwd -= (fwd - vmax) / 8;
-    int grip = handbrake ? 2 : (fwd > Q8(M(1)) * top * 7 / 10 ? hd->ghi : hd->glo);
+    /* v3.13: grip fades from its low-speed to its high-speed value between 55% and 85% of the top speed (sixteenths): it used
+       to change at one speed, which made the car twitch there */
+    int grip = handbrake ? 32 : hd->glo * 16 - (hd->glo - hd->ghi) * clampi((fwd >> 12) * 100 / top - 55, 0, 30) * 16 / 30;
     if (!handbrake) {
-        if (suspension == 1) grip += 2;
-        if (suspension == 2) grip = grip > 4 ? grip-3 : 2;
+        if (suspension == 1) grip += 32;
+        if (suspension == 2) grip = grip > 80 ? grip - 48 : 32;
     }
-    int g = grip * dt * 256 / TICKS; if (g > 256) g = 256;
+    int g = grip * dt * 16 / TICKS; if (g > 256) g = 256;
     lat -= (lat * g) >> 8;
-    drifting = lat > Q8(M(3)) || lat < -Q8(M(3));
+    const int slide = iabs(lat);
+    drifting = slide > Q8(M(4.5));                  /* a real slide: fast corners alone reach 3 m/s */
     nitro += (drifting ? 170 : 25) * dt / TICKS;
     if (nitro > 1000) nitro = 1000;
-    {   /* v2.18: the d-pad steers through a short ramp (full lock in about 0.1 s, back to centre in about
-           0.06 s) instead of jumping straight to the full turn rate, so turns start and end smoothly */
-        int want = steer * 256, rate = want == 0 ? 4300 : 2600;
-        /* v3.2: at speed the second half of the lock comes in slowly: a tap changes lanes, holding on takes the corner */
-        if (want && !handbrake && (want > 0) == (steer_q > 0) && iabs(steer_q) > 110) rate = clampi(2600 - (iabs(fwd) >> 12) * 62, 700, 2600);
+    {   /* The d-pad turns the wheel over a short time instead of jumping to full lock. v3.13 (players found the car twitchy):
+           0.11 s to full lock when slow, 0.2 s when fast, back to centre in 0.08 s, across twice as quick */
+        int want = steer * 256, rate = want == 0 ? 3200 : handbrake ? 2600 : clampi(2400 - (iabs(fwd) >> 12) * 32, 1300, 2400);
         int step = rate * dt / TICKS + 1;
         if (want && steer_q && (want > 0) != (steer_q > 0)) step *= 2;          /* flicking across: quicker */
         if (steer_q < want) { steer_q += step; if (steer_q > want) steer_q = want; }
@@ -967,9 +968,13 @@ static __attribute__((noinline)) void drive(Car *c, u16 keys, int dt)
         int R = M(1) * hd->r0 / 10 + av * hd->rk / 32;
         if (suspension == 1) R -= R/10;
         int omega = v * 652 / R;
-        if (handbrake || drifting) omega = omega * 3 / 2;
+        /* v3.13: the faster, the less the wheel turns: all of it up to 10 m/s, a little over half at 40. The handbrake keeps the full turn and
+           a slide adds up to half again, little by little. */
+        if (handbrake) omega = omega * 3 / 2;
+        else omega = (omega * (256 - (clampi(av - M(10), 0, M(30)) * 60 >> 8)) >> 8) * (256 + clampi((slide - Q8(M(3))) >> 7, 0, 128)) >> 8;
         if (av < M(1)) omega = 0;
-        c->head = (c->head + omega * steer_q / 256 * dt / 64) & (Q8(4096) - 1);
+        /* the first bit of lock turns less than its share: a tap is a small correction */
+        c->head = (c->head + omega * (steer_q * (iabs(steer_q) + 256) / 512) / 256 * dt / 64) & (Q8(4096) - 1);
     }
     c->vx = ((fwd >> 4) * ca + (lat >> 4) * sa) >> 10;
     c->vy = ((fwd >> 4) * sa - (lat >> 4) * ca) >> 10;
@@ -6164,7 +6169,7 @@ void game_update(u16 keys, int dt)
         }
         if (near >= 0 && kerb_away == 1 && v < Q8(M(9)) && !wanted && mstate != 1 && g_hud.msg_t <= 0) {   /* said once each time you come by */
             kerb_away = 2;
-            msg("STOP IN THE GREEN LIGHT", shops[near].type == SHOP_MOD ? "FOR THE WORKSHOP" : "FOR THE SAFEHOUSE", 2);
+            msg("STOP IN THE GREEN BOX", shops[near].type == SHOP_MOD ? "FOR THE WORKSHOP" : "FOR THE SAFEHOUSE", 2);
         }
     }
     impact = 0;
@@ -6264,8 +6269,11 @@ void game_update(u16 keys, int dt)
         int rpm = 900 + (gv - gear_lo[g]) * 4800 / span;
         if (rpm > 6500) rpm = 6500;
         if ((keys & KEY_A) && av < 2) rpm = 2600;
-        g_snd.engine_rpm = rpm * hd->note >> 4;           /* trucks rumble low, small cars buzz */
-        g_snd.engine_vol = (keys & (KEY_A | KEY_B)) ? 56 : 36;
+        {   /* the note glides to its new pitch (v3.13: gear changes used to jump), quicker up than down */
+            int to = rpm * hd->note >> 4, d = to - g_snd.engine_rpm;
+            g_snd.engine_rpm += d * clampi(dt * (d > 0 ? 8 : 6) / (TICKS / 32), 1, 32) / 32;
+        }
+        g_snd.engine_vol = (keys & (KEY_A | KEY_B)) ? 38 : 24;
         g_snd.horn = (keys & KEY_SELECT) ? 1 : 0;
         if (pressed & KEY_UP) radio_step(1);
         if (pressed & KEY_DOWN) radio_step(-1);
@@ -6279,7 +6287,7 @@ void game_update(u16 keys, int dt)
         tyre_smoke(c, skid && av > 4, dt);
         int dv = iabs(pspeed_before - c->speed) / 4096;
         if (impact > dv) dv = impact;
-        if (dv > 5 && !(keys & KEY_B)) g_snd.crash = dv > 20 ? 64 : dv * 3;
+        if (dv > 5 && !(keys & KEY_B)) { g_snd.crash = dv > 20 ? 64 : dv * 3; g_snd.hit = g_snd.crash; }   /* crunch and thud */
         if (dv > 16) g_snd.sfx |= SFX_GLASS;                    /* hard hit: breaking glass */
         if (dv > 7) { int amp = dv * M(0.012); jolt(amp > M(0.3) ? M(0.3) : amp); }
 #ifdef NEWMAP
@@ -6296,7 +6304,7 @@ void game_update(u16 keys, int dt)
         }
         if (bi >= 0 && best < M(40)) {
             g_snd.engine_rpm = 1400 + iabs(cars[bi].speed / 4096) * 120;
-            g_snd.engine_vol = 30 - best * 30 / M(40);
+            g_snd.engine_vol = 24 - best * 24 / M(40);
         } else g_snd.engine_vol = 0;
         int st = pl.phase >> 8;
         if (pl.moving && st != prev_step) g_snd.step = 1;
@@ -6889,10 +6897,10 @@ static void scene_doors(void)
     for (int k = 0; k < count; k++) {
         int i = local_shops.ids[k];
         int x = shops[i].x, y = shops[i].y;
-        if (pl.in_car >= 0) kerb_light(i, &x, &y);          /* in a car: where to pull up */
+        const int box = pl.in_car >= 0 && kerb_light(i, &x, &y);          /* in a car: the box to pull into */
         if ((unsigned)(x - cam->x + M(45)) > 2u*M(45) ||
             (unsigned)(y - cam->y + M(45)) > 2u*M(45)) continue;
-        if (view_dist(x,y,0) >= 0) push(x,y,FX_BEAM+1);
+        if (view_dist(x,y,0) >= 0) push(x,y,box ? FX_GARAGE : FX_BEAM+1);
     }
 }
 

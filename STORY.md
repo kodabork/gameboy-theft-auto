@@ -18,11 +18,11 @@ Theme: **what a lie costs, who pays for it, and which lies are love.**
 | Dee Okafor | reporter who dates Niko for a story, then becomes an ally |
 | Victor Moran | loan shark |
 | Zoya Gurova, "the Widow" | boss of the port; grandson Petya |
-| Lev Sorokin | her right hand; the man who bought the road at Zorya |
+| Lev Sorokin | her right hand; the man who paid Taras for the road at Zorya and took the gold |
 | Rico and Tomas Kane | the Heights: the son who kept the hill, the father who comes out of prison for it |
 | Rudy, Danny and Ines Corvo | hothead, crooked police captain, tug captain |
 | Cole Mercer | "the Office"; always has somebody in the room |
-| Edgar Pryce | auctioneer who sells the gold on |
+| Edgar Pryce | auctioneer who sells the gold for Lev |
 | Carmine Bellosi, Ray Testa | the "sixth family" |
 
 ## The acts

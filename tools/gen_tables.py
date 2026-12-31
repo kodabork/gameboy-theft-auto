@@ -20,6 +20,7 @@ def clip(v):
 
 seed = 0x9E3779B9
 wave = []
+raw = []
 for i in range(256):
     t = i & 127
     v = (sine[(t*96)&4095] * (127-t)) >> 14
@@ -29,22 +30,33 @@ for i in range(256):
     seed ^= (seed << 13) & 0xffffffff
     seed ^= seed >> 17
     seed ^= (seed << 5) & 0xffffffff
-    v += (((seed & 255) - 128) * 12) >> 7
-    wave.append(max(-127, min(127, v)))
+    raw.append(v)
+# v3.13: a round purr. The wave had hiss and hard corners in it, which buzzed at every speed: now only its first 14 overtones
+# are left, the upper ones softer and softer, at the loudness it had.
+ft = [sum(raw[i] * complex(math.cos(2*math.pi*k*i/256), -math.sin(2*math.pi*k*i/256)) for i in range(256)) / 128 for k in range(15)]
+soft = [sum((ft[k] * complex(math.cos(2*math.pi*k*i/256), math.sin(2*math.pi*k*i/256))).real / (1 + (k / 7) ** 2) for k in range(1, 15)) for i in range(256)]
+gain = math.sqrt(sum(v*v for v in raw) / sum(v*v for v in soft))
+wave = [max(-127, min(127, round(v * gain))) for v in soft]
 out.append(f"const unsigned int engine_seed = {seed}u;")
 levels = [(v*vol)>>6 for vol in range(65) for v in wave]
 arr("unsigned char", "engine_raw", [v + 128 for v in levels], 32)          # bytes + 128 (mix.s)
 arr("signed char", "engine_limited", [clip(v) for v in levels], 32)
 arr("signed char", "mix_limited", [clip(v if v<32768 else v-65536) for v in range(65536)], 32)
-# Tyre squeal (sound.c): a 1.27 kHz sine whose pitch trembles by 6%, 8192 samples (0.8 s) that join up. Samples are
-# bytes + 128, four to a word in the order 0 2 1 3; the first 44 words follow again at the end (one mixer block).
-N, x, inc = 8192, 0x1234567, []
+# Tyre squeal (sound.c), 8192 samples (0.8 s) that join up. Samples are bytes + 128, four to a word in the order 0 2 1 3;
+# the first 44 words follow again at the end (one mixer block). v3.13: rubber on asphalt, a low trembling tone in a band of
+# noise round it; it was a bare 1.27 kHz whistle.
+N, x, noise_ = 8192, 0x1234567, []
 for i in range(N):
     x ^= (x << 13) & 0xffffffff; x ^= x >> 17; x ^= (x << 5) & 0xffffffff
-    inc.append(520000000 + ((x & 255) - 128) * 262144)
-turns = round(sum(inc) / 2**32); k, ph, sq = turns * 2**32 / sum(inc), 0.0, []
-for v in inc:
-    ph += v * k; sq.append(round(127 * math.sin(2 * math.pi * ph / 2**32)) + 128)
+    noise_.append(((x & 255) - 128) / 128)
+sq, y1, y2, w0 = [0.0] * N, 0.0, 0.0, 2 * math.pi * 760 / 10512
+for turn in range(2):                                # a ringing filter at 760 Hz; the second time round it starts as it ended
+    for i in range(N):
+        y1, y2 = noise_[i] + 2 * 0.955 * math.cos(w0) * y1 - 0.955 ** 2 * y2, y1
+        sq[i] = y1
+peak = max(abs(v) for v in sq)
+tone = [math.sin(2 * math.pi * (round(620 * N / 10512) * i / N) + 1.6 * math.sin(2 * math.pi * 9 * i / N) + 0.7 * math.sin(2 * math.pi * 23 * i / N)) for i in range(N)]
+sq = [round(127 * max(-1, min(1, 0.78 * v / peak + 0.30 * t))) + 128 for v, t in zip(sq, tone)]
 sq = [sq[i] | sq[i+2] << 8 | sq[i+1] << 16 | sq[i+3] << 24 for i in range(0, N, 4)]
 arr("unsigned int", "skid_loop", sq + sq[:44], 8)
 arr("int", "recip_z", [0x7fffffff if z == 0 else round(FY*65536/z) for z in range(4096)], 8)

@@ -354,11 +354,20 @@ for fps. Rebuild without those flags for normal play.
 
 ## What's new in v3.13
 
-From playing it on the real thing.
+From playing it on the real thing, and from what the first testers said.
 
+- **Calmer steering.** At speed the wheel now turns the car a little over half as far, a tap is a small correction, and the car no longer
+  snaps half as much again into a corner once its tail starts to slip. Grip fades with speed instead of changing at one point.
+  Slow corners and the handbrake turn as sharply as before.
+- **Softer sound.** Every effect was redone with rounder tones and less hiss. The engine purrs instead of buzzing, glides through its
+  gear changes and sits lower under the music. Tyres sound like rubber, not a whistle, and guns are more thump than crack.
+- **Softer music.** All ten stations and the story music have rounder notes, quieter high notes and gentler drums.
+- **Garage entrances are big green gates**, as wide as a parking bay, that you can see from down the street.
+- **The script was read through and about 85 lines rewritten:** who people are, what they want and how the gold, Lev and Zorya hang together
+  is now said plainly.
 - **The first jobs are spread over the city.** They used to start and end within a few streets of Roman's garage. Now the
   first act takes you to Downtown, the bay-side view, Brookside and Seaside, and the second act uses the whole port.
-- **Garages are easy to get into.** In a car, the green light of a safehouse or workshop now stands in the lane where you pull up.
+- **Garages are easy to get into.** In a car, the green gate of a safehouse or workshop now stands in the lane where you pull up.
   Stop in it and the door opens, with your car. A line of text says so when you come by.
 - **On foot it works too:** walk in with your car left outside and the workshop repairs, tunes, sells or stores that car.
 - **You can store and fetch your cars during a job.** Only a car that is part of the job, a police car, or having the police after

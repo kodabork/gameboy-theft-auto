@@ -256,27 +256,28 @@ static const u8 ps_bass[32] = { 48,0,0,0,48,0,0,52,0,0,55,0,0,0,0,0,43,0,43,0,45
 static const u8 ps_lead[32] = { 67,0,67,0,72,0,0,76,0,0,79,0,0,0,0,0,79,0,79,0,81,0,83,0,84,0,0,0,0,0,0,0 };
 static const u8 ps_chords[12] = { 60,64,67,60,64,67,60,64,67,60,64,67 };
 static const u8 ps_drums[32] = { 1,0,0,0,2,0,0,1,0,0,2,0,0,0,0,0,2,0,2,0,2,0,2,0,1,0,4,0,0,0,0,0 };
+/* v3.13: every lead and chord is a plain 50% square, the roundest the chip has (they were 25 and 75%, which buzz), and quieter */
 static const Station stations[NSTATIONS + NTRACKS] = {
-    { 6730, 0x44, 0, hb_bass, hb_lead, hb_chords, hb_drums, 0xA780 | 0x0040, 0x6180 | 0x0080, hb_bass_b, hb_lead_b, hb_chords_b },
-    { 9071, 0x88, 1, kk_bass, kk_lead, kk_chords, kk_drums, 0x8180 | 0x0080, 0x5180 | 0x0040, kk_bass_b, kk_lead_b, kk_chords_b },
-    { 10241, 0x11, 1, ir_bass, ir_lead, ir_chords, ir_drums, 0xB780 | 0x0080, 0x7380 | 0x00C0, ir_bass_b, ir_lead_b, ir_chords_b },
-    { 6437, 0x10, 0, le_bass, le_lead, le_chords, le_drums, 0x9600 | 0x0000, 0x5280 | 0x0080, le_bass_b, le_lead_b, le_chords_b },
-    { 7315, 0x48, 2, sm_bass, sm_lead, sm_chords, sm_drums, 0x8500 | 0x0080, 0x4380 | 0x0080, sm_bass_b, sm_lead_b, sm_chords_b },
-    { 5559, 0x10, 2, gl_bass, gl_lead, gl_chords, gl_drums, 0x9500 | 0x0040, 0x6180 | 0x0080, gl_bass_b, gl_lead_b, gl_chords_b },
-    { 8193, 0x55, 0, ne_bass, ne_lead, ne_chords, ne_drums, 0xA680 | 0x0080, 0x4180 | 0x0040, ne_bass_b, ne_lead_b, ne_chords_b },
-    { 12582, 0x55, 1, ri_bass, ri_lead, ri_chords, ri_drums, 0xB680 | 0x00C0, 0x7280 | 0x00C0, ri_bass_b, ri_lead_b, ri_chords_b },
-    { 8485, 0x22, 1, fu_bass, fu_lead, fu_chords, fu_drums, 0x9280 | 0x0040, 0x5180 | 0x0040, fu_bass_b, fu_lead_b, fu_chords_b },
-    { 6145, 0x01, 2, he_bass, he_lead, he_chords, he_drums, 0x7380 | 0x0080, 0x4500 | 0x0080, he_bass_b, he_lead_b, he_chords_b },
-    { 7022, 0x44, 0, tt_bass, tt_lead, tt_chords, tt_drums, 0x9700 | 0x0080, 0x5280 | 0x0040, tt_bass_b, tt_lead_b, tt_chords_b },
-    { 4828, 0x55, 2, wm_bass, wm_lead, wm_chords, he_drums, 0x5700 | 0x0080, 0x2300 | 0x0080, wm_bass_b, wm_lead_b, wm_chords_b },
-    { 5559, 0x01, 2, dk_bass, dk_lead, dk_chords, dk_drums, 0x4700 | 0x0040, 0x2500 | 0x0080, dk_bass_b, dk_lead_b, dk_chords_b },
-    { 7608, 0x44, 0, en_bass, en_lead, en_chords, tt_drums, 0x9600 | 0x0080, 0x5280 | 0x0040, en_bass_b, en_lead_b, en_chords_b },
-    { 10095, 0x11, 0, ps_bass, ps_lead, ps_chords, ps_drums, 0xB700 | 0x0080, 0x7380 | 0x0080, ps_bass, ps_lead, ps_chords },
+    { 6730, 0x44, 0, hb_bass, hb_lead, hb_chords, hb_drums, 0x7700 | 0x0080, 0x4100 | 0x0080, hb_bass_b, hb_lead_b, hb_chords_b },
+    { 9071, 0x88, 1, kk_bass, kk_lead, kk_chords, kk_drums, 0x5100 | 0x0080, 0x3100 | 0x0080, kk_bass_b, kk_lead_b, kk_chords_b },
+    { 10241, 0x11, 1, ir_bass, ir_lead, ir_chords, ir_drums, 0x8700 | 0x0080, 0x5300 | 0x0080, ir_bass_b, ir_lead_b, ir_chords_b },
+    { 6437, 0x10, 0, le_bass, le_lead, le_chords, le_drums, 0x6600 | 0x0080, 0x3200 | 0x0080, le_bass_b, le_lead_b, le_chords_b },
+    { 7315, 0x48, 2, sm_bass, sm_lead, sm_chords, sm_drums, 0x5500 | 0x0080, 0x3300 | 0x0080, sm_bass_b, sm_lead_b, sm_chords_b },
+    { 5559, 0x10, 2, gl_bass, gl_lead, gl_chords, gl_drums, 0x6500 | 0x0080, 0x4100 | 0x0080, gl_bass_b, gl_lead_b, gl_chords_b },
+    { 8193, 0x55, 0, ne_bass, ne_lead, ne_chords, ne_drums, 0x7600 | 0x0080, 0x3100 | 0x0080, ne_bass_b, ne_lead_b, ne_chords_b },
+    { 12582, 0x55, 1, ri_bass, ri_lead, ri_chords, ri_drums, 0x8600 | 0x0080, 0x5200 | 0x0080, ri_bass_b, ri_lead_b, ri_chords_b },
+    { 8485, 0x22, 1, fu_bass, fu_lead, fu_chords, fu_drums, 0x6200 | 0x0080, 0x3100 | 0x0080, fu_bass_b, fu_lead_b, fu_chords_b },
+    { 6145, 0x01, 2, he_bass, he_lead, he_chords, he_drums, 0x4300 | 0x0080, 0x3500 | 0x0080, he_bass_b, he_lead_b, he_chords_b },
+    { 7022, 0x44, 0, tt_bass, tt_lead, tt_chords, tt_drums, 0x6700 | 0x0080, 0x3200 | 0x0080, tt_bass_b, tt_lead_b, tt_chords_b },
+    { 4828, 0x55, 2, wm_bass, wm_lead, wm_chords, he_drums, 0x4700 | 0x0080, 0x2300 | 0x0080, wm_bass_b, wm_lead_b, wm_chords_b },
+    { 5559, 0x01, 2, dk_bass, dk_lead, dk_chords, dk_drums, 0x3700 | 0x0080, 0x2500 | 0x0080, dk_bass_b, dk_lead_b, dk_chords_b },
+    { 7608, 0x44, 0, en_bass, en_lead, en_chords, tt_drums, 0x6600 | 0x0080, 0x3200 | 0x0080, en_bass_b, en_lead_b, en_chords_b },
+    { 10095, 0x11, 0, ps_bass, ps_lead, ps_chords, ps_drums, 0x8700 | 0x0080, 0x5300 | 0x0080, ps_bass, ps_lead, ps_chords },
 };
-/* bass wavetables: soft saw, square-ish growl, round sine-like */
+/* bass wavetables: triangle, full and round (v3.13; it was a growling square), sine-like */
 static const u32 bass_waves[3][4] = {
     { 0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476 },
-    { 0xFFDFBF9F, 0xFFFFFFFF, 0x20406080, 0x00000000 },
+    { 0xFFEFDE9B, 0xB9EDFEFF, 0x00102164, 0x46120100 },
     { 0xCBA98877, 0xFFFEEDDC, 0x34567788, 0x00011223 },
 };
 static u32 mus_acc; static int mus_step = -1, chord_tog, cur_station = -1, mus_loop;
@@ -326,6 +327,13 @@ static __attribute__((noinline, section(".romcode"), THUMB_FN)) void rain_tick(v
     hiss_set = v + 1;
     REG16(0x04000078) = (u16)(v << 12); REG16(0x0400007C) = 0x8000 | 0x0021;
 }
+/* high notes a step or two quieter: they carry further (v3.13) */
+static __attribute__((noinline, section(".romcode"), THUMB_FN)) u16 psg_soft(int nr, int note)
+{
+    int less = note > 79 ? 2 : note > 74 ? 1 : 0;
+    while (less && nr >= 0x3000) { nr -= 0x1000; less--; }
+    return (u16)nr;
+}
 /* runs once per VBlank: tiny, so it lives in ROM to save IWRAM */
 __attribute__((noinline, section(".romcode"), THUMB_FN)) static void music_tick(void)
 {
@@ -357,13 +365,13 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) static void music_tick(
     int s = mus_step, chorus = (mus_loop & 3) == 2;    /* verse, verse, chorus, verse */
     const u8 *lead = chorus ? S->lead_b : S->lead, *bass = chorus ? S->bass_b : S->bass, *chords = chorus ? S->chords_b : S->chords;
     if (lead[s]) {
-        REG16(0x04000062) = S->lead_nr;
+        REG16(0x04000062) = psg_soft(S->lead_nr, lead[s]);
         REG16(0x04000064) = 0x8000 | psg_sq[lead[s]];
     }
     if ((S->stab_mask >> (s & 7)) & 1) {                /* chord stabs, arpeggiated */
         int n = chords[(s >> 4) * 3 + chord_tog] + 12;
         if (++chord_tog == 3) chord_tog = 0;
-        REG16(0x04000068) = S->stab_nr;
+        REG16(0x04000068) = psg_soft(S->stab_nr, n);
         REG16(0x0400006C) = 0x8000 | psg_sq[n];
     }
     if (bass[s]) {
@@ -373,10 +381,10 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) static void music_tick(
     }
     int d = S->drums[s & 31];
     if (d) hiss = 7;
-    if (d == 1)      { REG16(0x04000078) = 0xB200; REG16(0x0400007C) = 0x8000 | 0x0071; }  /* kick */
-    else if (d == 2) { REG16(0x04000078) = 0xA200; REG16(0x0400007C) = 0x8000 | 0x0051; }  /* snare */
-    else if (d == 3) { REG16(0x04000078) = 0x5100; REG16(0x0400007C) = 0x8000 | 0x0010; }  /* closed hat */
-    else if (d == 4) { REG16(0x04000078) = 0x6300; REG16(0x0400007C) = 0x8000 | 0x0011; }  /* open hat */
+    if (d == 1)      { REG16(0x04000078) = 0x9200; REG16(0x0400007C) = 0x8000 | 0x0071; }  /* kick */
+    else if (d == 2) { REG16(0x04000078) = 0x5200; REG16(0x0400007C) = 0x8000 | 0x0054; }  /* snare */
+    else if (d == 3) { REG16(0x04000078) = 0x2100; REG16(0x0400007C) = 0x8000 | 0x0021; }  /* closed hat */
+    else if (d == 4) { REG16(0x04000078) = 0x2300; REG16(0x0400007C) = 0x8000 | 0x0021; }  /* open hat */
 }
 
 __attribute__((section(".romcode"))) void sound_init(void)   /* runs once: ROM, not IWRAM */
@@ -384,6 +392,7 @@ __attribute__((section(".romcode"))) void sound_init(void)   /* runs once: ROM, 
     psg_init();
     rng = engine_seed;
     REG16(0x04000082) = 0x0B06;          /* PSG 100%, DSA 100% to L+R, timer 0, reset FIFO */
+    REG16(0x04000088) = (u16)((REG16(0x04000088) & 0x3FFF) | 0x4000);    /* the chip mixes at 65 kHz (v3.13; at its usual 32 kHz high notes grate) */
     REG16(0x04000100) = (u16)(65536 - 1596);   /* timer 0: 10512 Hz */
     REG16(0x04000102) = 0x0080;
     REG32(0x040000C0) = 0x040000A0;      /* DMA1 dest = FIFO A */
@@ -397,12 +406,12 @@ __attribute__((section(".romcode"))) void sound_init(void)   /* runs once: ROM, 
 typedef struct { u8 crack, kc, body, kb, lpb, boom, kbo, tail, kt, lpt; u16 f0, f1; } GunRecipe;
 static const GunRecipe recipes[7] = {
     { 0 },
-    { 110, 4,  70, 8, 1,  80,  9, 24, 11, 3, 170, 60 },    /* pistol: snappy crack, short room tail */
-    {  92, 4,  56, 8, 1,  46,  8, 18, 10, 3, 200, 90 },    /* SMG: light and tight, so bursts stay crisp */
-    { 115, 5, 115, 9, 2, 127, 10, 46, 12, 5,  80, 30 },    /* shotgun: deep blast, long rolling tail */
-    { 127, 3,  80, 8, 1,  76,  9, 40, 12, 4, 230, 52 },    /* rifle: hard supersonic snap, long echo */
-    { 110, 6, 120, 10, 2, 127, 11, 60, 12, 5,  70, 24 },   /* explosion */
-    {  70, 6, 110, 11, 3, 100, 10, 80, 12, 5,  55, 28 },   /* rocket launch: thump and a long breathy whoosh */
+    {  56, 4,  84, 8, 2,  88,  9, 24, 11, 4, 170, 60 },    /* pistol: a short crack over a dry thump */
+    {  40, 4,  62, 8, 2,  52,  8, 16, 10, 4, 200, 90 },    /* SMG: light and tight, so bursts stay crisp */
+    {  58, 5, 104, 9, 3, 122, 10, 46, 12, 5,  80, 30 },    /* shotgun: deep blast, long rolling tail */
+    {  70, 3,  88, 8, 2,  84,  9, 40, 12, 5, 230, 52 },    /* rifle: a harder snap, long echo */
+    {  50, 6, 108, 10, 3, 127, 11, 60, 12, 5,  70, 24 },   /* explosion */
+    {  30, 6, 100, 11, 3, 100, 10, 70, 12, 5,  55, 28 },   /* rocket launch: thump and a long breathy whoosh */
 };
 typedef struct { int ec, eb, ebo, et, lb, lt; u32 ph, f, f1; u8 kc, kb, kbo, kt, lpb, lpt; } GunVoice;
 EWRAM_BSS static GunVoice gv[2]; static int gv_next;
@@ -426,30 +435,32 @@ typedef u32 __attribute__((may_alias)) au32;
    exponential decay (time constant 2^decay samples). Notes can start a few frames apart. */
 enum { W_SINE, W_SQUARE, W_NOISE_LO, W_NOISE_HI, W_TRI };
 typedef struct { u8 delay, wave; u16 f0, f1; u8 vol, decay, glide; } SfxNote;   /* vol 0 = end */
-static const SfxNote sfx_tune[] = { {0, W_NOISE_HI, 0, 0, 46, 11, 0}, {0, W_SINE, 2600, 300, 22, 11, 9}, {0} };
-static const SfxNote sfx_pickup[] = { {0, W_SINE, 1319, 1319, 70, 10, 0}, {4, W_SINE, 1976, 1976, 70, 11, 0}, {4, W_SQUARE, 988, 988, 14, 10, 0}, {0} };
-static const SfxNote sfx_glass[] = { {0, W_NOISE_HI, 0, 0, 92, 10, 0}, {2, W_SINE, 4200, 4100, 42, 8, 12}, {4, W_SINE, 5300, 5200, 36, 8, 12},
-                                     {7, W_SINE, 3700, 3650, 34, 8, 12}, {10, W_SINE, 6100, 6000, 30, 8, 12}, {0} };
-static const SfxNote sfx_start[] = { {0, W_NOISE_LO, 0, 0, 70, 9, 0}, {5, W_NOISE_LO, 0, 0, 66, 9, 0}, {10, W_NOISE_LO, 0, 0, 62, 9, 0},
-                                     {15, W_NOISE_LO, 0, 0, 60, 9, 0}, {20, W_SQUARE, 45, 95, 44, 12, 12}, {0} };
+/* v3.13, softer (players found them harsh): round waves instead of square ones, muffled noise instead of bare hiss, nothing
+   above 3 kHz (it rang close to, or past, the 5.2 kHz the mixer can play) and less of everything that comes often. */
+static const SfxNote sfx_tune[] = { {0, W_NOISE_LO, 0, 0, 26, 11, 0}, {0, W_SINE, 1500, 300, 16, 11, 9}, {0} };
+static const SfxNote sfx_pickup[] = { {0, W_SINE, 988, 988, 52, 10, 0}, {4, W_SINE, 1319, 1319, 54, 11, 0}, {4, W_SINE, 659, 659, 20, 10, 0}, {0} };
+static const SfxNote sfx_glass[] = { {0, W_NOISE_LO, 0, 0, 44, 10, 0}, {0, W_NOISE_HI, 0, 0, 20, 9, 0}, {2, W_SINE, 2650, 2600, 22, 8, 12}, {5, W_SINE, 2100, 2060, 20, 8, 12},
+                                     {8, W_SINE, 2900, 2850, 14, 8, 12}, {0} };
+static const SfxNote sfx_start[] = { {0, W_NOISE_LO, 0, 0, 42, 9, 0}, {5, W_NOISE_LO, 0, 0, 40, 9, 0}, {10, W_NOISE_LO, 0, 0, 38, 9, 0},
+                                     {15, W_NOISE_LO, 0, 0, 36, 9, 0}, {20, W_TRI, 50, 95, 60, 12, 12}, {0} };
 /* cat: a short rising-then-falling mew */
-static const SfxNote sfx_meow[] = { {0, W_SQUARE, 620, 1150, 26, 11, 9}, {6, W_SQUARE, 1150, 560, 30, 11, 10}, {6, W_SINE, 1700, 900, 18, 11, 10}, {0} };
-static const SfxNote sfx_pass[] = { {0, W_TRI, 523, 523, 70, 12, 0}, {6, W_TRI, 659, 659, 70, 12, 0}, {12, W_TRI, 784, 784, 70, 12, 0},
-                                    {18, W_TRI, 1047, 1047, 80, 13, 0}, {18, W_SQUARE, 523, 523, 22, 13, 0}, {0} };
-static const SfxNote sfx_fail[] = { {0, W_SQUARE, 392, 392, 40, 12, 0}, {9, W_SQUARE, 370, 370, 40, 12, 0}, {18, W_SQUARE, 349, 349, 40, 12, 0},
-                                    {27, W_SQUARE, 330, 300, 44, 13, 13}, {0} };
-static const SfxNote sfx_yelp[] = { {0, W_SQUARE, 950, 380, 34, 11, 10}, {0, W_SINE, 1250, 520, 30, 11, 10}, {0} };
-static const SfxNote sfx_cash[] = { {0, W_SQUARE, 1568, 1568, 30, 9, 0}, {3, W_SQUARE, 2093, 2093, 30, 9, 0}, {6, W_SINE, 2637, 2637, 60, 11, 0}, {0} };
-static const SfxNote sfx_ricochet[] = { {0, W_SINE, 3400, 900, 44, 11, 11}, {0, W_NOISE_HI, 0, 0, 30, 8, 0}, {0} };
+static const SfxNote sfx_meow[] = { {0, W_TRI, 620, 1100, 28, 11, 9}, {6, W_TRI, 1100, 560, 32, 11, 10}, {6, W_SINE, 1500, 900, 8, 11, 10}, {0} };
+static const SfxNote sfx_pass[] = { {0, W_TRI, 523, 523, 56, 12, 0}, {6, W_TRI, 659, 659, 56, 12, 0}, {12, W_TRI, 784, 784, 56, 12, 0},
+                                    {18, W_TRI, 1047, 1047, 58, 13, 0}, {18, W_SINE, 523, 523, 30, 13, 0}, {0} };
+static const SfxNote sfx_fail[] = { {0, W_TRI, 392, 392, 58, 12, 0}, {9, W_TRI, 370, 370, 58, 12, 0}, {18, W_TRI, 349, 349, 58, 12, 0},
+                                    {27, W_TRI, 330, 300, 62, 13, 13}, {0} };
+static const SfxNote sfx_yelp[] = { {0, W_TRI, 760, 340, 40, 11, 10}, {0, W_SINE, 1000, 460, 16, 11, 10}, {0} };
+static const SfxNote sfx_cash[] = { {0, W_TRI, 1319, 1319, 34, 9, 0}, {3, W_TRI, 1760, 1760, 30, 9, 0}, {6, W_SINE, 2093, 2093, 40, 11, 0}, {0} };
+static const SfxNote sfx_ricochet[] = { {0, W_SINE, 2200, 700, 26, 11, 11}, {0, W_NOISE_LO, 0, 0, 24, 8, 0}, {0} };
 /* weapon mechanics, played after the shot itself */
-static const SfxNote sfx_pump[] = { {16, W_NOISE_HI, 0, 0, 62, 7, 0}, {16, W_SQUARE, 900, 650, 22, 8, 8},          /* shotgun: rack back... */
-                                    {23, W_NOISE_HI, 0, 0, 72, 7, 0}, {23, W_SQUARE, 650, 1100, 24, 8, 8}, {0} };  /* ...and forward */
-static const SfxNote sfx_bolt[] = { {18, W_NOISE_HI, 0, 0, 50, 7, 0}, {18, W_SQUARE, 1400, 1000, 16, 7, 8},
-                                    {25, W_NOISE_HI, 0, 0, 62, 7, 0}, {25, W_SQUARE, 1000, 1500, 18, 7, 8}, {0} };
-static const SfxNote sfx_shell[] = { {12, W_SINE, 5200, 5100, 16, 9, 0}, {15, W_SINE, 6300, 6200, 11, 8, 0}, {0} };   /* brass on the pavement */
-static const SfxNote sfx_launch[] = { {0, W_NOISE_LO, 0, 0, 56, 12, 0}, {0, W_SINE, 300, 1400, 24, 12, 11}, {3, W_NOISE_HI, 0, 0, 28, 11, 0}, {0} };
-static const SfxNote sfx_dry[] = { {0, W_SQUARE, 1800, 1500, 26, 7, 8}, {0, W_NOISE_HI, 0, 0, 30, 6, 0}, {0} };     /* empty: click */
-static const SfxNote sfx_swap[] = { {0, W_NOISE_HI, 0, 0, 40, 7, 0}, {3, W_SQUARE, 1200, 900, 18, 7, 8}, {0} };     /* weapon switch */
+static const SfxNote sfx_pump[] = { {16, W_NOISE_LO, 0, 0, 52, 8, 0}, {16, W_TRI, 700, 500, 24, 8, 8},          /* shotgun: rack back... */
+                                    {23, W_NOISE_LO, 0, 0, 60, 8, 0}, {23, W_TRI, 500, 850, 26, 8, 8}, {0} };  /* ...and forward */
+static const SfxNote sfx_bolt[] = { {18, W_NOISE_LO, 0, 0, 44, 8, 0}, {18, W_TRI, 1000, 750, 18, 7, 8},
+                                    {25, W_NOISE_LO, 0, 0, 52, 8, 0}, {25, W_TRI, 750, 1100, 20, 7, 8}, {0} };
+static const SfxNote sfx_shell[] = { {12, W_SINE, 2900, 2850, 7, 9, 0}, {15, W_SINE, 2500, 2450, 5, 8, 0}, {0} };   /* brass on the pavement */
+static const SfxNote sfx_launch[] = { {0, W_NOISE_LO, 0, 0, 52, 12, 0}, {0, W_SINE, 260, 900, 22, 12, 11}, {0} };
+static const SfxNote sfx_dry[] = { {0, W_TRI, 1300, 1000, 30, 7, 8}, {0, W_NOISE_LO, 0, 0, 34, 6, 0}, {0} };     /* empty: click */
+static const SfxNote sfx_swap[] = { {0, W_NOISE_LO, 0, 0, 34, 7, 0}, {3, W_TRI, 900, 650, 20, 7, 8}, {0} };     /* weapon switch */
 static const SfxNote *const sfx_list[NSFX] = { sfx_tune, sfx_pickup, sfx_glass, sfx_start, sfx_pass,
                                                sfx_fail, sfx_yelp, sfx_cash, sfx_ricochet, sfx_meow,
                                                sfx_pump, sfx_bolt, sfx_shell, sfx_launch, sfx_dry, sfx_swap };
@@ -515,19 +526,21 @@ static __attribute__((noinline, THUMB_FN)) void mix_engine_only(s8 *out, u32 est
 }
 /* separate effect loops: horn, nitro and door are rare and run from ROM (Thumb) to keep IWRAM free;
    crash and body hit (frequent while driving) stay in IWRAM */
+static inline __attribute__((always_inline)) int clampv(int v, int m) { return v > m ? m : v < -m ? -m : v; }
 static __attribute__((noinline, section(".romcode"), THUMB_FN)) void mix_horn(void)
 {
     int i;
     for (i = 0; i < SAMPLES; i++) {
         horn_phase1 += 167500000u; horn_phase2 += 212450000u;
-        acc[i] += ((horn_phase1 >> 31) ? 22 : -22) + ((horn_phase2 >> 31) ? 18 : -18);
+        const int a = (int)(horn_phase1 >> 23), b = (int)(horn_phase2 >> 23);         /* two rounded reeds, 410 and 520 Hz (v3.13: were square) */
+        acc[i] += ((clampv((a & 256 ? 511 - a : a) - 128, 72) * 3) + (clampv((b & 256 ? 511 - b : b) - 128, 72) * 5 >> 1)) >> 3;
     }
 }
 static __attribute__((noinline, THUMB_FN)) void mix_crash(void)
 {
     int i;
     for (i = 0; i < SAMPLES && crash_env > 0; i++) {
-        crash_lp += (noise() - crash_lp) >> 1;
+        crash_lp += (noise() - crash_lp) >> 2;
         acc[i] += (crash_lp * (crash_env >> 8)) >> 6;
         crash_env -= 5;
     }
@@ -535,7 +548,7 @@ static __attribute__((noinline, THUMB_FN)) void mix_crash(void)
 static __attribute__((noinline, section(".romcode"), THUMB_FN)) void mix_nitro(void)
 {
     int i;
-    for (i = 0; i < SAMPLES; i++) { nitro_lp += (noise() - nitro_lp) >> 1; acc[i] += (nitro_lp * 22) >> 6; }
+    for (i = 0; i < SAMPLES; i++) { nitro_lp += (noise() - nitro_lp) >> 3; acc[i] += (nitro_lp * 34) >> 6; }
 }
 /* a body being hit: a dull low thump (sine falling from about 115 to 65 Hz) under a short muffled slap
    (low-passed noise for the first ~15 ms), decaying over about 150 ms; hit_vol scales it by distance */
@@ -557,7 +570,7 @@ static __attribute__((noinline, section(".romcode"), THUMB_FN)) void mix_door(vo
     int i;
     for (i = 0; i < SAMPLES && door_env > 0; i++) {
         int t = 60 - (door_env >> 8);
-        acc[i] += ((t < 6 ? noise() : (noise() >> 3)) * (door_env >> 8)) >> 6;
+        acc[i] += ((t < 6 ? noise() >> 1 : (noise() >> 4)) * (door_env >> 8)) >> 6;
         door_env -= 40;
     }
 }

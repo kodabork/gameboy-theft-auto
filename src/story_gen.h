@@ -60,7 +60,7 @@ static const Page talk2[] = {
     { 0, "NIKO: THAT ISN'T A LOAN. THAT IS A", "LEASH.", 0 },
     { 0, "ROMAN: YOU'LL LIKE HIM. NO. YOU", "WON'T.", 0 } };
 static const Page say1[] = {
-    { "NIKO", "ROMAN, TWO MEN JUST GOT OUT OF A", "CAR. ONE HAS A BAT.", 0 },
+    { "NIKO", "(ON THE PHONE) ROMAN, TWO MEN JUST", "GOT OUT OF A CAR. ONE HAS A BAT.", 0 },
     { "ROMAN", "I'M WINNING! CAN YOU ASK THEM TO", "WAIT?", 0 } };
 static const Step j1s[] = {
     S_TALK(2),
@@ -74,8 +74,8 @@ static const Page j2p[] = {
     { "MARTA", "HE HAS ONE. SHE HAS A WRENCH. A", "CUSTOMER WON'T PAY US.", 0 },
     { "MARTA", "FETCH HIS CAR BACK, PLEASE.", 0, 0 } };
 static const Page talk3[] = {
-    { 0, "NIKO: WHY DOES HE LIE IN HIS", "LETTERS?", 0 },
-    { 0, "MARTA: (ON THE PHONE) SO YOU WOULD", "COME. HE WAS LONELY, NIKO.", 0 },
+    { 0, "NIKO: (ON THE PHONE) MARTA, WHY", "DOES HE LIE IN HIS LETTERS?", 0 },
+    { 0, "MARTA: SO YOU WOULD COME. HE WAS", "LONELY, NIKO.", 0 },
     { 0, "MARTA: DON'T TELL HIM I SAID IT.", 0, 0 } };
 static const Step j2s[] = {
     S_CAR(CAR_COUPE_BLACK, BRK(25, 25), 1, "TAKE BACK THE CUSTOMER'S COUPE", 0),
@@ -83,16 +83,17 @@ static const Step j2s[] = {
     S_HUNT(1, F_LOSE, CAR_SEDAN80, "THE OWNER WANTS IT BACK", "LOSE HIM"),
     S_DROP(0, SHOPPOS, 0, "BRING IT TO THE GARAGE", 0) };
 static const Page j3p[] = {
-    { "MORAN", "THE COUSIN! YOU BROKE A MAN'S NOSE.", "I LIKED THAT NOSE.", 0 },
-    { "MORAN", "IT WAS CHEAPER THAN MINE.", 0, 0 },
+    { "MORAN", "THE COUSIN! YOU BROKE MY MAN'S", "NOSE.", 0 },
+    { "MORAN", "HE WASN'T PRETTY BEFORE, BUT NOW I", "HAVE TO PAY A DOCTOR.", 0 },
     { "NIKO", "WHAT DOES ROMAN OWE YOU?", 0, 0 },
-    { "MORAN", "MORE THAN THE GARAGE. SO NOW YOU", "BOTH WORK.", 0 },
-    { "MORAN", "A MAN IN A WAGON IS LATE. BE GOOD", "WITH PEOPLE.", 0 } };
+    { "MORAN", "MORE THAN THE GARAGE IS WORTH. SO", "NOW YOU BOTH WORK FOR ME.", 0 },
+    { "MORAN", "A MAN IN A WAGON IS LATE WITH HIS", "PAYMENT. BE GOOD WITH PEOPLE.", 0 } };
 static const Page j3a[] = {
-    { "MORAN", "TWENTY SHORT. AH, KEEP IT, BUY A", "SHIRT. TELL MARTA I SAID HELLO.", 0 },
+    { "MORAN", "IT'S ALL HERE. YOU ARE GOOD WITH", "PEOPLE. TAKE YOUR CUT, BUY A SHIRT.", 0 },
+    { "MORAN", "AND TELL MARTA I SAID HELLO.", 0, 0 },
     { "NIKO", "WHY WOULD YOU SAY HELLO TO MARTA?", 0, 0 } };
 static const Step j3s[] = {
-    S_CHASE(F_BAIL, CAR_SEDAN_BLUE, DWN(65, 40), 260, "CATCH THE WAGON", "RIDE ITS BUMPER TILL IT STOPS"),
+    S_CHASE(F_BAIL, CAR_SEDAN_BLUE, DWN(45, 50), 260, "CATCH THE WAGON", "RIDE ITS BUMPER TILL IT STOPS"),
     S_GO(F_FOOT, DYN, 0, "TAKE WHAT HE OWES", "IT'S IN THE CAR"),
     S_GO(F_CAR | F_LOSE, DWN(32, 58), 0, "BRING IT TO MORAN", 0) };
 static const Page j4p[] = {
@@ -131,7 +132,7 @@ static const Step j5s[] = {
 static const Page j6p[] = {
     { "MARTA", "MY FRIEND DEE WANTS TO MEET YOU.", "SHE LIKES SAD MEN WITH ACCENTS.", 0 },
     { "NIKO", "I'M NOT SAD.", 0, 0 },
-    { "MARTA", "YOU ALPHABETISED MY SOCKETS. TAKE", "HER FOR COFFEE.", 0 },
+    { "MARTA", "YOU PUT ALL MY WRENCHES IN ORDER OF", "SIZE. TWICE. TAKE HER FOR COFFEE.", 0 },
     { "MARTA", "WEAR THE OTHER SHIRT.", 0, 0 } };
 static const Page talk5[] = {
     { 0, "DEE: SO YOU JUST GOT HERE. WHAT DO", "YOU THINK OF NEW YORK?", 0 },
@@ -152,15 +153,17 @@ static const Step j6s[] = {
     S_SAY(2),
     S_GO(F_CAR, BRK(40, 60), 0, "DRIVE DEE HOME", 0) };
 static const Page j7p[] = {
-    { "MORAN", "THE LAUNDRY UPTOWN SWITCHED TO", "ANOTHER LENDER. CAN YOU IMAGINE?", 0 },
-    { "MORAN", "THE DISLOYALTY.", 0, 0 },
-    { "MORAN", "HIS THREE VANS ARE PARKED OUTSIDE.", "I WANT THEM WARM.", 0 },
+    { "MORAN", "THERE'S A LAUNDRY UPTOWN. THE OWNER", "STOPPED PAYING ME.", 0 },
+    { "MORAN", "NOW HE PAYS SOMEBODY ELSE. THE", "DISLOYALTY!", 0 },
+    { "MORAN", "HIS THREE VANS ARE PARKED OUTSIDE.", "GO AND BURN THEM.", 0 },
     { "NIKO", "HE HAS CHILDREN.", 0, 0 },
     { "MORAN", "THEN DO IT WHILE THEY'RE AT SCHOOL.", "I'M NOT A MONSTER.", 0 } };
 static const Page j7a[] = {
-    { "MORAN", "BEAUTIFUL. I COULD SEE THE SMOKE", "FROM BED. WELL.", 0 },
-    { "MORAN", "FROM SOMEBODY'S BED.", 0, 0 },
-    { "NIKO", "WHOSE BED, VICTOR?", 0, 0 } };
+    { "MORAN", "BEAUTIFUL. I COULD SEE THE SMOKE", "FROM HERE.", 0 },
+    { "MORAN", "ROMAN'S DEBT JUST GOT A LITTLE", "SMALLER.", 0 },
+    { "NIKO", "HOW MUCH SMALLER?", 0, 0 },
+    { "MORAN", "A LITTLE. IS MARTA AT THE GARAGE", "TODAY?", 0 },
+    { "NIKO", "STAY AWAY FROM MARTA.", 0, 0 } };
 static const Step j7s[] = {
     S_WRECK(3, CAR_MINIVAN_SILVER, DWN(80, 20), 3, 0, "BURN THE LAUNDRY'S VANS", "SHOOT THEM OR RAM THEM"),
     S_HEAT(2, "LOSE THE COPS", 0) };
@@ -203,31 +206,33 @@ static const Step j9s[] = {
     S_KILL(1, F_FLEE, PED_SUIT, DYN, 120, "FINISH IT", 0),
     S_HEAT(2, "LOSE THE COPS", 0) };
 static const Page j10p[] = {
-    { "", "A CELLAR IN THE PORT. TWO CHAIRS.", "ROMAN IS IN THE OTHER ONE.", 0 },
-    { "LEV", "MR. MORAN PAID MY EMPLOYER EVERY", "MONTH. NOW HE DOESN'T.", 0 },
+    { "", "THE MEN FROM THE BIG CAR HAVE", "ROMAN.", 0 },
+    { "", "HE SITS TIED TO A CHAIR IN A CELLAR", "IN THE PORT.", 0 },
+    { "LEV", "I'M LEV. MR. MORAN PAID MY EMPLOYER", "EVERY MONTH. THEN YOU KILLED HIM.", 0 },
     { "LEV", "YOU SEE THE PROBLEM.", 0, 0 },
     { "ROMAN", "HE'S SORRY! WE'RE ALL SO SORRY!", 0, 0 },
-    { "LEV", "SHE WOULD LIKE TO MEET YOU.", 0, 0 },
-    { "LEV", "FIRST, THE MEN UPSTAIRS WERE", "MORAN'S FRIENDS.", 0 },
-    { "LEV", "SHOW HER WHAT SHE'S BUYING.", 0, 0 } };
+    { "LEV", "SO YOU WILL WORK FOR HER INSTEAD,", "AND YOUR COUSIN GOES HOME.", 0 },
+    { "LEV", "BUT MORAN'S FRIENDS ARE UPSTAIRS", "AND WANT YOU DEAD.", 0 },
+    { "LEV", "SHOW HER WHAT YOU CAN DO.", 0, 0 } };
 static const Page j10a[] = {
     { "ZOYA", "SO THIS IS THE BOY WHO SHOT MY", "WORST EARNER. SIT. I'M ZOYA GUROVA.", 0 },
     { "ZOYA", "THEY CALL ME THE WIDOW.", 0, 0 },
     { "NIKO", "I'M SORRY FOR YOUR LOSS.", 0, 0 },
-    { "ZOYA", "WHICH ONE? I'VE HAD FOUR.", 0, 0 } };
+    { "ZOYA", "WHICH HUSBAND? I'VE LOST FOUR.", 0, 0 },
+    { "ZOYA", "YOU'LL WORK FOR ME NOW, UNTIL I SAY", "YOU'RE DONE.", 0 } };
 static const Step j10s[] = {
     S_GIVE(2, 120),
     S_KILL(5, F_HERE, PED_NAVY, IND(37, 47), 90, "FIGHT YOUR WAY OUT", 0),
     S_GO(F_CAR | F_LOSE, IND(60, 55), 0, "DRIVE TO THE WIDOW'S HOUSE", "IN THE PORT") };
 static const Page j11p[] = {
     { "ZOYA", "YOU TOOK MORAN'S MONEY OUT OF MY", "PURSE, SO YOU WILL PUT SOME BACK.", 0 },
-    { "ZOYA", "A TRUCK OF MEAT GOES THROUGH THE", "PORT.", 0 },
-    { "ZOYA", "SOMETIMES THERE IS ALSO MEAT IN IT.", 0, 0 },
+    { "ZOYA", "A MEAT VAN DRIVES THROUGH THE PORT", "TODAY.", 0 },
+    { "ZOYA", "THERE'S MONEY HIDDEN UNDER THE", "MEAT. BRING ME THE VAN.", 0 },
     { "NIKO", "AND THEN WE'RE FINISHED?", 0, 0 },
     { "ZOYA", "LEV, HE'S FUNNY. YOU DIDN'T SAY HE", "WAS FUNNY.", 0 } };
 static const Step j11s[] = {
-    S_CHASE(F_BAIL, CAR_MINIVAN_SILVER, IND(20, 25), 260, "CATCH THE MEAT TRUCK", "RIDE ITS BUMPER"),
-    S_KEEPCAR("TAKE THE TRUCK", 0),
+    S_CHASE(F_BAIL, CAR_MINIVAN_SILVER, IND(20, 25), 260, "CATCH THE MEAT VAN", "RIDE ITS BUMPER"),
+    S_KEEPCAR("TAKE THE VAN", 0),
     S_HUNT(2, 0, CAR_PICKUP00, "ITS OWNERS ARE BEHIND YOU", "WRECK THEM"),
     S_DROP(F_LOSE, IND(62, 55), 0, "BRING IT TO THE WIDOW", 0) };
 static const Page j12p[] = {
@@ -251,9 +256,9 @@ static const Step j12s[] = {
     S_GO(F_CAR | F_LOSE, IND(60, 55), 0, "TAKE HIM HOME", 0) };
 static const Page j13p[] = {
     { "LEV", "SHE LIKES YOU. IT WON'T LAST.", 0, 0 },
-    { "LEV", "SHE'S OLD, NIKO, AND SHE SEES", "THIEVES IN THE SOUP.", 0 },
-    { "LEV", "ONE OF OUR DRIVERS TALKS TO", "SOMEBODY. FOLLOW HIM.", 0 },
-    { "LEV", "TELL ME WHO. ONLY ME.", 0, 0 } };
+    { "LEV", "SHE'S OLD, NIKO, AND SHE THINKS", "EVERYBODY IS STEALING FROM HER.", 0 },
+    { "LEV", "ONE OF OUR DRIVERS IS TALKING TO", "THE LAW. FOLLOW HIM.", 0 },
+    { "LEV", "SEE WHO HE MEETS, AND TELL ONLY ME.", 0, 0 } };
 static const Page j13a[] = {
     { "LEV", "SO IT'S TRUE. I'LL HANDLE HIM. YOU", "HAVE A SOLDIER'S EYES.", 0 },
     { "LEV", "WHERE DID YOU SERVE?", 0, 0 },
@@ -269,7 +274,7 @@ static const Page j14p[] = {
     { "JINX", "I DON'T LOVE IT. I HAVE A FEELING.", "WILL YOU STAND BEHIND ME AGAIN?", 0 } };
 static const Page j14a[] = {
     { "JINX", "SOMEBODY TOLD THEM. SOMEBODY KNEW", "THE PIER, THE HOUR, EVERYTHING.", 0 },
-    { "NIKO", "LEV PICKED THE PIER.", 0, 0 } };
+    { "NIKO", "LEV KNEW. LEV PICKED THE PIER.", 0, 0 } };
 static const Page say4[] = {
     { "JINX", "NIKO. NIKO! THOSE AREN'T FISHERMEN!", 0, 0 } };
 static const Step j14s[] = {
@@ -280,23 +285,23 @@ static const Step j14s[] = {
     S_HEAT(3, "GET JINX OUT. LOSE THEM ALL", 0),
     S_GO(F_CAR | F_LOSE, OLD(62, 45), 0, "TAKE JINX HOME", "TO OLD TOWN") };
 static const Page j15p[] = {
-    { "ZOYA", "MY DOCTOR SAYS I NEED PILLS. THE", "PILLS ARE IN A TRUCK.", 0 },
-    { "ZOYA", "THE TRUCK HAS GUARDS. SO.", 0, 0 },
+    { "ZOYA", "MY DOCTOR SAYS I NEED PILLS. THE", "PILLS ARE IN A VAN.", 0 },
+    { "ZOYA", "THE VAN HAS GUARDS. SO I NEED YOU.", 0, 0 },
     { "NIKO", "DO YOU EVER BUY ANYTHING?", 0, 0 },
     { "ZOYA", "I BOUGHT A HAT ONCE. MY THIRD", "HUSBAND WAS BURIED IN IT.", 0 } };
 static const Page j15a[] = {
-    { "ZOYA", "LEV SAYS YOU ASK ABOUT THE PIER.", "LEV SAYS A LOT LATELY.", 0 },
+    { "ZOYA", "LEV SAYS YOU ASK QUESTIONS ABOUT", "THE RAID. LEV SAYS A LOT LATELY.", 0 },
     { "ZOYA", "COME SEE ME SUNDAY. ALONE.", 0, 0 } };
 static const Step j15s[] = {
-    S_CAR(CAR_MINIVAN_SILVER, IND(85, 15), 1, "STEAL THE MEDICINE TRUCK", 0),
+    S_CAR(CAR_MINIVAN_SILVER, IND(85, 15), 1, "STEAL THE MEDICINE VAN", 0),
     S_KILL(3, F_HERE, PED_NAVY, IND(85, 17), 90, "THE GUARDS HEARD YOU", 0),
-    S_HEAT(2, "LOSE THE COPS", "KEEP THE TRUCK IN ONE PIECE"),
+    S_HEAT(2, "LOSE THE COPS", "KEEP THE VAN IN ONE PIECE"),
     S_DROP(F_LOSE, IND(62, 55), 0, "BRING IT TO THE WIDOW", 0) };
 static const Page j16p[] = {
-    { "LEV", "LISTEN TO THIS. THAT IS HER VOICE.", "SHE SAYS THE COUSIN KNOWS TOO MUCH.", 0 },
-    { "LEV", "SHE MEANS ROMAN.", 0, 0 },
+    { "LEV", "LISTEN TO THIS TAPE. THAT IS THE", "WIDOW'S VOICE.", 0 },
+    { "LEV", "SHE SAYS ROMAN KNOWS TOO MUCH, AND", "SHE WANTS HIM DEAD.", 0 },
     { "NIKO", "SHE FED HIM SOUP LAST WEEK.", 0, 0 },
-    { "LEV", "SHE FED HER SECOND HUSBAND SOUP.", 0, 0 },
+    { "LEV", "SHE FED HER SECOND HUSBAND SOUP", "TOO.", 0 },
     { "LEV", "HER MEN ARE ON THEIR WAY TO THE", "GARAGE. GO.", 0 } };
 static const Page j16a[] = {
     { "ROMAN", "THEY WERE HER MEN! I PLAYED CARDS", "WITH ONE OF THEM!", 0 },
@@ -306,20 +311,20 @@ static const Step j16s[] = {
     S_GO(F_CAR, SHOPPOS, 260, "GET TO ROMAN'S AUTO, FAST", 0),
     S_DEFEND(3, PED_NAVY, SHOPPOS, "PROTECT ROMAN", "THREE WAVES") };
 static const Page j17p[] = {
-    { "LEV", "SHE'S AT THE HOUSE. NINE GUARDS.", "I'LL OPEN THE GATE.", 0 },
+    { "LEV", "THE WIDOW IS AT HER HOUSE WITH NINE", "GUARDS. I'LL OPEN THE GATE.", 0 },
     { "LEV", "AFTER TONIGHT, NOBODY TOUCHES", "ROMAN.", 0 },
     { "NIKO", "AND YOU RUN EVERYTHING.", 0, 0 },
     { "LEV", "SOMEBODY HAS TO.", 0, 0 } };
 static const Page j17a[] = {
-    { "NIKO", "SHE NEVER GAVE THAT ORDER.", 0, 0 },
+    { "NIKO", "SHE NEVER GAVE THAT ORDER. YOU MADE", "THAT TAPE.", 0 },
     { "LEV", "DOES IT MATTER? SHE'S GONE AND", "YOU'RE PAID.", 0 },
     { "LEV", "COME TO THE WAREHOUSE TOMORROW FOR", "THE REST.", 0 } };
 static const Page say5[] = {
     { "ZOYA", "SIT, NIKO. THE FOOD IS HOT.", 0, 0 },
     { "ZOYA", "I THOUGHT YOU'D COME ALONE, NOT", "WITH A SHOTGUN.", 0 },
-    { "NIKO", "YOU ORDERED MY COUSIN DEAD.", 0, 0 },
+    { "NIKO", "I HEARD THE TAPE. YOU ORDERED MY", "COUSIN DEAD.", 0 },
     { "ZOYA", "I ORDERED HIM A COAT. HE'S ALWAYS", "COLD.", 0 },
-    { "ZOYA", "WHO PLAYED YOU MY VOICE? THINK,", "BOY.", 0 },
+    { "ZOYA", "WHO PLAYED YOU THIS TAPE? THINK,", "BOY.", 0 },
     { "LEV", "THANK YOU, NIKO. THAT'S ENOUGH", "TALKING.", 0 },
     { "", "ONE SHOT, FROM THE DOORWAY. LEV", "PUTS THE GUN BACK IN HIS COAT.", 0 } };
 static const Step j17s[] = {
@@ -336,11 +341,10 @@ static const Page j18p[] = {
     { "NIKO", "THAT'S THE SAFETY.", 0, 0 },
     { "JINX", "AND THAT'S WHY I BROUGHT YOU.", 0, 0 } };
 static const Page j18a[] = {
-    { "JINX", "HE SAID ZORYA. YOU TOLD HIM ELEVEN", "MEN.", 0 },
-    { "JINX", "DID YOU EVER TELL HIM YOU WERE A", "SERGEANT?", 0 },
-    { "NIKO", "NO.", 0, 0 } };
+    { "JINX", "HE CALLED YOU SERGEANT. DID YOU", "EVER TELL HIM YOU WERE A SERGEANT?", 0 },
+    { "NIKO", "NO. I TOLD HIM THE NAME OF THE", "TOWN. THE REST HE ALREADY KNEW.", 0 } };
 static const Page say6[] = {
-    { "LEV", "YOU KILLED OUR MOTHER, NIKO. THAT'S", "WHAT I TOLD THEM. THEY CRIED.", 0 },
+    { "LEV", "I TOLD HER MEN THAT YOU KILLED THE", "WIDOW, NIKO. THEY CRIED.", 0 },
     { "LEV", "THEN THEY LOADED THEIR GUNS.", 0, 0 },
     { "NIKO", "AND YOU? DID YOU CRY?", 0, 0 },
     { "LEV", "LIKE A CHILD. GOODBYE, SERGEANT.", "SAY HELLO TO THE OTHERS FROM ZORYA.", 0 } };
@@ -371,7 +375,8 @@ static const Step j19s[] = {
     S_HUNT(2, F_LOSE, CAR_VW_PASSAT, "THEY'RE FOLLOWING", "LOSE THEM OR WRECK THEM"),
     S_GO(F_CAR | F_LOSE, BRK(45, 48), 0, "GET ROMAN OUT OF OLD TOWN", "ACROSS THE RIVER TO BROOKSIDE") };
 static const Page j20p[] = {
-    { "ROMAN", "WE CAN'T SLEEP AT THE DOUGHNUT", "PLACE. THEY ASKED ME TWICE.", 0 },
+    { "ROMAN", "WE CAN'T SLEEP AT THE DOUGHNUT", "PLACE.", 0 },
+    { "ROMAN", "THEY'VE ASKED US TO LEAVE TWICE.", 0, 0 },
     { "NIKO", "I FOUND A ROOM. IT HAS A DOOR THAT", "LOCKS.", 0 },
     { "ROMAN", "A DOOR! NIKO, WE'RE MOVING UP.", 0, 0 } };
 static const Page j20a[] = {
@@ -382,7 +387,7 @@ static const Page j20a[] = {
 static const Page talk9[] = {
     { 0, "MARTA: I SAVED THE TOOLS. AND", "ROMAN'S LUCKY TIE.", 0 },
     { 0, "NIKO: IS IT LUCKY?", 0, 0 },
-    { 0, "MARTA: HE WAS WEARING IT WHEN HE", "MET ME. IT PEAKED EARLY.", 0 } };
+    { 0, "MARTA: HE WAS WEARING IT THE DAY HE", "MET ME. IT HASN'T WORKED SINCE.", 0 } };
 static const Step j20s[] = {
     S_PICKUP(PED_MARTA, OLD(60, 45), 0, "FETCH MARTA FROM OLD TOWN", 0),
     S_TALK(9),
@@ -390,18 +395,20 @@ static const Step j20s[] = {
     S_GO(F_CAR | F_LOSE, HOMEPOS, 0, "TAKE HER TO YOUR SAFEHOUSE", 0) };
 static const Page j21p[] = {
     { "JINX", "YOU NEED WORK. I KNOW A MAN IN THE", "HEIGHTS. RICO.", 0 },
-    { "JINX", "HE'S TWENTY-SIX AND HE HAS A", "FOUNTAIN.", 0 },
+    { "JINX", "HE BUILDS TOWERS AND HE HAS HIS OWN", "FOUNTAIN.", 0 },
     { "NIKO", "WHAT DOES HE DO?", 0, 0 },
-    { "JINX", "HE CALLS IT REAL ESTATE. HE CALLS", "EVERYTHING REAL ESTATE.", 0 } };
+    { "JINX", "HE CALLS IT REAL ESTATE. HE CALLS", "EVERYTHING REAL ESTATE.", 0 },
+    { "JINX", "EVEN THE SHOOTING.", 0, 0 } };
 static const Page talk10[] = {
-    { 0, "JINX: RICO'S BOSS WAS TOMAS KANE.", "OLD SCHOOL.", 0 },
-    { 0, "JINX: HE WENT AWAY FIFTEEN YEARS", "AGO.", 0 },
-    { 0, "JINX: RICO KEPT THE HILL WARM FOR", "HIM. THEN HE KEPT IT.", 0 } };
+    { 0, "JINX: THE HILL USED TO BELONG TO", "HIS FATHER, TOMAS KANE.", 0 },
+    { 0, "JINX: HE WENT TO PRISON FIFTEEN", "YEARS AGO.", 0 },
+    { 0, "JINX: RICO PROMISED TO LOOK AFTER", "IT UNTIL HE CAME BACK.", 0 },
+    { 0, "JINX: NOW RICO THINKS IT'S HIS.", 0, 0 } };
 static const Page say7[] = {
     { "RICO", "YOU'RE THE ONE WHO DID MORAN AND", "THE WIDOW?", 0 },
     { "RICO", "YOU'RE SHORTER THAN THE STORY.", 0, 0 },
-    { "RICO", "THERE'S A CREW SELLING ON MY", "STREET. THREE CARS.", 0 },
-    { "RICO", "MAKE THEM RETHINK THEIR LOCATION.", 0, 0 } };
+    { "RICO", "THERE'S A CREW SELLING ON MY", "STREET. THEY HAVE THREE CARS.", 0 },
+    { "RICO", "MAKE THAT NO CARS.", 0, 0 } };
 static const Step j21s[] = {
     S_TALK(10),
     S_GO(F_CAR, HTS(45, 50), 0, "DRIVE JINX TO THE HEIGHTS", 0),
@@ -415,7 +422,7 @@ static const Page j22p[] = {
     { "RICO", "I'M PAYING YOU INSTEAD. HIS MEN", "HAVE GUNS, IF THAT HELPS YOU SLEEP.", 0 } };
 static const Page j22a[] = {
     { "NIKO", "HE HAD A LUNCHBOX WITH HIS NAME ON", "IT.", 0 },
-    { "RICO", "THEN THEY'LL KNOW WHO TO CALL.", 0, 0 } };
+    { "RICO", "GOOD. THEN THEY'LL KNOW WHERE TO", "SEND IT.", 0 } };
 static const Step j22s[] = {
     S_GIVE(4, 30),
     S_GO(0, HTS(30, 65), 0, "GO TO THE BUILDING SITE", 0),
@@ -423,20 +430,21 @@ static const Step j22s[] = {
     S_KILL(1, F_FLEE, PED_GREY, HTS(33, 68), 90, "THE FOREMAN IS RUNNING", 0),
     S_HEAT(2, "LOSE THE COPS", 0) };
 static const Page j23p[] = {
-    { "RICO", "TOMAS GETS OUT TODAY. PICK HIM UP,", "NIKO. I WOULD, BUT I'M...", 0 },
-    { "RICO", "IT'S A BUSY DAY.", 0, 0 },
+    { "RICO", "MY FATHER GETS OUT OF PRISON TODAY.", "PICK HIM UP, NIKO.", 0 },
+    { "RICO", "I WOULD, BUT I'M... IT'S A BUSY", "DAY.", 0 },
     { "NIKO", "IT'S TUESDAY.", 0, 0 },
     { "RICO", "IT'S A VERY BUSY TUESDAY.", 0, 0 } };
 static const Page j23a[] = {
-    { "KANE", "HE KEPT PAYING THE RENT ON IT. ONE", "ROOM.", 0 },
-    { "KANE", "THAT'S WHAT FIFTEEN YEARS BUYS.", "THANK YOU FOR THE RIDE, SON.", 0 } };
+    { "KANE", "RICO KEPT PAYING THE RENT.", 0, 0 },
+    { "KANE", "FIFTEEN YEARS, AND ALL I'VE GOT", "LEFT IS ONE ROOM.", 0 },
+    { "KANE", "THANK YOU FOR THE RIDE, SON.", 0, 0 } };
 static const Page talk11[] = {
     { 0, "KANE: FIFTEEN YEARS. WHERE DID ALL", "THE PAY PHONES GO?", 0 },
     { 0, "NIKO: EVERYBODY HAS ONE IN THEIR", "POCKET NOW.", 0 },
     { 0, "KANE: A PAY PHONE?", 0, 0 },
     { 0, "KANE: THERE WAS A RECORD SHOP HERE.", "AND A GIRL WHO WORKED IN IT.", 0 },
     { 0, "NIKO: I'M SORRY.", 0, 0 },
-    { 0, "KANE: IT WAS A GREAT SHOP. RICO", "DIDN'T COME, DID HE.", 0 } };
+    { 0, "KANE: IT WAS A GREAT SHOP. MY SON", "DIDN'T COME, DID HE?", 0 } };
 static const Page say8[] = {
     { "KANE", "THIS WAS MY BUILDING. WHAT IS THAT,", "A FOUNTAIN?", 0 } };
 static const Step j23s[] = {
@@ -449,10 +457,10 @@ static const Page j24p[] = {
     { "KANE", "I LEFT MONEY WITH TWO FRIENDS. THEY", "FORGOT MY FACE.", 0 },
     { "KANE", "THEN THEY FORGOT MY MONEY.", 0, 0 },
     { "NIKO", "I'LL REMIND THEM.", 0, 0 },
-    { "KANE", "IN MY DAY I'D HAVE COME ALONG. MY", "KNEE DID FIFTEEN YEARS TOO.", 0 } };
+    { "KANE", "I'D COME ALONG, BUT MY KNEES DIDN'T", "LIKE PRISON EITHER.", 0 } };
 static const Page j24a[] = {
-    { "KANE", "YOU COUNTED IT AND BROUGHT ALL OF", "IT.", 0 },
-    { "KANE", "I ONLY KNEW ONE OTHER MAN WHO'D DO", "THAT. HE HAS A FOUNTAIN NOW.", 0 } };
+    { "KANE", "IT'S ALL HERE. YOU DIDN'T TAKE A", "DOLLAR.", 0 },
+    { "KANE", "MY BOY WAS HONEST LIKE THAT ONCE.", "BEFORE THE FOUNTAIN.", 0 } };
 static const Step j24s[] = {
     S_CHASE(F_BAIL, CAR_PONTIAC_GTO, HTS(55, 50), 260, "STOP THE FIRST FRIEND", "RIDE HIS BUMPER"),
     S_GO(F_FOOT, DYN, 0, "GET KANE'S MONEY", 0),
@@ -469,20 +477,21 @@ static const Page talk12[] = {
     { 0, "NIKO: TWO THOUSAND YEARS OLD.", 0, 0 },
     { 0, "NIKO: ELEVEN MEN, TWO TRUCKS.", "SOMEBODY SOLD THE ROAD WE TOOK.", 0 },
     { 0, "DEE: AND THE GOLD?", 0, 0 },
-    { 0, "NIKO: NOBODY ASKS ABOUT THE EIGHT", "MEN. EVERYBODY ASKS ABOUT THE GOLD.", 0 } };
+    { 0, "NIKO: GONE. EIGHT MEN DIED. AND", "EVERYBODY ASKS ABOUT THE GOLD.", 0 } };
 static const Page say9[] = {
-    { "DEE", "WHO WALKED OUT WITH YOU?", 0, 0 },
-    { "NIKO", "MISHA DRACH. TARAS HNATIUK. ONE OF", "THEM IS RICH NOW.", 0 },
-    { "NIKO", "I'LL KNOW HIM BY HIS SHOES.", 0, 0 },
-    { "", "SHE PUTS HER HAND IN HER BAG.", "SOMETHING IN THERE CLICKS OFF.", 0 } };
+    { "DEE", "THREE OF YOU LIVED. WHO WERE THE", "OTHER TWO?", 0 },
+    { "NIKO", "MISHA DRACH AND TARAS HNATIUK. ONE", "OF THEM TOOK MONEY FOR IT.", 0 },
+    { "NIKO", "I'LL KNOW HIM BY HIS EXPENSIVE", "SHOES.", 0 },
+    { "", "SHE PUTS HER HAND IN HER BAG AND", "SWITCHES OFF A TAPE RECORDER.", 0 },
+    { "", "HE DOESN'T SEE IT.", 0, 0 } };
 static const Step j25s[] = {
     S_TALK(12),
     S_GO(F_CAR, SEA(45, 50), 0, "DRIVE DEE TO THE BEACH", 0),
     S_SAY(9),
     S_GO(F_CAR, BRK(55, 48), 0, "DRIVE DEE HOME", 0) };
 static const Page j26p[] = {
-    { "KANE", "RICO WANTS ME GONE. MY OWN BOY.", 0, 0 },
-    { "KANE", "HE OFFERED ME A CONDO IN ANOTHER", "STATE.", 0 },
+    { "KANE", "RICO WANTS ME GONE. MY OWN SON.", 0, 0 },
+    { "KANE", "HE OFFERED ME AN APARTMENT IN", "ANOTHER STATE.", 0 },
     { "KANE", "HE'S SENDING PEOPLE TONIGHT.", 0, 0 },
     { "KANE", "I'M ASKING YOU, NIKO, AND I HATE", "ASKING.", 0 } };
 static const Page j26a[] = {
@@ -518,16 +527,17 @@ static const Step j27s[] = {
     S_GO(0, DWN(40, 45), 0, "FIND DEE AT THE NEWSPAPER", "DOWNTOWN"),
     S_SAY(11),
     S_HUNT(2, 0, CAR_CADILLAC_ESCALADE, "SOMEBODY ELSE READS THE PAPER", "WRECK THE BIG CARS"),
-    S_KILL(4, F_HERE, PED_COP, DYN, 110, "THEY WANT YOU ALIVE", "YOU DON'T HAVE TO RETURN IT"),
+    S_KILL(4, F_HERE, PED_COP, DYN, 110, "THEY WANT YOU ALIVE", "YOU CAN SHOOT BACK"),
     S_HEAT(2, "LOSE THEM", 0) };
 static const Page j28p[] = {
     { "MERCER", "SERGEANT BELNYK. COLE MERCER. I", "WORK FOR AN OFFICE.", 0 },
     { "MERCER", "DON'T ASK WHICH, IT DOESN'T HAVE A", "SIGN.", 0 },
-    { "MERCER", "I CAN SEND YOU HOME IN HANDCUFFS.", 0, 0 },
+    { "MERCER", "I READ ABOUT YOU. I CAN SEND YOU", "HOME IN HANDCUFFS.", 0 },
     { "MERCER", "OR I CAN FIND THE TWO MEN YOU'RE", "LOOKING FOR.", 0 },
     { "NIKO", "AND WHAT DO YOU GET?", 0, 0 },
-    { "MERCER", "A MAN WHO DOESN'T EXIST. THERE'S A", "MEETING AT THE AIRFIELD. TAKE THIS.", 0 },
-    { "MERCER", "MAKE IT A SHORT ONE.", 0, 0 } };
+    { "MERCER", "A MAN WHO DOES JOBS FOR ME, OFF THE", "BOOKS.", 0 },
+    { "MERCER", "THERE'S A MEETING AT THE AIRFIELD.", "TAKE THIS ROCKET LAUNCHER.", 0 },
+    { "MERCER", "END THE MEETING.", 0, 0 } };
 static const Page j28a[] = {
     { "MERCER", "LOUD. FINE. MISHA DRACH IS IN", "SEASIDE UNDER ANOTHER NAME.", 0 },
     { "MERCER", "THAT ONE'S FREE. THE OTHER ONE", "YOU'LL EARN.", 0 } };
@@ -548,7 +558,7 @@ static const Page talk13[] = {
     { 0, "ROMAN: I WAS WINNING, NIKO. FOR", "ALMOST AN HOUR.", 0 },
     { 0, "NIKO: THEY HIT YOU.", 0, 0 },
     { 0, "ROMAN: I TOLD THEM MY COUSIN WOULD", "COME. THEY LAUGHED.", 0 },
-    { 0, "ROMAN: THEN THE WALL FELL IN.", 0, 0 },
+    { 0, "ROMAN: THEN THEY HEARD YOU AT THE", "GATE.", 0 },
     { 0, "ROMAN: I'M GOING TO ASK HER TO", "MARRY ME. IF MY TEETH STAY IN.", 0 } };
 static const Step j29s[] = {
     S_GIVE(4, 40),
@@ -579,7 +589,7 @@ static const Page j31p[] = {
     { "INES", "YOU'RE THE ONE WHO BROUGHT MAMA'S", "ROOF MONEY. INES. I DRIVE THE TUG.", 0 },
     { "INES", "I'M THE ONE WITH A JOB.", 0, 0 },
     { "NIKO", "YOUR BROTHER SAYS YOU DISAPPROVE OF", "HIM.", 0 },
-    { "INES", "I DISAPPROVE OF ALL OF THEM.", "ALPHABETICALLY.", 0 },
+    { "INES", "I DISAPPROVE OF ALL OF THEM.", "EQUALLY.", 0 },
     { "INES", "MY ENGINE PART IS ACROSS TOWN. ARE", "YOU BUSY?", 0 } };
 static const Page j31a[] = {
     { "INES", "THIRTY YEARS OLD AND SHE STILL", "PULLS SHIPS TEN TIMES HER SIZE.", 0 },
@@ -645,10 +655,10 @@ static const Page j35p[] = {
     { "DANNY", "SOMEBODY'S LYING, AND BANKS DON'T.", 0, 0 },
     { "DANNY", "LEAN ON HIS FRIENDS. ONE OF THEM", "BOUGHT A NEW CAR ON SATURDAY.", 0 } };
 static const Page j35a[] = {
-    { "DANNY", "I'VE SPENT TWENTY YEARS COVERING", "FOR HIM. I'M TIRED, NIKO.", 0 },
-    { "DANNY", "MAKE IT QUICK. HE NEVER LIKED", "WAITING.", 0 } };
+    { "DANNY", "HE STOLE FROM US. I'VE COVERED FOR", "HIM FOR TWENTY YEARS AND I'M TIRED.", 0 },
+    { "DANNY", "KILL HIM, NIKO. MAKE IT QUICK.", 0, 0 } };
 static const Page say14[] = {
-    { "NIKO", "BANK WRAPPERS. RUDY'S SCARF IS", "AROUND THEM.", 0 },
+    { "NIKO", "MONEY FROM THE BANK. IT'S WRAPPED", "IN RUDY'S SCARF.", 0 },
     { "NIKO", "HE'S BUYING SOMETHING FROM LEV.", "WITH HIS OWN FAMILY'S MONEY.", 0 } };
 static const Step j35s[] = {
     S_TAIL(CAR_MERCEDES_AMG_GT, SEA(50, 50), 55, "FOLLOW THE NEW CAR", "STAY BACK"),
@@ -660,12 +670,12 @@ static const Page j36p[] = {
     { "INES", "DANNY ASKED YOU TO KILL RUDY. DON'T", "LIE.", 0 },
     { "INES", "I CAN SEE IT, YOU WON'T SIT DOWN.", 0, 0 },
     { "INES", "HE BOUGHT A SHARE IN SOME GOLD.", 0, 0 },
-    { "INES", "HE THOUGHT HE'D TRIPLE IT AND BUY", "ME A NEW BOAT.", 0 },
+    { "INES", "HE THOUGHT HE'D GET RICH AND BUY ME", "A NEW BOAT.", 0 },
     { "NIKO", "WHAT GOLD?", 0, 0 },
     { "INES", "I DON'T KNOW! OLD GOLD! ASK HIM", "YOURSELF.", 0 },
-    { "INES", "BUT ASK HIM, NIKO. PLEASE.", 0, 0 } };
+    { "INES", "BUT TALK TO HIM FIRST, NIKO.", "PLEASE.", 0 } };
 static const Page j36a[] = {
-    { "INES", "HE CALLED MAMA AN HOUR BEFORE. HE", "TOLD HER THE ROOF WAS HANDLED.", 130 },
+    { "INES", "HE CALLED MAMA AN HOUR BEFORE. HE", "TOLD HER HE'D FIX THE ROOF HIMSELF.", 130 },
     { "INES", "DANNY PULLED THE TRIGGER WITH YOUR", "HAND. I KNOW THAT.", 130 },
     { "INES", "GIVE ME TIME TO KNOW IT.", 0, 130 },
     { "INES", "HE GOT ON THE BUS? DID HE TAKE HIS", "JACKET?", 2 },
@@ -676,10 +686,10 @@ static const Step j36s[] = {
     S_CHOICE(FLAG_RUDY, PED_RED, SEA(67, 50), "SHOOT FLAG_RUDY, OR WALK UP TO HIM", "AND PUT HIM ON A BUS") };
 static const Page j37p[] = {
     { "MERCER", "YOU HAVEN'T GONE TO SEE MISHA", "DRACH. IT'S BEEN WEEKS.", 0 },
-    { "MERCER", "ARE YOU AFRAID IT'S HIM?", 0, 0 },
-    { "NIKO", "I'M AFRAID IT ISN'T.", 0, 0 } };
+    { "MERCER", "ARE YOU AFRAID HE'S THE TRAITOR?", 0, 0 },
+    { "NIKO", "I'M AFRAID HE ISN'T. THEN I STILL", "HAVE TO FIND TARAS.", 0 } };
 static const Page j37a[] = {
-    { "MISHA", "IT WAS TARAS. HE ASKED ME WHICH", "ROAD, THAT MORNING.", 0 },
+    { "MISHA", "IT WAS TARAS. THAT MORNING HE ASKED", "ME WHICH ROAD WE'D TAKE.", 0 },
     { "MISHA", "I THOUGHT HE WAS SCARED.", 0, 0 },
     { "MISHA", "AND NIKO, THE GOLD IS HERE. I SAW", "IT. IN A CATALOGUE.", 0 },
     { "MISHA", "AN AUCTION HOUSE. LOT FORTY.", 0, 0 } };
@@ -701,7 +711,7 @@ static const Page j38p[] = {
     { "DEE", "THAT HE NEVER ASKS WHERE THINGS", "COME FROM.", 0 },
     { "DEE", "LET'S ASK HIM WITH A CAMERA. BE MY", "PHOTOGRAPHER.", 0 } };
 static const Page j38a[] = {
-    { "DEE", "THAT CRATE HAS A MUSEUM STAMP ON", "IT. ZORYA. NIKO, THAT'S YOUR TRUCK.", 0 } };
+    { "DEE", "THAT CRATE HAS A MUSEUM STAMP ON", "IT. ZORYA. NIKO, THAT'S YOUR GOLD.", 0 } };
 static const Step j38s[] = {
     S_GO(F_CAR, DWN(65, 35), 0, "DRIVE DEE TO THE AUCTION HOUSE", 0),
     S_SPOT(DWN(66, 37), "PHOTOGRAPH THE FRONT DOOR", "CLICK. PRYCE HIMSELF"),
@@ -710,16 +720,16 @@ static const Step j38s[] = {
     S_KILL(4, F_HERE, PED_SUIT, DWN(68, 34), 100, "PRYCE'S GUARDS DON'T LIKE PRESS", 0),
     S_GO(F_CAR | F_LOSE, DWN(40, 47), 0, "TAKE DEE BACK TO THE PAPER", 0) };
 static const Page j39p[] = {
-    { "MERCER", "LEV IS BUYING THE GOLD FROM PRYCE", "TONIGHT.", 0 },
-    { "MERCER", "IT MOVES IN AN ARMORED TRUCK.", 0, 0 },
+    { "MERCER", "PRYCE SELLS THE GOLD FOR LEV.", 0, 0 },
+    { "MERCER", "TONIGHT IT GOES TO A BUYER, IN AN", "ARMORED TRUCK.", 0 },
     { "MERCER", "MY OFFICE WOULD LIKE IT TO GO", "MISSING.", 0 },
-    { "MERCER", "DO THAT AND I'LL GIVE YOU TARAS", "HNATIUK, WITH A BOW ON.", 0 } };
+    { "MERCER", "DO THAT, AND I'LL FIND TARAS", "HNATIUK FOR YOU.", 0 } };
 static const Page j39a[] = {
-    { "TESTA", "RAY TESTA. YOUR FRIEND IS FINE. HE", "HASN'T STOPPED TALKING. MR.", 0 },
-    { "TESTA", "BELLOSI WANTS TO GIVE YOU LUNCH.", 0, 0 } };
+    { "TESTA", "RAY TESTA. YOUR FRIEND IS FINE. HE", "HASN'T STOPPED TALKING.", 0 },
+    { "TESTA", "PLEASE TAKE HIM. MR. BELLOSI WANTS", "TO GIVE YOU LUNCH.", 0 } };
 static const Page say16[] = {
-    { "TESTA", "(ON THE RADIO) PULL OVER, DRIVER.", "YOU'RE IN MR.", 0 },
-    { "TESTA", "BELLOSI'S TRUCK, ON MR. BELLOSI'S", "ROAD.", 0 } };
+    { "TESTA", "(ON THE RADIO) HEY, DRIVER. WE HAVE", "YOUR FRIEND JINX.", 0 },
+    { "TESTA", "BRING THAT TRUCK TO MR. BELLOSI AND", "YOU GET HIM BACK.", 0 } };
 static const Step j39s[] = {
     S_CHASE(F_BAIL, CAR_BOXTRUCK_WHITE, DWN(60, 45), 280, "CATCH THE ARMORED TRUCK", "RIDE ITS BUMPER"),
     S_KILL(4, F_HERE, PED_SUIT, DYN, 110, "PRYCE'S GUARDS", 0),
@@ -739,7 +749,7 @@ static const Page j40a[] = {
     { "TESTA", "THERE'S NO GARBAGE IN IT. DON'T", "LOOK. YOU LOOKED. OKAY.", 0 },
     { "TESTA", "NOW YOU'RE FAMILY.", 0, 0 } };
 static const Step j40s[] = {
-    S_CAR(CAR_MINIVAN_SILVER, CLF(55, 55), 1, "TAKE THE GARBAGE TRUCK", 0),
+    S_CAR(CAR_MINIVAN_SILVER, CLF(55, 55), 1, "TAKE THE GARBAGE VAN", 0),
     S_HUNT(2, 0, CAR_JAGUAR_XJ8, "THE OTHER FAMILIES' GARBAGE MEN", "WRECK THEM"),
     S_DROP(0, IND(75, 60), 0, "DUMP IT IN THE PORT", 0) };
 static const Page j41p[] = {
@@ -765,10 +775,10 @@ static const Step j41s[] = {
     S_HUNT(2, F_LOSE, CAR_MERCEDES_W124, "THEY'RE FOLLOWING", 0),
     S_GO(F_CAR | F_LOSE, CLF(50, 52), 0, "TAKE BELLOSI HOME", 0) };
 static const Page j42p[] = {
-    { "TESTA", "SOMEBODY TOLD THE FIVE WHERE WE'D", "SIT. IT WAS ANDY.", 0 },
+    { "TESTA", "SOMEBODY IS TALKING ABOUT US. I", "THINK IT'S ANDY.", 0 },
     { "TESTA", "ANDY WAS AT MY WEDDING.", 0, 0 },
     { "NIKO", "WHAT DID HE GIVE YOU?", 0, 0 },
-    { "TESTA", "A TOASTER. FIND OUT WHO HE MEETS.", "THEN COOK HIM.", 0 } };
+    { "TESTA", "A TOASTER. FOLLOW HIM AND SEE WHO", "HE MEETS. IF IT'S HIM, HE'S TOAST.", 0 } };
 static const Page j42a[] = {
     { "NIKO", "MERCER HAS SOMEBODY IN EVERY ROOM.", "WHY AM I SURPRISED?", 0 },
     { "NIKO", "I'M ONE OF THEM.", 0, 0 } };
@@ -793,13 +803,13 @@ static const Step j43s[] = {
     S_KILL(4, F_HERE, PED_SUIT, DYN, 110, "HIS ESCORT", 0),
     S_HEAT(4, "FOUR STARS FOR ONE AMBULANCE", "LOSE THEM") };
 static const Page j44p[] = {
-    { "TESTA", "BOSS IS SELLING THE GOLD BACK TO", "PRYCE. PRYCE SELLS IT TO LEV.", 0 },
-    { "TESTA", "EVERYBODY GETS RICH, NOBODY GETS", "SHOT.", 0 },
+    { "TESTA", "THE BOSS IS SELLING THE GOLD BACK", "TO PRYCE AND LEV.", 0 },
+    { "TESTA", "THEY GET THE GOLD, WE GET PAID,", "NOBODY GETS SHOT.", 0 },
     { "NIKO", "DO YOU BELIEVE THAT?", 0, 0 },
     { "TESTA", "I WORE TWO VESTS.", 0, 0 } };
 static const Page j44a[] = {
     { "NIKO", "PRYCE IS DEAD. HALF OF LEV'S MEN", "ARE DEAD.", 0 },
-    { "NIKO", "IT'S THE SIZE OF A LOAF OF BREAD,", "ROMAN.", 0 },
+    { "NIKO", "ALL FOR SOMETHING THE SIZE OF A", "LOAF OF BREAD.", 0 },
     { "ROMAN", "IT'S BEAUTIFUL. IS THAT A DEER?", "THEY DIED FOR A DEER?", 0 } };
 static const Page say19[] = {
     { "PRYCE", "MR. TESTA. MR. BELNYK. SHALL WE BE", "ADULTS? THE CASE, PLEASE.", 0 },
@@ -833,21 +843,22 @@ static const Step j45s[] = {
     S_HUNT(1, F_LOSE, CAR_VW_PASSAT, "LEV STILL HAS THE STREET WATCHED", 0),
     S_DROP(F_LOSE, SHOPPOS, 0, "BRING IT TO ROMAN'S AUTO", 0) };
 static const Page j46p[] = {
-    { "MERCER", "ANDY WAS MINE. I'M NOT EVEN ANGRY.", "YOU KNOW HOW MANY FORMS THAT IS?", 0 },
-    { "MERCER", "ONE LAST JOB. A CONVOY. THEN YOU", "GET YOUR MAN AND WE NEVER MET.", 0 },
+    { "MERCER", "YOU SHOT ANDY. HE WAS MY MAN", "INSIDE.", 0 },
+    { "MERCER", "DO YOU KNOW HOW MANY FORMS I HAD TO", "FILL IN?", 0 },
+    { "MERCER", "ONE LAST JOB. A CONVOY. THEN YOU", "GET TARAS, AND WE NEVER MET.", 0 },
     { "NIKO", "WHO'S IN THE CONVOY?", 0, 0 },
     { "MERCER", "SOMEBODY WHO USED TO HAVE MY JOB.", 0, 0 } };
 static const Page j46a[] = {
-    { "MERCER", "A PLANE LANDS AT THE AIRFIELD", "TONIGHT.", 0 },
-    { "MERCER", "THERE'S A MAN ON IT WHO THINKS HE'S", "HERE FOR A WEDDING.", 0 },
-    { "MERCER", "SO LONG, SERGEANT.", 0, 0 } };
+    { "MERCER", "A PLANE LANDS AT THE AIRFIELD", "TONIGHT. TARAS IS ON IT.", 0 },
+    { "MERCER", "HE THINKS SOMEBODY IS GIVING HIM A", "JOB. SO LONG, SERGEANT.", 0 } };
 static const Step j46s[] = {
     S_GIVE(5, 8),
     S_WRECK(3, CAR_CADILLAC_ESCALADE, CLF(60, 60), 5, 1, "DESTROY THE CONVOY", "ON THE CLIFFSIDE"),
     S_SURVIVE(4, 40, "THE WHOLE CITY HEARD THAT", "STAY ALIVE"),
     S_HEAT(4, "LOSE THEM", 0) };
 static const Page j47p[] = {
-    { "ROMAN", "I'M COMING WITH YOU. YOU DON'T HAVE", "TO TALK. I'LL TALK. I'M GOOD AT IT.", 0 },
+    { "ROMAN", "THE MAN WHO SOLD YOUR FRIENDS LANDS", "TONIGHT. I'M COMING WITH YOU.", 0 },
+    { "ROMAN", "YOU DON'T HAVE TO TALK. I'LL TALK.", "I'M GOOD AT IT.", 0 },
     { "NIKO", "ROMAN, IF I DO THIS...", 0, 0 },
     { "ROMAN", "THEN I'LL DRIVE HOME. AND IF YOU", "DON'T, I'LL ALSO DRIVE HOME.", 0 } };
 static const Page j47a[] = {
@@ -856,8 +867,8 @@ static const Page j47a[] = {
     { "ROMAN", "I'LL ASK YOU EVERY DAY. COME ON.", 0, 132 },
     { "NIKO", "HE THANKED ME. I DIDN'T WANT HIM TO", "THANK ME.", 4 },
     { "ROMAN", "YOU JUMPED IN AFTER THE DOG AGAIN.", 0, 4 },
-    { "NIKO", "LEV KNEW ZORYA. LEV WAS ZORYA. HE", "BOUGHT THE ROAD AND SOLD THE GOLD.", 0 },
-    { "NIKO", "ALL THIS TIME, HE KNEW WHO I WAS.", 0, 0 } };
+    { "NIKO", "IT WAS LEV. HE PAID TARAS, HE", "KILLED MY MEN AND HE TOOK THE GOLD.", 0 },
+    { "NIKO", "ALL THIS TIME HE KNEW WHO I WAS.", 0, 0 } };
 static const Page talk17[] = {
     { 0, "ROMAN: DO YOU REMEMBER THE LAKE?", "YOU COULDN'T SWIM.", 0 },
     { 0, "ROMAN: YOU JUMPED IN AFTER THAT", "DOG.", 0 },
@@ -885,15 +896,16 @@ static const Page j48p[] = {
     { "NIKO", "$1,500. AND YOU NEVER BET AGAIN.", 0, 0 },
     { "ROMAN", "I BET YOU I CAN DO THAT!", 0, 0 } };
 static const Page j48a[] = {
-    { "ROMAN", "BE MY BEST MAN. THERE WAS NEVER", "ANYBODY ELSE. I ASKED STEVE, BUT.", 0 } };
+    { "ROMAN", "BE MY BEST MAN. THERE WAS NEVER", "ANYBODY ELSE. WELL, STEVE.", 0 },
+    { "ROMAN", "BUT STEVE IS DEAD.", 0, 0 } };
 static const Step j48s[] = {
     S_ROUNDS(5, F_CAR, 9, "RING, CAKE, FLOWERS, SUIT, BAND", "SLOW DOWN AT EACH STOP"),
     S_GO(F_CAR, SHOPPOS, 0, "BRING IT ALL TO ROMAN", 0) };
 static const Page j49p[] = {
     { "INES", "MY COUSIN AT CUSTOMS SAYS A WOMAN", "FROM THE ZORYA MUSEUM IS HERE.", 0 },
-    { "INES", "SHE'S BEEN LOOKING FOR FOUR YEARS.", 0, 0 },
-    { "BELLOSI", "(ON THE PHONE) NIKO! LEV CALLED!", "HE'LL PAY FOR THE DEER! A FORTUNE!", 0 },
-    { "BELLOSI", "WE BURY IT, WE FORGET, WE'RE KINGS!", 0, 0 },
+    { "INES", "SHE'S BEEN LOOKING FOR THE GOLD FOR", "FOUR YEARS.", 0 },
+    { "BELLOSI", "(ON THE PHONE) NIKO! LEV CALLED!", "HE'LL PAY FOR THE GOLD DEER!", 0 },
+    { "BELLOSI", "A FORTUNE! WE TAKE THE MONEY, WE", "FORGET THE REST, WE'RE KINGS!", 0 },
     { "NIKO", "HE KILLED EIGHT OF MY MEN.", 0, 0 },
     { "BELLOSI", "SO CHARGE HIM EXTRA!", 0, 0 },
     { "INES", "YOU KNOW WHAT I'D DO.", 0, 0 },
@@ -915,7 +927,7 @@ static const Page j50a[] = {
     { "JINX", "SHE WAVED. DID YOU SEE? THE LADY ON", "THE SHIP. SHE WAVED AT ME.", 144 } };
 static const Page say21[] = {
     { "LEV", "SERGEANT. SEE? BUSINESS. NO HARD", "FEELINGS. COUNT IT, IT'S ALL THERE.", 16 },
-    { "NIKO", "YOU BOUGHT A ROAD ONCE. IN ZORYA.", 0, 16 } };
+    { "NIKO", "YOU BOUGHT A MAN ONCE. IN ZORYA.", "EIGHT OTHERS DIED.", 16 } };
 static const Page say22[] = {
     { "LEV", "I BUY MANY THINGS. TODAY I BOUGHT", "YOU. ENJOY THE WEDDING.", 16 } };
 static const Page say23[] = {
@@ -1042,8 +1054,8 @@ static const Step j54s[] = {
     S_IF(144),
     S_KILL(6, F_HERE, PED_SUIT, GUL(52, 50), 120, "BELLOSI'S LAST MEN", 0) };
 static const Page j55p[] = {
-    { "LEV", "SERGEANT! YOU SOLD ME THE GOLD, AND", "I KILLED YOUR COUSIN.", 16 },
-    { "LEV", "IT'S ONLY ARITHMETIC. WHY DO YOU", "PEOPLE ALWAYS TAKE IT PERSONALLY?", 16 },
+    { "LEV", "SERGEANT! YOU KNEW ABOUT ZORYA. I", "COULDN'T LET YOU LIVE.", 16 },
+    { "LEV", "YOUR COUSIN STOOD IN THE WAY. IT", "WAS ONLY BUSINESS.", 16 },
     { "NIKO", "HE HAD A ROACH NAMED STEVE.", 0, 16 },
     { "LEV", "WHAT?", 0, 16 },
     { "BELLOSI", "YOU! ALL YOU HAD TO DO WAS TAKE THE", "MONEY! I WOULD'VE BEEN SOMEBODY!", 144 },
@@ -1135,7 +1147,7 @@ static const Step j61s[] = {
     S_DROP(F_LOSE, IND(47, 57), 0, "HIDE IT IN MARTA'S SHED", "IN THE PORT") };
 static const Page j62p[] = {
     { "MARTA", "I HAVE SIX NOW. DON'T ASK.", 0, 0 },
-    { "MARTA", "I NEED A LONG HOOD AND SOMETHING", "WITH A WING.", 0 } };
+    { "MARTA", "I NEED A CAR WITH A LONG HOOD AND", "ONE WITH A WING.", 0 } };
 static const Page j62a[] = {
     { "NIKO", "WHAT WILL YOU DO WITH THEM AFTER?", 0, 0 },
     { "MARTA", "GIVE THEM BACK. MOSTLY.", 0, 0 } };
@@ -1173,7 +1185,7 @@ static const Page j65p[] = {
     { "GUS", "SO DO I! I USED TO OWN THE BOWLING", "ALLEY.", 0 },
     { "GUS", "THREE KIDS CHEATED ME OUT OF IT. I", "WANT TO TALK TO THEM.", 0 } };
 static const Page j65a[] = {
-    { "GUS", "NICE LEFT HOOK! WE'LL WORK ON THE", "FEET.", 0 } };
+    { "GUS", "NICE LEFT HOOK! NOW WE HAVE TO WORK", "ON YOUR FEET.", 0 } };
 static const Step j65s[] = {
     S_KILL(3, 0, PED_NAVY, SEA(48, 57), 70, "TALK TO THE THREE KIDS", "GUS MEANS PUNCH THEM") };
 static const Page j66p[] = {
@@ -1248,9 +1260,10 @@ static const Step j73s[] = {
     S_DROP(F_LOSE, CLF(50, 50), 0, "DRIVE IT BACK TO VIVIAN", "WITHOUT LOOKING IN THE TRUNK") };
 static const Page j74p[] = {
     { "VIVIAN", "A DOCTOR SAYS ALL FOUR OF MY", "HUSBANDS HAD WEAK HEARTS.", 0 },
-    { "VIVIAN", "NOW HE WANTS TO SAY IT DIFFERENTLY.", 0, 0 },
-    { "NIKO", "DIFFERENTLY HOW?", 0, 0 },
-    { "VIVIAN", "TO THE POLICE. FOLLOW HIM, DARLING.", "I ONLY WANT TO KNOW WHAT HE KNOWS.", 0 } };
+    { "VIVIAN", "NOW HE'S TELLING PEOPLE IT WASN'T", "THEIR HEARTS.", 0 },
+    { "NIKO", "WHAT PEOPLE?", 0, 0 },
+    { "VIVIAN", "THE POLICE, I'M AFRAID. FOLLOW HIM,", "DARLING.", 0 },
+    { "VIVIAN", "I ONLY WANT TO KNOW WHAT HE'S UP", "TO.", 0 } };
 static const Step j74s[] = {
     S_TAIL(CAR_MERCEDES_300_SL, CLF(50, 60), 60, "FOLLOW THE DOCTOR", "STAY BACK"),
     S_SPOT(DYN, "GET OUT AND LISTEN", "HE'S BUYING A PLANE TICKET"),
@@ -1432,7 +1445,7 @@ static const MissionDef story_defs[NJOBS] = {
     { "REFUNDS", PED_WHITE, 0, GUL(48, 48), j70p, NPAGES(j70p), NSTEPS(j70s), j70s, 1500, 0, 0, 0, { 0, 0 }, 0 },
     { "COMPETITION", PED_WHITE, 0, GUL(48, 48), j71p, NPAGES(j71p), NSTEPS(j71s), j71s, 1800, 0, 0, 0, { 0, 0 }, 0 },
     { "THE REAL BUCK", PED_WHITE, 0, GUL(48, 48), j72p, NPAGES(j72p), NSTEPS(j72s), j72s, 2500, j72a, NPAGES(j72a), 0, { PED_WHITE, PED_WHITE }, 0 },
-    { "THE WIDOWER MAKER", PED_WOMAN_B, 0, CLF(52, 48), j73p, NPAGES(j73p), NSTEPS(j73s), j73s, 1200, j73a, NPAGES(j73a), 0, { PED_WOMAN_B, PED_WOMAN_B }, 0 },
+    { "THE LATE HUSBANDS", PED_WOMAN_B, 0, CLF(52, 48), j73p, NPAGES(j73p), NSTEPS(j73s), j73s, 1200, j73a, NPAGES(j73a), 0, { PED_WOMAN_B, PED_WOMAN_B }, 0 },
     { "A SECOND OPINION", PED_WOMAN_B, 0, CLF(52, 48), j74p, NPAGES(j74p), NSTEPS(j74s), j74s, 1500, 0, 0, 0, { 0, 0 }, 0 },
     { "HUSBAND NUMBER FIVE", PED_WOMAN_B, 0, CLF(52, 48), j75p, NPAGES(j75p), NSTEPS(j75s), j75s, 2000, 0, 0, 0, { 0, 0 }, 0 },
     { "TEA FOR TWO", PED_WOMAN_B, 0, CLF(52, 48), j76p, NPAGES(j76p), NSTEPS(j76s), j76s, 2500, j76a, NPAGES(j76a), 0, { PED_WOMAN_B, PED_WOMAN_B }, 0 },
