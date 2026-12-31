@@ -42,7 +42,7 @@ static const Page talk1[] = {
     { 0, "ROMAN: NIKO, WHEN YOU SEE IT,", "REMEMBER THAT I LOVE YOU.", 0 } };
 static const Step j0s[] = {
     S_TALK(0),
-    S_GO(F_CAR, OLD(60, 62), 0, "GET A CAR AND DRIVE ROMAN", "TO SEE THE VIEW"),
+    S_GO(F_CAR, DWN(92, 62), 0, "GET A CAR AND DRIVE ROMAN", "TO SEE THE VIEW"),
     S_SAY(0),
     S_TALK(1),
     S_GO(F_CAR, SHOPPOS, 0, "TAKE ROMAN HOME", 0) };
@@ -64,9 +64,9 @@ static const Page say1[] = {
     { "ROMAN", "I'M WINNING! CAN YOU ASK THEM TO", "WAIT?", 0 } };
 static const Step j1s[] = {
     S_TALK(2),
-    S_GO(F_CAR, OLD(30, 55), 0, "DRIVE ROMAN TO THE CARD GAME", 0),
+    S_GO(F_CAR, DWN(20, 50), 0, "DRIVE ROMAN TO THE CARD GAME", 0),
     S_SAY(1),
-    S_KILL(2, F_HERE, PED_GREY, OLD(32, 55), 60, "KEEP MORAN'S MEN OFF ROMAN", "A TO PUNCH"),
+    S_KILL(2, F_HERE, PED_GREY, DWN(21, 50), 60, "KEEP MORAN'S MEN OFF ROMAN", "A TO PUNCH"),
     S_GO(F_CAR | F_LOSE, SHOPPOS, 0, "GET ROMAN HOME", 0) };
 static const Page j2p[] = {
     { "MARTA", "YOU'RE THE COUSIN. I'M MARTA. I FIX", "THE CARS ROMAN SAYS HE FIXED.", 0 },
@@ -78,7 +78,7 @@ static const Page talk3[] = {
     { 0, "MARTA: (ON THE PHONE) SO YOU WOULD", "COME. HE WAS LONELY, NIKO.", 0 },
     { 0, "MARTA: DON'T TELL HIM I SAID IT.", 0, 0 } };
 static const Step j2s[] = {
-    S_CAR(CAR_COUPE_BLACK, OLD(65, 40), 1, "TAKE BACK THE CUSTOMER'S COUPE", 0),
+    S_CAR(CAR_COUPE_BLACK, BRK(25, 25), 1, "TAKE BACK THE CUSTOMER'S COUPE", 0),
     S_TALK(3),
     S_HUNT(1, F_LOSE, CAR_SEDAN80, "THE OWNER WANTS IT BACK", "LOSE HIM"),
     S_DROP(0, SHOPPOS, 0, "BRING IT TO THE GARAGE", 0) };
@@ -92,9 +92,9 @@ static const Page j3a[] = {
     { "MORAN", "TWENTY SHORT. AH, KEEP IT, BUY A", "SHIRT. TELL MARTA I SAID HELLO.", 0 },
     { "NIKO", "WHY WOULD YOU SAY HELLO TO MARTA?", 0, 0 } };
 static const Step j3s[] = {
-    S_CHASE(F_BAIL, CAR_SEDAN_BLUE, OLD(55, 60), 260, "CATCH THE WAGON", "RIDE ITS BUMPER TILL IT STOPS"),
+    S_CHASE(F_BAIL, CAR_SEDAN_BLUE, DWN(65, 40), 260, "CATCH THE WAGON", "RIDE ITS BUMPER TILL IT STOPS"),
     S_GO(F_FOOT, DYN, 0, "TAKE WHAT HE OWES", "IT'S IN THE CAR"),
-    S_GO(F_CAR | F_LOSE, OLD(42, 52), 0, "BRING IT TO MORAN", 0) };
+    S_GO(F_CAR | F_LOSE, DWN(32, 58), 0, "BRING IT TO MORAN", 0) };
 static const Page j4p[] = {
     { "MORAN", "FRIDAY! ROMAN'S PAYMENT. FIVE", "HUNDRED.", 0 },
     { "MORAN", "YOU SEE HOW CIVILISED THIS IS?", 0, 0 },
@@ -105,7 +105,7 @@ static const Page j4a[] = {
     { "NIKO", "I CROSSED AN OCEAN TO GET AWAY FROM", "MEN LIKE THIS.", 0 } };
 static const Step j4s[] = {
     S_ROUNDS(5, F_CAR, 8, "COLLECT MORAN'S ENVELOPES", "SLOW DOWN AT EACH STOP"),
-    S_GO(F_CAR, OLD(42, 52), 0, "TAKE THEM TO MORAN", 0) };
+    S_GO(F_CAR, DWN(32, 58), 0, "TAKE THEM TO MORAN", 0) };
 static const Page j5p[] = {
     { "JINX", "YOU'RE NIKO? ROMAN SAYS YOU WERE A", "SOLDIER. I'M JINX.", 0 },
     { "JINX", "I'M MORE OF A CONVERSATIONALIST.", 0, 0 },
@@ -124,8 +124,8 @@ static const Page talk4[] = {
 static const Step j5s[] = {
     S_GIVE(1, 60),
     S_TALK(4),
-    S_GO(F_CAR, OLD(70, 65), 0, "DRIVE JINX TO THE MEETING", 0),
-    S_KILL(4, F_HERE, PED_NAVY, OLD(72, 66), 80, "IT'S A ROBBERY!", "PROTECT JINX  (A: FIRE)"),
+    S_GO(F_CAR, SEA(25, 45), 0, "DRIVE JINX TO THE MEETING", 0),
+    S_KILL(4, F_HERE, PED_NAVY, SEA(26, 46), 80, "IT'S A ROBBERY!", "PROTECT JINX  (A: FIRE)"),
     S_HEAT(1, "SOMEBODY CALLED THE COPS", "LOSE THEM"),
     S_GO(F_CAR | F_LOSE, OLD(62, 45), 0, "TAKE JINX HOME", 0) };
 static const Page j6p[] = {
@@ -146,13 +146,13 @@ static const Page say2[] = {
     { "DEE", "AND HE'S IN NEW YORK?", 0, 0 },
     { "NIKO", "EVERYBODY IS IN NEW YORK.", 0, 0 } };
 static const Step j6s[] = {
-    S_PICKUP(PED_DEE, OLD(45, 35), 0, "PICK UP DEE", 0),
+    S_PICKUP(PED_DEE, BRK(40, 60), 0, "PICK UP DEE", 0),
     S_TALK(5),
-    S_GO(F_CAR, OLD(75, 40), 0, "DRIVE DEE TO THE WATERFRONT CAFE", 0),
+    S_GO(F_CAR, SEA(60, 45), 0, "DRIVE DEE TO THE WATERFRONT CAFE", 0),
     S_SAY(2),
-    S_GO(F_CAR, OLD(45, 35), 0, "DRIVE DEE HOME", 0) };
+    S_GO(F_CAR, BRK(40, 60), 0, "DRIVE DEE HOME", 0) };
 static const Page j7p[] = {
-    { "MORAN", "THE LAUNDRY ON THE CORNER SWITCHED", "TO ANOTHER LENDER. CAN YOU IMAGINE?", 0 },
+    { "MORAN", "THE LAUNDRY UPTOWN SWITCHED TO", "ANOTHER LENDER. CAN YOU IMAGINE?", 0 },
     { "MORAN", "THE DISLOYALTY.", 0, 0 },
     { "MORAN", "HIS THREE VANS ARE PARKED OUTSIDE.", "I WANT THEM WARM.", 0 },
     { "NIKO", "HE HAS CHILDREN.", 0, 0 },
@@ -162,7 +162,7 @@ static const Page j7a[] = {
     { "MORAN", "FROM SOMEBODY'S BED.", 0, 0 },
     { "NIKO", "WHOSE BED, VICTOR?", 0, 0 } };
 static const Step j7s[] = {
-    S_WRECK(3, CAR_MINIVAN_SILVER, OLD(35, 70), 3, 0, "BURN THE LAUNDRY'S VANS", "SHOOT THEM OR RAM THEM"),
+    S_WRECK(3, CAR_MINIVAN_SILVER, DWN(80, 20), 3, 0, "BURN THE LAUNDRY'S VANS", "SHOOT THEM OR RAM THEM"),
     S_HEAT(2, "LOSE THE COPS", 0) };
 static const Page j8p[] = {
     { "ROMAN", "HE CAME HERE. MORAN.", 0, 0 },
@@ -176,7 +176,7 @@ static const Page talk6[] = {
     { 0, "MARTA: THAT'S WHAT I SAID. NIKO? HE", "WON'T STOP.", 0 },
     { 0, "NIKO: I KNOW.", 0, 0 } };
 static const Step j8s[] = {
-    S_CHASE(F_BAIL, CAR_LUXURY_BLACK, OLD(50, 50), 280, "MORAN'S MEN HAVE MARTA", "RIDE THEIR BUMPER TILL THEY STOP"),
+    S_CHASE(F_BAIL, CAR_LUXURY_BLACK, DWN(50, 80), 280, "MORAN'S MEN HAVE MARTA", "RIDE THEIR BUMPER TILL THEY STOP"),
     S_KILL(3, F_HERE, PED_GREY, DYN, 90, "GET THEM AWAY FROM HER", 0),
     S_PICKUP(PED_MARTA, DYN, 0, "GET MARTA IN YOUR CAR", 0),
     S_TALK(6),
@@ -226,7 +226,7 @@ static const Page j11p[] = {
     { "NIKO", "AND THEN WE'RE FINISHED?", 0, 0 },
     { "ZOYA", "LEV, HE'S FUNNY. YOU DIDN'T SAY HE", "WAS FUNNY.", 0 } };
 static const Step j11s[] = {
-    S_CHASE(F_BAIL, CAR_MINIVAN_SILVER, IND(50, 60), 260, "CATCH THE MEAT TRUCK", "RIDE ITS BUMPER"),
+    S_CHASE(F_BAIL, CAR_MINIVAN_SILVER, IND(20, 25), 260, "CATCH THE MEAT TRUCK", "RIDE ITS BUMPER"),
     S_KEEPCAR("TAKE THE TRUCK", 0),
     S_HUNT(2, 0, CAR_PICKUP00, "ITS OWNERS ARE BEHIND YOU", "WRECK THEM"),
     S_DROP(F_LOSE, IND(62, 55), 0, "BRING IT TO THE WIDOW", 0) };
@@ -260,9 +260,9 @@ static const Page j13a[] = {
     { "NIKO", "A TOWN CALLED ZORYA. ELEVEN OF US", "WENT IN.", 0 },
     { "LEV", "ZORYA. NO. I DON'T KNOW IT.", 0, 0 } };
 static const Step j13s[] = {
-    S_TAIL(CAR_VW_PASSAT, IND(45, 55), 60, "FOLLOW THE DRIVER", "STAY BACK, DON'T LOSE HIM"),
+    S_TAIL(CAR_VW_PASSAT, IND(30, 35), 60, "FOLLOW THE DRIVER", "STAY BACK, DON'T LOSE HIM"),
     S_SPOT(DYN, "GET OUT AND SEE WHO HE MEETS", "THE COAST GUARD. HE'S AN INFORMER"),
-    S_GO(F_CAR | F_LOSE, IND(42, 58), 0, "TELL LEV", 0) };
+    S_GO(F_CAR | F_LOSE, IND(27, 27), 0, "TELL LEV", 0) };
 static const Page j14p[] = {
     { "JINX", "OKAY SO THE WIDOW'S BOAT COMES IN", "TONIGHT AND I'M", 0 },
     { "JINX", "THE GUY WHO COUNTS THE BOXES.", 0, 0 },
@@ -288,8 +288,8 @@ static const Page j15a[] = {
     { "ZOYA", "LEV SAYS YOU ASK ABOUT THE PIER.", "LEV SAYS A LOT LATELY.", 0 },
     { "ZOYA", "COME SEE ME SUNDAY. ALONE.", 0, 0 } };
 static const Step j15s[] = {
-    S_CAR(CAR_MINIVAN_SILVER, IND(70, 35), 1, "STEAL THE MEDICINE TRUCK", 0),
-    S_KILL(3, F_HERE, PED_NAVY, IND(70, 37), 90, "THE GUARDS HEARD YOU", 0),
+    S_CAR(CAR_MINIVAN_SILVER, IND(85, 15), 1, "STEAL THE MEDICINE TRUCK", 0),
+    S_KILL(3, F_HERE, PED_NAVY, IND(85, 17), 90, "THE GUARDS HEARD YOU", 0),
     S_HEAT(2, "LOSE THE COPS", "KEEP THE TRUCK IN ONE PIECE"),
     S_DROP(F_LOSE, IND(62, 55), 0, "BRING IT TO THE WIDOW", 0) };
 static const Page j16p[] = {
@@ -346,9 +346,9 @@ static const Page say6[] = {
     { "LEV", "LIKE A CHILD. GOODBYE, SERGEANT.", "SAY HELLO TO THE OTHERS FROM ZORYA.", 0 } };
 static const Step j18s[] = {
     S_GIVE(2, 180),
-    S_GO(F_CAR, IND(75, 65), 0, "GO TO LEV'S WAREHOUSE", 0),
+    S_GO(F_CAR, IND(75, 20), 0, "GO TO LEV'S WAREHOUSE", 0),
     S_SAY(6),
-    S_KILL(6, F_HERE, PED_NAVY, IND(76, 66), 100, "IT'S A TRAP", "KILL LEV'S MEN"),
+    S_KILL(6, F_HERE, PED_NAVY, IND(76, 21), 100, "IT'S A TRAP", "KILL LEV'S MEN"),
     S_HUNT(2, 0, CAR_FORD_F_150, "MORE OF THEM IN PICKUPS", "WRECK THEM"),
     S_HEAT(3, "LOSE THE COPS", 0) };
 static const Page j19p[] = {
@@ -1360,23 +1360,23 @@ static const PageList story_talks[] = {
     { talk0, NPAGES(talk0) }, { talk1, NPAGES(talk1) }, { talk2, NPAGES(talk2) }, { talk3, NPAGES(talk3) }, { talk4, NPAGES(talk4) }, { talk5, NPAGES(talk5) }, { talk6, NPAGES(talk6) }, { talk7, NPAGES(talk7) }, { talk8, NPAGES(talk8) }, { talk9, NPAGES(talk9) }, { talk10, NPAGES(talk10) }, { talk11, NPAGES(talk11) }, { talk12, NPAGES(talk12) }, { talk13, NPAGES(talk13) }, { talk14, NPAGES(talk14) }, { talk15, NPAGES(talk15) }, { talk16, NPAGES(talk16) }, { talk17, NPAGES(talk17) }, { talk18, NPAGES(talk18) }, { talk19, NPAGES(talk19) } };
 static const MissionDef story_defs[NJOBS] = {
     { "THE PALACE", PED_BOHDAN, 1, SHOPWALK, j0p, NPAGES(j0p), NSTEPS(j0s), j0s, 100, j0a, NPAGES(j0a), 0, { PED_BOHDAN, PED_BOHDAN }, 0 },
-    { "THE CARD GAME", PED_BOHDAN, 1, SHOPWALK, j1p, NPAGES(j1p), NSTEPS(j1s), j1s, 200, j1a, NPAGES(j1a), 0, { PED_BOHDAN, PED_BOHDAN }, 0 },
-    { "GREASE", PED_MARTA, 0, SHOPWALK, j2p, NPAGES(j2p), NSTEPS(j2s), j2s, 300, 0, 0, 0, { 0, 0 }, 0 },
-    { "GOOD WITH PEOPLE", PED_SUIT, 0, OLD(40, 55), j3p, NPAGES(j3p), NSTEPS(j3s), j3s, 400, j3a, NPAGES(j3a), 0, { PED_SUIT, PED_SUIT }, 0 },
-    { "FRIDAY", PED_SUIT, 0, OLD(40, 55), j4p, NPAGES(j4p), NSTEPS(j4s), j4s, 200, j4a, NPAGES(j4a), 0, { 0, 0 }, 500 },
-    { "CANDY", PED_GREEN, 1, OLD(62, 48), j5p, NPAGES(j5p), NSTEPS(j5s), j5s, 600, j5a, NPAGES(j5a), 0, { PED_GREEN, PED_GREEN }, 0 },
+    { "THE CARD GAME", PED_BOHDAN, 1, OLD(80, 85), j1p, NPAGES(j1p), NSTEPS(j1s), j1s, 200, j1a, NPAGES(j1a), 0, { PED_BOHDAN, PED_BOHDAN }, 0 },
+    { "GREASE", PED_MARTA, 0, DWN(75, 80), j2p, NPAGES(j2p), NSTEPS(j2s), j2s, 300, 0, 0, 0, { 0, 0 }, 0 },
+    { "GOOD WITH PEOPLE", PED_SUIT, 0, DWN(30, 60), j3p, NPAGES(j3p), NSTEPS(j3s), j3s, 400, j3a, NPAGES(j3a), 0, { PED_SUIT, PED_SUIT }, 0 },
+    { "FRIDAY", PED_SUIT, 0, DWN(30, 60), j4p, NPAGES(j4p), NSTEPS(j4s), j4s, 200, j4a, NPAGES(j4a), 0, { 0, 0 }, 500 },
+    { "CANDY", PED_GREEN, 1, OLD(88, 20), j5p, NPAGES(j5p), NSTEPS(j5s), j5s, 600, j5a, NPAGES(j5a), 0, { PED_GREEN, PED_GREEN }, 0 },
     { "COFFEE", PED_MARTA, 0, SHOPWALK, j6p, NPAGES(j6p), NSTEPS(j6s), j6s, 200, 0, 0, 0, { 0, 0 }, 0 },
-    { "A FRIENDLY FIRE", PED_SUIT, 0, OLD(40, 55), j7p, NPAGES(j7p), NSTEPS(j7s), j7s, 800, j7a, NPAGES(j7a), 0, { PED_SUIT, PED_SUIT }, 0 },
+    { "A FRIENDLY FIRE", PED_SUIT, 0, DWN(30, 60), j7p, NPAGES(j7p), NSTEPS(j7s), j7s, 800, j7a, NPAGES(j7a), 0, { PED_SUIT, PED_SUIT }, 0 },
     { "COLLATERAL", PED_BOHDAN, 0, SHOPWALK, j8p, NPAGES(j8p), NSTEPS(j8s), j8s, 1000, 0, 0, 0, { 0, 0 }, 0 },
-    { "LAST CALL", PED_GREEN, 0, OLD(62, 48), j9p, NPAGES(j9p), NSTEPS(j9s), j9s, 2500, j9a, NPAGES(j9a), 0, { PED_GREEN, PED_GREEN }, 0 },
+    { "LAST CALL", PED_GREEN, 0, BRK(15, 55), j9p, NPAGES(j9p), NSTEPS(j9s), j9s, 2500, j9a, NPAGES(j9a), 0, { PED_GREEN, PED_GREEN }, 0 },
     { "THE BASEMENT", PED_NAVY, 0, IND(35, 45), j10p, NPAGES(j10p), NSTEPS(j10s), j10s, 500, j10a, NPAGES(j10a), 0, { PED_WOMAN_B, PED_WOMAN_B }, 0 },
     { "COLD CUTS", PED_WOMAN_B, 0, IND(60, 52), j11p, NPAGES(j11p), NSTEPS(j11s), j11s, 900, 0, 0, 0, { 0, 0 }, 0 },
     { "THE GRANDSON", PED_WOMAN_B, 0, IND(60, 52), j12p, NPAGES(j12p), NSTEPS(j12s), j12s, 1200, j12a, NPAGES(j12a), 0, { PED_WOMAN_B, PED_WOMAN_B }, 0 },
-    { "A QUIET MAN", PED_NAVY, 0, IND(42, 60), j13p, NPAGES(j13p), NSTEPS(j13s), j13s, 1200, j13a, NPAGES(j13a), 0, { PED_NAVY, PED_NAVY }, 0 },
+    { "A QUIET MAN", PED_NAVY, 0, IND(25, 25), j13p, NPAGES(j13p), NSTEPS(j13s), j13s, 1200, j13a, NPAGES(j13a), 0, { PED_NAVY, PED_NAVY }, 0 },
     { "HIGH TIDE", PED_GREEN, 0, IND(25, 65), j14p, NPAGES(j14p), NSTEPS(j14s), j14s, 1500, j14a, NPAGES(j14a), 0, { PED_GREEN, PED_GREEN }, 0 },
     { "MEDICINE", PED_WOMAN_B, 0, IND(60, 52), j15p, NPAGES(j15p), NSTEPS(j15s), j15s, 1500, j15a, NPAGES(j15a), 0, { PED_WOMAN_B, PED_WOMAN_B }, 0 },
-    { "THE TAPE", PED_NAVY, 0, IND(42, 60), j16p, NPAGES(j16p), NSTEPS(j16s), j16s, 1500, j16a, NPAGES(j16a), 0, { PED_BOHDAN, PED_BOHDAN }, 0 },
-    { "SUNDAY DINNER", PED_NAVY, 0, IND(42, 60), j17p, NPAGES(j17p), NSTEPS(j17s), j17s, 4000, j17a, NPAGES(j17a), 0, { PED_NAVY, PED_NAVY }, 0 },
+    { "THE TAPE", PED_NAVY, 0, BRK(65, 20), j16p, NPAGES(j16p), NSTEPS(j16s), j16s, 1500, j16a, NPAGES(j16a), 0, { PED_BOHDAN, PED_BOHDAN }, 0 },
+    { "SUNDAY DINNER", PED_NAVY, 0, IND(20, 80), j17p, NPAGES(j17p), NSTEPS(j17s), j17s, 4000, j17a, NPAGES(j17a), 0, { PED_NAVY, PED_NAVY }, 0 },
     { "SEVERANCE", PED_GREEN, 0, IND(25, 65), j18p, NPAGES(j18p), NSTEPS(j18s), j18s, 1000, j18a, NPAGES(j18a), 0, { PED_GREEN, PED_GREEN }, 0 },
     { "SMOKE", PED_MARTA, 0, OLD(50, 50), j19p, NPAGES(j19p), NSTEPS(j19s), j19s, 500, j19a, NPAGES(j19a), 0, { PED_BOHDAN, PED_BOHDAN }, 0 },
     { "NEW KEYS", PED_BOHDAN, 0, BRK(45, 48), j20p, NPAGES(j20p), NSTEPS(j20s), j20s, 500, j20a, NPAGES(j20a), 0, { PED_BOHDAN, PED_BOHDAN }, COST_HOME },

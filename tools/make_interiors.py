@@ -501,7 +501,7 @@ ROOMS = [('gun', gun_room), ('store', store_room), ('pawn', pawn_room), ('cars',
 # ------------------------------------------------------------------ minigame art
 LANE_CAM = (np.array((0.0, -2.5, 1.6), f32), math.radians(-6), 300.0, 0.30)   # camera, tilt, focal, horizon
 LANE_HW, PIN_Y = 0.533, 18.29
-PIN_CAM = (np.array((0.0, 18.29 - 3.4, 1.0), f32), math.radians(-18), 250.0, 0.30)   # the close-up on the pin deck                                                 # lane half-width, head pin distance (m)
+PIN_CAM = (np.array((0.0, 18.29 - 3.4, 1.0), f32), math.radians(-11), 250.0, 0.30)   # the close-up on the pin deck                                                 # lane half-width, head pin distance (m)
 
 def lane_room(pincam=False):
     r = Room(7)

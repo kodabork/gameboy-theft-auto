@@ -21,8 +21,8 @@ static const unsigned char bball_d[NBBALL] = { 4, 5, 6, 7, 8, 10, 12, 14, 17, 20
 #define LANE_HZ_Y 48
 #define PCAM_Y_MM 14890
 #define PCAM_Z_MM 1000
-#define PCAM_COS 15582
-#define PCAM_SIN -5062
+#define PCAM_COS 16082
+#define PCAM_SIN -3126
 #define PCAM_FOCAL 250
 #define PCAM_HZ_Y 48
 #define POOL_X0 28

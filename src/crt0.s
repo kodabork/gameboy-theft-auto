@@ -6,6 +6,8 @@ _start:
     b       start2
     .space  0xBC                @ cartridge header, filled in by tools/fixrom.py
 start2:
+    mov     r0, #0x04000000     @ interrupts off first: a flash cart's menu may hand over with them on (v3.13)
+    str     r0, [r0, #0x208]
     mov     r0, #0x12           @ IRQ mode stack
     msr     cpsr_c, r0
     ldr     sp, =0x03007FA0

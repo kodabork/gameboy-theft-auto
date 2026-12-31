@@ -488,6 +488,15 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
 - Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
 
+## From the owner's own playing (v3.13)
+- **First jobs spread out:** places in `story/main.txt` only (acts 1 and 2). Keep new early jobs apart: 300 m to 1.5 km between stops.
+- **Safehouse and workshop doors:** in a car the green light (`scene_doors`) stands at `kerb_light` (the kerb lane, `shop_kerb` remembered for 5 doors), on foot at the door. Stopping within 7 m of the light or the door (`nd`) opens it, once until you are 16 m away (`kerb_away`). `street_test venues` tries all 16 doors from three places.
+- `shop_ride` / `take_ride`: on foot the car you left (`last_in`, within 30 m of the door) counts as the car you brought.
+- `garage_block`: a job no longer locks the garage, only its own cars (`SLOT_POLICE0` and up while `mstate == 1`), police cars and stars do. A fetched car never lands in a job's slot.
+- **Crooked cars:** `YAW` in bake_fleet.py turns models that stand askew; `tools/car_symmetry.py` measures them. Aligning by the narrowest outline fails on rounded corners.
+- The map is changed to behind a dark screen (`map_cut`, gba_main.c). crt0.s switches interrupts off first.
+- Run `make_interiors.py` only through build.sh (or with its exports): without `CAR_HDRI` and the rest all rooms and dancers come out differently lit.
+
 ## Heading lettering (v3.12, owner: "the price is right font")
 - `tools/headfont.py`: the alphabet (`G`), 14 px capitals laid out by hand from Pricedown's shapes (4 px stems, 2 px gaps), tails on A H M N Q R (`tails()`: never on a word's last letter, at least three letters apart; hud.c `head_glyph` has the same rule). It writes `src/headfont.h` (only hud.c includes it). `word()` = a line as an image, `big()` = larger lettering straight from the font (Wasted, Busted, Minigames in make_logo.py).
 - The font is `art/fonts/pricedow.ttf` (from Ubuntu's fonts-larabie-deco); its licence must stay beside it.

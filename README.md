@@ -352,6 +352,22 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v3.13
+
+From playing it on the real thing.
+
+- **The first jobs are spread over the city.** They used to start and end within a few streets of Roman's garage. Now the
+  first act takes you to Downtown, the bay-side view, Brookside and Seaside, and the second act uses the whole port.
+- **Garages are easy to get into.** In a car, the green light of a safehouse or workshop now stands in the lane where you pull up.
+  Stop in it and the door opens, with your car. A line of text says so when you come by.
+- **On foot it works too:** walk in with your car left outside and the workshop repairs, tunes, sells or stores that car.
+- **You can store and fetch your cars during a job.** Only a car that is part of the job, a police car, or having the police after
+  you stops you, and the garage now says which.
+- **Sixteen cars no longer look twisted from behind.** Their models stood up to 4.6 degrees askew.
+- The bowling pins are in full view when the ball arrives; they used to hide behind the score bar.
+- Opening the map no longer shows it for a moment with the menu's words and the wrong colours.
+- The game starts up from flash cart menus that hand over in an unusual state (it could stay on a blank screen).
+
 ## What's new in v3.12.1
 - In the credits the car model artists now come under a heading that returns every few names, so it is clear who they are.
 

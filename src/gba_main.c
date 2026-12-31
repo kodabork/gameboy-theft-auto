@@ -599,6 +599,11 @@ int main(void)
         one_off = 0;
         /* game logic runs while the previous frame waits for its VBlank flip */
         game_update(keys, dt);
+        /* The map takes a few refreshes to draw and has its own colours and text: the screen is dark from the
+           last frame before it (or before the menu, on leaving) until picture, colours and text are all in place (v3.13) */
+        EWRAM_BSS static int map_was;
+        const int map_cut = g_hud.map != map_was;
+        if (map_cut) { map_was = g_hud.map; while (flip_req) ; REG16(0x04000050) = 0x00F4; REG16(0x04000054) = 16; }
         {   /* day and night: re-tint the palette whenever the minute changes (daylight on the 2D screens) */
             int m = game_daylight_screen() ? 12 * 60 : game_tod();
             /* Full daylight and deep night have constant palettes. */
@@ -772,6 +777,7 @@ int main(void)
         }
         set_sprite(7, 116, 150, g_hud.near_car && !hide ? 10 : -1);
         if (!reuse_text) text_objs();
+        if (map_cut) { while (flip_req) ; REG16(0x04000050) = BLD_BASE; REG16(0x04000054) = 0; }
         {   const int talk = g_hud.dlg_l1 != 0;
             if (rain_now | rain_up) rain_objs(!city || (hide && !talk) ? 0 : rain_now, talk ? 0 : -31, talk ? 107 : 190); }
         {   /* cutscene portrait: a 64x64 8bpp sprite at tiles 896.., colours in OBJ palette 96..255 */

@@ -26,7 +26,7 @@ Theme: **what a lie costs, who pays for it, and which lies are love.**
 | Carmine Bellosi, Ray Testa | the "sixth family" |
 
 ## The acts
-1. **The Dream** (Old Town, 10 chapters): Roman's lies, Moran's debts, Marta taken as collateral, Moran's end.
+1. **The Dream** (Old Town, with jobs in Downtown, Brookside and Seaside, 10 chapters): Roman's lies, Moran's debts, Marta taken as collateral, Moran's end.
 2. **The Widow** (the port, 11): work for Zoya; Lev's forged tape; Niko is used to kill her; the garage burns; a first home in Brookside.
 3. **The Hill** (the Heights, 9): Rico against Kane (**choice: RICO**); Dee's article; Mercer; Roman taken and freed.
 4. **The Corvos** (Seaside and Downtown, 10): Rudy, Ines, Danny; First Harbor Bank; **choice: RUDY**; Misha is innocent; the gold turns up as lot forty.

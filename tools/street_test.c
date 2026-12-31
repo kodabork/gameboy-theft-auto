@@ -499,7 +499,18 @@ int main(int argc, char **argv)
         tuned.mods = 1 << 10; slide.mods = 2 << 10;
         drive(&stock, 0, TICKS/20); drive(&tuned, 0, TICKS/20); drive(&slide, 0, TICKS/20);
         assert(tuned.vy < stock.vy && stock.vy < slide.vy);
-        mstate = 1; assert(garage_exchange(0)); mstate = 0;
+        {   /* v3.13: on a job your own car can be put away and fetched again, the job's car cannot; one kept after its job can */
+            Car own = cars[0]; int px = pl.x, py = pl.y;
+            mstate = 1; assert(!garage_exchange(0) && pl.in_car < 0 && !cars[0].active && garage.bay[0]);
+            assert(!garage_exchange(0) && pl.in_car >= 0 && !garage.bay[0] && cars[pl.in_car].mods == own.mods);
+            cars[pl.in_car].active = 0;
+            cars[SLOT_MISSION] = own; pl.x = px; pl.y = py; pl.in_car = SLOT_MISSION; assert(garage_exchange(0) && cars[SLOT_MISSION].active);
+            mstate = 0; assert(!garage_exchange(0) && garage.bay[0] && !cars[SLOT_MISSION].active);
+            cars[SLOT_MISSION] = own; pl.x = px; pl.y = py; pl.in_car = SLOT_MISSION;                      /* swapped: the new one leaves the job's slot */
+            assert(!garage_exchange(0) && pl.in_car >= SLOT_PARKED0 && pl.in_car < SLOT_PARKED_END && !cars[SLOT_MISSION].active && garage.bay[0]);
+            cars[pl.in_car].active = 0; cars[SLOT_MISSION] = own; cars[SLOT_MISSION].police = 1; pl.in_car = SLOT_MISSION; assert(garage_exchange(1)); cars[SLOT_MISSION].active = 0;
+            garage.bay[0] = 0; setups.bay[0] = 0; cars[0] = own; pl.in_car = 0; pl.x = px; pl.y = py;
+        }
         wanted = 1; assert(garage_exchange(0)); wanted = 0;
         cars[0].speed = Q8(M(4)); assert(garage_exchange(0)); cars[0].speed = 0;
         cars[0].dmg = CAR_FIRE; assert(garage_exchange(0));
@@ -631,6 +642,30 @@ int main(int argc, char **argv)
         assert(g_hud.floor_mode == 3 && pl.hp == 75 && g_hud.streak == 12);
         shop_update(0, KEY_B, 0); assert(gstate == GS_SHOP && !g_hud.floor_mode);
         shop_update(0, KEY_B, 0); assert(gstate == GS_PLAY && !g_snd.radio_on && g_snd.station == 6);
+        /* v3.13: from the kerb light a little off, on the sidewalk right at the door, and with a job's marker close by (Roman's Auto) */
+        for (int i = SAFE0; i < SAFE0 + 16; i++) for (int way = 0; way < 3; way++) {
+            int x, y; assert(kerb_light(i, &x, &y));
+            if (way == 1) { x = shops[i].x + shops[i].ex; y = shops[i].y + shops[i].ey; }
+            if (way == 2) { x += M(3); y += M(2); }
+            gstate = GS_PLAY; shop_cur = -1; pl.in_car = 0; cars[0].active = 1; cars[0].ai = AI_NONE; cars[0].x = pl.x = Q8(x); cars[0].y = pl.y = Q8(y);
+            cars[0].vx = cars[0].vy = cars[0].speed = 0; cars[0].dmg = 300; wanted = 0; kerb_away = 1; pl.dead_t = 0; cars[0].brk |= CAR_AWAKE;
+            for (int k = 0; k < 20 && gstate == GS_PLAY; k++) game_update(0, TICKS / 30);
+            if (gstate != GS_SHOP || (shops[shop_cur].type != SHOP_MOD && shops[shop_cur].type != SHOP_SAFE)) { printf("light of door %d, way %d: nothing happens (state %d)\n", i, way, gstate); return 1; }
+        }
+        /* on foot with the car left outside: the workshop deals with that car, and the garage opens with you in it */
+        for (int i = SAFE0; i < SAFE0 + 16; i++) {
+            int x, y; assert(kerb_light(i, &x, &y));
+            life.homes = 255; mstate = 0; wanted = 0; pl.dead_t = 0; gstate = GS_PLAY; pl.in_car = 0; cars[0].x = pl.x = Q8(x); cars[0].y = pl.y = Q8(y); cars[0].speed = cars[0].vx = cars[0].vy = 0; cars[0].dmg = 0; cars[0].ai = AI_NONE; cars[0].crew = 0;
+            last_in = 1; pl.in_car = -1; pl.x = Q8(shops[i].x + shops[i].ex); pl.y = Q8(shops[i].y + shops[i].ey);
+            shop_cur = i; gstate = GS_SHOP; menu_sel = 0;
+            const ShopItem *it[MAX_ITEMS + 1]; int n = shop_menu(it), g = -1, sell = 0;
+            for (int k = 0; k < n; k++) { if (it[k]->kind == K_GARAGE) g = k; sell |= it[k]->kind == K_SELLCAR; }
+            assert(g >= 0 && sell == (shops[i].type == SHOP_MOD));
+            menu_sel = g; shop_update(0, KEY_A, 1);
+            if (pl.in_car != 0 || !g_hud.garage_open || g_hud.garage_locked || g_hud.current_set < 0) { printf("door %d on foot: the garage opens without your car (%d %d %d %d state %d)\n", i, pl.in_car, g_hud.garage_open, g_hud.garage_locked, g_hud.current_set, gstate); return 1; }
+            g_hud.garage_open = 0; gstate = GS_PLAY;
+            cars[0].x += Q8(M(60)); pl.in_car = -1; shop_cur = i; assert(shop_ride() < 0);      /* left too far away */
+        }
         puts("Venues, dealers, eight homes, kerb doors, business income and dance challenge passed");
         return 0;
     }

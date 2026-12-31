@@ -2187,10 +2187,11 @@ static void patrol_on(Car *c)
 }
 /* One car a frame: patrol cars join a new chase or are taken off the street far away, and cars left empty in the road
    (robbed, burnt out, their crews gone) go once you can't see them. Never the last car you drove. */
+EWRAM_BSS static u8 last_in;      /* 1 + the last car you drove */
 enum { JAM_LOOKS = 20 };          /* about 18 s: every car has a look every 27 frames */
 __attribute__((noinline)) static void tidy_street(void)
 {
-    EWRAM_BSS static u8 rr, last_in;
+    EWRAM_BSS static u8 rr;
     if (pl.in_car >= 0) last_in = (u8)(pl.in_car + 1);
     if (++rr >= SLOT_MISSION) rr = SLOT_TRAFFIC0;
     if (rr == SLOT_PARKED0) rr = SLOT_PARKED_END;         /* recycle_parked looks after those */
@@ -3342,6 +3343,21 @@ static int car_worth(void)                       /* what a workshop pays for the
     int v = handling[set].top - 28; if (v < 3) v = 3;
     return (v * v + 60) * (1000 - c->dmg) / 1000 / 10 * 10;
 }
+/* The car a safehouse or workshop deals with: the one you sit in, or the one you left outside its door (v3.13) */
+static int shop_ride(void)
+{
+    if (pl.in_car >= 0) return pl.in_car;
+    const Car *c = &cars[last_in - 1];
+    if (!last_in || !c->active || c->ai != AI_NONE || c->crew || IS_WRECK(c) || c->dmg >= CAR_FIRE || iabs(c->speed) > Q8(M(0.4))) return -1;
+    return dist_approx((c->x >> 8) - shops[shop_cur].x, (c->y >> 8) - shops[shop_cur].y) < M(30) ? last_in - 1 : -1;
+}
+static void take_ride(void)
+{
+    int i = shop_ride();
+    if (pl.in_car >= 0 || i < 0) return;
+    pl.in_car = i; cars[i].brk |= CAR_AWAKE;
+    pl.x = cars[i].x; pl.y = cars[i].y; pl.head = cars[i].head; pl.moving = 0;
+}
 static int shop_menu(const ShopItem **out)       /* this shop's menu, plus the hold-up when allowed */
 {
     EWRAM_BSS static ShopItem dyn[MAX_ITEMS];
@@ -3370,13 +3386,14 @@ static int shop_menu(const ShopItem **out)       /* this shop's menu, plus the h
     }
     if (t == SHOP_MOD) {
         if (shops + shop_cur == shops + SAFE0 + 8) g_hud.shop_name = "ROMAN'S AUTO";
-        if (pl.in_car >= 0) {
-            const Car *c = &cars[pl.in_car];
+        int ride = shop_ride();
+        if (ride >= 0) {
+            const Car *c = &cars[ride];
             if (c->dmg > 0) ITEM("REPAIR THE CAR", (20 + c->dmg / 5) / 10 * 10, K_FIX, 0);
         }
         ITEM("GARAGE AND PARTS", 0, K_GARAGE, 0);
-        if (pl.in_car >= 0) ITEM("SELL THIS CAR", 0, K_SELLCAR, 0);
-        if (mstate != 1 && pl.in_car >= 0) ITEM("STREET RACE  ENTRY", 200, K_JOB, 0);
+        if (ride >= 0) ITEM("SELL THIS CAR", 0, K_SELLCAR, 0);
+        if (mstate != 1 && ride >= 0) ITEM("STREET RACE  ENTRY", 200, K_JOB, 0);
     }
     if (t == SHOP_CLOTHES) for (int k = 1; k < NOUTFITS; k++) ITEM(outfit_name[k], life.fits >> k & 1 ? 0 : outfit_price[k], K_WEAR, k);
     if (t == SHOP_STORE && mstate != 1) ITEM("DELIVERY RUN  PAYS $450", 0, K_JOB, 1);
@@ -3423,6 +3440,21 @@ static int shop_kerb(const Shop *h, int *px, int *py, int *head)
 #else
     *px = ROAD_C(h->bx + 1) - M(4.9); *py = h->y; *head = 3072;
 #endif
+    return 1;
+}
+/* The green light of a safehouse or workshop for somebody in a car stands in the kerb lane, where the door opens (v3.13).
+   0: this door has none. The last few are remembered: finding the lane takes a search. */
+static int kerb_light(int i, int *x, int *y)
+{
+    EWRAM_BSS static struct { u8 id; wpos16 x, y; } known[5];
+    if (shops[i].type != SHOP_MOD && shops[i].type != SHOP_SAFE) return 0;
+    int k = i % 5, a;                              /* a home and the workshop of its district are 8 apart */
+    if (known[k].id != i + 1) {
+        int kx, ky;
+        if (!shop_kerb(&shops[i], &kx, &ky, &a)) return 0;
+        known[k].id = (u8)(i + 1); known[k].x = (wpos16)kx; known[k].y = (wpos16)ky;
+    }
+    *x = known[k].x; *y = known[k].y;
     return 1;
 }
 static void buy_car(int model)
@@ -3592,7 +3624,8 @@ static void shop_update(u16 keys, u16 pressed, int dt)
         gstate = GS_MINI; mini_start(it->arg); mini_paused = 0; if (it->price) g_snd.sfx |= SFX_CASH;
         return;
     }
-    if (it->kind == K_GARAGE) { shop_leave(); garage_visit(); return; }
+    if (it->kind == K_SELLCAR || it->kind == K_FIX || (it->kind == K_JOB && !it->arg)) take_ride();
+    if (it->kind == K_GARAGE) { take_ride(); shop_leave(); garage_visit(); return; }
     if (it->kind == K_DRESS) { shop_dress = 1; menu_sel = 0; shop_update(0, 0, 0); return; }
     if (it->kind == K_SLEEP) {
         if (mstate == 1) { shop_say("NOT NOW. YOU'RE ON A JOB"); return; }
@@ -3603,7 +3636,7 @@ static void shop_update(u16 keys, u16 pressed, int dt)
     }
     if (it->kind == K_SELLCAR) {
         int v = car_worth();
-        if (!v || mstate == 1) { shop_say("CAN'T TOUCH THAT ONE"); g_snd.sfx |= SFX_DRY; return; }
+        if (!v || mstate == 1) { shop_say(mstate == 1 ? "FINISH YOUR JOB FIRST" : "CAN'T TOUCH THAT ONE"); g_snd.sfx |= SFX_DRY; return; }
         if (h->cd > 0) { shop_say("LOT'S FULL. COME BACK LATER"); g_snd.sfx |= SFX_DRY; return; }
         cars[pl.in_car].active = 0; pl.in_car = -1;
         pl.money += v; st.earned += v; shop_cooling = 1; h->cd = 120 * TICKS; g_snd.sfx |= SFX_CASH;
@@ -5275,11 +5308,12 @@ static int garage_space(int model, int *px, int *py, int *head)
 static const char *garage_block(void)
 {
     if (g_hud.garage_locked) return "GO TO A SAFEHOUSE OR WORKSHOP";
-    if (mstate == 1 || wanted || pl.dead_t) return "FINISH THE JOB OR CHASE FIRST";
+    if (wanted || pl.dead_t) return "LOSE THE COPS FIRST";     /* v3.13: a job no longer locks it, only the job's own car */
     if (pl.in_car < 0) return 0;
     const Car *c = &cars[pl.in_car];
     if (IS_WRECK(c) || c->dmg >= CAR_FIRE || car_set_of(c->model) < 0) return "CAR TOO DAMAGED";
-    if (pl.in_car >= SLOT_POLICE0) return "SPECIAL VEHICLE IN USE";
+    if (c->police) return "NOT A POLICE CAR";
+    if (pl.in_car >= SLOT_POLICE0 && mstate == 1) return "THIS CAR IS PART OF THE JOB";
     if (iabs(c->speed) > Q8(M(0.5)) || iabs(c->vx) + iabs(c->vy) > Q8(M(0.8))) return "STOP THE CAR FIRST";
     return 0;
 }
@@ -5297,12 +5331,14 @@ static const char *garage_exchange(int bay)
         if (pl.in_car >= 0) return "NO ROOM TO EXIT";
         cars[slot].active = 0;
     } else {
-        if (slot < 0) {
+        const int was = slot;                    /* a story car you kept sits in a slot the next job needs: the new one goes elsewhere */
+        if (slot < 0 || slot >= SLOT_POLICE0) {
             for (slot = SLOT_PARKED0; slot < SLOT_PARKED_END && cars[slot].active; slot++) {}
             if (slot == SLOT_PARKED_END) return "NO PARKING SPACE AVAILABLE";
         }
         int x, y, a, model = CAR_COUPE_BLUE + ((incoming >> 10)-1)*CAR_SET_FRAMES;
         if (!garage_space(model, &x, &y, &a)) return "MOVE NEAR A CLEAR STREET";
+        if (was >= 0) cars[was].active = 0;
         Car *c = &cars[slot];
         for (unsigned i = 0; i < sizeof *c; i++) ((u8 *)c)[i] = 0;
         c->mods = setups.bay[bay];
@@ -5356,7 +5392,7 @@ static void garage_menu(u16 keys, u16 pressed, int dt)
         if (!h->menu_note) {
             h->garage_open = 0; gstate = GS_PLAY; kerb_away = 0;
             msg(pl.in_car < 0 ? "CAR STORED" : garage.bay[h->bay] ? "CARS SWAPPED" : "CAR RETRIEVED",
-                "SAVE GAME TO KEEP CHANGES", 3);
+                mstate == 1 ? "THE GAME SAVES AFTER THE JOB" : "SAVE GAME TO KEEP CHANGES", 3);
             return;
         }
     }
@@ -5725,7 +5761,7 @@ static int rain_look(void)
 }
 EWRAM_BSS u8 rain_now;
 int game_rain(void) { return rain_now; }
-int game_daylight_screen(void) { return gstate == GS_TITLE || gstate == GS_SHOP || gstate == GS_MINI || (gstate == GS_PAUSE && (map_page || g_hud.garage_open)); }
+int game_daylight_screen(void) { return gstate == GS_TITLE || gstate == GS_SHOP || gstate == GS_MINI || (gstate == GS_PAUSE && (g_hud.map || g_hud.garage_open)); }
 
 /* back to the title's minigames list after a game played from the title */
 static void title_back(void)
@@ -6103,29 +6139,32 @@ void game_update(u16 keys, int dt)
             }
         }
     }
-    if (pl.in_car >= 0 && pl.dead_t <= 0) {                   /* pull up at a safehouse or workshop and stop */
-        static int stopped;
+    if (pl.in_car >= 0 && pl.dead_t <= 0) {                   /* stop in the green light of a safehouse or workshop */
+        EWRAM_BSS static int stopped;
         int count = nearby_shops(plx(), ply()), near = -1, nd = M(16);
         for (int k = 0; k < count; k++) {
-            int i = local_shops.ids[k], t = shops[i].type;
-            if (t != SHOP_MOD && t != SHOP_SAFE) continue;
-            int d = dist_approx(shops[i].x - plx(), shops[i].y - ply());
+            int i = local_shops.ids[k], x, y;
+            if (!kerb_light(i, &x, &y)) continue;
+            int d = dist_approx(x - plx(), y - ply()), e = dist_approx(shops[i].x - plx(), shops[i].y - ply());
+            if (e < d) d = e;                                 /* right up at the door will do as well */
             if (d < nd) { nd = d; near = i; }
         }
-        if (near < 0) kerb_away = 1;
         const Car *c = &cars[pl.in_car];
-        if (near < 0 || !kerb_away || iabs(c->speed) > Q8(M(0.4)) || (keys & KEY_A)) stopped = 0;
-        else if (mk_col >= 0 && dist_approx(mk_x - plx(), mk_y - ply()) < M(12)) stopped = 0;   /* a job wants you here */
-        else if ((stopped += dt) > TICKS / 3) {
-            int x, y, a; stopped = 0;
-            if (shop_kerb(&shops[near], &x, &y, &a) && dist_approx(x - plx(), y - ply()) < M(9)) {
-                kerb_away = 0;
-                if (wanted > 0) msg("LOSE THE COPS FIRST", 0, 3);
-                else {
-                    shop_cur = near; gstate = GS_SHOP; menu_sel = 0; shop_rob = 0; shop_note_t = 0; g_snd.door = 1;
-                    return;
-                }
+        const int v = iabs(c->speed);
+        if (near < 0) kerb_away = 1;
+        if (near < 0 || !kerb_away || nd > M(7) || v > Q8(M(1.5))) stopped = 0;
+        else if (mk_col >= 0 && dist_approx(mk_x - plx(), mk_y - ply()) < M(5)) stopped = 0;   /* a job wants you here */
+        else if ((stopped += dt) > TICKS / 4) {
+            stopped = 0; kerb_away = 0;
+            if (wanted > 0) msg("LOSE THE COPS FIRST", 0, 3);
+            else {
+                shop_cur = near; gstate = GS_SHOP; menu_sel = 0; shop_rob = 0; shop_note_t = 0; g_snd.door = 1;
+                return;
             }
+        }
+        if (near >= 0 && kerb_away == 1 && v < Q8(M(9)) && !wanted && mstate != 1 && g_hud.msg_t <= 0) {   /* said once each time you come by */
+            kerb_away = 2;
+            msg("STOP IN THE GREEN LIGHT", shops[near].type == SHOP_MOD ? "FOR THE WORKSHOP" : "FOR THE SAFEHOUSE", 2);
         }
     }
     impact = 0;
@@ -6850,6 +6889,7 @@ static void scene_doors(void)
     for (int k = 0; k < count; k++) {
         int i = local_shops.ids[k];
         int x = shops[i].x, y = shops[i].y;
+        if (pl.in_car >= 0) kerb_light(i, &x, &y);          /* in a car: where to pull up */
         if ((unsigned)(x - cam->x + M(45)) > 2u*M(45) ||
             (unsigned)(y - cam->y + M(45)) > 2u*M(45)) continue;
         if (view_dist(x,y,0) >= 0) push(x,y,FX_BEAM+1);

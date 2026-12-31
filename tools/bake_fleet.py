@@ -28,6 +28,13 @@ raster = ctypes.CDLL("build/fleet_raster.so").raster
 raster.restype = None
 
 
+# Degrees each model is still turned after the alignment by its narrowest outline, which rounded corners and one-sided parts
+# throw off by up to 4.6: such a car showed one flank from straight behind (v3.13). Measured by tools/car_symmetry.py: the
+# angle of the plane in which the car mirrors itself best.
+YAW = {6: -0.56, 9: -2.2, 17: -0.81, 40: 2.5, 42: 2.5, 43: 3.5, 44: 2.5, 45: 4.5, 49: 3.0, 50: -3.5, 56: 3.0, 57: -2.5, 58: 2.5,
+       63: -0.44, 67: -4.0, 68: -3.62}
+
+
 def panes(num):
     """flat glass for empty window holes (PANES), side ones on both sides, as triangles"""
     quads = [np.array(q, float) for q in PANES.get(num, [])]
@@ -66,6 +73,7 @@ def load(car):
         a = pi / 2
     if abs(a) < 0.04:
         a = 0
+    a += radians(YAW.get(car["id"], 0))
     if car["reverse"]:
         a += pi
     rot = np.array([[cos(a), -sin(a), 0], [sin(a), cos(a), 0], [0, 0, 1]])
@@ -326,6 +334,7 @@ def load_first(slot, path):
         a = min(np.radians(np.arange(-90, 90, 0.25)), key=lambda a: np.ptp(q @ np.array([-sin(a), cos(a)])))
     else:
         a = 0 if e[0] >= e[1] else pi / 2
+    a += radians(YAW.get(slot["id"], 0))
     rot = np.array([[cos(a), -sin(a), 0], [sin(a), cos(a), 0], [0, 0, 1]])
     if slot["id"] in FLIP:
         rot = rot @ np.diag([-1.0, -1, 1])
