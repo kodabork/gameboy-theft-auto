@@ -30,19 +30,24 @@ if [ ! -f build/base/assets.c ] || [ ! -f build/base/assets.h ] || [ -n "$REGEN_
     python3 tools/tree_light.py build/base/assets.c build/base/assets.h build/assets.bin
     [ -d build/dl/ph/modular_street_seating ] || python3 tools/fetch_cc0.py
     python3 tools/street_props.py build/base/assets.c build/base/assets.h build/assets.bin
-    rm -f build/blood.stamp
+    rm -f build/blood.stamp build/run.stamp
 fi
 # Blood: replaces only its own pictures, so it can run again on a finished set (v3.6).
 if [ ! -f build/blood.stamp ] || [ tools/blood.py -nt build/blood.stamp ]; then
     python3 tools/blood.py build/base/assets.c build/base/assets.h build/assets.bin
     touch build/blood.stamp
 fi
+# The player's run (tools/mh_run.py), the same way (v3.14). Needs the MakeHuman files.
+if [ -f build/dl/mh/base.obj ] && { [ ! -f build/run.stamp ] || [ tools/mh_run.py -nt build/run.stamp ]; }; then
+    python3 tools/near_sprites.py build/base run build/assets.bin
+    touch build/run.stamp
+fi
 # Finer pictures of what gets stretched close to the camera (tools/sprite_lods.py links them).
-if [ ! -f build/base/near_people.npz ] || [ build/assets.bin -nt build/base/near_people.npz ] || [ tools/near_sprites.py -nt build/base/near_people.npz ]; then
+if [ ! -f build/base/near_people.npz ] || [ build/assets.bin -nt build/base/near_people.npz ] || [ tools/near_sprites.py -nt build/base/near_people.npz ] || [ tools/mh_run.py -nt build/base/near_people.npz ]; then
     python3 tools/near_sprites.py build/base
 fi
 # Everything but the cars: packed and shared first.
-if [ ! -f build/base/sprpack.bin ] || [ ! -f build/packed.stamp ] || [ build/assets.bin -nt build/packed.stamp ] || [ build/blood.stamp -nt build/packed.stamp ] ||
+if [ ! -f build/base/sprpack.bin ] || [ ! -f build/packed.stamp ] || [ build/assets.bin -nt build/packed.stamp ] || [ build/blood.stamp -nt build/packed.stamp ] || [ build/run.stamp -nt build/packed.stamp ] ||
    [ tools/make_pack.py -nt build/packed.stamp ] || [ tools/share_columns.py -nt build/packed.stamp ]; then
     python3 tools/make_pack.py build/base/assets.c build/assets.bin build/columns.raw
     python3 tools/share_columns.py build/base/assets.h build/columns.raw build/base/sprpack.bin

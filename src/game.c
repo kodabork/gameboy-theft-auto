@@ -2473,7 +2473,7 @@ static void walk(u16 keys, int dt)
         pl.x -= (sd * isin(a)) >> 14; pl.y += (sd * icos(a)) >> 14;
         if (!dist) adist = iabs(sd);
     }
-    if (sp >= 0) pl.phase += adist * 512 / (pl.running ? Q8(M(2.6)) : Q8(M(1.4)));
+    if (sp >= 0) pl.phase += adist * 512 / (pl.running ? Q8(M(3.2)) : Q8(M(1.4)));
     else pl.phase -= adist * 512 / Q8(M(1.2));
     if (knock_x | knock_y) {
         pl.x += knock_x / 64 * dt / (TICKS / 64); pl.y += knock_y / 64 * dt / (TICKS / 64);
@@ -7220,8 +7220,8 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         const int rel = ((pl.head >> 8) - view) & 4095, dir = ((rel + 256) >> 9) & 7;
         int f, lift = 0;
         if (pl.dead_t > 0 && pl.dead_kind == 0) f = PED_PLAYER + PED_DOWN + dir;
-        else if (punch_t > 0)                                 /* a jab: the running pose with one arm out, left and right in turn */
-            f = ped_frame(PED_PLAYER, rel, 1, 1, 0, (punch_n & 1) ? 0 : 256, 0);
+        else if (punch_t > 0)                                 /* a jab, left and right in turn: in the numbers of distant aiming pictures nobody uses (near_sprites.py run) */
+            f = ped_frame(((punch_n & 1) ? PED_BOHDAN : PED_DEE) + PED_BLOCK, rel, 0, 0, 1, 0, 0);
         else if (pl.aim_t > 0 && pl.weapon >= 2) {     /* two-handed stance for the SMG, shotgun, rifle, rocket launcher */
             int d = ((rel + 128) >> 8) & 15, flip = 0;
             if (d > 8) { d = 16 - d; flip = 0x8000; }

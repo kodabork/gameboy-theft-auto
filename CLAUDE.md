@@ -488,6 +488,12 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
 - Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
 
+## Niko's run (v3.14, owner: "make it look more natural")
+- `tools/mh_run.py` `RunMH`: joint angles per 1/16 stride (`THIGH`, `KNEE`, `FOOT`), the standing foot by inverse kinematics (`PLANT`), body height by a curve, `SOLE` = how high the lower shoe is. Player only; its own file, so nobody else's cached renders are lost. The stride is 3.2 m (`STRIDE`), and `walk()` in game.c must divide by the same number or the feet slide.
+- `near_sprites.py build/base run build/assets.bin` (build.sh, `build/run.stamp`) puts the 144 pictures into the finished set without touching the palette; `near_sprites.py` makes the finer ones.
+- The punch shows two pictures of the OLD run. They have the numbers of Roman's (`PED_BOHDAN`) and Dee's (`PED_DEE`) far aiming pictures (`+ PED_BLOCK`): those two must never hold a gun.
+- In sprites_people.py the shoulders turn WITH the hips (a sign slip) for everybody's walk and run. Fixing it for the others means rendering all people again (about an hour) and new packing.
+
 ## From the owner's own playing (v3.13)
 - **First jobs spread out:** places in `story/main.txt` only (acts 1 and 2). Keep new early jobs apart: 300 m to 1.5 km between stops.
 - **Safehouse and workshop doors:** in a car the green light (`scene_doors`) stands at `kerb_light` (the kerb lane, `shop_kerb` remembered for 5 doors), on foot at the door. Stopping within 7 m of the light or the door (`nd`) opens it, once until you are 16 m away (`kerb_away`). `street_test venues` tries all 16 doors from three places.

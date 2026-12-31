@@ -352,6 +352,12 @@ for the standard 460-frame drive. For a dedicated automatic drive on hardware, b
 `EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
 for fps. Rebuild without those flags for normal play.
 
+## What's new in v3.14
+
+- **Niko runs like a person.** A new running animation, drawn from all sixteen directions: he pushes off, floats for a moment and drives his
+  knee forward, his heels come up behind him, his shoulders turn against his hips, his elbows stay bent and his body rises and falls
+  with every step. His feet hold the ground instead of sliding, at a longer and calmer stride. Walking and punching look as before.
+
 ## What's new in v3.13
 
 From playing it on the real thing, and from what the first testers said.

@@ -2,6 +2,7 @@
 lights, fire, explosions and the player. Same models, views, light and palette as the normal ones; tools/sprite_lods.py
 links them and the renderer picks them. A picture can be at most 255 rows high, which sets the scale of the tall ones.
    python3 tools/near_sprites.py build/base        writes near_props.npz, near_player.npz and near_people.npz there
+   python3 tools/near_sprites.py build/base run build/assets.bin    puts the player's run (mh_run.py) into the normal set
 """
 import os
 import re
@@ -191,9 +192,14 @@ def render(jobs):
 
 def player():
     """from make_assets.py's cached 0.016 m renders; also the two-handed weapon stances"""
-    import mh_street
+    from mh_run import RunMH
+    from mh_street import StreetMH
 
-    H, el = mh_street.StreetMH, np.radians(21)
+    el = np.radians(21)
+
+    def H(outfit, phase, mode, **kw):
+        return RunMH(outfit, phase) if mode == "run" else StreetMH(outfit, phase, mode=mode, **kw)
+
     first = int(re.search(r"#define PED_STANCE (\d+)", open(out + "/assets.h").read())[1])
     jobs = []
     for d in range(9):
@@ -209,6 +215,44 @@ def player():
         got["PED_PLAYER_%d_at" % i] = np.array((ox, oy, upx))
     np.savez_compressed(out + "/near_player.npz", **got)
     print("near player:", len(got) // 2, "pictures")
+
+
+def run():
+    """v3.14: the player's 9 x 16 running pictures, and the two of his old run that a punch shows (game.c), which take
+    the numbers of Roman's and Dee's distant aiming pictures: those two never hold a gun. The colours, the numbers and
+    every other picture stay as they are, so it can run again on a finished set."""
+    from mh_run import RunMH
+    from mh_street import StreetMH
+
+    cfile, bfile = out + "/assets.c", sys.argv[3]
+    times = [(f, os.stat(f)) for f in (cfile, bfile)]
+    h = open(out + "/assets.h").read()
+    number = lambda n: int(re.search(r"#define %s (\d+)" % n, h)[1])
+    head, rest = src.split("spr_frames", 1)
+    body, tail = rest.split("};", 1)
+    table = [tuple(map(int, r)) for r in re.findall(r"\{(-?\d+),(-?\d+),(-?\d+),(-?\d+),(-?\d+),(-?\d+)\}", body)]
+    jobs = []
+    for d in range(9):
+        yaw = d * 2 * np.pi / 16
+        for f in range(16):
+            jobs.append((number("PED_PLAYER") + 37 * d + 20 + f, RunMH("player", f * 2 * np.pi / 16), yaw, 0.032))
+        for k, who in enumerate(("PED_BOHDAN", "PED_DEE")):
+            jobs.append((number(who) + number("PED_BLOCK") + 37 * d + 36, StreetMH("player", k * np.pi, mode="run"), yaw, PLAYER))
+    done = render([(m, (yaw, np.radians(21), 0.016, 128, 132, 24), dict(shadow=True, ss=2, outline=False)) for _, m, yaw, _ in jobs])
+    blob = bytearray(open(bfile, "rb").read())
+    for (i, _, _, metres), f in zip(jobs, done):
+        rgb, a, sh, ox, oy, upx = resample(f, metres)
+        img = match(crisp(rgb, a, 0.7), a, sh, cie_lab)
+        img[img > 0] -= BASE                          # assets.bin counts the colours from 1
+        blob += bytes(-len(blob) % 4)
+        table[i] = (img.shape[1], img.shape[0], ox, oy, upx, len(blob))
+        blob += img.T.tobytes()
+    open(bfile, "wb").write(blob)
+    rows = "\n".join("  {%d,%d,%d,%d,%d,%d}," % t for t in table)
+    open(cfile, "w").write(head + "spr_frames" + body.split("{", 1)[0] + "{\n" + rows + "\n};" + tail)
+    for f, s in times:
+        os.utime(f, ns=(s.st_atime_ns, s.st_mtime_ns))    # build.sh goes by build/run.stamp
+    print("player's run:", len(jobs), "pictures")
 
 
 def people():
@@ -230,6 +274,9 @@ def people():
 
 PLAYER = float(os.environ.get("PLAYER_NEAR", "0.022"))
 if __name__ == "__main__":
+    if sys.argv[2:3] == ["run"]:
+        run()
+        sys.exit()
     props()
     player()
     people()
