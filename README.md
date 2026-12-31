@@ -8,8 +8,29 @@
 
 # Gameboy Theft Auto New York
 
-An original open-city game for Game Boy Advance, with a third-person chase camera,
-written from scratch in C. It's inspired by the GTA IV look but has no Rockstar code or assets.
+An original open-city game for the Game Boy Advance, written from scratch in C and ARM assembly. Drive, walk, shoot
+and talk your way through a pseudo-3D New York. The story and the look are a nod to GTA IV, but there is no
+Rockstar code and there are no Rockstar assets in it.
+
+Current version: **v3.14**. The newest changes are under [What's new](#whats-new-in-v314).
+
+## What's in it
+
+- **69 cars**, from an old microbus and pickups to supercars, police cars, an ambulance and a SWAT van
+- **A story of 57 chapters in six acts**, with choices that change it and more than one ending, plus **27 side jobs** in seven side stories
+- **Eight districts** on islands and shores joined by bridges: Old Town, Downtown, the Heights, Industrial, Brookside, Seaside,
+  the Cliffside and Gull Island
+- **75 doors to walk through**: gun shops, corner stores, pawn shops, car dealers, clothes shops, workshops, clubs and
+  eight safehouses. Shops can be robbed, and businesses can be bought
+- **Bowling, pool and nine holes of golf**, open from the very start, also from the title screen
+- Police with five wanted levels, street crime, day and night, rain, ten radio stations, and 50 lost letters to find
+- Three saved games
+
+## The story
+
+Niko Belnyk comes to New York because his cousin Roman writes of a penthouse and ten sports cars. The penthouse is a room
+over a garage, the ten sports cars are a loan shark's debt, and the man who sold out Niko's unit may be in the same city.
+The main story takes an estimated 8 to 10 hours, or 12 to 14 with every side story. `STORY.md` tells all of it, **with spoilers**.
 
 ## Controls
 | | In a car | On foot |
@@ -25,106 +46,58 @@ written from scratch in C. It's inspired by the GTA IV look but has no Rockstar 
 | START | Pause menu (map, save, garage, stats, controls, options, quit) | Same |
 | SELECT + START | Toggle FPS counter (off at startup) | |
 
-## Camera settings and rendering
+Tips for new players: stop inside a big green gate to drive into a safehouse or workshop. Walk into a green light to enter
+a shop. **START > MAP** shows jobs, shops and homes.
 
-Driving starts in **Close**. On foot, a new game starts in **Medium**.
-On foot, Close, Medium and Far zoom along the same sight line: 5, 5.6 and
-6.25 metres back. Driving: 7.5, 8.4 and 9.5 metres back (since v2.3).
-Use **Start → Options** to change either view, then save to keep
-both settings. Older saves keep their previous distance for walking
-and start in Close for driving.
+## Cars, garage and money
 
-Nearby facades now use separate left and right pixels for window frames,
-brickwork and reflections. The texture generator prepares these pairs
-from the source artwork so the GBA can draw them with a single halfword
-store. Distant walls still use the smaller textures. The speed display
-has new digits and the sky has a deeper blue gradient.
+All 69 cars are drawn from 3D models with the same light, the same glass and the same shadows, so they look like one set. Each has
+its own speed, acceleration, brakes, grip, weight and engine note. Your starter is the white 1980s liftback.
 
-The skyline now samples a separate bearing for each pixel in a pair.
-Look across the water for thinner bridge cables, deck lights and stepped
-towers. Nearby solid lane lines and kerbs also get separate edge samples.
-The ground renderer writes two rows together in the clear foreground.
-Building visibility and wall projection skip redundant calculations.
+- **The garage** has six bays. You can look at it from the pause menu anywhere, but storing, fetching and changing cars only
+  works at a safehouse or a workshop.
+- **Parts cost money:** paint, wheels, body kits, engine stages, suspension and brakes.
+- **Money** comes from jobs, races, reselling cars, letters, robberies and businesses you own. It goes on parts, homes, clothes, guns and
+  a few chapters of the story that need cash.
+- **Safehouses** are where you sleep, save, change clothes and use the garage.
 
-### Cars
+## Options
 
-All 39 cars use the original model shading, darker glass and solid contact
-shadows. The sprite builder suppresses isolated paint speckles and trims
-stray pixels from the compact minivan. The AE86 keeps its white body and
-black trim. The widebody coupe uses the original blue-grey paint and has
-its wing supports restored. Its full model replacement is still pending.
+**START > OPTIONS** has music and effects volume, a separate camera distance (Close, Medium, Far) for driving and walking,
+tips and rain.
 
-The Close camera uses 802 precomputed projections. All cars have straight
-rear views, and the starter car has additional views for hills and turns.
-When the angle, depth, relative height or visibility does not match, the
-normal sprite renderer takes over. Cosmetic upgrades also use that path.
-The build checks each encoded projection against its source on a solid
-background.
+## Playing it
 
-### Driving performance
+The ROM is just under 30 MB and runs in emulators and on a real GBA from a flash cart. Set the save type to **32 KB SRAM**. Saves from
+versions before v3.11 don't load.
 
-The five daytime drives in Close averaged **30.14 FPS** over 600 frames,
-up from 30.01 FPS. They used 1,189 refreshes, down from 1,194. Of those
-frames, 45 took one refresh, 521 took two and 34 took three. The hill
-bends remain the slowest daytime drive. The goal of 35 FPS requires
-1,023 refreshes or fewer over the same 600 frames.
+The game runs at 30 frames a second. In the latest full measurements (v3.13, emulated) fewer than 1 in 1,000 frames of normal driving
+came late, and about 1 in 80 in five-star police chases. **SELECT + START** shows the frame rate.
 
-The GBA profiler uses a fixed simulation step. The table counts whole
-display refreshes between flips because a page can change partway
-through VBlank. Elapsed cycles across the five samples also give
-30.14 FPS. Set `CHECK_FLIPS=1` to detect changes outside VBlank or
-multiple flips within one VBlank. Hardware performance is unverified.
+## Building
+Needs clang 20, ld.lld, llvm-objcopy and python3 (no devkitPro):
 
-| Route | Frames | Previous FPS | Current FPS |
-|---|---:|---:|---:|
-| City | 96 | 29.40 | 29.40 |
-| Hills | 76 | 30.47 | 30.67 |
-| Cliffside | 76 | 33.88 | 33.88 |
-| Gull Island | 186 | 30.03 | 30.19 |
-| Hill bends | 166 | 28.66 | 28.82 |
+    LOGO_ROM=/path/to/any_gba_rom_you_own.gba ./build.sh
 
-Separate 186-frame checks used the same driving inputs. Each row is
-excluded from the five-route average. Use the route name with
-`ROUTE` in `tools/bench.sh` for both `--start-flags` and timing.
+`LOGO_ROM` copies the boot logo into the header, which real hardware needs. mGBA boots without it.
+The PC preview (writes frames as images): see `src/host_main.c`.
 
-| Area | Route | FPS |
-|---|---|---:|
-| Industrial | `industrial` | 37.03 |
-| Brookside | `brookside` | 30.77 |
-| Seaside | `seaside` | 36.91 |
-| Old Town | `oldtown` | 29.47 |
-| Gull Island at dusk | `dusk` | 29.94 |
-| City at night | `night` | 27.91 |
+## Rebuilding the art
+Run `python3 tools/fetch_cc0.py` to fetch the MakeHuman mesh and rig before
+regenerating the street player. The build uses the simpler fallback mesh if
+these files are absent. Keep `MH_PEOPLE` enabled. The player uses the poses in
+`tools/sprites_people.py`, his run in `tools/mh_run.py`, clothing geometry in `tools/mh_pose.py` and fabric
+shading in `tools/mh_street.py`. Run `REGEN_ASSETS=1 ./build.sh` after changes.
+A cold render can take considerably longer than a cached build.
 
-The retail ROM occupies **29,110,416 bytes**, down by 2,761,236 bytes.
-The default build omits the old grid map’s radar, lane tables and
-coastline data. The current map, sprites and textures are unchanged.
-The build rejects padded images of 30,000,000 bytes or more.
-
-The texture generator omits fine mip levels beyond their fog range. At
-grazing edges the renderer checks the actual depth if interpolation
-would select an omitted level. Paired wall samples use precomputed
-pointers, and short camera turns reuse matching sky rows.
-
-All 10,031 comparable framebuffer hashes and recorded car states
-matched the preceding build across the eleven drives. A separate
-city run matched 735 radar updates. A mixed driving, walking and
-pause-menu run matched all 669 frames.
-
-Street textures include fire escape ladders, recessed
-door panels and garage windows, with less texture noise at a distance.
-
-## Bay Two
-
-Niko Belnyk arrives in New York with a brass key to his cousin Roman’s
-garage. Roman is in hospital and someone wants the deed to the shop.
-Start a new game to see their story from the beginning. Existing saves
-continue at the same mission.
-
-On foot, hold **Left** or **Right** while standing still to see Niko
-from every side. Walk forward about 0.75 m and the camera begins to
-swing behind him. Backing up keeps the viewing angle. Use **Start →
-Options** to change the distance for the current mode.
+## Engine notes
+- Mode 4 with page flipping. Cars, people, props and wall textures are drawn at the full 240x160
+- Buildings are drawn column by column. A column stops at the nearest wall, so almost nothing is drawn twice
+- The street is worked out for every row from the exact centre line of each road, so lane lines stay clean on curves
+- Cars and people are pictures made from 3D models: 100 views of each car in four sizes, 9,200 pictures of people. They
+  are packed and unpacked as they are needed
+- The busiest jobs (walls, street, sprites, traffic, sound) are ARM assembly in fast memory. The game logic is Thumb
+- The main loop plans every frame's time, so movement stays even
 
 ## License
 This project is under the **PolyForm Noncommercial License 1.0.0** (see `LICENSE.md`). You may play it,
@@ -132,225 +105,6 @@ read and learn from the code, change it and share it for free. You may **not** s
 cartridges or ROMs of it, or use it in anything commercial without written permission from the
 copyright holder (kodabork).
 The vehicle sprites are made from CC BY 4.0 models; their creators are credited in `art/fleet/CREDITS.md` and `art/borough/CREDITS.md`.
-
-## Waterfront visual update
-
-The title camera glides along the waterfront. The city now has a 14-step
-sky gradient, a suspension bridge on the horizon, stepped towers, stars
-and warm windows after dark. Shop signs use hand-drawn lettering at half
-resolution. A double yellow line separates traffic on wide roads.
-
-The dashboard shows speed in MPH alongside shaded health and vehicle
-condition gauges. Use **START** to see the new pause panel, map and stats.
-Hold **SELECT** and tap **START** to show the frame rate.
-
-For physical play, use the standard build with a 32 KiB SRAM save.
-Keep a backup of any existing save before trying a new build. The cartridge
-ID and save format are unchanged.
-
-## Earlier development builds
-
-### Test 16 • Driving performance
-
-The renderer prepares wall texture addresses and map chunk pointers at startup.
-It draws nearby storeys and transparent sprite edges in batches, and skips
-unneeded road calculations for single pixels beside buildings.
-
-| Driving section | Test 15 FPS | Test 16 FPS | Frames taking four or more refreshes |
-|---|---:|---:|---:|
-| City | 18.99 | 19.50 | 14 → 9 |
-| Heights | 19.82 | 20.26 | 6 → 2 |
-| Cliffside | 21.51 | 22.04 | 2 → 1 |
-| Gull Island | 18.99 | 19.39 | 37 → 30 |
-| Heights bend | 19.07 | 19.56 | 23 → 12 |
-
-These are the same fixed-clock emulator drives as Test 15. Car position,
-heading and speed matched. All 209 sampled scenes matched outside the HUD
-and radar, with differences in those areas in six captures. The standard
-460-frame run including waiting and dialogue rose from 23.89 to 24.44 FPS.
-Driving still falls short of 23 FPS. Physical GBA testing remains open.
-
-### Test 15 • Driving performance
-
-The renderer draws four road samples together when they share a cell, skips
-hidden ground samples, and looks up both wall fog variants at once. A 128 KiB
-reciprocal table speeds up common divisions with an exact remainder correction.
-When the camera stays still, the renderer can reuse the city background while
-traffic, people and the HUD keep updating.
-
-Measured with gbaprof and the same input script and game clock in both builds.
-The standard run includes dialogue and waiting. The other runs measure the
-driving sections only. A long frame takes at least four screen refreshes.
-
-| Route | Test 14 FPS | Test 15 FPS | Long frames, before → after |
-|---|---:|---:|---:|
-| Standard, 460 frames | 19.05 | 23.89 | 115 → 67 |
-| City, 96 frames | 18.26 | 18.99 | 26 → 14 |
-| Heights, 76 frames | 18.91 | 19.82 | 14 → 6 |
-| Cliffside, 76 frames | 20.63 | 21.51 | 4 → 2 |
-| Gull Island, 186 frames | 17.92 | 18.99 | 61 → 37 |
-| Heights bend, 166 frames | 18.16 | 19.07 | 48 → 23 |
-
-The bend adds steering inputs to follow the curved street over a hill.
-The moving sections still fall short of the 23 FPS minimum. Physical GBA
-timings are unverified.
-
-To repeat a drive, set ROUTE to standard, city, heights, cliffside, gull or bend.
-Rebuild after changing the start location. Use a separate save for test ROMs.
-
-```sh
-export ROUTE=bend
-EXTRA_CF="$(tools/bench.sh --start-flags)" ./build.sh
-tools/bench.sh
-# Optional trace of frame index, cycles and slot-zero car x, y, heading and speed in Q8
-TRACE_CAR="$(llvm-nm build/steelharbor.elf | awk '$3=="cars" {print $1}')" tools/bench.sh
-# Automated hardware test, upper-left result in tenths of an FPS
-EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh
-```
-
-### Test 14 • Centered on-foot camera
-
-Close, Medium and Far now follow directly behind the player. The camera
-sits a little higher and farther back. The player is rendered from 26° above,
-with the rear view facing straight ahead. Driving is unchanged.
-
-### Test 13 • Street cast, falls and shoulder camera
-
-All 12 street NPC sets have new near and far sprites. Look for details like
-the officer's cap and badge, the suit and tie, and contrasting sleeve bands.
-During a tumble, the knees tuck and the arms move independently. A backward
-landing now keeps its direction through the slide and into the resting pose.
-
-On foot, **Start → Options** still offers Close, Medium and Far. The camera
-sits higher and six degrees toward the right shoulder, with the player slightly
-left of center. The player sprites are rendered from 22° above instead of 17°.
-The driving camera and save format are unchanged.
-
-The preview ROM is 28.10 MiB. The sprite packer shares repeated columns,
-including the matching paint and trim tags for cars. Garage masks are decoded
-on a cache miss. The collision grid stores four cells per byte. After an art
-build, run `python3 tools/check_columns.py build` to compare every packed
-sprite and vehicle material against the unshared data.
-
-### Test 12 • Street player redesign
-
-The new street model has broader shoulders, a longer torso and a wider stance.
-A folded red hood and contrasting sleeve bands make the upper body easier to
-follow as the character turns. The new run cycle includes a bent supporting
-knee, a heel lift and a brief airborne phase. Walking uses a wider arm swing.
-
-Choose **Start → Options → Foot camera: Close** to inspect the model. Hold **Up** to walk
-and **Up + B** to run. The new poses use the existing animation slots. Movement
-speed, saves, the street cast and minigame models are unchanged.
-
-### Test 11 • Street player
-
-The street player now wears a blue jacket with a contrasting collar, faded
-jeans and leather boots. All 401 poses use higher-resolution sprites. The
-revised stride gives the ankles more flex and the elbows more room to swing.
-The player keeps the same outfit when knocked down. Try **START → OPTIONS**,
-foot camera Close, and hold **Up + B** to see the run cycle.
-
-This preview retains Test 10's pedestrians, props and cars. Golf and the other
-minigames use their own artwork. Save data and controls are unchanged.
-
-### Test 10 • Camera options and garage customs
-
-Open **START → OPTIONS** and press left, right or A to cycle through **Close**,
-**Medium** and **Far**. Driving and walking remember separate choices. The chase camera pulls back
-with speed and limits rotation during a slide. The camera can still move in near
-walls and banks. Use **Save Game** to keep your choice.
-
-Stop and open **START → GARAGE**. Select an occupied bay to work on the stored
-car, or an empty bay to work on the car you're driving. Press **SELECT** to
-open Customs. Up/down changes category, left/right changes the part and L/R
-rotates the preview. **A** fits the entire setup and **B** cancels the preview.
-Choose **Save Game** after fitting. Upgrades are free in this preview.
-
-| Category | Choices beyond factory |
-|---|---|
-| Paint | Scarlet, cobalt, gold, forest, graphite, pearl, lagoon, tangerine |
-| Wheels | Gunmetal, silver or bronze five-spoke rims |
-| Body | Street (splitter, side skirts and diffuser), GT Wing, or Race Kit (both) |
-| Engine | Stages 1–3, each adding 10% base acceleration and 3 m/s top speed |
-| Suspension | Sport adds grip and tightens turns. Drift makes slides last longer. Ride height stays the same. |
-| Brakes | Sport and race increase braking by 4 and 8 m/s² respectively |
-
-Each bay and the active vehicle keep separate setups. The former roof, aero and combined options now select Street, GT Wing and Race Kit respectively. The AE86 still starts white.
-
-### Test 09 • Personal garage
-
-Stop the car and open **START → GARAGE**. All six bays are available from the
-start. Use left/right to select a bay, hold L or R to rotate the preview, and
-press B to go back. In an empty bay the preview shows the car you can store.
-
-| Press A | Empty bay | Occupied bay |
-|---|---|---|
-| Driving | Store your car and step out | Swap your car with the stored one |
-| On foot | No change | Drive the stored car |
-
-Stored cars keep their damage. For pickup or swaps, stand or park near a clear
-street away from junctions. If no space is available, the car stays in its bay.
-Jobs, chases, burning cars and vehicles in reserved police or mission slots
-block transfers.
-
-**Use START → SAVE GAME after changing your collection.** Saving is manual.
-Older saves start with six empty bays. The garage has its own checksum, so a
-damaged garage record leaves the main save readable.
-
-### Test 08
-
-- **Harbor Lanes** shows all ten frames. X marks a strike, / a spare and - a miss.
-  Move with left/right and choose hook with up/down. Press A to aim, lock and
-  throw. B steps back before release. The pin deck shows estimated entry at
-  the head pin using 70% power until you lock your aim, then live power.
-  Red warns of a gutter. A tied game returns your stake.
-- **The Velvet Room** has a free Dance Floor. Left/right picks a station.
-  Press A, then tap the indicated direction as the white line crosses gold.
-  Nine hits out of twelve restore up to 25 HP. B returns to the counter.
-  In a private booth left/right switches performers during the same booking.
-- **Cliffside** adds bowling, pool and Cliffside Classics. **Industrial**
-  adds pool, **Brookside** adds Brookside Performance and **Seaside** adds
-  bowling. Each new dealer has five models. The 37 original doors are unchanged.
-- The 460-frame emulator drive averaged 19.19 fps using the preview assets.
-
-### Previous tests
-
-Test 07 keeps the white AE86 and adds sky reflections to its windows.
-Buildings have warmer sunlit walls, cooler shadows and illuminated shop signs.
-The radar has an outlined arrow, the condition bar gets a car icon and the
-cash display drops leading zeroes. The same preview drive measured 19.20 fps.
-
-Test 06 moves the chase camera from 7.6 to 8.6 metres behind the car at rest
-and up to 10.3 metres at speed. Walls can still pull it closer. The driving
-view now has a distant skyline, layered clouds, worn lanes, cooler window
-reflections and selective apartment lights. Dawn and dusk use a warmer sky.
-
-Test 05 pulls the chase camera back, separates the boost gauge into eight cells,
-and makes lane markings and kerbs easier to see. The vehicle art uses baked
-window reflections. The starter liftback, Audi R8 and Ford Ranger Raptor also
-get model-specific lamp positions.
-
-The renderer prepares building visibility and sprite order while it waits for
-the next video page. An extra 576 KiB in the map lets the game skip collision
-checks across open ground. On the same 460-frame emulator drive, Test 03 ran
-at 18.23 fps, Test 05 at 19.08 fps and Test 06 at 19.23 fps. These previews use remapped v2.1
-people and props and car sprites generated from the current fleet sheets.
-A full asset rebuild and a hardware check are still needed before release.
-
-Choose **Minigames → Golf** at the title screen. Aim with left/right and select a club
-with up/down. Press A to address the ball, then A to start, A to set power and A in
-the yellow zone for accuracy. The whole yellow zone now gives a clean strike.
-Wind and power above 100% can still bend the shot. The downswing is a little slower,
-and slow putts can catch more of the cup's edge. Each hole shows only its own playing surface.
-
-The preview also changes bowling aim and hook precision. Small lateral movements
-accumulate during the roll, so a slightly off-centre throw can miss the pocket.
-
-Run `tools/test_gameplay.sh` for the host gameplay tests. Use `tools/bench.sh path/to/game.gba`
-for the standard 460-frame drive. For a dedicated automatic drive on hardware, build with
-`EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
-for fps. Rebuild without those flags for normal play.
 
 ## What's new in v3.14
 
@@ -1643,30 +1397,326 @@ Built on v0.44, the last version that boots on real hardware (v0.45 was withdraw
 - Sound: synthesised engine with a 4-speed RPM model, horn, tyre squeal, crashes,
   doors and footsteps (DirectSound), plus an original radio loop on the PSG channels
 
-## Rebuilding the art
-Run `python3 tools/fetch_cc0.py` to fetch the MakeHuman mesh and rig before
-regenerating the street player. The build uses the simpler fallback mesh if
-these files are absent. Keep `MH_PEOPLE` enabled. The player uses the poses in
-`tools/sprites_people.py`, clothing geometry in `tools/mh_pose.py` and fabric
-shading in `tools/mh_street.py`. Run `REGEN_ASSETS=1 ./build.sh` after changes.
-A cold render can take considerably longer than a cached build.
+## Notes from the preview builds
 
-## Engine notes
-- Mode 4 page-flipped, rendered at 120x160 with double-wide pixels
-- Building walls are drawn column by column with a per-column clip, so there is no overdraw.
-  The window texture is perspective-correct, with one BIOS divide per column
-- The ground is floor-cast row by row (near rows at half resolution) into every pixel no wall covers.
-  Outside the street grid it reads the island material map from `tools/gen_terrain.py`. Lane lines
-  on the curved coast road come from an interpolated lateral road coordinate, so they stay crisp
-  at any angle
-- Sprites are scaled per column, sorted far to near, and clipped against each column's nearest wall
-  and the ground in front of them
-- The renderer is ARM code in IWRAM; game logic is Thumb in ROM
+These describe older versions and are kept as history. Car counts, frame rates, prices and controls in them are out of date.
 
-## Building
-Needs clang, ld.lld, llvm-objcopy and python3 (no devkitPro):
+### Camera settings and rendering
 
-    LOGO_ROM=/path/to/any_gba_rom_you_own.gba ./build.sh
+Driving starts in **Close**. On foot, a new game starts in **Medium**.
+On foot, Close, Medium and Far zoom along the same sight line: 5, 5.6 and
+6.25 metres back. Driving: 7.5, 8.4 and 9.5 metres back (since v2.3).
+Use **Start → Options** to change either view, then save to keep
+both settings. Older saves keep their previous distance for walking
+and start in Close for driving.
 
-`LOGO_ROM` copies the boot logo into the header, which real hardware needs. mGBA boots without it.
-The PC preview (writes frames as images): see `src/host_main.c`.
+Nearby facades now use separate left and right pixels for window frames,
+brickwork and reflections. The texture generator prepares these pairs
+from the source artwork so the GBA can draw them with a single halfword
+store. Distant walls still use the smaller textures. The speed display
+has new digits and the sky has a deeper blue gradient.
+
+The skyline now samples a separate bearing for each pixel in a pair.
+Look across the water for thinner bridge cables, deck lights and stepped
+towers. Nearby solid lane lines and kerbs also get separate edge samples.
+The ground renderer writes two rows together in the clear foreground.
+Building visibility and wall projection skip redundant calculations.
+
+#### Cars
+
+All 39 cars use the original model shading, darker glass and solid contact
+shadows. The sprite builder suppresses isolated paint speckles and trims
+stray pixels from the compact minivan. The AE86 keeps its white body and
+black trim. The widebody coupe uses the original blue-grey paint and has
+its wing supports restored. Its full model replacement is still pending.
+
+The Close camera uses 802 precomputed projections. All cars have straight
+rear views, and the starter car has additional views for hills and turns.
+When the angle, depth, relative height or visibility does not match, the
+normal sprite renderer takes over. Cosmetic upgrades also use that path.
+The build checks each encoded projection against its source on a solid
+background.
+
+#### Driving performance
+
+The five daytime drives in Close averaged **30.14 FPS** over 600 frames,
+up from 30.01 FPS. They used 1,189 refreshes, down from 1,194. Of those
+frames, 45 took one refresh, 521 took two and 34 took three. The hill
+bends remain the slowest daytime drive. The goal of 35 FPS requires
+1,023 refreshes or fewer over the same 600 frames.
+
+The GBA profiler uses a fixed simulation step. The table counts whole
+display refreshes between flips because a page can change partway
+through VBlank. Elapsed cycles across the five samples also give
+30.14 FPS. Set `CHECK_FLIPS=1` to detect changes outside VBlank or
+multiple flips within one VBlank. Hardware performance is unverified.
+
+| Route | Frames | Previous FPS | Current FPS |
+|---|---:|---:|---:|
+| City | 96 | 29.40 | 29.40 |
+| Hills | 76 | 30.47 | 30.67 |
+| Cliffside | 76 | 33.88 | 33.88 |
+| Gull Island | 186 | 30.03 | 30.19 |
+| Hill bends | 166 | 28.66 | 28.82 |
+
+Separate 186-frame checks used the same driving inputs. Each row is
+excluded from the five-route average. Use the route name with
+`ROUTE` in `tools/bench.sh` for both `--start-flags` and timing.
+
+| Area | Route | FPS |
+|---|---|---:|
+| Industrial | `industrial` | 37.03 |
+| Brookside | `brookside` | 30.77 |
+| Seaside | `seaside` | 36.91 |
+| Old Town | `oldtown` | 29.47 |
+| Gull Island at dusk | `dusk` | 29.94 |
+| City at night | `night` | 27.91 |
+
+The retail ROM occupies **29,110,416 bytes**, down by 2,761,236 bytes.
+The default build omits the old grid map’s radar, lane tables and
+coastline data. The current map, sprites and textures are unchanged.
+The build rejects padded images of 30,000,000 bytes or more.
+
+The texture generator omits fine mip levels beyond their fog range. At
+grazing edges the renderer checks the actual depth if interpolation
+would select an omitted level. Paired wall samples use precomputed
+pointers, and short camera turns reuse matching sky rows.
+
+All 10,031 comparable framebuffer hashes and recorded car states
+matched the preceding build across the eleven drives. A separate
+city run matched 735 radar updates. A mixed driving, walking and
+pause-menu run matched all 669 frames.
+
+Street textures include fire escape ladders, recessed
+door panels and garage windows, with less texture noise at a distance.
+
+### Bay Two
+
+Niko Belnyk arrives in New York with a brass key to his cousin Roman’s
+garage. Roman is in hospital and someone wants the deed to the shop.
+Start a new game to see their story from the beginning. Existing saves
+continue at the same mission.
+
+On foot, hold **Left** or **Right** while standing still to see Niko
+from every side. Walk forward about 0.75 m and the camera begins to
+swing behind him. Backing up keeps the viewing angle. Use **Start →
+Options** to change the distance for the current mode.
+
+### Waterfront visual update
+
+The title camera glides along the waterfront. The city now has a 14-step
+sky gradient, a suspension bridge on the horizon, stepped towers, stars
+and warm windows after dark. Shop signs use hand-drawn lettering at half
+resolution. A double yellow line separates traffic on wide roads.
+
+The dashboard shows speed in MPH alongside shaded health and vehicle
+condition gauges. Use **START** to see the new pause panel, map and stats.
+Hold **SELECT** and tap **START** to show the frame rate.
+
+For physical play, use the standard build with a 32 KiB SRAM save.
+Keep a backup of any existing save before trying a new build. The cartridge
+ID and save format are unchanged.
+
+### Earlier development builds
+
+#### Test 16 • Driving performance
+
+The renderer prepares wall texture addresses and map chunk pointers at startup.
+It draws nearby storeys and transparent sprite edges in batches, and skips
+unneeded road calculations for single pixels beside buildings.
+
+| Driving section | Test 15 FPS | Test 16 FPS | Frames taking four or more refreshes |
+|---|---:|---:|---:|
+| City | 18.99 | 19.50 | 14 → 9 |
+| Heights | 19.82 | 20.26 | 6 → 2 |
+| Cliffside | 21.51 | 22.04 | 2 → 1 |
+| Gull Island | 18.99 | 19.39 | 37 → 30 |
+| Heights bend | 19.07 | 19.56 | 23 → 12 |
+
+These are the same fixed-clock emulator drives as Test 15. Car position,
+heading and speed matched. All 209 sampled scenes matched outside the HUD
+and radar, with differences in those areas in six captures. The standard
+460-frame run including waiting and dialogue rose from 23.89 to 24.44 FPS.
+Driving still falls short of 23 FPS. Physical GBA testing remains open.
+
+#### Test 15 • Driving performance
+
+The renderer draws four road samples together when they share a cell, skips
+hidden ground samples, and looks up both wall fog variants at once. A 128 KiB
+reciprocal table speeds up common divisions with an exact remainder correction.
+When the camera stays still, the renderer can reuse the city background while
+traffic, people and the HUD keep updating.
+
+Measured with gbaprof and the same input script and game clock in both builds.
+The standard run includes dialogue and waiting. The other runs measure the
+driving sections only. A long frame takes at least four screen refreshes.
+
+| Route | Test 14 FPS | Test 15 FPS | Long frames, before → after |
+|---|---:|---:|---:|
+| Standard, 460 frames | 19.05 | 23.89 | 115 → 67 |
+| City, 96 frames | 18.26 | 18.99 | 26 → 14 |
+| Heights, 76 frames | 18.91 | 19.82 | 14 → 6 |
+| Cliffside, 76 frames | 20.63 | 21.51 | 4 → 2 |
+| Gull Island, 186 frames | 17.92 | 18.99 | 61 → 37 |
+| Heights bend, 166 frames | 18.16 | 19.07 | 48 → 23 |
+
+The bend adds steering inputs to follow the curved street over a hill.
+The moving sections still fall short of the 23 FPS minimum. Physical GBA
+timings are unverified.
+
+To repeat a drive, set ROUTE to standard, city, heights, cliffside, gull or bend.
+Rebuild after changing the start location. Use a separate save for test ROMs.
+
+```sh
+export ROUTE=bend
+EXTRA_CF="$(tools/bench.sh --start-flags)" ./build.sh
+tools/bench.sh
+# Optional trace of frame index, cycles and slot-zero car x, y, heading and speed in Q8
+TRACE_CAR="$(llvm-nm build/steelharbor.elf | awk '$3=="cars" {print $1}')" tools/bench.sh
+# Automated hardware test, upper-left result in tenths of an FPS
+EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh
+```
+
+#### Test 14 • Centered on-foot camera
+
+Close, Medium and Far now follow directly behind the player. The camera
+sits a little higher and farther back. The player is rendered from 26° above,
+with the rear view facing straight ahead. Driving is unchanged.
+
+#### Test 13 • Street cast, falls and shoulder camera
+
+All 12 street NPC sets have new near and far sprites. Look for details like
+the officer's cap and badge, the suit and tie, and contrasting sleeve bands.
+During a tumble, the knees tuck and the arms move independently. A backward
+landing now keeps its direction through the slide and into the resting pose.
+
+On foot, **Start → Options** still offers Close, Medium and Far. The camera
+sits higher and six degrees toward the right shoulder, with the player slightly
+left of center. The player sprites are rendered from 22° above instead of 17°.
+The driving camera and save format are unchanged.
+
+The preview ROM is 28.10 MiB. The sprite packer shares repeated columns,
+including the matching paint and trim tags for cars. Garage masks are decoded
+on a cache miss. The collision grid stores four cells per byte. After an art
+build, run `python3 tools/check_columns.py build` to compare every packed
+sprite and vehicle material against the unshared data.
+
+#### Test 12 • Street player redesign
+
+The new street model has broader shoulders, a longer torso and a wider stance.
+A folded red hood and contrasting sleeve bands make the upper body easier to
+follow as the character turns. The new run cycle includes a bent supporting
+knee, a heel lift and a brief airborne phase. Walking uses a wider arm swing.
+
+Choose **Start → Options → Foot camera: Close** to inspect the model. Hold **Up** to walk
+and **Up + B** to run. The new poses use the existing animation slots. Movement
+speed, saves, the street cast and minigame models are unchanged.
+
+#### Test 11 • Street player
+
+The street player now wears a blue jacket with a contrasting collar, faded
+jeans and leather boots. All 401 poses use higher-resolution sprites. The
+revised stride gives the ankles more flex and the elbows more room to swing.
+The player keeps the same outfit when knocked down. Try **START → OPTIONS**,
+foot camera Close, and hold **Up + B** to see the run cycle.
+
+This preview retains Test 10's pedestrians, props and cars. Golf and the other
+minigames use their own artwork. Save data and controls are unchanged.
+
+#### Test 10 • Camera options and garage customs
+
+Open **START → OPTIONS** and press left, right or A to cycle through **Close**,
+**Medium** and **Far**. Driving and walking remember separate choices. The chase camera pulls back
+with speed and limits rotation during a slide. The camera can still move in near
+walls and banks. Use **Save Game** to keep your choice.
+
+Stop and open **START → GARAGE**. Select an occupied bay to work on the stored
+car, or an empty bay to work on the car you're driving. Press **SELECT** to
+open Customs. Up/down changes category, left/right changes the part and L/R
+rotates the preview. **A** fits the entire setup and **B** cancels the preview.
+Choose **Save Game** after fitting. Upgrades are free in this preview.
+
+| Category | Choices beyond factory |
+|---|---|
+| Paint | Scarlet, cobalt, gold, forest, graphite, pearl, lagoon, tangerine |
+| Wheels | Gunmetal, silver or bronze five-spoke rims |
+| Body | Street (splitter, side skirts and diffuser), GT Wing, or Race Kit (both) |
+| Engine | Stages 1–3, each adding 10% base acceleration and 3 m/s top speed |
+| Suspension | Sport adds grip and tightens turns. Drift makes slides last longer. Ride height stays the same. |
+| Brakes | Sport and race increase braking by 4 and 8 m/s² respectively |
+
+Each bay and the active vehicle keep separate setups. The former roof, aero and combined options now select Street, GT Wing and Race Kit respectively. The AE86 still starts white.
+
+#### Test 09 • Personal garage
+
+Stop the car and open **START → GARAGE**. All six bays are available from the
+start. Use left/right to select a bay, hold L or R to rotate the preview, and
+press B to go back. In an empty bay the preview shows the car you can store.
+
+| Press A | Empty bay | Occupied bay |
+|---|---|---|
+| Driving | Store your car and step out | Swap your car with the stored one |
+| On foot | No change | Drive the stored car |
+
+Stored cars keep their damage. For pickup or swaps, stand or park near a clear
+street away from junctions. If no space is available, the car stays in its bay.
+Jobs, chases, burning cars and vehicles in reserved police or mission slots
+block transfers.
+
+**Use START → SAVE GAME after changing your collection.** Saving is manual.
+Older saves start with six empty bays. The garage has its own checksum, so a
+damaged garage record leaves the main save readable.
+
+#### Test 08
+
+- **Harbor Lanes** shows all ten frames. X marks a strike, / a spare and - a miss.
+  Move with left/right and choose hook with up/down. Press A to aim, lock and
+  throw. B steps back before release. The pin deck shows estimated entry at
+  the head pin using 70% power until you lock your aim, then live power.
+  Red warns of a gutter. A tied game returns your stake.
+- **The Velvet Room** has a free Dance Floor. Left/right picks a station.
+  Press A, then tap the indicated direction as the white line crosses gold.
+  Nine hits out of twelve restore up to 25 HP. B returns to the counter.
+  In a private booth left/right switches performers during the same booking.
+- **Cliffside** adds bowling, pool and Cliffside Classics. **Industrial**
+  adds pool, **Brookside** adds Brookside Performance and **Seaside** adds
+  bowling. Each new dealer has five models. The 37 original doors are unchanged.
+- The 460-frame emulator drive averaged 19.19 fps using the preview assets.
+
+#### Previous tests
+
+Test 07 keeps the white AE86 and adds sky reflections to its windows.
+Buildings have warmer sunlit walls, cooler shadows and illuminated shop signs.
+The radar has an outlined arrow, the condition bar gets a car icon and the
+cash display drops leading zeroes. The same preview drive measured 19.20 fps.
+
+Test 06 moves the chase camera from 7.6 to 8.6 metres behind the car at rest
+and up to 10.3 metres at speed. Walls can still pull it closer. The driving
+view now has a distant skyline, layered clouds, worn lanes, cooler window
+reflections and selective apartment lights. Dawn and dusk use a warmer sky.
+
+Test 05 pulls the chase camera back, separates the boost gauge into eight cells,
+and makes lane markings and kerbs easier to see. The vehicle art uses baked
+window reflections. The starter liftback, Audi R8 and Ford Ranger Raptor also
+get model-specific lamp positions.
+
+The renderer prepares building visibility and sprite order while it waits for
+the next video page. An extra 576 KiB in the map lets the game skip collision
+checks across open ground. On the same 460-frame emulator drive, Test 03 ran
+at 18.23 fps, Test 05 at 19.08 fps and Test 06 at 19.23 fps. These previews use remapped v2.1
+people and props and car sprites generated from the current fleet sheets.
+A full asset rebuild and a hardware check are still needed before release.
+
+Choose **Minigames → Golf** at the title screen. Aim with left/right and select a club
+with up/down. Press A to address the ball, then A to start, A to set power and A in
+the yellow zone for accuracy. The whole yellow zone now gives a clean strike.
+Wind and power above 100% can still bend the shot. The downswing is a little slower,
+and slow putts can catch more of the cup's edge. Each hole shows only its own playing surface.
+
+The preview also changes bowling aim and hook precision. Small lateral movements
+accumulate during the roll, so a slightly off-centre throw can miss the pocket.
+
+Run `tools/test_gameplay.sh` for the host gameplay tests. Use `tools/bench.sh path/to/game.gba`
+for the standard 460-frame drive. For a dedicated automatic drive on hardware, build with
+`EXTRA_CF="$(tools/bench.sh --hardware-flags)" ./build.sh`. Divide the F reading by ten
+for fps. Rebuild without those flags for normal play.
