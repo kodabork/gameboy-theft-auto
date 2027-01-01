@@ -142,20 +142,62 @@ def main(src, dst):
         new[s] = (end, struct.pack('<HH', len(raws[k]), first[groups[k]]) + (nib[::2] | nib[1::2] << 4).tobytes())
     # put together: everything between the old streams moves up as it is
     out = bytearray(pack[:4 * count]) + bytes(8); cuts, moved = [4 * count], [8]; pos = 4 * count
+    used = set()                                        # where a column of a picture drawn as it is starts: not padding, even if it is see-through
+    for i, t in enumerate(tables):
+        base, = struct.unpack_from('<I', pack, t)
+        if not base >> 31:
+            used.update((base & 0x07FFFFFF) + (c & 0xFFFF) for c in struct.unpack_from('<%dI' % (int(frames[i][0]) * ((base >> 28 & 7) + 1)), pack, t + 4) if c >> 24 > (c >> 16 & 255))
     starts = sorted(new) + [len(pack)]
     for s, after in zip(starts, starts[1:]):
         end, data = new[s]
-        if end + -end % 4 <= after - 4 and not any(pack[end:end + -end % 4]): end += -end % 4
+        if end + -end % 4 <= after - 4 and not any(pack[end:end + -end % 4]) and not used.intersection(range(end, end + -end % 4)): end += -end % 4
         assert s >= pos; out += pack[pos:s]; out += bytes(-len(out) % 2); cuts.append(s); moved.append(len(out) - s)
         out += data; out += bytes((end - len(out)) % 4); cuts.append(end); moved.append(len(out) - end); pos = end
     out += pack[pos:]; out += bytes(-len(out) % 4)
     shift = lambda a: a + moved[bisect.bisect_right(cuts, a) - 1]
     for i, t in enumerate(tables): struct.pack_into('<I', out, 4 * i, shift(t))
-    for t in set(tables):
-        base, = struct.unpack_from('<I', pack, t); flags = base & 0xF8000000; struct.pack_into('<I', out, shift(t), shift(base & 0x07FFFFFF) | flags)
+    for t in sorted(set(tables)):
+        base, = struct.unpack_from('<I', pack, t); flags = base & 0xF8000000
+        place = base & (0x7FFFFFFF if base >> 31 else 0x07FFFFFF)
+        if base >> 31:
+            struct.pack_into('<I', out, shift(t), shift(place) | flags); continue
+        # a picture drawn as it is: its columns may be some that lie further on, behind streams that have shrunk
+        n = int(frames[tables.index(t)][0]) * ((base >> 28 & 7) + 1)
+        cols = [(k, c, shift(place + (c & 0xFFFF))) for k, c in enumerate(struct.unpack_from('<%dI' % n, pack, t + 4)) if c >> 24 > (c >> 16 & 255)]
+        at = min((q for _, _, q in cols), default=0)
+        struct.pack_into('<I', out, shift(t), at | flags)
+        for k, c, q in cols:
+            assert q - at < 65536
+            struct.pack_into('<I', out, shift(t) + 4 + 4 * k, c & 0xFFFF0000 | q - at)
+        if base >> 27 & 1:                              # pixel_pairs.py: where its pairs are
+            block, = struct.unpack_from('<I', pack, t - 4); struct.pack_into('<I', out, shift(t) - 4, shift(block))
+            struct.pack_into('<I', out, shift(block), shift(struct.unpack_from('<I', pack, block)[0]))
     struct.pack_into('<II', out, 4 * count, len(out), len(out) + rows.size); out += rows.tobytes() + tokens
+    raw = check(pack, out, frames)
     open(dst, 'wb').write(out)
-    print('zip: %d pictures, %d -> %d bytes (pixels %d, outlines %d, tables %d + %d)' % (len(raws), len(pack), len(out), sum(map(len, pixels)) // 2, sum(map(len, heads)) // 2, rows.size, len(tokens)))
+    print('zip: %d pictures and %d others the same, %d -> %d bytes (pixels %d, outlines %d, tables %d + %d)' % (len(raws), raw, len(pack), len(out), sum(map(len, pixels)) // 2, sum(map(len, heads)) // 2, rows.size, len(tokens)))
+
+
+def check(old, new, frames):
+    """every picture that is drawn as it is, all its bands and pairs, read from both packs the way sprites.s does"""
+    done = set()
+    def read(pack, i):
+        t, = struct.unpack_from('<I', pack, 4 * i); base, = struct.unpack_from('<I', pack, t); w = int(frames[i][0]); out = [base & 0xF8000000]
+        if base >> 31: return None
+        place = base & 0x07FFFFFF; bands = (base >> 28 & 7) + 1
+        for c in struct.unpack_from('<%dI' % (w * bands), pack, t + 4):
+            a, e = c >> 16 & 255, c >> 24; out.append((a, e, bytes(pack[place + (c & 65535):place + (c & 65535) + max(0, e - a)])))
+        if base >> 27 & 1:
+            block, = struct.unpack_from('<I', pack, t - 4); pairs, = struct.unpack_from('<I', pack, block)
+            for c in struct.unpack_from('<%dI' % (bands * (1 + 2 * w)), pack, block + 4):
+                a, e = c >> 16 & 255, c >> 24; out.append((a, e, bytes(pack[pairs + 2 * (c & 65535):pairs + 2 * (c & 65535) + 2 * max(0, e - a)])))
+        return out
+    for i in range(len(frames)):
+        t = old[4 * i:4 * i + 4]
+        if t in done: continue
+        a = read(old, i); assert a == read(new, i), i
+        if a: done.add(t)
+    return len(done)
 
 
 def decode(data, pos, length):
