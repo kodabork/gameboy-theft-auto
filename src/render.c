@@ -2751,6 +2751,8 @@ __attribute__((section(".romcode"))) void render_init(void)   /* runs once: live
         int level = fog16(z);
         for (int p = 0; p < 2; p++) {
             int even = fog_pick(level, FOG_DITHER(p)), odd = fog_pick(level, FOG_DITHER(p | 2));
+            /* flat walls never take haze level 1: the sky uses brick's two entries there (tools/sky_palette.py) */
+            if (level >= WALL_FLAT) { if (even < 2) even = 2; if (odd < 2) odd = 2; }
             if (i < WALL_FOG_COUNT) wall_fog[i][p] = (u16)((even << 6) | (odd << 14) | (level >= WALL_FLAT));
         }
         for (int p = 0; p < 2; p++) {

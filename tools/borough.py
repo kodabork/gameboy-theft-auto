@@ -10,6 +10,7 @@ import json, os, re, struct
 import numpy as np
 import car_pack
 import chase_views
+import car_camera
 import fleet
 import sprite_lods
 import pack_masks
@@ -88,7 +89,7 @@ def calm(idx, paint):
     return out
 
 
-def view(views, level, i, num, length):
+def view(views, level, i, num, length, tall):
     key = f"v{level}_{i}"
     pixels = views[key]
     tag, mask = pixels[:, :, 3].copy(), pixels[:, :, 4]
@@ -104,11 +105,13 @@ def view(views, level, i, num, length):
         # Drawn at sprite resolution so that the border survives.
         yaw = i * np.pi / 32
         scale = 4096 / upx
-        el = np.radians(fleet.ELEV[level][0])
         along = 0.481 * length
-        u = round(along * np.sin(yaw) * scale - ox)
-        v = round((along * np.cos(yaw) * np.sin(el) - height * np.cos(el)) * scale - oy)
-        half = max(1, round(0.169 * scale * np.cos(yaw)))
+        far, high = car_camera.CAMERA[level]                            # as in bake_fleet.py render()
+        far += car_camera.stand_back(length, tall)
+        near = far / (far - along * np.cos(yaw))
+        u = round(along * np.sin(yaw) * near * scale - ox)
+        v = round(((high - height) * near - high) * scale - oy)
+        half = max(1, round(0.169 * scale * near * np.cos(yaw)))
         for y in range(max(v - 2, 0), min(v + 2, len(mask))):
             for x in range(max(u - half - 1, 0), min(u + half + 1, mask.shape[1])):
                 if solid[y, x]:
@@ -223,16 +226,16 @@ if __name__ == "__main__":
     lamp = json.loads((folder / "lamps.json").read_text()) if (folder / "lamps.json").exists() else {}
     desc, dims, lamps, names, handling, ids = [], [], [], [], [], []
 
-    def add(num, length, where):
+    def add(num, length, tall, where):
         with np.load(where) as atlas:
             for level, angles in enumerate(fleet.CAR_ANGLES):
                 for i in range(angles // 2 + 1):
-                    table, line = store(view(atlas, level, i, num, length), len(desc))
+                    table, line = store(view(atlas, level, i, num, length, tall), len(desc))
                     struct.pack_into("<I", pack, 4 * len(desc), table)
                     desc.append(line)
 
     for slot in slots:
-        add(slot["id"], slot["dims_m"][2], first / ("%02d.npz" % slot["id"]))
+        add(slot["id"], slot["dims_m"][2], slot["dims_m"][1], first / ("%02d.npz" % slot["id"]))
         lamps.append(lamp.get(str(slot["id"]), fleet.lamps(slot)))
         dims.append(fleet.dims(slot))
     for m, model in enumerate(models):
@@ -260,7 +263,7 @@ if __name__ == "__main__":
                 round(24 - mass / 2),
             )
         )
-        add(model["id"], L, folder / f"{model['id']}.npz")
+        add(model["id"], L, H, folder / f"{model['id']}.npz")
     assert len(desc) == cars
     # the garage's masks: a table of guesses per car after the ramps, then the views
     sets = [pack_masks.pack(masks[i : i + 100]) for i in range(0, cars, 100)]

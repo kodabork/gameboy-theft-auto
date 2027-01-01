@@ -12,6 +12,7 @@ from math import sin, cos, pi, radians
 from pathlib import Path
 import numpy as np
 import gltf_load
+import car_camera
 import fleet
 
 folder = Path("art/borough")
@@ -514,14 +515,14 @@ def lamps_of(geo, P, N, kind, base, L, W, H):
 # The game looks level, so a picture is a plain projection onto the upright plane through the car's middle: what is nearer
 # than that is bigger and lower, what is farther smaller and higher. Until v3.16 the cars were drawn without perspective,
 # from too low: the nose came out as big as the tail and every car seemed to sit on its back wheels.
-# tools/fleet.py and game.c (car_persp) have the same numbers.
-CAMERA = eval(os.environ.get("BAKE_CAMERA", "fleet.CAMERA"))              # the variable: previews
+# The numbers are in tools/car_camera.py.
+CAMERA = eval(os.environ.get("BAKE_CAMERA", "car_camera.CAMERA"))              # the variable: previews
 
 
 def render(model, geo, angle, level, step):
     L, W, H, wb = model["size"]
     far, high = CAMERA[level]
-    far += fleet.stand_back(L, H)
+    far += car_camera.stand_back(L, H)
     elevation = np.degrees(np.arctan2(high - 0.45 * H, far))         # for the light and the reflections only
     sn, cs = sin(angle), cos(angle)
     up, flat = sin(radians(elevation)), cos(radians(elevation))
