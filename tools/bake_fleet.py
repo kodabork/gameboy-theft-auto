@@ -458,28 +458,94 @@ def surroundings(R):
     return g[:, None] * np.array((0.95, 1.0, 1.06), "f")
 
 
-def render(model, geo, angle, elevation, step):
+# Lamps the models have only in a texture, in black, or in ragged pieces: from .. to across (0 = middle of the car, 1 = side),
+# from .. to in height (1 = roof), and which colours there belong to the lamp.
+RULE = {
+    "red": lambda r, g, b: (r > 1.4 * g) & (r > 1.3 * b) & (r > 0.15),
+    "deep": lambda r, g, b: (g < 0.42 * r) & (r > 1.5 * b) & (r > 0.12),     # red, not orange paint
+    "pale": lambda r, g, b: (np.minimum(np.minimum(r, g), b) > 0.28) & (r < 1.5 * b),
+    "black": lambda r, g, b: np.maximum(np.maximum(r, g), b) < 0.33,
+    "notred": lambda r, g, b: r < 1.5 * g,
+    "notblue": lambda r, g, b: b < 1.4 * r,
+    "notyellow": lambda r, g, b: r < 1.5 * b,
+    "onblue": lambda r, g, b: r > b,
+    "lime": lambda r, g, b: (g > 1.1 * b) & (g > 0.8 * r),
+    "amber": lambda r, g, b: g < 0.52 * r,
+    "glass": lambda r, g, b: r < 0,                                         # glass always belongs to the lamp
+    "all": lambda r, g, b: r > -1,
+}
+TAILS = {4: (.66, .92, .42, .50, "red"), 5: (.76, 1.1, .24, .47, "red"), 9: (.74, 1.1, .41, .58, "red"), 11: (.33, .90, .48, .575, "notblue"),
+         13: (.55, 1.1, .49, .61, "red"), 15: (.28, 1.1, .45, .57, "red"), 20: (.58, .95, .655, .71, "all"), 21: (.30, .74, .53, .68, "glass"),
+         23: (.55, .90, .64, .77, "notred"), 26: (.40, .95, .43, .63, "deep"), 28: (.55, 1.1, .36, .48, "red"), 34: (.62, 1.1, .37, .60, "red"),
+         35: (.60, .80, .34, .44, "notyellow"), 51: (.66, .86, .43, .585, "all"), 53: (.30, .90, .57, .76, "onblue"), 64: (.84, 1.1, .42, .555, "all"),
+         68: (.58, 1.1, .48, .78, "deep"), 69: (.38, .75, .35, .48, "red")}
+HEADS = {4: (.67, .84, .205, .285, "all"), 5: (.50, .90, .25, .34, "pale"), 6: (.66, 1.0, .32, .39, "all"), 9: (.52, .86, .44, .57, "pale"),
+         11: (.72, .94, .41, .505, "pale"), 17: (.58, .88, .44, .53, "all"), 19: (.45, 1.0, .64, .765, "notred"), 24: (.45, 1.0, .45, .64, "glass"),
+         26: (.38, .80, .38, .50, "amber"), 28: (.60, 1.0, .49, .66, "pale"), 30: (.55, 1.1, .41, .63, "black"), 33: (.56, .98, .505, .585, "all"),
+         34: (.49, 1.0, .365, .46, "all"), 36: (.45, 1.1, .41, .55, "pale"), 49: (.58, 1.0, .46, .69, "pale"), 51: (.74, .95, .36, .46, "all"),
+         52: (.50, .84, .385, .55, "pale"), 53: (.25, .80, .43, .62, "lime"), 58: (.54, .92, .505, .57, "pale"), 64: (.55, .92, .495, .58, "pale"),
+         69: (.45, .80, .51, .66, "pale")}
+# Where lamps found by their material may be (smallest distance from the middle, smallest height); the defaults leave out badges,
+# grilles and fog lamps.
+LIMIT = {1: (0, .2), 2: (.45, .42), 14: (.0, .46), 30: (.5, .3), 31: (.42, .42), 37: (.40, .3), 27: (.0, .42), 12: (0, .40), 10: (0, .30),
+         22: (.3, .3), 36: (0, .3), 46: (.3, .2), 69: (2, 2)}
+
+
+def lamps_of(geo, P, N, kind, base, L, W, H):
+    """which lamp each sample belongs to: 1 tail lamp, 2 headlamp, 0 none"""
+    num = geo["num"]
+    r, g, b = base.T
+    across, tall = np.abs(P[:, 1]) / (W / 2), P[:, 2] / H
+    near, low = LIMIT.get(num, (.20, .30))
+    lit = (kind == 4) & (tall > low) & (tall < 0.85)
+    red = (r > 0.30) & (r > 1.9 * g) & (r > 1.9 * b)
+    out = np.where(lit & red & (P[:, 0] < -0.30 * L) & (across > near), 1, 0)
+    out = np.where(lit & ~red & (P[:, 0] > 0.25 * L) & (across > max(near, .42)) & (num != 69), 2, out)
+    for which, table, there in ((1, TAILS, (P[:, 0] < -0.36 * L) & (N[:, 0] < 0.3)), (2, HEADS, (P[:, 0] > 0.18 * L) & (N[:, 0] > -0.3))):
+        if num in table:
+            y0, y1, z0, z1, rule = table[num]
+            s = there & (across > y0) & (across < y1) & (tall > z0) & (tall < z1) & (RULE[rule](r, g, b) | (kind == 2) | (lit & red & (which == 1)))
+            out = np.where(out == which, 0, out)
+            out[s] = which
+    return out
+
+
+# Where the game's camera stands for each of the four levels: how far from the middle of the car and how high (metres).
+# The game looks level, so a picture is a plain projection onto the upright plane through the car's middle: what is nearer
+# than that is bigger and lower, what is farther smaller and higher. Until v3.16 the cars were drawn without perspective,
+# from too low: the nose came out as big as the tail and every car seemed to sit on its back wheels.
+# tools/fleet.py and game.c (car_persp) have the same numbers.
+CAMERA = eval(os.environ.get("BAKE_CAMERA", "fleet.CAMERA"))              # the variable: previews
+
+
+def render(model, geo, angle, level, step):
     L, W, H, wb = model["size"]
+    far, high = CAMERA[level]
+    far += fleet.stand_back(L, H)
+    elevation = np.degrees(np.arctan2(high - 0.45 * H, far))         # for the light and the reflections only
     sn, cs = sin(angle), cos(angle)
     up, flat = sin(radians(elevation)), cos(radians(elevation))
     # rows: screen right, screen down, away from the camera. x forward, y left, so right of (cs, sn) is (sn, -cs)
     view = np.array([[sn, -cs, 0], [-cs * up, -sn * up, -flat], [cs * flat, sn * flat, -up]], "f")
     tri = geo["t"]
-    q = tri.reshape(-1, 3) @ view.T
-    low = np.floor(q[:, :2].min(0) / step).astype(int) - 3
-    w, h = (np.ceil(q[:, :2].max(0) / step).astype(int) - low + 3).tolist()
-    idx, u, v, _ = shoot(tri, view, step / SS, low * SS, w * SS, h * SS)
+    away = tri @ np.array((cs, sn, 0), "f") + far
+    q = np.stack([tri @ np.array((sn, -cs, 0), "f") * far / away, (high - tri[:, :, 2]) * far / away - high, -far * far / away], 2).astype("f")
+    low = np.floor(q[:, :, :2].min((0, 1)) / step).astype(int) - 3
+    w, h = (np.ceil(q[:, :, :2].max((0, 1)) / step).astype(int) - low + 3).tolist()
+    idx, u, v, _ = shoot(q, np.eye(3, dtype="f"), step / SS, low * SS, w * SS, h * SS)
     hit = idx >= 0
     k = idx[hit]
-    b = np.stack([1 - u[hit] - v[hit], u[hit], v[hit]], 1)
+    b = np.stack([1 - u[hit] - v[hit], u[hit], v[hit]], 1) / away[k]
+    b /= b.sum(1, keepdims=True)
     P = np.einsum("ij,ijk->ik", b, tri[k])
     N = np.einsum("ij,ijk->ik", b, geo["vn"][k])
     N /= np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-9)
-    V = view[2]
+    V = P - np.array((-cs * far, -sn * far, high), "f")
+    V = (V / np.linalg.norm(V, axis=1, keepdims=True)).astype("f")
     # Several models have panels facing inward: turn normals the way the visible side of the triangle looks
     T = tri[k]
     G = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0])
-    G[G @ V > 0] *= -1
+    G[np.einsum("ij,ij->i", G, V) > 0] *= -1
     N[np.einsum("ij,ij->i", N, G) < 0] *= -1
     kind, tag = geo["kind"][k], geo["tag"][k]
     base = geo["col"][k].copy()
@@ -547,7 +613,7 @@ def render(model, geo, angle, elevation, step):
     for d, m in geo["sky"]:
         amb += np.maximum(N @ d + 0.15, 0) * m(Q)
     amb /= sum(max(d[2] + 0.15, 0) for d, _ in geo["sky"])      # 1 = a roof under open sky
-    toward = np.array((-V[0], -V[1], 0)) / flat
+    toward = np.array((-cs, -sn, 0))
     sun = 0.80 * np.array((0, 0, 1)) + 0.42 * toward + 0.34 * view[0]      # over the camera's right shoulder
     sun /= np.linalg.norm(sun)
     shade = DepthMap(tri, sun)                            # soft-edged: the mean of a few nearby samples
@@ -559,9 +625,10 @@ def render(model, geo, angle, elevation, step):
     E *= np.interp(P[:, 2], (0.05, 0.45), (0.72, 1))
     alb = lin(np.where((kind == 0)[:, None], np.maximum(base, 0.13), base))     # black trim keeps some shape
     rgb = alb * E[:, None]
-    R = V - 2 * (N @ V)[:, None] * N
+    nv = np.einsum("ij,ij->i", N, V)
+    R = V - 2 * nv[:, None] * N
     env = surroundings(R) * np.clip(amb * 1.6 + 0.25, 0, 1)[:, None]
-    fres = (1 - np.abs(N @ V)) ** 4
+    fres = (1 - np.minimum(np.abs(nv), 1)) ** 4
     s = kind == 1
     lum = np.maximum(alb @ W3, 0.02)[:, None]
     tint = 0.45 + 0.55 * np.clip(alb / lum, 0, 2.5)                # reflections pick up the paint colour
@@ -587,23 +654,29 @@ def render(model, geo, angle, elevation, step):
     out *= (np.where(l > knee, knee + roll * (1 - np.exp(-(l - knee) / roll)), l) / l)[..., None]
     l = (out @ W3)[..., None]
     out = np.clip(l + (out - l) * 1.12, 0, 1)
+    # which lamp a pixel belongs to: 1 tail, 2 head (the middle one of a pixel's samples)
+    lamp = lamps_of(geo, P, N, kind, base, L, W, H)
+    lamp_at = np.zeros((h * SS, w * SS), np.uint8)
+    lamp_at[hit] = lamp
     T = np.zeros((h * SS, w * SS), np.uint8)
     T[hit] = tag
     tags = T[1::SS, 1::SS].copy()
     solid = cover >= 4
-    X, Y = np.meshgrid((np.arange(w) + low[0] + 0.5) * step, (np.arange(h) + low[1] + 0.5) * step / up)
+    X, Y = np.meshgrid((np.arange(w) + low[0] + 0.5) * step, (np.arange(h) + low[1] + 0.5) * step)
+    Y = np.maximum(Y + high, 0.05) / far                 # the ground under each pixel: X to the right, Y toward the camera
+    X, Y = X / (Y * far) * high, far - high / Y
     shadow = (np.abs(Y * cs - X * sn) < L * 0.49) & (np.abs(Y * sn + X * cs) < W * 0.5)
     tags[~solid] = 0
     mask = solid.astype("u1") + 2 * (shadow & ~solid).astype("u1")
     yy, xx = np.nonzero(mask)
     i, j, t, b = xx.min(), xx.max() + 1, yy.min(), yy.max() + 1
-    pixels = np.dstack((np.clip(out, 0, 1) * 255 * solid[..., None], tags, mask)).astype("u1")
+    pixels = np.dstack((np.clip(out, 0, 1) * 255 * solid[..., None], tags, mask, lamp_at[1::SS, 1::SS] * solid)).astype("u1")
     return pixels[t:b, i:j], (i + low[0], t + low[1], round(step * 4096))
 
 
 # Metres a pixel of the two near levels (v2.38; the others: fleet.detail_scale). The nearest is only drawn within
 # about 7 m of the camera, where a screen pixel is 0.04 m down to 0.015 m: it was 0.035 to 0.040 and looked blocky.
-STEP = [float(os.environ.get("BAKE_STEP%d" % i, step)) for i, step in enumerate((0.030, 0.040, 0.050))] + [None]
+STEP = [float(os.environ.get("BAKE_STEP%d" % i, step)) for i, step in enumerate((0.034, 0.043, 0.050))] + [None]
 out_dir = Path(os.environ["BAKE_OUT"]) if "BAKE_OUT" in os.environ else None
 only = eval(os.environ.get("BAKE_POSES", "None"))      # previews: (level, heading) pairs
 jobs = [(c["id"], c["name"], c, None) for c in cars]
@@ -618,13 +691,13 @@ for num, name, car, slot in jobs:
         geo = load_first(slot, cache / ("%d.glb" % num))
         car = {"size": [slot["dims_m"][2], fleet.body_w(slot), slot["dims_m"][1], 0]}
     views = {}
-    for level, (el, _) in enumerate(fleet.ELEV):
+    for level in range(len(CAMERA)):
         count = fleet.CAR_ANGLES[level] // 2
         for i in range(count + 1):
             if only and (level, i) not in only:
                 continue
             resolution = STEP[level] or fleet.detail_scale(level, i)
-            pixels, meta = render(car, geo, -pi * i / count, el, resolution)      # heading i has the nose to the left
+            pixels, meta = render(car, geo, -pi * i / count, level, resolution)      # heading i has the nose to the left
             key = f"v{level}_{i}"
             views[key] = pixels
             views[key + "_pivot"] = np.array(meta, "<i2")

@@ -11,6 +11,13 @@ import sys, os, json, math, numpy as np
 
 # camera elevation levels and frames per level: must match make_assets.py (ELEV, CAR_ANGLES)
 ELEV = [(16, 0.040), (11, 0.050), (7, 0.065), (4, 0.090)]
+# The same four levels as the game's camera sees them since v3.16: metres from the car's middle, metres above the ground.
+CAMERA = [(5.75, 2.25), (8.25, 2.25), (13.0, 2.25), (26.0, 2.25)]
+def stand_back(length, height):
+    """long and tall vehicles are looked at from farther back (the chase camera does the same)"""
+    return max(length - 4.8, 0) / 2 + max(height - 1.5, 0) * 1.5
+
+
 CAR_ANGLES = (64, 64, 32, 32)
 SRC_PPM, CELL_W, CELL_H, PIV_X, PIV_Y = 28.0, 256, 160, 128.0, 113.0
 
