@@ -178,28 +178,33 @@ static ROM_FN void sfx_tick(void)                                  /* what the g
     if (g_snd.shot) { int s = g_snd.shot; play(SN_SHOT_PISTOL + (s > 6 ? 0 : s - 1), 1, g_snd.shot_vol ? g_snd.shot_vol : 64); g_snd.shot = 0; g_snd.shot_vol = 0; }
 }
 static ROM_FN int ease(int v, int to) { const int d = to - v; return v + (d > 24 ? 24 : d < -24 ? -24 : d); }
-/* The engine (v3.16): real pulls on the gas and lifts off it, with every engine cycle marked (tools/make_engines.py). One reader runs
-   on through the recording at the speed that gives the revs asked for. When the recording's own revs are too far from those, when the
-   foot goes on or off the gas, or when it has held the same revs for a while, it fades over to another place at the right revs, at the
-   same point of the cycle. So nothing ever loops, and the sound changes with the revs as the real engine's does. */
+/* The engine (v3.16): loops of a few engine cycles, a step of revs apart, made from recordings of real pulls on the gas and lifts off it
+   (tools/make_engines.py). One reader runs round a loop at the speed that gives the revs asked for. When the revs have moved on by half
+   a step, or the foot goes on or off the gas, it fades over to the next loop at the same point of the cycle: they fit without a seam.
+   Nothing may wander by itself here (revs, level, choice of loop): that is heard as a warble. */
 typedef struct { u32 pos; u16 k; } Reader;                         /* 16.16 in the engine's samples; the mark before it */
 #define FADE 6
 static const u8 fade_in[FADE] = { 10, 22, 35, 46, 55, 61 };        /* of 64 */
-EWRAM_BSS static Reader er[2]; EWRAM_BSS static u16 eng_was[3]; EWRAM_BSS static u8 eng_set, eng_gas, eng_on, eng_fade, eng_hold, eng_rnd, eng_age; EWRAM_BSS static s16 eng_lo, eng_hi; EWRAM_BSS static int eng_vol, eng_rev, eng_sway;
-static ROM_FN int span4(const Eng *e, int k) { const u16 *m = eng_mark + e->mark + k; const int l = eng_left[e->mark + k]; return l > 3 ? m[4] - m[0] : (m[l] - m[l - 4]); }      /* four cycles, in samples */
-static ROM_FN void engine_jump(const Eng *e, Reader *to, const Reader *from, int rev)
+EWRAM_BSS static Reader er[2]; EWRAM_BSS static u8 eng_set, eng_gas, eng_on, eng_fade; EWRAM_BSS static int eng_vol, eng_rev;
+static ROM_FN int engine_cycle(const Eng *e, int k) { const u16 *m = eng_mark + e->mark + k; return m[1] - m[0]; }      /* in samples */
+static ROM_FN int engine_loop(const Eng *e, int rev, int gas)      /* the loop for these revs: its first mark */
 {
-    int b = (rev - ENG_BIN0) * 205 >> 16, best = -1; b = b < 0 ? 0 : b >= ENG_BINS ? ENG_BINS - 1 : b;
-    const u16 *s = eng_seek[e - engs][eng_gas][b]; eng_rnd = (u8)(eng_rnd * 5 + 51); int n = (eng_rnd >> 3) * ENG_PICKS >> 5;
-    for (int i = 0; i < ENG_PICKS && (s[n] == eng_was[0] || s[n] == eng_was[1] || s[n] == eng_was[2]); i++) n = n + 1 == ENG_PICKS ? 0 : n + 1;      /* not where it has just been */
-    best = s[n]; eng_was[2] = eng_was[1]; eng_was[1] = eng_was[0]; eng_was[0] = s[n];
+    int b = (rev - ENG_BIN0) * 819 >> 16; b = b < 0 ? 0 : b >= ENG_BINS ? ENG_BINS - 1 : b;
+    return eng_seek[e - engs][gas][b];
+}
+static ROM_FN void engine_jump(const Eng *e, Reader *to, const Reader *from, int k)
+{
     const u16 *m = eng_mark + e->mark, *f = m + from->k; const int len = f[1] - f[0], in = (int)(from->pos >> 12) - (f[0] << 4);
-    to->k = (u16)best; to->pos = ((u32)m[best] << 16) + ((u32)(in * ((m[best + 1] - m[best]) << 4) / len) << 8);
+    to->k = (u16)k; to->pos = ((u32)m[k] << 16) + ((u32)(in * ((m[k + 1] - m[k]) << 4) / len) << 8);
 }
 static ROM_FN u32 engine_read(const Eng *e, Reader *r, int rev, u32 *pos)
 {
-    const u16 *m = eng_mark + e->mark; const u32 step = ((u32)(span4(e, r->k) * rev) >> 8) * 1135 >> 8;      /* 4 cycles x revs / (4 x 120 x 7884) in 16.16 */
-    *pos = r->pos; r->pos += step * (FR / 2); while (eng_left[e->mark + r->k] > 1 && r->pos >> 16 >= m[r->k + 1]) r->k++;
+    const u16 *m = eng_mark + e->mark; const u32 step = ((u32)(engine_cycle(e, r->k) * 4 * rev) >> 8) * 1135 >> 8;      /* 4 cycles x revs / (4 x 120 x 7884) in 16.16 */
+    *pos = r->pos; r->pos += step * (FR / 2);
+    while (r->pos >> 16 >= m[r->k + 1]) {
+        const int n = eng_left[e->mark + ++r->k] - 128;
+        if (n > 0) { r->pos -= (u32)(m[r->k] - m[r->k - n]) << 16; r->k -= n; }      /* round again */
+    }
     return step;
 }
 typedef struct { const u8 *p; u32 pos, step; int vol; } Layer;
@@ -211,18 +216,13 @@ static ROM_FN int engine_plan(void)
     if (eng_vol < 4) { eng_on = 0; return 0; }
     int want = g_snd.engine_rpm * (g_snd.engine_note ? g_snd.engine_note : 32) >> 5; want = want < 500 ? 500 : want > 8400 ? 8400 : want;
     const int set = g_snd.engine_set < NENG ? g_snd.engine_set : 0, gas = g_snd.engine_gas & 1; const Eng *e = &engs[set];
-    if (!eng_on || set != eng_set) { eng_set = (u8)set; eng_gas = (u8)gas; eng_on = 1; eng_rev = want; eng_fade = 0; er[1].k = 0; er[1].pos = (u32)eng_mark[e->mark] << 16; engine_jump(e, &er[0], &er[1], want); }
-    const int going = want - eng_rev; eng_rev += going / 3;
-    eng_rnd = (u8)(eng_rnd * 5 + 51); eng_sway += ((eng_rnd >> 3) - 16 - eng_sway) >> 2;      /* no engine holds its revs to the last turn */
-    const int rev = eng_rev + (eng_rev * eng_sway >> 11);
-    if (eng_hold) eng_hold--;
-    if (eng_age < 255) eng_age++;
+    if (!eng_on || set != eng_set) { eng_set = (u8)set; eng_gas = (u8)gas; eng_on = 1; eng_rev = want; eng_fade = 0; er[1].k = 0; er[1].pos = (u32)eng_mark[e->mark] << 16; engine_jump(e, &er[0], &er[1], engine_loop(e, want, gas)); }
+    eng_rev += (want - eng_rev) / 3;
+    const int rev = eng_rev;
     if (!eng_fade) {
-        const int r = ((u32)(rev * span4(e, er[0].k)) >> 8) * 3695 >> 16;      /* revs wanted / the recording's own here, 256 = the same */
-        if (gas != eng_gas || eng_left[e->mark + er[0].k] < 3 + (rev >> 10) || ((r > eng_hi || r < eng_lo) && eng_age > 9) || !eng_hold) {
-            eng_gas = (u8)gas; er[1] = er[0]; engine_jump(e, &er[0], &er[1], rev + (going > 60 ? rev >> 5 : 0)); eng_fade = FADE; eng_age = 0; eng_hold = (u8)(50 + (eng_rnd >> 2));
-            const int l = ((u32)(rev * span4(e, er[0].k)) >> 8) * 3695 >> 16; eng_lo = (s16)(l < 252 ? l - 12 : 240); eng_hi = (s16)(l > 262 ? l + 12 : 274);      /* no better place? then stay */
-        }
+        const int r = ((u32)(rev * engine_cycle(e, er[0].k) * 4) >> 8) * 3695 >> 16, k = engine_loop(e, rev, gas);      /* revs wanted / the loop's own, 256 = the same */
+        const int first = er[0].k - ((eng_left[e->mark + k] - eng_left[e->mark + er[0].k]) & 127);
+        if (gas != eng_gas || ((r > 272 || r < 240) && k != first)) { eng_gas = (u8)gas; er[1] = er[0]; engine_jump(e, &er[0], &er[1], k); eng_fade = FADE; }
     }
     int in = 64; if (eng_fade) in = fade_in[FADE - eng_fade--];
     for (int i = 0; i < 2; i++) { const int w = i ? 64 - in : in; if (w) { Layer *l = &el[n++]; l->p = eng_data + e->at; l->step = engine_read(e, &er[i], rev, &l->pos); l->vol = eng_vol * w >> 6 & ~1; } }

@@ -245,6 +245,13 @@ static u16 drive_to(int gx, int gy, int stop, int direct, int vwant)
     return k;
 }
 static int wig_d;
+/* v3.16: on foot you run where the d-pad points, seen from the camera: the keys for a heading */
+static u16 head_for(int to)
+{
+    const int d = angdiff(to, cam_ang >> 8), e = iabs(d); const u16 lr = d > 0 ? KEY_LEFT : KEY_RIGHT;
+    if (foot_about >= 0 && iabs(angdiff(to, foot_about)) < 500) return KEY_DOWN;
+    return e < 256 ? KEY_UP : e < 768 ? KEY_UP | lr : e < 1500 ? lr : KEY_DOWN;
+}
 static u16 walk_to(int gx, int gy, int run)
 {
     if (frad) { frad = 0; fgx = -1; }
@@ -256,9 +263,7 @@ static u16 walk_to(int gx, int gy, int run)
         if (bi < 0) break; u = bi % GN; w = bi / GN; tx = fox + u * 16 + 8; ty = foy + w * 16 + 8; if (bv <= 1) { tx = gx; ty = gy; break; }
         if (s == 1 && still_n > 5) break;
     }
-    int a = angdiff(iatan2(ty - y, tx - x), pl.head >> 8); u16 k = fighting() ? KEY_B : 0;
-    if (a > 60) k |= KEY_LEFT; else if (a < -60) k |= KEY_RIGHT;
-    if (iabs(a) < 500) k |= KEY_UP | (run && d > M(3) ? KEY_B : 0); else k &= ~KEY_B;
+    u16 k = head_for(iatan2(ty - y, tx - x)) | (fighting() || (run && d > M(3)) ? KEY_B : 0);
     { static int ax, ay, at, wig; if (wig > 0) { wig--; return KEY_UP | (wig > 25 ? (wig_d ? KEY_LEFT : KEY_RIGHT) : 0); } if (frame_n - at > 40) { if (frame_n - at < 60 && dist_approx(x - ax, y - ay) < M(0.4)) { wig = 32 + R(20); wig_d = R(2); fgx = -1; } at = frame_n; ax = x; ay = y; } }
     if (still_n > 25) { k = KEY_UP | (still_n & 32 ? KEY_LEFT : KEY_RIGHT) | (still_n > 60 ? KEY_DOWN * 0 : 0); }
     return k;
@@ -299,7 +304,7 @@ static u16 fight(Ped *const *t, int n, int hold)               /* the nearest of
     if (pl.weapon && range > M(20)) range = M(20);
     if (wall || d > range) { if (hold && d > M(30)) return 0; u16 k = walk_to(tx, ty, d > M(6)); if (!pl.weapon && d < M(4) && !wall) k = (k & ~KEY_B) | tap(KEY_A); return k; }
     int a = angdiff(iatan2(ty - ply(), tx - plx()), pl.head >> 8);
-    if (iabs(a) > 400 && !fighting()) return a > 0 ? KEY_LEFT : KEY_RIGHT;
+    if (iabs(a) > 400 && !fighting()) return head_for((pl.head >> 8) + a & 4095);
     u16 k = KEY_A; if (fighting()) k |= (frame_n / 40) & 1 ? KEY_LEFT : KEY_RIGHT;     /* sidestep while firing */
     if (!pl.weapon) { k = tap(KEY_A); if (d > M(1.4)) k |= KEY_UP; }
     return k;
@@ -362,11 +367,11 @@ static u16 on_step(void)
         if (b < 0) return dist_approx(X - plx(), Y - ply()) < M(14) ? (n && gun ? fight(t, n, 0) : KEY_UP | KEY_B) : 0;
         if (!gun) return get_car(-1);
         if (bd > M(70)) return get_car(-1);
-        if (bd < M(9) && bd > 0) { int a = angdiff(iatan2(ply() - by, plx() - bx), pl.head >> 8); return iabs(a) < 500 ? KEY_UP | KEY_B : a > 0 ? KEY_LEFT : KEY_RIGHT; }
+        if (bd < M(9) && bd > 0) { int a = angdiff(iatan2(ply() - by, plx() - bx), pl.head >> 8); return KEY_B | head_for((pl.head >> 8) + a & 4095); }
         int wt = 0; static const u8 cw[] = { 5, 4, 1, 2, 3 }; for (int i = 0; i < 5 && !wt; i++) if ((pl.owned >> (cw[i] - 1) & 1) && pl.ammo[cw[i]] > 0) wt = cw[i];
         if (pl.weapon != wt) return tap(KEY_L);
         if (wall_between(plx(), ply(), bx, by) || bd > (wt == 3 ? M(12) : M(20))) return walk_to(bx, by, 1);
-        int a = angdiff(iatan2(by - ply(), bx - plx()), pl.head >> 8); return iabs(a) > 90 ? (a > 0 ? KEY_LEFT : KEY_RIGHT) : KEY_A; }
+        int a = angdiff(iatan2(by - ply(), bx - plx()), pl.head >> 8); return iabs(a) > 300 ? head_for((pl.head >> 8) + a & 4095) : KEY_A; }
     case OP_CHASE: case OP_HUNT: case OP_TAIL: {
         Car *g = mc; if (s->op == OP_HUNT) { int bd = 1 << 30; g = 0; for (int k = 0; k < s->n && k < 2; k++) { Car *q = &cars[gang_slot[k]]; if (!q->active || IS_WRECK(q)) continue; int e = dist_approx((q->x >> 8) - plx(), (q->y >> 8) - ply()) + (q->dmg >= CAR_FIRE ? M(500) : 0); if (e < bd) { bd = e; g = q; } }
             if (!g) return 0; if (s->flags & F_LOSE) { if (in < 0) return get_car(-1); if (--hn <= 0 || dist_approx(hx - plx(), hy - ply()) < M(40)) hn = 0; return evade(); } }
@@ -375,10 +380,10 @@ static u16 on_step(void)
         int gun = 0; for (int w = 1; w < 5; w++) gun |= (pl.owned >> (w - 1) & 1) && pl.ammo[w] > 0;
         if (s->op == OP_HUNT && gun && (e < M(32) || in < 0) && e < M(70)) {            /* stand and shoot them as they come */
             if (in >= 0) return get_out();
-            if (g->dmg >= CAR_FIRE) { if (e < M(12)) { int a = angdiff(iatan2(ply() - y, plx() - x), pl.head >> 8); return iabs(a) < 500 ? KEY_UP | KEY_B : a > 0 ? KEY_LEFT : KEY_RIGHT; } return 0; }
+            if (g->dmg >= CAR_FIRE) { if (e < M(12)) { int a = angdiff(iatan2(ply() - y, plx() - x), pl.head >> 8); return KEY_B | head_for((pl.head >> 8) + a & 4095); } return 0; }
             int wt = 0; static const u8 cw[] = { 4, 3, 2, 1 }; for (int i = 0; i < 4 && !wt; i++) if ((pl.owned >> (cw[i] - 1) & 1) && pl.ammo[cw[i]] > 0) wt = cw[i];
             if (pl.weapon != wt) return tap(KEY_L); int a = angdiff(iatan2(y - ply(), x - plx()), pl.head >> 8);
-            if (wall_between(plx(), ply(), x, y) || e > w_range[wt]) return walk_to(x, y, 1); return iabs(a) > 90 ? (a > 0 ? KEY_LEFT : KEY_RIGHT) : KEY_A; }
+            if (wall_between(plx(), ply(), x, y) || e > w_range[wt]) return walk_to(x, y, 1); return iabs(a) > 300 ? head_for((pl.head >> 8) + a & 4095) : KEY_A; }
         if (in < 0) return get_car(-1);
         int bail = s->op == OP_CHASE && (s->flags & F_BAIL), clear = !wall_between(plx(), ply(), x, y) && e < M(30);
         if (bail) { int v = (int)(gv + (e / 16. - 6.5) * 1.1); if (v < 0) v = 0; if (clear) return !v ? (cars[in].speed > Q8(M(1)) ? KEY_B : 0) : drive_to(x, y, 2, e < M(20), v > 36 ? 36 : v); return drive_to(x, y, 2, 0, 33); }
@@ -411,7 +416,7 @@ static u16 think(int c)                                        /* on foot and ru
 {
     static int ux, uy, un, go, gh; u16 k = think1(c);
     if (gstate != GS_PLAY || pl.in_car >= 0 || pl.dead_t > 0) { un = go = 0; return k; }
-    if (go > 0) { go--; int a = angdiff(gh, pl.head >> 8); return iabs(a) > 300 ? (a > 0 ? KEY_LEFT : KEY_RIGHT) : KEY_UP | (iabs(a) > 60 ? (a > 0 ? KEY_LEFT : KEY_RIGHT) : 0); }
+    if (go > 0) { go--; int a = angdiff(gh, pl.head >> 8); (void)a; return head_for(gh); }
     if (!(k & (KEY_UP | KEY_LEFT | KEY_RIGHT)) || (k & KEY_A) || dist_approx(plx() - ux, ply() - uy) > M(1.2)) { ux = plx(); uy = ply(); un = 0; return k; }
     if (++un > 75) { un = 0; go = 45; int s = R(8), best = 0; for (int i = 0; i < 8; i++) { int a = (s + i) * 512 & 4095, n = 0; while (n < 8 && !world_point_blocked(plx() + (icos(a) * M(1) * (n + 1) >> 14), ply() + (isin(a) * M(1) * (n + 1) >> 14), M(0.4))) n++; for (int q = 0; q < ncars; q++) if (cars[q].active) { int ox, oy; for (int m = 1; m <= n; m++) if (point_vs_car(&cars[q], plx() + (icos(a) * M(1) * m >> 14), ply() + (isin(a) * M(1) * m >> 14), M(0.4), &ox, &oy)) n = m - 1; } if (n > best) { best = n; gh = a; } } if (!best) gh = R(4096); }
     return k;
@@ -420,7 +425,7 @@ static u16 think1(int c)
 {
     if (pl.dead_t > 0) return 0;
     if (gstate == GS_PLAY && pl.in_car >= 0 && cars[pl.in_car].dmg >= CAR_FIRE) return tap(KEY_R);
-    if (gstate == GS_PLAY && pl.in_car < 0) for (int i = 0; i < ncars; i++) { const Car *b = &cars[i]; if (!b->active || IS_WRECK(b) || b->dmg < CAR_FIRE || dist_approx((b->x >> 8) - plx(), (b->y >> 8) - ply()) > M(9)) continue; int a = angdiff(iatan2(ply() - (b->y >> 8), plx() - (b->x >> 8)), pl.head >> 8); return iabs(a) < 700 ? KEY_UP | KEY_B | (iabs(a) > 60 ? a > 0 ? KEY_LEFT : KEY_RIGHT : 0) : a > 0 ? KEY_LEFT : KEY_RIGHT; }
+    if (gstate == GS_PLAY && pl.in_car < 0) for (int i = 0; i < ncars; i++) { const Car *b = &cars[i]; if (!b->active || IS_WRECK(b) || b->dmg < CAR_FIRE || dist_approx((b->x >> 8) - plx(), (b->y >> 8) - ply()) > M(9)) continue; int a = angdiff(iatan2(ply() - (b->y >> 8), plx() - (b->x >> 8)), pl.head >> 8); (void)a; return KEY_B | head_for(iatan2(ply() - (b->y >> 8), plx() - (b->x >> 8))); }
     if (gstate == GS_DIALOG) return frame_n % 24 == 0 ? KEY_A : 0;
     if (gstate == GS_SHOP) { const ShopItem *it[MAX_ITEMS]; int n = shop_menu(it); if (frame_n % 6) return 0; if (shops[shop_cur].type == SHOP_SAFE && !home_owned(shop_cur) && it[0]->price <= pl.money) return menu_sel ? KEY_UP : KEY_A; (void)n; return KEY_B; }
     if (gstate == GS_TITLE) return frame_n % 30 == 0 ? KEY_A : 0;

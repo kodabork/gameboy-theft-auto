@@ -54,7 +54,7 @@ if [ ! -f build/base/sprpack.bin ] || [ ! -f build/packed.stamp ] || [ build/ass
     touch build/packed.stamp
 fi
 # Then all 69 cars (rendered by tools/bake_fleet.py), their garage masks and the starter car's ready-made views.
-if [ ! -f build/sprpack.bin ] || [ ! -f build/mods.bin ] || [ ! -f build/chase.bin ] || [ ! -f src/borough.inc ] ||
+if [ ! -f build/sprpack.bin ] || [ ! -f build/mods.bin ] || [ ! -f build/chase.bin ] || [ ! -f src/borough.inc ] || [ ! -f src/car_dots.h ] ||
    [ ! -f build/borough.stamp ] || [ build/packed.stamp -nt build/borough.stamp ] || [ tools/borough.py -nt build/borough.stamp ] ||
    [ tools/car_pack.py -nt build/borough.stamp ] || [ tools/car_pack.c -nt build/borough.stamp ] ||
    [ tools/sprite_lods.py -nt build/borough.stamp ] || [ tools/split_rows.py -nt build/borough.stamp ] || [ -n "$(find build/base -name "near_*.npz" -newer build/borough.stamp -print -quit)" ] ||

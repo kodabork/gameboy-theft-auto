@@ -6964,28 +6964,22 @@ const u8 lamp_off[3] = { 203, 156, 213 }, lamp_run[3] = { 130, 159, 252 }, lamp_
    picture is what shows on the upright plane through the car's middle), something dz nearer or farther than that moves
    towards eye height by dz / its distance. */
 #define EYE M(2.25)
+#include "car_dots.h"
+extern u16 car_shown[];
 static const u8 by_far[4] = { 178, 124, 79, 39 };    /* 2^14 / the camera's distance at each level, 1/16 m */
 SHARED __attribute__((noinline)) void car_lights(int i, int dd, int view, int lights)
 {
-    if (elev_level(dd) < 3) return;
-    const int x = cars[i].x >> 8, y = cars[i].y >> 8, rel = ((cars[i].head >> 8) - view) & 4095, brk = cars[i].brk & ~CAR_AWAKE;
-    const int relq = ((rel + 64) >> 7 << 7) & 4095;    /* the heading the picture shows (32) */
-    const int cr = icos(relq);
-    if (iabs(cr) <= 4096 || (!lights && cr <= 0)) return;
-    int hl, hw; dims_of(cars[i].model, &hl, &hw);
-    const int a = (view + relq) & 4095, fx = icos(a), fy = isin(a);
-    const int back = cr > 0, set = car_set_of(cars[i].model);
-    const int fwd = back ? -(hl - M(0.2)) : hl - M(0.2);   /* on the lamp, not the bumper tip */
-    const u8 *lp = car_lamps[set < 0 ? 0 : set];          /* each model's real lamp positions */
-    const int lat = back ? lp[3] : lp[2], h = back ? lp[1] : lp[0];
-    const int cx = (fx * fwd) >> 14, cy = (fy * fwd) >> 14;
-    int lx = (-fy * lat) >> 14, ly = (fx * lat) >> 14;
-    for (int k = 0; k < 2; k++, lx = -lx, ly = -ly) {
-        /* seen at an angle, the lamp on the far side is behind the car's own nose or tail */
-        if (iabs(cr) < 12500 && ((lx * cm->c + ly * cm->s) >> 14) > 0) continue;
-        const int dz = ((cx + lx) * cm->c + (cy + ly) * cm->s) >> 14, out = dz + 8;     /* drawn 1/2 m in front of the car's middle */
-        push_h(x + cx + lx - ((out * cm->c) >> 14), y + cy + ly - ((out * cm->s) >> 14), SPR_LIGHT + (back ? (brk ? 3 : 1) : 0),
-               h + ((dz * (EYE - h) * by_far[3]) >> 14));
+    /* by the picture that is shown: a car keeps its far one for a frame or two while the nearer one is unpacked (render.c car_view) */
+    const int f = i != pl.in_car ? car_shown[i] : elev_level(dd) < 3 ? 0 : car_frame(cars[i].model, 3, ((cars[i].head >> 8) - view) & 4095);
+    const int at = (f & 0x3FFF) - cars[i].model - 83, set = car_set_of(cars[i].model);
+    if (at < 0 || at > 16 || set < 0) return;
+    const s8 *d = car_dots[set][at];
+    const int braking = (cars[i].brk & ~CAR_AWAKE) != 0;
+    for (int k = lights || braking ? 0 : 4; k < (lights ? 4 : 2); k++) {
+        if (d[2*k] == -128) continue;
+        const int r = (f & 0x8000) ? -d[2*k] : d[2*k];           /* so far right of the car's middle, and just in front of its picture */
+        push_h((cars[i].x >> 8) + ((r * cm->s - 4 * cm->c) >> 14), (cars[i].y >> 8) - ((r * cm->c + 4 * cm->s) >> 14),
+               SPR_LIGHT + (k > 1 ? 0 : braking ? 3 : 1), d[2*k + 1]);
     }
 }
 SHARED __attribute__((noinline)) void car_beacon(int i, int dd)

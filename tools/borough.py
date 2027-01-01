@@ -137,6 +137,31 @@ def lamp_bytes(found):
     return bytes(data + b"\0")
 
 
+def dots(lamp, solid, ox, oy, upx):
+    """the lamps of a far view for game.c car_lights: two tail lamps, two headlamps, each so far right and so high (1/16 m, -128: none)"""
+    out = []
+    for kind in 1, 2:
+        parts, n = ndimage.label((lamp == kind) & solid, np.ones((3, 3)))
+        found = sorted(((int((parts == k).sum()), k) for k in range(1, n + 1)), reverse=True)
+        at = []
+        for area, k in found[:2]:
+            if area < 2 or area * 4 < found[0][0]:
+                continue
+            ys, xs = np.nonzero(parts == k)
+            if len(found) < 2 and np.ptp(xs) + 1 > lamp.shape[1] * 0.5:   # one band across the tail: its ends
+                at += [(xs.min() + 1, ys.mean()), (xs.max() - 1, ys.mean())]
+            else:
+                at.append((xs.mean(), ys.mean()))
+        for x, y in at[:2]:
+            out += [round((x + 0.5 + ox) * upx / 256), round(-(y + 0.5 + oy) * upx / 256)]
+        out += [-128, 0] * (2 - len(at[:2]))
+    assert all(-128 <= v < 128 for v in out)
+    return out
+
+
+far_dots = []
+
+
 def view(views, level, i, num, length, tall):
     key = f"v{level}_{i}"
     pixels = views[key]
@@ -149,6 +174,8 @@ def view(views, level, i, num, length, tall):
     idx = lut[tuple(np.minimum(rgb * 64, 63).astype(int).transpose(2, 0, 1))]
     idx = calm(idx, solid & (tag == 1))
     found = patches(pixels[:, :, 5], solid, level) if level < LAMP_LEVELS else []
+    if level == LAMP_LEVELS:
+        far_dots.append(dots(pixels[:, :, 5], solid, ox, oy, upx))
     for kind, x0, top, columns in found:
         spots = [(y, x0 + k) for k, (t, m) in enumerate(columns) for y in range(top + t, top + t + m)]
         light = np.array([rgb[y, x].mean() for y, x in spots])
@@ -396,5 +423,8 @@ if __name__ == "__main__":
             )
         ).encode(),
     )
+    rows = ["{" + ",".join("{%s}" % ",".join(map(str, d)) for d in far_dots[i : i + 17]) + "}," for i in range(0, len(far_dots), 17)]
+    put("src/car_dots.h", ("/* tools/borough.py: where the lamps are in the farthest pictures of each car (game.c car_lights) */\n"
+        "static const s8 car_dots[CAR_NSETS][17][8] = {\n" + "\n".join(rows) + "\n};\n").encode())
     put("build/sprpack.bin", finished)
     put("build/mods.bin", mods)

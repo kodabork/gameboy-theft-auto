@@ -28,7 +28,7 @@ SETS = [
     ('TURBO6', 1200, 7200, [(496171, 1, 2.5, 3.9, [(2.5, 110), (3.9, 215)], 6, (1, 2, 3), 9), (496171, 1, 11.2, 18., [(11.2, 164), (18, 182)], 6, (.667, 1, 1.333, 2), .7), (496171, 1, 18., 25.4, [(18, 182), (20, 215), (22, 290), (25.4, 425)], 6, (.667, 1, 1.333, 2), 3.2),
                            (496171, 0, 25.8, 29., [(25.8, 410), (27, 240), (29, 105)], 6, (1, 1.333, 2), 1.9)]),
 ]
-BINS, BIN0, BINW, PICKS = 24, 600, 320, 6
+BINS, BIN0, BINW = 96, 600, 80
 
 
 def load(d, k):
@@ -64,22 +64,13 @@ def frames(x, m):
     return np.array([np.fft.rfft(z[i:i + NC * WC] * w) for i in k]), SR / np.diff(m)[c[np.minimum(k // NC + WC // 2, len(c) - 1)]], len(z)
 
 
-def clean(X, rate, size, ref):
-    """only what turns with the engine stays. Wind, rollers, fans and hiss lie between the orders as much as on them: how much is there
-    says how much to take away on them. Each order also gets one steady phase, or the echoes of the place swirl when two pieces are mixed."""
-    K = NC // 2 - 1; P = np.abs(X) ** 2; o = np.arange(1, K) * WC; on = sum(P[:, o + i] for i in (-1, 0, 1)); off = sum(P[:, o + i] for i in (-5, -4, -3, 3, 4, 5)) / 2
-    def even(q, n, ax):                                                       # a running mean over 2n + 1
-        n = min(n, (q.shape[ax] - 1) // 2); return np.apply_along_axis(lambda r: np.convolve(np.pad(r, n, 'edge'), np.ones(2 * n + 1) / (2 * n + 1), 'valid'), ax, q)
-    off = even(even(off, 8, 0), 2, 1); s = even(on, 8, 0); g = np.clip(1 - 1.5 * off / (s + 1e-12), 0, 1); g = g * np.clip((g - .2) / .2, 0, 1)      # slowly, or the faint ones flicker
-    f = np.arange(1, K)[None] * rate[:, None]; g = g / np.sqrt(1 + (55 / f) ** 6) / np.sqrt(1 + (f / 3700) ** 16) * (np.maximum(f, 80) / 300) ** .3
-    ph = np.exp(1j * (ref[None] - np.angle(X[:, o]))); Y = np.zeros_like(X)
-    q = 1 - np.clip(1 - 5 * off / (s + 1e-12), 0, 1); w = np.sqrt(np.hanning(NC * WC + 1)[:-1]); sh = np.fft.fft(w)[[-2, -1, 0, 1, 2]] / w.sum()      # the nearer to the noise, the more its own unsteadiness is evened out
-    A = np.sqrt(np.maximum(even(np.abs(X[:, o]) ** 2, 4, 0), 0)) * np.exp(1j * ref)[None]
-    for i in (-2, -1, 0, 1, 2): Y[:, o + i] = g * (X[:, o + i] * ph * (1 - q) + A * sh[i + 2] * q)
-    lv = np.sqrt((np.abs(Y) ** 2).sum(1)); Y *= (1 / (lv + .05 * lv.max()) ** .9)[:, None]
-    z = np.zeros(size)
-    for i, r in enumerate(Y): z[i * NC * 2:i * NC * 2 + NC * WC] += np.fft.irfft(r, NC * WC) * w
-    return z[WC * NC:-WC * NC], (s * np.clip(1 - off / (s + 1e-12), 0, 1)).sum() / P[:, :K * WC].sum()
+K = NC // 2 - 1
+def orders(X, rate):
+    """how loud each order is, moment by moment, with only what turns with the engine counted. Wind, rollers, fans and hiss lie between the
+    orders as much as on them: how much is there is taken away."""
+    P = np.abs(X) ** 2; o = np.arange(1, K) * WC; on = sum(P[:, o + i] for i in (-1, 0, 1)); off = sum(P[:, o + i] for i in (-5, -4, -3, 3, 4, 5)) / 2
+    f = np.arange(1, K)[None] * rate[:, None]; q = np.maximum(on - 1.5 * off, 0) / (1 + (55 / f) ** 6) / (1 + (f / 3700) ** 16) * (np.maximum(f, 80) / 300) ** .6
+    return q / q.sum(1, keepdims=True), np.maximum(on - off, 0).sum() / P[:, :K * WC].sum()
 
 
 def one(a):
@@ -88,46 +79,38 @@ def one(a):
 
 
 def engine(a):
-    d, cs = a; out = []; ref = None
-    for i, c in enumerate(cs):
-        k, on, t0, t1, path, div, harm, keep, slow = (c + (1,))[:9]; m, (X, rate, size) = one((d, c))
-        if ref is None: j = int(np.abs(rate - rate[0] * (rate[-1] / rate[0]) ** .5).argmin()); ref = np.angle(X[j:j + 3, WC:(NC // 2 - 1) * WC:WC].mean(0))
-        y, share = clean(X, rate, size, ref); P = np.diff(m); n = len(P); cyc = [(i, i, 0.) for i in range(n)]
-        if (m[-1] - m[0]) / SR > keep * 1.1:                                   # keep stretches of half a second and leave out what lies between, faded over four cycles
-            T = (m[-1] - m[0]) / SR; parts = max(2, round(keep / .5)); cyc = []
-            for q in range(parts):
-                lo = m[0] + q * (T - keep / parts) / (parts - 1) * SR; i = int(np.searchsorted(m, lo)); j = min(n - 4, int(np.searchsorted(m, lo + keep / parts * SR)))
-                if q: p = cyc[-1][0] + 1; cyc += [(min(p + s, n - 1), min(i + s, n - 1), (s + .5) / 4) for s in range(4)]; i += 4
-                cyc += [(s, s, 0.) for s in range(i, j)]
-        mk = [0.]
-        for a, b, w in cyc: mk.append(mk[-1] + (P[a] * (1 - w) + P[b] * w) * OUT / SR / slow)
-        mk = np.array(mk); N = int(mk[-1]); pos = np.arange(N * 4) / 4; c = np.searchsorted(mk, pos, 'right') - 1; fr = (pos - mk[c]) / np.diff(mk)[c]; A, B, V = np.array(cyc, dtype=float).T
-        at = lambda I: np.interp((I[c] + fr) * NC, np.arange(len(y)), y); z = at(A) * (1 - V[c]) + at(B) * V[c]
-        z = np.tanh(z / np.sqrt((z ** 2).mean()) * .7); z = resample_poly(z, 1, 4); out.append((k, on, z / np.quantile(np.abs(z), .998), mk, share))
-    return out
+    """An engine's sound at any revs, on and off the gas, is the mean of its recordings at about those revs (a moment's own ups and downs would
+    warble), written as one short loop per step of revs. All loops have the same phases, so one runs into the next without a seam."""
+    d, (name, idle, red, cs) = a; got = {0: [], 1: []}; ref = None; note = ''; rng = np.random.default_rng(5); raw = b''; mk = []; left = []; on = []; rpm = []
+    for c in cs:
+        m, (X, rate, size) = one((d, c)); slow = (c + (1,))[8]; A, share = orders(X, rate); got[c[1]].append((rate * 120 * slow, A)); note += ' %d:%d%%' % (c[0], share * 100)
+        if ref is None: j = int(np.abs(rate - rate[0] * (rate[-1] / rate[0]) ** .5).argmin()); ref = np.angle(X[j:j + 3, WC:K * WC:WC].mean(0))
+    for o, ratio, secs in (0, 1.13, .085), (1, 1.10, .12):
+        r = np.concatenate([g[0] for g in got[o]]); A = np.concatenate([g[1] for g in got[o]]); n = int(np.ceil(np.log(red / idle) / np.log(ratio))) + 1
+        for i in range(n):
+            N = round(OUT * 120 / (idle * (red / idle) ** (i / (n - 1)))); R = OUT * 120 / N; e = np.abs(np.log(r / R)); w = np.exp(-((e - e.min()) / .09) ** 2 / 2); a = np.sqrt((A * w[:, None]).sum(0) / w.sum()); still = not o and not i
+            a[a < a.max() * .003] = 0; k = np.arange(1, K); cyc = np.zeros(K + 1, complex); cyc[1:K] = a * np.exp(1j * ref); y = np.fft.irfft(cyc, NC); loops = max(2, round((.45 if still else secs) * OUT / N))
+            T = N * loops; u = np.arange(T * 4) / (N * 4); y = np.interp(u % 1, np.arange(NC + 1) / NC, np.append(y, y[0])); knots = rng.normal(0, .06 if still else .025, loops * 4); y = y / np.sqrt((y ** 2).mean()) * (1 + np.interp(u * 4, np.arange(loops * 4 + 1), np.append(knots, knots[0])))
+            y = np.tanh(y * .7); y = resample_poly(np.tile(y, 3), 1, 4)[T:2 * T]; y = y - y.mean(); y = y / np.sqrt((y ** 2).mean()) * .56
+            at = len(raw); y = np.append(y, y[:180]); raw += np.clip(np.round(y * 112) + 128, 1, 255).astype('u1').tobytes()                 # (the mixer may read a refresh past the end)
+            mk += [at + N * j for j in range(loops + 1)]; left += [loops - j for j in range(loops)] + [128 + loops]; on += [o] * (loops + 1); rpm += [R] * loops + [0]
+    return raw, mk, left, np.array(on), np.array(rpm), note
 
 
 def main():
     d = sys.argv[1]
-    with Pool(3) as p: R = p.map(engine, [(d, s[3]) for s in SETS], chunksize=1)
+    with Pool(3) as p: R = p.map(engine, [(d, s) for s in SETS], chunksize=1)
     blob = b''; rows = []; M = []; L = []; SK = []
-    for (name, idle, red, cs), segs in zip(SETS, R):
-        base = len(blob); mk = []; left = []; on = []; rpm = []; data = []
-        for k, o, y, m, share in segs:
-            print('   %d: %d%% of the sound was the engine' % (k, share * 100))
-            e = len(b''.join(data)); data.append(np.clip(np.round(y * 112) + 128, 1, 255).astype('u1').tobytes()); n = len(m); mk += [e + v for v in m]; left += [min(255, n - 1 - j) for j in range(n)]; on += [o] * n
-            g = np.diff(m); g = np.convolve(np.pad(g, (2, 2), 'edge'), np.ones(4) / 4, 'valid')[:n]; rpm += list(OUT * 120 / g)
-        raw = b''.join(data); raw += bytes([128]) * (8 + -len(raw) % 4); assert len(raw) < 65536, (name, len(raw)); rpm = np.array(rpm); left = np.array(left); on = np.array(on); sk = []
+    for (name, idle, red, cs), (raw, mk, left, on, rpm, note) in zip(SETS, R):
+        raw += bytes([128]) * (8 + -len(raw) % 4); assert len(raw) < 65536, (name, len(raw)); first = np.array([j for j in range(len(mk)) if not rpm[j] == 0 and (j == 0 or rpm[j - 1] == 0)])
         for mode in (0, 1):
-            ok = np.nonzero((on == mode) & (left >= 5 + rpm / 1000))[0]
-            for b in range(BINS):
-                c = BIN0 + (b + .5) * BINW; er = np.abs(np.log(rpm[ok] / c) + (.02 if mode else -.02)); near = ok[er <= max(er.min() + .02, .05)]; sk += [int(near[int((z + .5) * len(near) / PICKS)]) for z in range(PICKS)]
-        rows.append('{%d,%d,%d,%d}' % (base, len(M), idle, red)); M += [round(v) for v in mk]; L += list(left); SK += sk; blob += raw
-        print('%-7s %6d bytes, %3d cycles, on the gas %d..%d, off %d..%d' % (name, len(raw), len(mk), rpm[on == 1].min(), rpm[on == 1].max(), rpm[on == 0].min(), rpm[on == 0].max()))
+            ok = first[on[first] == mode]; SK += [int(ok[np.abs(np.log(rpm[ok] / (BIN0 + (b + .5) * BINW))).argmin()]) for b in range(BINS)]
+        rows.append('{%d,%d,%d,%d}' % (len(blob), len(M), idle, red)); M += mk; L += left; blob += raw
+        print('%-7s %6d bytes, %d loops; engine in the recordings:%s' % (name, len(raw), len(first), note))
     open(os.path.join(ROOT, 'art/sound/engines.bin'), 'wb').write(blob); num = lambda a: ','.join('%d' % v for v in a)
-    o = '/* written by tools/make_engines.py */\n#define ENG_BINS %d\n#define ENG_BIN0 %d\n#define ENG_PICKS %d\n' % (BINS, BIN0, PICKS)
-    o += '/* an engine: its samples, its first mark, idle and top revs; a mark: where a cycle starts; how many follow in the same piece; where to go for which revs (off, on the gas) */\n'
-    o += 'static const Eng engs[NENG] = { ' + ', '.join(rows) + ' };\nstatic const u16 eng_mark[] = { ' + num(M) + ' };\nstatic const u8 eng_left[] = { ' + num(L) + ' };\nstatic const u16 eng_seek[NENG][2][ENG_BINS][ENG_PICKS] = { ' + num(SK) + ' };\n'
+    o = '/* written by tools/make_engines.py */\n#define ENG_BINS %d\n#define ENG_BIN0 %d\n' % (BINS, BIN0)
+    o += '/* an engine: its samples, its first mark, idle and top revs; a mark: where a cycle starts; how many follow in its loop (128 + n: the end, n back to the start); the loop for which revs (off, on the gas) */\n'
+    o += 'static const Eng engs[NENG] = { ' + ', '.join(rows) + ' };\nstatic const u16 eng_mark[] = { ' + num(M) + ' };\nstatic const u8 eng_left[] = { ' + num(L) + ' };\nstatic const u16 eng_seek[NENG][2][ENG_BINS] = { ' + num(SK) + ' };\n'
     open(os.path.join(ROOT, 'src/eng_data.h'), 'w').write(o); print(len(blob), 'bytes')
 
 

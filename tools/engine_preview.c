@@ -19,7 +19,7 @@ int main(int n, char **a)
         const double t = f / 60.; const int gas = t > .9 && t < T - 3.2 || t > T - 2.1 && t < T - .9;      /* idle, a long pull, off, on again, off */
         v += gas ? acc * (1 - v / top) / 60 : -(v > 0) * 2.5 / 60; if (v < 0) v = 0;
         if (!(f & 1)) gearbox(&b, &m, v * 16, top, gas, 0, TICKS / 30);
-        mix(buf); fwrite(buf, 1, FR, o); if (n > 8) printf("%.2f v %.1f gear %d rpm %d own %d fade %d gas %d\n", t, v, b.gear + 1, eng_rev, 4540800 / span4(&engs[eng_set], er[0].k), eng_fade, g_snd.engine_gas);
+        mix(buf); fwrite(buf, 1, FR, o); if (n > 8) printf("%.2f v %.1f gear %d rpm %d own %d fade %d gas %d\n", t, v, b.gear + 1, eng_rev, 4540800 / (4 * engine_cycle(&engs[eng_set], er[0].k)), eng_fade, g_snd.engine_gas);
     }
     fclose(o); return 0;
 }

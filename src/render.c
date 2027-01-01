@@ -2095,9 +2095,6 @@ static inline int car_heading64(int frame)
 #ifndef CAR_LAG
 #define CAR_LAG 2                                   /* -1: always at once (tests) */
 #endif
-#ifndef SCENE_ASM
-static
-#endif
 EWRAM_BSS u16 car_shown[64];                         /* scene.s asks car_view only when a car needs another one */
 CAR_ROM int car_view(int i, int frame, unsigned mods)
 {
