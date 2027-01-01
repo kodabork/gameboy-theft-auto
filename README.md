@@ -12,7 +12,7 @@ An original open-city game for the Game Boy Advance, written from scratch in C a
 and talk your way through a pseudo-3D New York. The story and the look are a nod to GTA IV, but there is no
 Rockstar code and there are no Rockstar assets in it.
 
-Current version: **v3.14**. The newest changes are under [What's new](#whats-new-in-v314).
+Current version: **v3.15**. The newest changes are under [What's new](#whats-new-in-v315).
 
 ## What's in it
 
@@ -23,7 +23,7 @@ Current version: **v3.14**. The newest changes are under [What's new](#whats-new
 - **75 doors to walk through**: gun shops, corner stores, pawn shops, car dealers, clothes shops, workshops, clubs and
   eight safehouses. Shops can be robbed, and businesses can be bought
 - **Bowling, pool and nine holes of golf**, open from the very start, also from the title screen
-- Police with five wanted levels, street crime, day and night, rain, ten radio stations, and 50 lost letters to find
+- Police with five wanted levels, street crime, day and night, rain, ten radio stations with real recorded songs, and 50 lost letters to find
 - Three saved games
 
 ## The story
@@ -68,11 +68,11 @@ tips and rain.
 
 ## Playing it
 
-The ROM is just under 30 MB and runs in emulators and on a real GBA from a flash cart. Set the save type to **32 KB SRAM**. Saves from
+The ROM is 32.6 million bytes, fits a 256 Mbit (32 MB) cart and runs in emulators and on a real GBA from a flash cart. Set the save type to **32 KB SRAM**. Saves from
 versions before v3.11 don't load.
 
-The game runs at 30 frames a second. In the latest full measurements (v3.13, emulated) fewer than 1 in 1,000 frames of normal driving
-came late, and about 1 in 80 in five-star police chases. **SELECT + START** shows the frame rate.
+The game runs at 30 frames a second. In the latest full measurements (v3.15, emulated) about 1 in 1,000 frames of normal driving
+came late, and about 1 in 50 in five-star police chases. **SELECT + START** shows the frame rate.
 
 ## Building
 Needs clang 20, ld.lld, llvm-objcopy and python3 (no devkitPro):
@@ -105,6 +105,24 @@ read and learn from the code, change it and share it for free. You may **not** s
 cartridges or ROMs of it, or use it in anything commercial without written permission from the
 copyright holder (kodabork).
 The vehicle sprites are made from CC BY 4.0 models; their creators are credited in `art/fleet/CREDITS.md` and `art/borough/CREDITS.md`.
+The songs belong to their artists and are used under Creative Commons licences, some of them for non-commercial use only:
+see `art/sound/CREDITS.md`.
+
+## What's new in v3.15
+
+The sound was rebuilt from nothing. No part of the old beeps and synthesised noise is left.
+
+- **Real music.** Every radio station plays a real recorded song by a real band: pop, house, rock, hip-hop, jazz, reggae, synthwave, punk, funk
+  and Vivaldi. The title screen, the story scenes, the "job done" tune and the credits have real music too. Songs move through their
+  parts in the order the band played them instead of looping one short tune (two to four minutes before a song
+  starts over), and a station goes on where you left it.
+- **Real effects.** Guns, explosions, crashes, glass, doors, footsteps, sirens, horns, tyres, rain and punches are recordings.
+- **Real engines.** Each kind of car (small four-cylinder, V8, sports car, diesel) has its own engine, recorded at several speeds and blended
+  as the revs climb.
+- **Cleaner sound.** The mixer runs half as fast again as before (15.8 kHz), and loud moments are rounded off instead of crackling.
+- **The musicians are in the end credits**, with the car artists.
+- **The cart limit is now 32 MB (256 Mbit).** Shop rooms, minigame pictures and the golf course are packed much smaller and look exactly the same,
+  which leaves about 0.9 MB free for later.
 
 ## What's new in v3.14
 

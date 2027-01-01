@@ -5,6 +5,7 @@ Original open-city game for the Game Boy Advance in the style of GTA: a pseudo-3
 ## Hard rules
 - **Crash guard: keep stock memory timing.** The crash after 15-20 minutes on real GBAs came from fast (1 wait state) EWRAM. Release builds keep EWRAM at Nintendo's 2 wait states (0x04000800 is never written) and the Game Pak at 3/1 (`WAITCNT` 0x4317). gba_main.c refuses to compile `EWRAM_FAST` or another `WAITCNT_VAL`, and build.sh fails if the ROM references 0x04000800, unless `EXTRA_CF` has `-DALLOW_FAST_MEMORY` (hardware tests only, never a ROM for the owner).
 - **Never commit ROMs** (`*.gba`) or any commercial ROM. `.gitignore` already excludes `build/`, `*.gba`, `*.elf`, `*.o`.
+- **ROM size: at most 33,554,432 bytes (a 256 Mbit cart), and keep room free for additions** (owner, v3.15). tools/fixrom.py enforces it. Older notes about 30 or 31 MB are out of date.
 - **Keep the repo private.** It uses GTA and Game Boy trademarks.
 - **Cars:** the owner's own fleet (`art/fleet`, 39 vehicles, v1.6) plus 30 more from the codex repo (`art/borough`, v2.34; the owner asked for the cars and **nothing else** from that build). Body shapes follow real models; the owner knows the risk. Don't add more real-car shapes on your own, and keep both `CREDITS.md` files (CC BY 4.0 attribution) with the project.
 - **All cars must look like one set** (owner): same windows, same light, same highlights, little noise. Never give one group of cars its own finishing step.
@@ -206,9 +207,14 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
   - `FIXDT=819` fixes the game clock and indexes keys by displayed frame, so different builds play the identical game; `HIST=a-b` prints VBlanks per frame and fps over displayed frames a..b.
   - **Benchmark:** `tools/bench.sh [rom]` (needs `build/bench.txt`, the standard drive script in displayed frames). v0.19: 14.4 fps, v0.20: 18.2 fps, v0.24: 19.0 fps, v0.30 (big map): 19.2 fps, v0.31: 18.9 fps. The drive can take a different path after about frame 300 if traffic changes, so compare builds with `HIST=60-300` when the scenery differs.
 
-## Sound
-- `src/sound.c`: DirectSound mixer (engine, horn, skid, guns, siren, effect synth) and PSG radio. Ten stations (`stations[]`, names and genre labels in `station_name` / `station_label` in game.c): each song has a verse and a chorus of 64-step patterns (lead, bass, one chord per bar) played A A B A, plus a 32-step drum loop. `tools/radio_preview.py out.wav` renders every station with a rough PSG model so the music can be checked on a PC.
-- Effects: `g_snd.sfx |= SFX_*` from game code. Each effect is a short note list (`SfxNote`) played on 4 synth voices. `tools/sfx_wav.c` renders every effect, and every gun with its follow-up (`SFX_SHELL`, `SFX_PUMP`, `SFX_BOLT`, `SFX_LAUNCH`), to WAV with the real mixer. Gun recipes are in `recipes[]`: 1 pistol, 2 SMG, 3 shotgun, 4 rifle, 5 explosion, 6 rocket launch.
+## Sound (v3.15, rebuilt; owner: "Real sounds, real music")
+- **Everything is a recording. No synthesised tones or songs** (owner rejected them twice, and short loops: "wayyyy less repetitive"). Older notes that name `SfxNote`, `recipes[]`, `psg_soft`, `MIX_VOICE`, `snd_bed`, `snd_sine`, `snd_siren`, `sfx_wav` or `radio_preview` describe what came before.
+- 15,768 Hz, 264 samples a refresh. FIFO A / DMA1 = engine and effects (`buf`, IWRAM), FIFO B / DMA2 = music (`mbuf[MUS_N]`, EWRAM). The DMAs restart every second refresh: 528 is a multiple of 16, 264 is not (it clicks). The PSG is silent.
+- **Music:** `tools/make_music.py songs <folder> <work>` cuts each song into its own phrases (songform.py), masters (master.py) and packs it (mus_pack.c) into `art/sound/music`; `table` (build.sh, before the C files are compiled) joins them into `build/music.bin`. `art/sound/songs.json` lists song, artist and licence per station: to swap a song, change it there, run `songs`, and update `art/sound/CREDITS.md`. The downloaded songs themselves are not in the repo.
+- `music_ahead` (called from `idle_work`) unpacks up to `MUS_N` - 1 refreshes ahead in waiting time; never `MUS_N`, or it writes what is playing.
+- **Effects and engines:** `tools/make_fx.py` -> `art/sound/effects.bin`, `src/fx_data.h`. Engine loops are filtered at 2900 Hz and stored at 15.8 kHz; the mixer reads every second sample and draws a line between. `engine_plan` blends two loops by revs, without a division. `engine_kind[]` in game.c picks the set; `g_snd.engine_rpm` must stay rpm x note >> 4 (street_test checks it).
+- C reference and assembly (mix.s) must agree sample for sample: build the ROM with `-DMUS_N=2` and compare with `tools/sound_render.c` (also `demo`: every effect and engine in one file).
+- **Licences:** CC0, CC BY and CC BY-NC only. `art/sound/CREDITS.md` and the names in the end credits must stay.
 
 ## People
 - `tools/sprites_people.py` (skeleton + gait curves). Per set: 9 stored view directions of 16 (the rest mirrored), 37 frames each since v0.42 (`PED_IDLE` 4 breathing idle frames, walk 16, run 16, aim; `ped_frame` picks the breathing frame from `frame_time` plus the ped index), 8 down frames, 24 ragdoll tumble frames (3 views x 8 pitch angles). Offsets `PED_DIR_FRAMES`, `PED_DOWN`, `PED_TUMBLE`, `PED_BLOCK` (far set) come from `assets.h`.
@@ -487,6 +493,12 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - `drive()` steering ramp: `steer_q` (-256..256) moves toward the d-pad at 2600/s (4300/s back to centre, twice as fast when reversing direction); the turn rate is `omega * steer_q / 256`. Handbrake detection still uses the raw d-pad. Reset on foot.
 - Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
 - Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
+
+## Packed 2D art, golf map and speed (v3.15)
+- `tools/pack_art.py` (build.sh, every time; packs in place, checks itself): `Img.kind` 1 = a whole picture as LZ over pixel pairs, unpacked into `ol_buf` once (`hud_big_drop` forgets it: call it whenever something else writes there); 2 = rows with runs and holes, drawn straight from ROM in `blit_img`. Going through a line buffer halved golf to 30 fps.
+- Golf ground: `gc_map` -> `gc_quad` -> `gc_tiles` -> `gc_bits` (make_golf.py, `gc_code` in golf.c): 184 KB -> 60 KB, all 2.1 M cells equal.
+- 18 seeded drives, v3.14 -> v3.15: normal 8 -> 12 late frames of 12,060, five-star 181 -> 243. Sound takes about 7% of a chase (v3.14 3.7%).
+- IWRAM `__bss_end` 0x7430, lowest stack in four 20-minute soaks 0x7850.
 
 ## Niko's run (v3.14, owner: "make it look more natural")
 - `tools/mh_run.py` `RunMH`: joint angles per 1/16 stride (`THIGH`, `KNEE`, `FOOT`), the standing foot by inverse kinematics (`PLANT`), body height by a curve, `SOLE` = how high the lower shoe is. Player only; its own file, so nobody else's cached renders are lost. The stride is 3.2 m (`STRIDE`), and `walk()` in game.c must divide by the same number or the feet slide.

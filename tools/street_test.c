@@ -275,8 +275,8 @@ int main(int argc, char **argv)
             do {
                 game_update(skip && f > 60 && (f & 1) ? KEY_START : 0, TICKS / 30); game_build_scene(&cam, sp, &n); assert(pl.hp > 0);
                 shown |= credits_t; assert(!credits_t || game_rain() == 0);
-            } while (++f < 4000 && (credits_t || credits_due));
-            assert(shown && f < (skip ? 80 : 3000) && gstate == GS_PAUSE && stats_page);
+            } while (++f < 6000 && (credits_t || credits_due));
+            assert(shown && f < (skip ? 80 : ((NCREDITS * 11 + 170) / ROLL + 3) * 30) && gstate == GS_PAUSE && stats_page);
             assert(pl.in_car == car && pl.x == px && pl.y == py && cars[car].x == was.x && cars[car].model == was.model);
             for (int i = 0; i < 6 && gstate != GS_PLAY; i++) { game_update(KEY_A, TICKS / 30); game_update(0, TICKS / 30); }
             assert(gstate == GS_PLAY);

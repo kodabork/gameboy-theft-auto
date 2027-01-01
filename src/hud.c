@@ -220,7 +220,28 @@ static void blit_img(const Img *im, int x0, int y0)     /* palette-index image, 
     }
     int xs = x0 < 0 ? 0 : x0, xe = x0 + im->w > 240 ? 240 : x0 + im->w;
     if (xs >= xe) return;
-    const u8 *pk = im->px; u8 line[240];
+    const u8 *pk = im->px;
+    if (im->kind == 2 && x0 >= 0 && x0 + im->w <= 240) {           /* nothing cut off at the sides: from the packed rows right into the picture */
+        for (int y = y0; y < y0 + im->h && y < 160; y++) {
+            int x = x0; const int end = x0 + im->w;
+            while (x < end) {
+                int n = *pk++;
+                if (n >= 0x80 && n < 0xC0) { x += n - 0x7f; continue; }
+                const int same = n >= 0xC0; n = same ? n - 0xBD : n + 1;
+                const u8 *p = pk; pk += same ? 1 : n;
+                if (y >= 0) {
+                    u16 *q = FBH + y * 120 + (x >> 1); int m = n;
+                    if (x & 1) { volatile u16 *v = q++; *v = (u16)((*v & 0x00FF) | *p << 8); p += !same; m--; }
+                    if (same) { const u16 c = (u16)(*p * 257); for (; m > 1; m -= 2) *q++ = c; }
+                    else for (; m > 1; m -= 2, p += 2) *q++ = (u16)(p[0] | p[1] << 8);
+                    if (m) { volatile u16 *v = q; *v = (u16)((*v & 0xFF00) | *p); }
+                }
+                x += n;
+            }
+        }
+        return;
+    }
+    u8 line[240];
     const int xs0 = xs, xe0 = xe;
     for (int y = 0; y < im->h; y++) {
         int sy = y0 + y;

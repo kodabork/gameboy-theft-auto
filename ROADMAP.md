@@ -1,6 +1,6 @@
 # Roadmap
 
-Where the game stands at **v3.14**, what is still open and what could come next. What each version changed is in
+Where the game stands at **v3.15**, what is still open and what could come next. What each version changed is in
 `README.md`; how things work inside is in `CLAUDE.md`. The older plans are in this file's git history.
 
 ## Where it stands
@@ -10,18 +10,19 @@ every side job.
 
 | | Now | Limit |
 |---|---|---|
-| Frame rate | 30 fps; the latest full measurements (v3.13, emulated) had under 0.1% late frames in normal driving, about 1.2% in five-star chases | 30 fps, with an even rhythm |
-| ROM | 29.64 MB | 30 MB (our own limit; the console takes 32 MiB) |
-| Fast memory (IWRAM) | nearly full | 448 bytes between the data and the deepest stack seen |
+| Frame rate | 30 fps; the latest full measurements (v3.15, emulated) had 0.1% late frames in normal driving, 2% in five-star chases | 30 fps, with an even rhythm |
+| ROM | 32.63 million bytes | 33.55 million bytes (a 256 Mbit cart) |
+| Fast memory (IWRAM) | nearly full | 1,056 bytes between the data and the deepest stack seen |
 | Main memory (EWRAM) | 237 KB | 256 KB |
 | Picture numbers | 16,382 | 16,384 |
 
-About 350 KB of ROM is free. Anything that needs a lot of new art has to save room somewhere else first.
+About 0.9 MB of ROM is free. What could still be packed without any loss: the map (about 2.5 MB) and the street shading tables (0.3 MB).
 
 ## Waiting for players
 
-- **v3.14 on a real Game Boy.** The new running animation has only been tried in emulators so far.
-- **Feedback on v3.13:** is the steering calm enough now, are the sound and music still harsh, and are the garages easy to find?
+- **v3.15 on a real Game Boy.** The new sound engine has only been tried in emulators so far.
+- **Which songs stay.** There were two candidates for every station; the first of each is in the game.
+- **Feedback on v3.13:** is the steering calm enough now, and are the garages easy to find?
 
 ## Still open
 
