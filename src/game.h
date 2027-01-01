@@ -91,4 +91,5 @@ void scene_near_ahead(void);                          /* spare time after it: re
 int game_lights(u32 *tab, u16 *lv, int beam, const Camera *cam);   /* night light pools: WIN1 spans and levels; 1 = on */
 int game_beam(u32 *tab, u16 *lv, const Camera *cam);   /* headlight window span and brightness per scanline; 1 = on */
 
+extern int foot_zoom;                 /* how much larger the picture is shown on foot: 256 - the step (28; 0 in a car) */
 #endif

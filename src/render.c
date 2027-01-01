@@ -1308,7 +1308,8 @@ __attribute__((section(".romcode"))) static void check_city(void)
 {
     EWRAM_BSS static Camera last;
     static int bottom, seen;
-    int same = seen && C->x == last.x && C->y == last.y && C->c == last.c &&
+    extern int door_on;
+    int same = seen && !door_on && C->x == last.x && C->y == last.y && C->c == last.c &&
                C->s == last.s && C->h == last.h && C->gh == last.gh &&
                bottom == ground_bottom;
     reuse_city = same && backdrop_valid >= 4;
@@ -1980,12 +1981,88 @@ CAR_ROM static const u32 *wear_pixels(int id, unsigned outfit, const u8 **pix)
     *pix = at + 4 * w;
     return (const u32 *)at;
 }
+/* A car's open door and whoever gets in or out (v3.18, game.c getin_*), drawn over the car's ordinary picture as one more picture: SPR_KIT.
+   tools/pack_doors.py has the parts. They are put together column by column in ol_buf, half of it in front of you and half for what comes
+   next; the standing picture of the city (check_city) keeps out of there meanwhile. */
+#include "doors.h"
+#define SPR_KIT (SPR_RECORDS - 1)
+#define KIT_W 88
+#define KIT_H 90
+#define KIT_X 80
+#define KIT_Y 64
+#ifdef HOST
+u8 door_data[1 << 18] __attribute__((aligned(4)));
+#else
+extern const u8 door_data[];
+#endif
+extern u16 ol_buf[];
+typedef struct { u32 col[KIT_W]; u8 pix[KIT_W][KIT_H]; } Kit;
+#define KITS ((Kit *)ol_buf)
+EWRAM_BSS static u8 kit_top[KIT_W], kit_end[KIT_W];
+EWRAM_BSS int door_on;                                      /* 0 nothing, 1 or 2: that one shows */
+/* one part: dx, dy from the car's pivot; in: only over what is there already; lut: the colour of a pixel (colour - 103, 128: paint) */
+CAR_ROM static void door_part(Kit *k, const u8 *p, int dx, int dy, int in, const u8 *lut)
+{
+    const int w = *p++, h = *p++, x0 = *(const s8 *)p++ + dx + KIT_X, y0 = *(const s8 *)p++ + dy + KIT_Y;
+    u8 *d = &k->pix[x0][y0], *const last = &k->pix[KIT_W][0];
+    if (x0 < 0 || y0 < 0 || y0 + h > KIT_H || x0 + w > KIT_W) return;
+    for (int left = h, x = x0;;) {
+        int skip = p[0], n = p[1];
+        p += 2;
+        if (!n && !skip) return;
+        while (skip >= left) { skip -= left; d += left + KIT_H - h; left = h; x++; }
+        d += skip; left -= skip;
+        while (n) {
+            int m = n < left ? n : left;
+            n -= m; left -= m;
+            if (d + m > last) return;
+            const int y = y0 + h - left - m;
+            if (!in) { if (y < kit_top[x]) kit_top[x] = (u8)y; if (y + m > kit_end[x]) kit_end[x] = (u8)(y + m); }
+            if (in) do { const u8 v = lut[*p++]; if (*d) *d = v; d++; } while (--m);
+            else do *d++ = lut[*p++]; while (--m);
+            if (!left) { d += KIT_H - h; left = h; x++; }
+        }
+    }
+}
+/* What is to be seen next. step 0..2, one a frame: 0 the place for it, the seat and who sits there; 1 the door; 2 the others, and the columns' ends */
+CAR_ROM void door_compose(int step, int car, unsigned mods, int door, int in, int out1, int out2)
+{
+    Kit *k = &KITS[door_on == 1];
+    u8 *const lut = (u8 *)&KITS[2];                  /* behind the two of them: the stack is short */
+    const u32 *at = (const u32 *)door_data;
+    const u8 *own = door_data + at[car];
+    const u16 *part = (const u16 *)own;
+    const s8 *place = (const s8 *)own + 8;           /* stand x, y, sit x, y */
+    if (!step) for (int x = 0; x < KIT_W; x++) { kit_top[x] = 255; kit_end[x] = 0; }
+    if (!step) for (u32 *q = (u32 *)k->pix, *end = (u32 *)k->pix[KIT_W]; q < end; q += 4) q[0] = q[1] = q[2] = q[3] = 0;
+    const int paint = mods & 15;
+    const u8 *ramp = mod_data + CAR_NSETS * CAR_SET_FRAMES * 4 + (paint - 1) * 256;
+    for (int i = 0; i < 128; i++) { const int c = i + 103 < 224 ? i + 103 : 223; lut[i] = (u8)c; lut[i + 128] = paint ? ramp[c] : (u8)c; }
+    if (!step && door) door_part(k, own + part[0], 0, 0, 0, lut);
+    if (step == 1 && door) { door_part(k, own + part[door], 0, 0, 0, lut); return; }
+    for (int j = 0; j < 2; j++) {
+        const int who = step ? j ? out2 : out1 : j ? -1 : in;
+        if (who < 0) continue;
+        const int pose = who < DOOR_DRIVER - DOOR_NIKO ? who : 100 + (who - (DOOR_DRIVER - DOOR_NIKO)) % DRIVER_POSES;
+        const int sits = pose == NIKO_LOWER || pose == NIKO_SIT || pose == 100 + DRIVER_DRIVE || pose == 100 + DRIVER_DRAGGED;
+        const unsigned outfit = pose < 100 ? mods >> 8 & 7 : 0;
+        for (int i = 1; i < 121; i++) lut[i] = outfit ? outfit_lut[outfit - 1][i - 1] : (u8)(i + 103);
+        door_part(k, door_data + at[DOOR_NIKO + who], place[sits ? 2 : 0], place[sits ? 3 : 1], !step, lut);
+    }
+    if (step == 2) for (int x = 0; x < KIT_W; x++) {       /* a column's rows cover both neighbours', as tools/make_pack.py */
+        int a = kit_top[x], b = kit_end[x];
+        if (x) { if (kit_top[x - 1] < a) a = kit_top[x - 1]; if (kit_end[x - 1] > b) b = kit_end[x - 1]; }
+        if (x < KIT_W - 1) { if (kit_top[x + 1] < a) a = kit_top[x + 1]; if (kit_end[x + 1] > b) b = kit_end[x + 1]; }
+        k->col[x] = a < b ? (u32)(x * KIT_H + a) | (u32)a << 16 | (u32)b << 24 : 255 << 16;
+    }
+}
 /* A sprite frame's columns, and its pixels in *pix, up to column last at least. Packed and tuned cars come from the arena. */
 CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix, int last)
 {
     /* (bits 8..10 only: a far car's half-size picture comes here with SPR_LIT or SPR_BRAKE, and was given the player's
        clothes for it: blue and white blobs, v3.16 to v3.16.1) */
     _Static_assert(!((SPR_LIT | SPR_BRAKE) & 7 << 8), "outfit bits");
+    if (id == SPR_KIT) { const Kit *k = &KITS[door_on == 2]; *pix = k->pix[0]; return k->col; }
     if (id >= CAR_NSETS * CAR_SET_FRAMES && (mods >> 8 & 7)) return wear_pixels(id, mods >> 8 & 7, pix);
     const u32 *cent = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[id]);
     const u32 offset = *cent++;
@@ -2508,6 +2585,14 @@ void spr_blit(int picture, int sx8, int sb8, int z, int mirrored, unsigned mods)
 #endif
 __attribute__((noinline, section(".romcode"), THUMB_FN)) void blit_outline(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned mods)
 {
+    if (f == &spr_frames[PED_PLAYER]) {                 /* an open car door (door_compose); the player never gets a ring */
+#ifdef HOST
+        blit(&spr_frames[SPR_KIT], sx8, sb8, z, flip, 1);
+#else
+        spr_blit(SPR_KIT, sx8, sb8, z, flip, 1);
+#endif
+        return;
+    }
     int izs = recip_z[z > 4095 ? 4095 : z];
     int inv = (int)(((u32)z << 16) / f->upx) * 64 / 43;
     if (inv < 4096) inv = 4096;

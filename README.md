@@ -12,7 +12,7 @@ An original open-city game for the Game Boy Advance, written from scratch in C a
 and talk your way through a pseudo-3D New York. The story and the look are a nod to GTA IV, but there is no
 Rockstar code and there are no Rockstar assets in it.
 
-Current version: **v3.17**. The newest changes are under [What's new](#whats-new-in-v317).
+Current version: **v3.18**. The newest changes are under [What's new](#whats-new-in-v318).
 
 ## See and hear it
 
@@ -117,6 +117,16 @@ copyright holder (kodabork).
 The vehicle sprites are made from CC BY 4.0 models; their creators are credited in `art/fleet/CREDITS.md` and `art/borough/CREDITS.md`.
 The songs belong to their artists and are used under Creative Commons licences, some of them for non-commercial use only:
 see `art/sound/CREDITS.md`.
+
+## What's new in v3.18
+
+- **Car doors open.** Tap R at a car and Niko runs to the nearest front door, opens it, climbs in and pulls it shut. Getting out works the
+  same way. All 69 cars have their own door, with its window, its trim inside and the seat behind it, in the car's own paint.
+- **Drivers are pulled out.** Somebody in the car? You see them at the wheel; Niko grabs them, drags them out onto the street, and they scramble
+  up and run. Police crews come out after you.
+- **The camera swings beside the car** for it and glides back behind it when you drive off.
+- **Changed your mind?** Push the d-pad before the door is open and Niko lets go.
+- **When it has to be quick it still is:** out of a burning car, or with a wall right at the door, you are in or out at once.
 
 ## What's new in v3.17
 

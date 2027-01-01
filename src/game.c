@@ -155,6 +155,7 @@ static inline int fighting(void) { return lock_i >= 0 && pl.aim_t > 0; }
 EWRAM_BSS static int shot_to;                /* where the last shot went (a heading): the body turns there, quickly but without a jump (walk) */
 /* v3.16, the owner's wish: holding R on foot aims freely, along a crosshair that stays in the middle of the screen; a tap gets in and out of cars.
    aim_sh: how far the camera has moved over the right shoulder (units), aim_z: how far it has come close (0..256) */
+EWRAM_BSS int foot_zoom;
 EWRAM_BSS static int free_aim, aim_sh, aim_z, aim_turn, aim_in, aim_side, aim_want;
 static int free_ped = -1, free_car = -1, shot_car = -1;      /* under the free crosshair; the car the last shot went for */
 enum { VIEW_CLOSE, VIEW_MEDIUM, VIEW_FAR, VIEW_COUNT };
@@ -1200,7 +1201,7 @@ typedef struct { int x, y; s16 t; } Boom;
 EWRAM_BSS static Boom booms[MAX_BOOMS];
 static int mission, mstate;
 static int cut_on, cut_t;                     /* in-engine cutscene: letterbox + scripted camera */
-static void eject_driver(Car *c);
+static void eject_driver(Car *c, int ex, int ey, int model);
 static void kill_ped(Ped *p, int vx, int vy, int by_player, int fling);
 static int job_fight(void);
 static void player_hurt(int dmg);
@@ -1234,7 +1235,7 @@ static void car_damage(Car *c, int d, int by_player)
         c->burn = c->dmg >= 1000 ? TICKS / 2 : 5 * TICKS;
         /* your own car always gives you time to bail out: a crash alone never kills you */
         if (is_player_car(c)) { if (c->burn < 4 * TICKS) c->burn = 4 * TICKS; msg("YOUR CAR IS ON FIRE!", "GET OUT! (R)", 3); }
-        else if (c->ai == AI_TRAFFIC) { c->ai = AI_NONE; c->brk |= CAR_AWAKE; c->speed = 0; eject_driver(c); }
+        else if (c->ai == AI_TRAFFIC) { c->ai = AI_NONE; c->brk |= CAR_AWAKE; c->speed = 0; eject_driver(c, 0, 0, 0); }
         else if (c->ai == AI_POLICE || c->ai == AI_RIVAL) { c->ai = AI_NONE; c->brk |= CAR_AWAKE; }
         if (by_player && c->police) crime(2);
     }
@@ -2307,7 +2308,7 @@ __attribute__((noinline)) static void street_mug(Ped *p, int i, int dt)
         if (d < M(10)) { c->ai = AI_NONE; c->brk |= CAR_AWAKE; c->speed = 0; }              /* the driver brakes for him */
         if (d > M(2.4)) { ped_move(p, iatan2(cy - y, cx - x), Q8(M(4.8)), dt, 1); return; }
         street_say(cx, cy, "CARJACKING!", "SOMEBODY CALL THE COPS");
-        int hit_msg = g_hud.msg_t; eject_driver(c); g_hud.msg_t = hit_msg;   /* the driver runs; keep our line */
+        int hit_msg = g_hud.msg_t; eject_driver(c, 0, 0, 0); g_hud.msg_t = hit_msg;   /* the driver runs; keep our line */
         c->ai = AI_TRAFFIC; c->wait = 1; c->speed = Q8(M(6));
 #ifdef NEWMAP
         nav_target(c);
@@ -2915,7 +2916,7 @@ static void player_fire(u16 keys, u16 pressed, int dt)
 }
 
 /* a carjacked driver is pulled out on the driver's side and runs (or sometimes squares up) */
-static void eject_driver(Car *c)
+static void eject_driver(Car *c, int ex, int ey, int model)          /* where and who, or 0: beside the car, anybody */
 {
     int slot = -1, far = -1;
     for (int i = 0; i < PED_CIV_END; i++) {
@@ -2926,18 +2927,19 @@ static void eject_driver(Car *c)
     if (slot < 0) return;
     Ped *p = &peds[slot];
     int a = c->head >> 8;
-    int ex = (c->x >> 8) + ((isin(a) * M(1.9)) >> 14), ey = (c->y >> 8) - ((icos(a) * M(1.9)) >> 14);
+    if (!ex) { ex = (c->x >> 8) + ((isin(a) * M(1.9)) >> 14); ey = (c->y >> 8) - ((icos(a) * M(1.9)) >> 14); }
     if (world_point_blocked(ex, ey, M(0.4))) { ex = (c->x >> 8) - ((isin(a) * M(1.9)) >> 14); ey = (c->y >> 8) + ((icos(a) * M(1.9)) >> 14); }
     p->x = Q8(ex); p->y = Q8(ey); p->head = Q8(a + 1024);
     p->active = 1; p->down = 0; p->hp = 100; p->cd = 0; p->rag = 0; p->crim = 0; p->tgt = -1;
-    p->type = P_CIV; p->model = civ_models[rnd() % NCIV_MODELS];
+    p->type = P_CIV; p->model = (u16)(model ? model : civ_models[rnd() % NCIV_MODELS]);
     p->speed = Q8(M(1.3)); p->phase = rnd() & 511;
     p->bx = ex >> 10; p->by = ey >> 10;
-    p->state = S_FLEE; p->timer = 8 * 256; p->fx = plx(); p->fy = ply();
+    p->state = S_FLEE; p->timer = 8 * 256; p->fx = model ? c->x >> 8 : plx(); p->fy = model ? c->y >> 8 : ply();      /* pulled out at the door: off to the side, not into the camera */
     static const char *const shouts[4] = { "HEY! THAT'S MY CAR!", "NOT AGAIN!", "SOMEBODY CALL THE COPS!", "TAKE IT, JUST DON'T HURT ME!" };
     msg(shouts[rnd() & 3], "", 2);
 }
 
+static int near_car(void);
 static void toggle_car(void)
 {
     if (pl.in_car >= 0) {
@@ -2950,26 +2952,18 @@ static void toggle_car(void)
         pl.in_car = -1; foot_stop();
         g_snd.door = 1;
     } else {
-        int best = -1, bd = M(3.5) * M(3.5);
-        for (int i = 0; i < ncars; i++) {
-            if (!cars[i].active || IS_WRECK(&cars[i])) continue;
-            int dx = (cars[i].x - pl.x) >> 8, dy = (cars[i].y - pl.y) >> 8;
-            if (iabs(dx) >= M(3.5) || iabs(dy) >= M(3.5)) continue;   /* box first: a car 2.9 km away overflowed the square */
-            int d2 = dx * dx + dy * dy;
-            if (d2 < bd) { bd = d2; best = i; }
-        }
+        const int best = near_car();
         if (best >= 0) {
             Car *c = &cars[best];
             if (c->ai == AI_TRAFFIC && cop_nearby(M(30))) crime(1);     /* carjacking in front of cops */
             if (c->police) crime(2);
-            if (c->ai == AI_TRAFFIC || c->ai == AI_RIVAL) eject_driver(c);
+            if (c->ai == AI_TRAFFIC || c->ai == AI_RIVAL) eject_driver(c, 0, 0, 0);
             pl.in_car = best; c->ai = AI_NONE; c->brk |= CAR_AWAKE; c->speed = 0; c->vx = c->kx; c->vy = c->ky; c->kx = c->ky = 0; c->crew = 0;
             g_snd.door = 1; g_snd.sfx |= SFX_START;
             radio_show();
         }
     }
 }
-
 
 /* ------------------------------------------------------------ cats */
 /* A few street cats near the player. They live on the sidewalk loop around a block (like the
@@ -5641,6 +5635,8 @@ static void options_menu(u16 pressed)
     if ((pressed & (KEY_B | KEY_START)) || ((pressed & KEY_A) && menu_sel == 7)) { opt_write(); pause_sub = 0; menu_sel = 6; menu_note = 0; g_snd.door = 1; }
 }
 
+#include "getin.inc"
+
 static __attribute__((noinline)) void meta_update(u16 keys, u16 pressed, int dt)
 {
     hud_basics();
@@ -6190,6 +6186,7 @@ void game_update(u16 keys, int dt)
         keys = 0; pressed = 0;
         if (pl.dead_t <= 0) respawn_player();
     }
+    if (gstate != GS_PLAY && gstate != GS_PAUSE) getin_cancel();
     if (gstate != GS_PLAY) { meta_update(keys, pressed, dt); return; }
     if (credits_t) { credits_update(pressed, dt); return; }
     if (credits_due && mstate == 0 && g_hud.big_t <= 0 && g_hud.msg_t <= 0 && pl.dead_t <= 0) { credits_start(); return; }
@@ -6213,14 +6210,16 @@ void game_update(u16 keys, int dt)
         if (pl.in_car >= 0 || pl.dead_t > 0) held_t = free_aim = 0;
         else if (pressed & KEY_R) held_t = 1;
         else if (held_t && (keys & KEY_R)) { held_t += dt; if (held_t > TICKS / 5) free_aim = 1; if (keys & ~(KEY_R | KEY_UP)) held_t |= 1 << 20; }
-        else if (held_t) { if (held_t < TICKS * 7 / 20) toggle_car(); held_t = free_aim = 0; }
-        if (pl.in_car >= 0 && (pressed & KEY_R) && !(keys & KEY_A)) { int in = pl.in_car; toggle_car(); leaving = in >= 0 && pl.in_car >= 0; }
-        else if (leaving) {
+        else if (held_t) { if (held_t < TICKS * 7 / 20) door_use(); held_t = free_aim = 0; }
+        if (pl.in_car >= 0 && (pressed & KEY_R) && !(keys & KEY_A)) { int in = pl.in_car; door_use(); leaving = in >= 0 && pl.in_car >= 0 && !getin.on; }
+        else if (leaving && !getin.on) {
             int v = cars[pl.in_car].speed;
-            if (iabs(v) <= Q8(M(3))) toggle_car();
+            if (iabs(v) <= Q8(M(3))) door_use();
             else keys = (keys & ~(KEY_A | KEY_B | KEY_L)) | (v > 0 ? KEY_B : KEY_A);
         }
     }
+    const int at_door = getin_update(keys, dt);                                    /* busy at a car's door (v3.18) */
+    if (getin.on) keys = pressed = 0;
     {   /* stats: time played, distance driven / walked, highest wanted level */
         static int lx, ly;
         st.play_frac += dt; while (st.play_frac >= TICKS) {
@@ -6310,9 +6309,9 @@ void game_update(u16 keys, int dt)
     if (pl.in_car < 0) {
         if (pl.dead_t <= 0) {
             int x = pl.x, y = pl.y;
-            walk(keys, dt);
+            if (!at_door) walk(keys, dt);
             if (keys & (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT)) foot_step = dist_approx(pl.x - x, pl.y - y);
-            player_fire(keys, pressed, dt);
+            if (!at_door) player_fire(keys, pressed, dt);
         }
         else pl.moving = 0;
     } else {
@@ -6348,7 +6347,8 @@ void game_update(u16 keys, int dt)
 
     /* chase camera */
     if (shake_t > 0) shake_t -= dt;
-    if (pl.in_car >= 0) {
+    if (at_door) foot_travel = 0;
+    else if (pl.in_car >= 0) {
         foot_travel = 0;
         int target = cars[pl.in_car].head;
         Car *c = &cars[pl.in_car];
@@ -6427,7 +6427,7 @@ void game_update(u16 keys, int dt)
         prev_step = st;
     }
     g_hud.near_car = 0;
-    if (pl.in_car < 0)
+    if (pl.in_car < 0 && !getin.on)
         for (int i = 0; i < ncars; i++) {
             if (!cars[i].active || IS_WRECK(&cars[i])) continue;
             int dx = (cars[i].x - pl.x) >> 8, dy = (cars[i].y - pl.y) >> 8;
@@ -7226,6 +7226,8 @@ static __attribute__((noinline)) void flash_at_gun(const Camera *cam, const Flas
 void game_build_scene(Camera *cam, Sprite *out, int *nout)
 {
     int tx, ty, camh, want;
+    const int really_in = pl.in_car;
+    if (getin.on && door_on > 0) pl.in_car = getin.car;       /* seen like your own car already; put right at the end */
     if (pl.in_car >= 0) {
         tx = cars[pl.in_car].x >> 8; ty = cars[pl.in_car].y >> 8;
         int v = cars[pl.in_car].speed / 4096; if (v < 0) v = 0; if (v > 70) v = 70;
@@ -7256,6 +7258,16 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
             aim_z = soft_step(aim_in);
         }
         want -= (want - M(3.4)) * aim_z >> 8; camh -= (camh - M(1.5)) * aim_z >> 8;
+    }
+    {   /* to a car's door and back (getin.inc): one glide, for the way, the distance and the height together */
+        EWRAM_BSS static u32 last; u32 el = frame_time - last; last = frame_time; if (el > TICKS / 10) el = TICKS / 10;
+        getin.cam = toward(getin.cam, getin.on ? 256 : 0, (int)el * 768 / TICKS);
+        if (getin.cam) {
+            const Car *q = &cars[getin.car]; const int k = soft_step(getin.cam); int far, high;
+            if (!q->active || dist_approx((q->x >> 8) - tx, (q->y >> 8) - ty) > M(9)) getin.cam = 0;
+            else { door_lens(q, &far, &high); tx += ((q->x >> 8) - tx) * k >> 8; ty += ((q->y >> 8) - ty) * k >> 8; want += (far - want) * k >> 8; camh += (high - camh) * k >> 8; }
+        }
+        foot_zoom = pl.in_car >= 0 ? 0 : (256 - soft_step(getin.cam)) * 28 >> 8;
     }
     int a = cam_ang >> 8;
     int c = icos(a), s = isin(a);
@@ -7440,13 +7452,15 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
             f = ped_frame(fast == 2 ? PED_DEE + PED_BLOCK : fast ? PED_BOHDAN + PED_BLOCK : PED_PLAYER, rel, pl.moving, pl.running, armed, pl.phase, (int)(frame_time >> 13)); lift = foot_lift;
         }
         SCENE_MODS(life.outfit << 8);                         /* what he wears (render.c wear_pixels) */
-        if (chase) { push_subject(f, lift); AIM_SIDE(out); } else push_h(plx(), ply(), f, lift);
-        if (legs >= 0) { if (chase) { push_subject(legs, foot_lift); AIM_SIDE(out); } else push_h(plx(), ply(), legs, foot_lift); }      /* behind the upper body: of two at the same depth the later one is drawn first */
+        const int mid = chase && !getin.cam;                  /* on the way to a car's door he is not in the middle */
+        if (mid) { push_subject(f, lift); AIM_SIDE(out); } else push_h(plx(), ply(), f, lift);
+        if (legs >= 0) { if (mid) { push_subject(legs, foot_lift); AIM_SIDE(out); } else push_h(plx(), ply(), legs, foot_lift); }      /* behind the upper body: of two at the same depth the later one is drawn first */
         SCENE_MODS(0);
     }
     const int lights = tod_daylight(game_tod()) < 200;
     nglow = 0; glow_night = lights ? 200 - tod_daylight(game_tod()) : 0;
     car_frame_begin();
+    if (getin.on && door_on > 0 && chase) push_subject(SPR_OUTLINE | PED_PLAYER | (getin.side ? 0x8000 : 0), 0);      /* the open door and who is at it: render.c blit_outline */
     const int nsmoking = scene_cars(chase, a, lights);
     scene_peds();
     SCENE_LIMIT(M(40));
@@ -7632,6 +7646,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     }
     *nout = nsp;
 #endif
+    pl.in_car = really_in;
 }
 
 #if defined(HOST) || defined(DEBUG_SHOP)

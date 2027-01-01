@@ -281,6 +281,39 @@ int main(int argc, char **argv)
         printf("Letters, 100 per cent, saved games, options, credits and weather passed (rain %d%% of the time)\n", wet / 360);
         return 0;
     }
+    if (argc > 1 && !strcmp(argv[1], "cardoors")) {
+        /* v3.18: in and out of every car, at both doors, with a driver and without, from in front, behind and beside */
+        FILE *f = fopen("../build/doors.bin", "rb"); assert(f && fread(door_data, 1, 1 << 18, f) > 100000); fclose(f);
+        static Sprite sprites[MAX_SPRITES]; Camera cam; int n, shown = 0, longest = 0, rode = 0, atonce = 0;
+        while (gstate == GS_DIALOG) { game_update(KEY_A, TICKS / 30); game_update(0, TICKS / 30); }
+        cars[pl.in_car].ai = AI_NONE; pl.in_car = -1; mstate = 0;
+        const int px = M(2680), py = M(1425);
+        for (int set = 0; set < CAR_NSETS; set++) for (int how = 0; how < 6; how++) {
+            for (int i = 0; i < MAX_CARS; i++) cars[i].active = 0;
+            for (int i = 0; i < MAX_PEDS; i++) peds[i].active = 0;
+            ped_holes = 1;
+            Car *c = &cars[SLOT_MISSION]; *c = (Car){ 0 }; c->model = (u16)(set * CAR_SET_FRAMES); c->active = 1; c->x = Q8(px); c->y = Q8(py); c->head = Q8((set * 37 + how * 500) & 4095); c->ai = how & 1 ? AI_TRAFFIC : AI_NONE;
+            int hl, hw, x, y; dims_of(c->model, &hl, &hw);
+            car_point(c, how < 2 ? 0 : how < 4 ? -hl - 4 : hl + 4, how < 2 ? (how ? -1 : 1) * (hw + M(0.8)) : how & 1 ? 5 : -5, &x, &y);
+            pl.x = Q8(x); pl.y = Q8(y); pl.hp = 100; wanted = 0; heat = 0; g_hud.msg_t = 0; opt.rain = 0; cam_ang = pl.head = Q8(rnd() & 4095);
+            if (near_car() != SLOT_MISSION) { car_point(c, 0, hw + M(0.8), &x, &y); pl.x = Q8(x); pl.y = Q8(y); }      /* a truck's ends are too far from its middle */
+            for (int k = 0; k < 5; k++) { game_update(0, TICKS / 30); c->active = 1; for (int i = 0; i < MAX_CARS; i++) if (i != SLOT_MISSION) cars[i].active = 0; c->x = Q8(px); c->y = Q8(py); c->speed = 0; }
+            door_use();
+            if (getin.on != GET_WALK) { assert(pl.in_car == SLOT_MISSION || near_car() < 0); pl.in_car = -1; atonce++; continue; }      /* a house is in the camera's way on that side: at once, as ever */
+            int t = 0, out = 0;
+            while (getin.on && t < 200) { game_update(0, TICKS / 30); game_build_scene(&cam, sprites, &n); assert(pl.in_car < 0 || !getin.on); if (door_on > 0) shown++; t++; }
+            assert(pl.in_car == SLOT_MISSION && !door_on && t > 15 && t < 110); if (t > longest) longest = t;
+            for (int i = 0; i < MAX_PEDS; i++) out += peds[i].active && peds[i].state == S_FLEE;
+            assert(!!out == (how & 1));
+            for (int k = 0; k < 20; k++) { game_update(0, TICKS / 30); game_build_scene(&cam, sprites, &n); }
+            door_use(); if (getin.on != GET_OUT) { assert(pl.in_car < 0); continue; }
+            for (t = 0; getin.on && t < 200; t++) { game_update(0, TICKS / 30); game_build_scene(&cam, sprites, &n); }
+            assert(pl.in_car < 0 && !door_on && t > 15 && t < 70 && !world_point_blocked(plx(), ply(), 2)); rode++;
+        }
+        assert(shown > rode * 20 && atonce * 6 < rode);
+        printf("Car doors passed: in and out %d times, %d more at once, at most %d turns\n", rode, atonce, longest);
+        return 0;
+    }
     if (argc > 1 && !strcmp(argv[1], "longrun")) {
         static Sprite sprites[MAX_SPRITES];
         static u32 radar[64 * 8], beam[SCR_H];
@@ -307,7 +340,7 @@ int main(int argc, char **argv)
         peds[0].active = 0;
         for (int i = PED_CREW0; i < MAX_PEDS; i++) peds[i].active = 0;
         { u32 live[LIVE_WORDS]; cars_look(live); }
-        eject_driver(&car);
+        eject_driver(&car, 0, 0, 0);
         crew_exit(&car);
         assert(peds[0].active && peds[PED_CREW0].active);
         /* a mission target put down 30 m away, in a slot that was last seen next to the player */

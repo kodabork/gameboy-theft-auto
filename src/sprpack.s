@@ -20,6 +20,11 @@ cover_data:
     .incbin "build/cover.bin"
 
     .align 2
+    .global door_data
+door_data:
+    .incbin "build/doors.bin"
+
+    .align 2
     .global vehicle_credits
 vehicle_credits:
     .incbin "art/fleet/CREDITS.md"

@@ -32,6 +32,8 @@ void game_debug_knock(int ahead_m, int age);
 void game_debug_set(int w, int guns);
 int main(int argc, char **argv)
 {
+    { extern unsigned char door_data[]; FILE *mf = fopen("../build/doors.bin", "rb");
+      if (mf) { fread(door_data, 1, 1 << 18, mf); fclose(mf); } }
     { extern unsigned char mod_data[]; FILE *mf = fopen("../build/mods.bin", "rb");
       if (mf) { fread(mod_data, 1, 4 << 20, mf); fclose(mf); } }
     { extern unsigned char spr_pack[]; FILE *sf = fopen("../build/sprpack.bin", "rb"); fread(spr_pack, 1, 1 << 25, sf); fclose(sf); }

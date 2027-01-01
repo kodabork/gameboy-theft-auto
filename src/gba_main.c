@@ -322,9 +322,7 @@ static u8 beam_on[2], foot_view[2];
    Centre horizontally and anchor the crop to the bottom edge. The
    horizon stays at screen row 70, as in the original walking view. */
 enum {
-    FOOT_STEP = 228,
-    FOOT_X = SCR_W * (256 - FOOT_STEP),
-    FOOT_Y = SCR_H * (256 - FOOT_STEP)
+    FOOT_STEP = 228                      /* foot_view: 256 - it, less on the way to a car's door (game.c foot_zoom) */
 };
 /* The IRQ calls this at the start of every VBlank. A late page
    change also needs the new page's effects before scanout. */
@@ -333,9 +331,9 @@ void beam_vblank(int page)
     flipped_this_blank = flip_req;
     REG16(0x040000BA) = 0;                                   /* stop DMA 0 */
     int walking = foot_view[page];
-    REG_BG2PA = REG_BG2PD = walking ? FOOT_STEP : 256;
-    *(volatile u32 *)0x04000028 = walking ? FOOT_X : 0;
-    *(volatile u32 *)0x0400002C = walking ? FOOT_Y : 0;
+    REG_BG2PA = REG_BG2PD = 256 - walking;
+    *(volatile u32 *)0x04000028 = SCR_W * walking;
+    *(volatile u32 *)0x0400002C = SCR_H * walking;
     if (!beam_on[page]) {
         if (REG_DISPCNT & 0x6000) { REG16(0x040000DE) = 0; REG_DISPCNT &= (u16)~0x6000; REG16(0x04000050) = 0x0400; }   /* back to the radar blend */
         return;
@@ -701,7 +699,7 @@ int main(void)
         do { pend = flip_req; dc = REG_DISPCNT; } while (pend != flip_req);
         u16 *back = ((dc >> 4 ^ pend) & 1) ? PAGE0 : PAGE1;
         int hide = g_hud.title || g_hud.dlg_l1 || g_hud.menu_n || g_hud.shop || g_hud.mini || g_hud.stats_n || g_hud.map || g_hud.garage_open || g_hud.credits;
-        int pitch = !hide && !g_hud.in_car;
+        int pitch = hide ? 0 : foot_zoom;
         {   int pg = back == PAGE0 ? 0 : 1;              /* this page shows with frame-select = pg */
 #if GROUND_LIGHTS
             beam_on[pg] = (city) ? (u8)game_beam(beam_tab[pg], beam_lv[pg], &cam) : 0;
@@ -718,7 +716,7 @@ int main(void)
                 if (game_lights(beam_tab[pg], beam_lv[pg], beam_on[pg], &cam)) beam_on[pg] = 1;   /* after the walls are known */
 #endif
             }
-            pitch = pitch && !beam_on[pg];
+            if (beam_on[pg]) pitch = 0;
             foot_view[pg] = (u8)pitch;
         }
         /* Only gameplay can use the offset. Menus and dialogue use every row. */
@@ -733,7 +731,7 @@ int main(void)
             last_money == g_hud.money;
         if (still == 2) plain_last = 0;
         else if (!reuse_text) {
-            hud_draw(back + (pitch ? (FOOT_Y >> 8) * SCR_W : 0));
+            hud_draw(back + (pitch * SCR_H >> 8) * SCR_W);
             plain_last = plain;
             last_minute = g_hud.clock_min;
             last_money = g_hud.money;

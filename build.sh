@@ -69,6 +69,10 @@ if [ ! -f build/pairs.stamp ] || [ ! -f build/sprpack_pairs.bin ] || [ build/bor
     python3 tools/pixel_pairs.py src/assets.c src/assets.h build/sprpack_rows.bin build/sprpack_pairs.bin
     touch build/pairs.stamp
 fi
+# open car doors, and who gets in and is pulled out (a second)
+if [ ! -f build/doors.bin ] || [ build/borough.stamp -nt build/doors.bin ] || [ tools/pack_doors.py -nt build/doors.bin ] || [ -n "$(find art/doors -newer build/doors.bin -print -quit)" ]; then
+    python3 tools/pack_doors.py src/assets.c build/doors.bin src/doors.h
+fi
 # the last squeeze for all that is unpacked before it is drawn (20 seconds)
 if [ ! -f build/zip.stamp ] || [ build/pairs.stamp -nt build/zip.stamp ] || [ tools/zip_pack.py -nt build/zip.stamp ] || [ tools/zip_pack.c -nt build/zip.stamp ]; then
     python3 tools/zip_pack.py build/sprpack_pairs.bin build/sprpack.bin

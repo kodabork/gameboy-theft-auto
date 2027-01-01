@@ -4,6 +4,23 @@ Everything CLAUDE.md used to hold, word for word, moved here in v3.17. **Newest 
 date, and later versions replace much of what older sections say. CLAUDE.md has the rules and the present state; search
 here (`grep -n "^## " docs/notes/history.md`) for how a part works, what was tried and dropped, and measurements.
 
+## Car doors and getting in (v3.18)
+- **One direction only.** Pictures of every door from every side would not fit, so the camera comes to the pictures: `getin.inc` (game.c) swings it to 33.75 degrees off
+  the car's tail (view 6 of 64, `car_doors.py VIEW`) on the side of the door, at the distance and height the near car pictures were taken from
+  (`door_lens`). There the car's ordinary picture (paint, wheels, lamps) fits pixel for pixel under the door's. Right door = the same mirrored.
+- **Art:** `tools/car_doors.py <folder of NN.glb> [cars]` cuts the front left door out of each model (`DOORS`: hinge, rear edge, roof line, waist, top, sill, read from side
+  views), renders it at 22, 46 and 68 degrees with a lining and armrest, and the seat behind the opening. `tools/mh_getin.py`: Niko's 7 poses and 3 of a driver for 9 people, posed by
+  hand on the MakeHuman skeleton. Both are checked in (`art/doors`), so a build needs neither the models nor MakeHuman. `tools/pack_doors.py` -> `build/doors.bin` (191 KB, runs
+  of pixels; zlib would halve it) and `src/doors.h`. **Its car order is the game's (`borough.slots`), not the file numbers.**
+- **Drawing:** render.c `door_compose` puts seat, driver (only inside the opening), door and people in front together in `ol_buf`, one part a frame (3 frames a picture), while
+  the last one still shows. The result is one picture, the last record of the pack (`SPR_KIT`, empty in the ROM; `car_pixels` hands out the columns), pushed as
+  `SPR_OUTLINE | PED_PLAYER`. `check_city` keeps its standing picture out of `ol_buf` while `door_on`.
+- **Play:** `door_use` (R) -> `GET_WALK`, `GET_IN` or `GET_OUT`; `pl.in_car` changes at the end only. `game_build_scene` sets it for the time of drawing. `toggle_car()` is the old way at
+  once: burning car, standing on a car, no room at the door, a house where the camera has to stand, garages.
+- The picture is 256/228 larger on foot; `foot_zoom` now takes that back gradually on the way to a car (it used to jump).
+- Time: about 2 s with a driver, 1.5 s without, plus the walk. Late frames: none while the door moves, a few 3-refresh frames while the camera swings.
+- Test: `street_test cardoors` (every car, both doors, with and without a driver, six starting places).
+
 ## Stepping legs, on-screen aim, blobs, nibble packing (v3.17)
 - **Legs and upper body** (owner: "like he is on ice skates", then "his upper body seems so stiff"): `tools/mh_legs.py`. Niko on the move with a gun up or
   fists is two sprites at one depth: upper body first in the list, legs second (the later one is drawn behind). Legs: 9 views x 12 steps forwards,

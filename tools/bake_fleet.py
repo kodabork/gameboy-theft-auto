@@ -18,7 +18,7 @@ import fleet
 
 folder = Path("art/borough")
 cars = json.loads((folder / "catalog.json").read_text())
-cache = Path(sys.argv[1])
+cache = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("build/glb")
 cache.mkdir(exist_ok=True, parents=True)
 Path("build").mkdir(exist_ok=True)
 so = Path("build/fleet_raster.so")
@@ -729,29 +729,30 @@ def render(model, geo, angle, level, step):
 # Metres a pixel of the two near levels (v2.38; the others: fleet.detail_scale). The nearest is only drawn within
 # about 7 m of the camera, where a screen pixel is 0.04 m down to 0.015 m: it was 0.035 to 0.040 and looked blocky.
 STEP = [float(os.environ.get("BAKE_STEP%d" % i, step)) for i, step in enumerate((0.034, 0.043, 0.050))] + [None]
-out_dir = Path(os.environ["BAKE_OUT"]) if "BAKE_OUT" in os.environ else None
-only = eval(os.environ.get("BAKE_POSES", "None"))      # previews: (level, heading) pairs
-jobs = [(c["id"], c["name"], c, None) for c in cars]
-jobs += [(s["id"], s["vehicle"], None, s) for s in json.load(open("art/fleet/fleet.json"))["slots"]]
-for num, name, car, slot in jobs:
-    if len(sys.argv) > 2 and str(num) not in sys.argv[2:]:
-        continue
-    print(num, name, flush=True)
-    if car:
-        geo = load(car)
-    else:
-        geo = load_first(slot, cache / ("%d.glb" % num))
-        car = {"size": [slot["dims_m"][2], fleet.body_w(slot), slot["dims_m"][1], 0]}
-    views = {}
-    for level in range(len(CAMERA)):
-        count = fleet.CAR_ANGLES[level] // 2
-        for i in range(count + 1):
-            if only and (level, i) not in only:
-                continue
-            resolution = STEP[level] or fleet.detail_scale(level, i)
-            pixels, meta = render(car, geo, -pi * i / count, level, resolution)      # heading i has the nose to the left
-            key = f"v{level}_{i}"
-            views[key] = pixels
-            views[key + "_pivot"] = np.array(meta, "<i2")
-    where = out_dir / f"{num}.npz" if out_dir else folder / f"{num}.npz" if num >= 40 else Path("art/fleet/views") / f"{num:02d}.npz"
-    np.savez_compressed(where, **views)
+if __name__ == "__main__":
+    out_dir = Path(os.environ["BAKE_OUT"]) if "BAKE_OUT" in os.environ else None
+    only = eval(os.environ.get("BAKE_POSES", "None"))      # previews: (level, heading) pairs
+    jobs = [(c["id"], c["name"], c, None) for c in cars]
+    jobs += [(s["id"], s["vehicle"], None, s) for s in json.load(open("art/fleet/fleet.json"))["slots"]]
+    for num, name, car, slot in jobs:
+        if len(sys.argv) > 2 and str(num) not in sys.argv[2:]:
+            continue
+        print(num, name, flush=True)
+        if car:
+            geo = load(car)
+        else:
+            geo = load_first(slot, cache / ("%d.glb" % num))
+            car = {"size": [slot["dims_m"][2], fleet.body_w(slot), slot["dims_m"][1], 0]}
+        views = {}
+        for level in range(len(CAMERA)):
+            count = fleet.CAR_ANGLES[level] // 2
+            for i in range(count + 1):
+                if only and (level, i) not in only:
+                    continue
+                resolution = STEP[level] or fleet.detail_scale(level, i)
+                pixels, meta = render(car, geo, -pi * i / count, level, resolution)      # heading i has the nose to the left
+                key = f"v{level}_{i}"
+                views[key] = pixels
+                views[key + "_pivot"] = np.array(meta, "<i2")
+        where = out_dir / f"{num}.npz" if out_dir else folder / f"{num}.npz" if num >= 40 else Path("art/fleet/views") / f"{num:02d}.npz"
+        np.savez_compressed(where, **views)

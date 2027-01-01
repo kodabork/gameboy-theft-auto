@@ -77,6 +77,7 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
 | File | What it holds |
 |---|---|
 | `src/game.c` | All game logic: player, cars, traffic, police, people, weapons, jobs, shops, save, menus, what the camera sees. |
+| `src/getin.inc` | Car doors: walking there, the camera, the order of pictures (v3.18). |
 | `src/render.c` | Renderer, mode 4, 120x160 logical (sprites and wall textures at 240). Its C routines are the **reference for the assembly** and draw the PC build. |
 | `src/wallcol.s`, `nmrun.s`, `sprites.s`, `actors.s`, `scene.s`, `hills.s`, `mix.s` | ARM: buildings and picture unpacking, ground, sprites, moving cars and people, what is in view, hills, sound. Change C and assembly together; `_Static_assert`s pin offsets. |
 | `src/collide.c`, `sound.c`, `hud.c`, `gba_main.c` | Collision; mixer control; HUD, menus, maps; main loop, page flips and frame pacing. |
@@ -84,6 +85,7 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
 | `story/*.txt` -> `tools/make_story.py` | The whole story as text -> `src/story_gen.h`. |
 | `tools/gen_map.py` | The map -> `build/newmap/newmap.bin`, `src/newmap_gen.h`. The old grid map (`NEWMAP=0`) no longer compiles. |
 | `tools/bake_fleet.py`, `borough.py` | 69 cars: models -> `art/*/NN.npz` -> pack, garage masks, lamps. |
+| `tools/car_doors.py`, `mh_getin.py`, `pack_doors.py` | Open doors and people getting in: `art/doors` -> `build/doors.bin`. |
 | `tools/mh_*.py`, `near_sprites.py` | People (MakeHuman); Niko's run (`mh_run.py`), aim (`mh_aim.py`), stepping legs (`mh_legs.py`). |
 | `tools/make_pack.py` .. `split_rows.py`, `pixel_pairs.py`, `zip_pack.py` | The sprite pack, in that order; the heads of the files describe the formats. |
 | `tools/make_photo_textures.py`, `make_facades.py`, `signs.py` | Wall textures. |
