@@ -59,6 +59,9 @@ def unrows(b, n):
     assert i == len(b); return np.array(o, 'u1')
 
 
+PLAIN = {'room_club'}                          # drawn again for every step of the dancers, six times a second: unpacking it each time cost half the frames
+
+
 def main():
     was = now = 0
     for f in sys.argv[1:]:
@@ -66,7 +69,7 @@ def main():
         for m in list(re.finditer(r'(const Img (\w+) = \{ ?(\d+), ?(\d+), ?(\w+)) ?\};', s)):
             w, h, name = int(m[3]), int(m[4]), m[5]
             a = re.search(r'const (?:u8|unsigned char) %s\[\d+\][^=]*= \{([^}]*)\};' % name, s)
-            if not a: continue
+            if not a or m[2] in PLAIN: continue
             d = np.array([int(x) for x in re.findall(r'\d+', a[1])], 'u1'); d = d[:w * h]; assert len(d) == w * h, name
             if w == 240 and h >= 98: kind, p = 1, lz(d); assert (unlz(p, w * h) == d).all()
             else: kind, p = 2, rows(d, w); assert (unrows(p, w * h) == d).all()
