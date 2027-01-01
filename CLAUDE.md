@@ -494,6 +494,18 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
 - Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
 
+## Cars on the road, engines, free aim, signs (v3.16)
+- **Car angle** (owner: "like they are all doing wheelies"; chose version B of five): `tools/car_camera.py` has the distance and height every level is baked from, now with perspective. `bake_fleet.py` also bakes which pixels are lamps.
+- **Lamps:** near views light the baked lamp pixels (`CAR_LIT`, `car_lamps_set`, `car_slot[].brake`; gbaprof's `CHECK_SLOTS` knows the size of `car_slot`: 32 bytes). Far views use dots at the places in `src/car_dots.h`. This replaces the lamp positions of older notes.
+- **Engines:** `python3 -I tools/make_engines.py <recordings>` -> `art/sound/engines.bin`, `src/eng_data.h`. Nine sets of steady averaged loops a step of revs apart, gas and lift-off; gearbox in `src/gearbox.h`. The owner rejected noise, whoosh and warble: keep loops steady. Four recordings are CC BY: their names must stay in `art/sound/CREDITS.md` and the credits. This replaces the engine half of "Sound (v3.15)".
+- **On foot:** you run where the d-pad points, seen from the camera (`foot_dir`, `follow_on_foot`). Tap R (under 0.35 s) = car, hold (over 0.2 s) = `free_aim` (`free_walk`, `free_find`, `shot_car`).
+- **Glide into free aim** (owner: smooth, but quick): distance, height and side share one soft curve of 1/4 s (`aim_in`, `aim_side`, `soft_step`), by time and not by frame. `street_test player` checks it.
+- **Crosshair** (owner: a + with a gap, nothing else; on auto-lock it flies to the target): `crosshair()` in game.c sets `g_hud.cross*`, hud.c places four strokes (OBJ tiles 157, 158). White = nothing under it, red = a target. Fists use the red ring.
+- **Softer walls:** `WALL_SOFT` 0.8 in make_photo_textures.py (0 = as before). Switching to coarser levels earlier was tried: streaks and broken letters.
+- **Signs are one drawing** (owner: they must not shift or switch): all versions of a shop's ground floor come from the close-up; `signs.BOARDS` says where board and word are, `sign_of` paints them into the coarser versions. A new shop sign needs a `BOARDS` entry and at most 6 letters.
+- Speed, 18 seeded drives, v3.15.1 -> v3.16: normal 16 -> 27 late frames of 12,060, five-star 265 -> 436; busy 550.2k -> 552.5k and 562.2k -> 568.2k. IWRAM `__bss_end` 0x74BC, lowest stack in four soaks 0x7858.
+- **Night** a little lighter (`palette_tod`: 92, 78, 34; was 130, 112, 62).
+
 ## Below 32 million (v3.15.1)
 - 32,644,064 -> 31.11 million bytes, lossless: every sprite column (`check_columns.py`), ground cell and radar texel equal, 4,317 frames and the pause map identical to v3.15 (both built with `-DCAR_LAG=-1`).
 - **People** (share_columns.py): passers-by's idle, run and aim pictures at normal size are packed like the finer ones (unpacked into `car_arena`, next step ahead by `fine_ahead`, 8 people); their walk is still drawn straight from ROM. -0.9 MB.

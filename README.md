@@ -68,11 +68,11 @@ tips and rain.
 
 ## Playing it
 
-The ROM is 31.1 million bytes, fits a 256 Mbit (32 MB) cart and runs in emulators and on a real GBA from a flash cart. Set the save type to **32 KB SRAM**. Saves from
+The ROM is 31.3 million bytes, fits a 256 Mbit (32 MB) cart and runs in emulators and on a real GBA from a flash cart. Set the save type to **32 KB SRAM**. Saves from
 versions before v3.11 don't load.
 
-The game runs at 30 frames a second. In the latest full measurements (v3.15.1, emulated) about 1 in 1,000 frames of normal driving
-came late, and about 1 in 50 in five-star police chases. **SELECT + START** shows the frame rate.
+The game runs at 30 frames a second. In the latest full measurements (v3.16, emulated) about 1 in 450 frames of normal driving
+came late, and about 1 in 28 in five-star police chases. **SELECT + START** shows the frame rate.
 
 ## Building
 Needs clang 20, ld.lld, llvm-objcopy and python3 (no devkitPro):
