@@ -1482,9 +1482,9 @@ car_unpack_to:
     bhs     .Lz_two
     ldrb    r4, [r8, r3]
 .Lz_code:
-    sub     r3, r4, #1
-    cmp     r3, #103
-    blo     .Lz_copy
+    cmp     r4, #104                    @ 1..103: a copy; 0 (see-through) goes that way too and comes back
+    blo     .Lz_low
+.Lz_pixel:
     strb    r4, [r0], #1
     add     r8, r4, r4, lsl #1
     add     r8, r9, r8, lsl #4
@@ -1525,6 +1525,10 @@ car_unpack_to:
     addhi   r6, r6, r12, lsr #24
     ldr     r12, [sp]
     add     r6, r6, r12
+    b       .Lz_copy
+.Lz_low:
+    subs    r3, r4, #1
+    bmi     .Lz_pixel
 .Lz_copy:
     cmp     r0, r6
     bhs     .Lz_column

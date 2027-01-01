@@ -12,7 +12,7 @@ An original open-city game for the Game Boy Advance, written from scratch in C a
 and talk your way through a pseudo-3D New York. The story and the look are a nod to GTA IV, but there is no
 Rockstar code and there are no Rockstar assets in it.
 
-Current version: **v3.16.1**. The newest changes are under [What's new](#whats-new-in-v3161).
+Current version: **v3.17**. The newest changes are under [What's new](#whats-new-in-v317).
 
 ## See and hear it
 
@@ -81,7 +81,7 @@ tips and rain.
 The ROM is 31.3 million bytes, fits a 256 Mbit (32 MB) cart and runs in emulators and on a real GBA from a flash cart. Set the save type to **32 KB SRAM**. Saves from
 versions before v3.11 don't load.
 
-The game runs at 30 frames a second. In the latest full measurements (v3.16.1, emulated) about 1 in 450 frames of normal driving
+The game runs at 30 frames a second. In the latest full measurements (v3.17, emulated) about 1 in 415 frames of normal driving
 came late, and about 1 in 28 in five-star police chases. **SELECT + START** shows the frame rate.
 
 ## Building
@@ -117,6 +117,18 @@ copyright holder (kodabork).
 The vehicle sprites are made from CC BY 4.0 models; their creators are credited in `art/fleet/CREDITS.md` and `art/borough/CREDITS.md`.
 The songs belong to their artists and are used under Creative Commons licences, some of them for non-commercial use only:
 see `art/sound/CREDITS.md`.
+
+## What's new in v3.17
+
+- **Niko no longer skates while shooting.** With a gun up or fists ready his legs step the way he is going: forwards, sideways
+  or backwards. His upper body moves with the steps too: shoulders and hips turn a little against each other, and he leans and
+  dips with each step.
+- **Auto-aim only takes what is on the screen**, and no longer spins Niko round to somebody behind him. He turns to a target
+  quickly but smoothly.
+- **Cars no longer turn into blue and white blobs.** A distant car that braked or had its lights on could be drawn in the colours
+  of Niko's clothes.
+- **The game is 3.8 MB smaller** (31.25 -> 27.44 million bytes) with every picture exactly the same, pixel for pixel. That leaves room for
+  what comes next.
 
 ## What's new in v3.16.1
 - **A new run for Niko, from motion capture of a real runner.** The faster he goes, the more he leans into it, which you see from behind.

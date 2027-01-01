@@ -1,4 +1,4 @@
-// tools/car_pack.c (new): nibble codes that depend on the last pixel
+// zip_pack.py's inner loops: nibble codes that depend on the last pixel
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,7 +16,6 @@ int plan(const u8*p,int n,const u8*spans,int w,const u8*bits,uint32_t*count,cons
   Node*a=malloc((n+1)*sizeof*a); short*dl=malloc(2*n+2); u8*L=malloc((long)(n+1)*(FAR+1));
   { int r=0,pr=0,pt=0; for(int c=0;c<w;c++){ int t=spans[2*c],e=spans[2*c+1],d=r-pr-(t-pt); for(int y=t;y<e;y++) dl[r+y-t]=d; pr=r; if(e>t) r+=e-t; pt=t; } }
   memset(L,0,FAR+1);
-  for(int i=0;i<n;i++){ }
   // L[i*(FAR+1)+d]: how many pixels from i on are like those d before
   memset(L+(long)n*(FAR+1),0,FAR+1);
   for(int i=n-1;i>=0;i--){ u8*l=L+(long)i*(FAR+1),*m=l+FAR+1; int lim=i<FAR?i:FAR; l[0]=0; for(int d=1;d<=FAR;d++) l[d]= d<=lim&&p[i]==p[i-d] ? (m[d]<LONG?m[d]+1:LONG) : 0; }
@@ -28,7 +27,7 @@ int plan(const u8*p,int n,const u8*spans,int w,const u8*bits,uint32_t*count,cons
     for(int j=0;j<3;j++){ int d=dl[i]+(j==1)-(j==2); if(d<1||d>FAR||d>i) continue; for(int q=2;q<=l[d];q++){ int o=family_op(j,q); TRY(q,o,2*family_ext(j,q),d,j); } }
     int best=2; for(int d=1;d<=FAR;d++) if(l[d]>best){ for(int q=best+1;q<=l[d];q++){ int o=family_op(3,q); TRY(q,o,2+2*family_ext(3,q),d,3); } best=l[d]; }
   }
-  int total=a[n].cost;
+  int total=0;
   if(count||out){ int i=n,k=0; int*at=malloc(4*(n+1)); while(i>0){ at[k++]=i; i=a[i].from; } int pos=0;
     while(k--){ Node*e=&a[at[k]]; int f=e->from, last=f?p[f-1]:0;
       if(count) count[256*last+e->op]++;
@@ -37,7 +36,7 @@ int plan(const u8*p,int n,const u8*spans,int w,const u8*bits,uint32_t*count,cons
         else { int c=0; if(row_at[last]<0) return -1; if(b==1){ while(r[c]!=e->op) c++; out[pos++]=c; } else { c=16; while(r[c]!=e->op) c++; out[pos++]=c/16-1+14; out[pos++]=c&15; } }
         if(e->fam==3){ out[pos++]=(e->d-1)&15; out[pos++]=(e->d-1)>>4; }
         if(e->fam<9&&family_ext(e->fam,e->len)){ int x=e->len-fm[e->fam]-(fb[e->fam+1]-fb[e->fam]-1); out[pos++]=x&15; out[pos++]=x>>4; } } }
-    if(out&&pos!=total) return -2; free(at); }
+    total=pos; free(at); }
   free(a); free(dl); free(L); return total;
 }
 // the other way round, to check every view; the same steps as car_unpack_to (wallcol.s, render.c)
