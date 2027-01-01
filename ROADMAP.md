@@ -10,7 +10,7 @@ every side job.
 
 | | Now | Limit |
 |---|---|---|
-| Frame rate | 30 fps; the latest full measurements (v3.16, emulated) had 0.2% late frames in normal driving, 3.6% in five-star chases | 30 fps, with an even rhythm |
+| Frame rate | 30 fps; the latest full measurements (v3.16.1, emulated) had 0.2% late frames in normal driving, 3.6% in five-star chases | 30 fps, with an even rhythm |
 | ROM | 31.25 million bytes | 32 million bytes |
 | Fast memory (IWRAM) | nearly full | 1,056 bytes between the data and the deepest stack seen |
 | Main memory (EWRAM) | 237 KB | 256 KB |
@@ -30,7 +30,7 @@ shading tables (0.3 MB).
 
 - **Everybody else's run.** Only Niko has the new one, made from motion capture in v3.16.1. The others still turn their shoulders the same way as their hips.
   Fixing it means drawing all their pictures again.
-- **v3.16 costs about 1% more work a frame** than v3.15.1 (late frames in 18 test drives: normal 16 -> 27, five-star 265 -> 436 of 12,060). To be won back.
+- **v3.16 costs about 1% more work a frame** than v3.15.1 (late frames in 18 test drives: normal 16 -> 27, five-star 265 -> 436 of 12,060; v3.16.1 is level with v3.16). To be won back.
 - **The last late frames in five-star chases:** a big tree right in front of the camera, or a long fight with many police cars.
 
 ## Ideas, not decided
