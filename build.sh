@@ -98,6 +98,7 @@ python3 tools/make_story.py src/story_gen.h
 python3 tools/make_credits.py src/credits.h > /dev/null
 [ src/hudart.c -nt tools/make_hudart.py ] || python3 tools/make_hudart.py src/hudart.c src/hudart.h build/hudart_prev.png > /dev/null
 python3 tools/make_music.py table                       # build/music.bin and src/music_data.h from art/sound/music
+python3 tools/pack_art.py src/interiors.c src/club_art.c src/minigame_art.c src/logo.c
 for f in game world tables gba_main libc assets hud terrain logo portraits interiors outfits minigames minigame_art club_art textures hudart; do clang $CF $ROMOPT -mthumb -c src/$f.c -o build/$f.o; done
 [ -n "$NEWMAP" ] && clang $CF $ROMOPT -mthumb -c src/newmap.c -o build/newmap.o && clang -g --target=arm-none-eabi -mcpu=arm7tdmi -c src/newmap.s -o build/newmap_bin.o && clang -g --target=arm-none-eabi -mcpu=arm7tdmi -x assembler-with-cpp -include src/newmap_gen.h -c src/nmrun.s -o build/nmrun.o
 for f in render collide sound; do clang $CF -marm -c src/$f.c -o build/$f.o; done

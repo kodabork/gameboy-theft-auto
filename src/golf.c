@@ -20,8 +20,8 @@ static inline int gc_code(s32 x, s32 y)          /* surface at (x, y), 1/256 m *
 {
     u32 cx = (u32)(x >> 7), cy = (u32)(y >> 7);
     if (cx >= GC_W || cy >= GC_H) return C_OB;
-    u16 tile = gc_map[(cy >> 3) * GC_TW + (cx >> 3)];
-    u8 b = gc_tiles[tile][((cy & 7) << 3) | (cx & 7)];
+    const u32 tile = gc_quad[gc_map[(cy >> 5) * GC_BW + (cx >> 5)] * 16 + (cy >> 3 & 3) * 4 + (cx >> 3 & 3)];
+    u8 b = gc_bits[gc_tiles[tile * 8 + (cy >> 2 & 1) * 4 + (cx >> 1 & 3)] * 8 + (cy & 3) * 2 + (cx & 1)];
     /* The same lie is used for the map, shot camera, bounce and roll. */
     if ((b >> 4) && (b >> 4) != ghole + 1) return C_ROUGH;
     return b & 15;

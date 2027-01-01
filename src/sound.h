@@ -26,5 +26,6 @@ enum { SFX_TUNE = 1, SFX_PICKUP = 2, SFX_GLASS = 4, SFX_START = 8, SFX_PASS = 16
        SFX_FAIL = 32, SFX_YELP = 64, SFX_CASH = 128, SFX_RICOCHET = 256, SFX_MEOW = 512,
        SFX_PUMP = 1024, SFX_BOLT = 2048, SFX_SHELL = 4096, SFX_LAUNCH = 8192, SFX_DRY = 16384, SFX_SWAP = 32768, NSFX = 16 };
 void sound_init(void);
+int music_ahead(void), music_low(void);      /* unpack the next bit of music while there is time; is there little left? */
 void sound_vblank(void);    /* called from the VBlank interrupt */
 #endif

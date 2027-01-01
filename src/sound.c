@@ -20,8 +20,8 @@ volatile unsigned music_phase;
 #define FR 264
 typedef struct { u32 at; u16 frames; u8 vol, wait; } Fx;
 typedef struct { u32 at; u16 frames; } Loop;
-typedef struct { u32 at; u16 len, fire; } Eng;                     /* fire: firings a second at the recorded speed, x 16 */
-typedef struct { u8 n, e[5]; u16 lo, hi; } EngSet;                 /* firings a second at 900 and at 6500 rpm */
+typedef struct { u32 at; u16 len; u32 rec; } Eng;                  /* rec: 2^25 / (firings a second at the recorded speed x 16) */
+typedef struct { u8 n, e[5]; u16 lo, hi, from[4], inv[4]; } EngSet;      /* firings a second at 900 and at 6500 rpm; where loop k hands over to k + 1, and how fast */
 typedef struct { u32 at; s16 s1, s2; u16 frames, step; } Phrase;   /* step: 16.16 sixteenths a refresh */
 typedef struct { u32 at; u16 phrase, order, n; } Song;
 #include "fx_data.h"
@@ -35,7 +35,15 @@ extern const u8 fx_data[], mus_data[];
 #endif
 
 /* two buffers in a row: the sound DMA takes 16 samples at a time and 264 is 16 1/2 of those, so it runs through both and starts over every second refresh */
-static s8 buf[2][2 * FR] __attribute__((aligned(4)));   /* [effects, music]; IWRAM: the DMA reads every sample of it */
+static s8 buf[2 * FR] __attribute__((aligned(4)));                 /* effects */
+/* Music is unpacked ahead while the game waits for the screen (music_ahead, from idle_work in gba_main.c), so that a busy frame need
+   not do it: up to MUS_N - 1 refreshes, half a second. sound_vblank itself makes sure only of the next one. When the player turns
+   the dial or the volume, what lies ahead is thrown away. */
+#ifndef MUS_N
+#define MUS_N 32                                                   /* even, a power of two; 2 = nothing ahead (tests) */
+#endif
+EWRAM_BSS static s8 mbuf[MUS_N][FR] __attribute__((aligned(4))); EWRAM_BSS static u32 mphase[MUS_N];
+static volatile u32 mus_made, mus_play; static volatile u8 mus_busy;
 static u32 acc[FR / 2];
 static u8 cur, quiet_fx, quiet_mus;
 
@@ -43,13 +51,14 @@ static u8 cur, quiet_fx, quiet_mus;
 typedef struct { int s1, s2, err; const s16 *co; } MusState;  /* mix.s reads it in this order */
 #ifdef __arm__
 void snd_fill(u32 *o, u32 w), snd_layer(u32 *o, const u8 *src, u32 ph, u32 step, u32 vol), snd_voice(u32 *o, const u32 *src, u32 vol), snd_pack(u32 *out, const u32 *acc, const s8 *limit),
-    snd_first(u32 *o, const u8 *src, u32 ph, u32 step, u32 vol, u32 w), snd_pack_low(u32 *out, const u32 *acc);
+    snd_first(u32 *o, const u8 *src, u32 ph, u32 step, u32 vol, u32 w);
 const u8 *mus_frame(const u8 *src, s8 *out, MusState *m);
 #else
 static void snd_fill(u32 *o, u32 w) { for (int i = 0; i < FR / 2; i++) o[i] = w; }
 static void snd_layer(u32 *o, const u8 *src, u32 ph, u32 step, u32 vol)
 {
-    for (int i = 0; i < FR / 2; i++) { u32 w = src[ph >> 16]; ph += step; w |= (u32)src[ph >> 16] << 16; ph += step; *o++ += (w * vol) >> 8 & 0x00FF00FF; }
+    u32 a = src[ph >> 16] * vol >> 8;                              /* every second sample from the loop, the others half way between */
+    for (int i = 0; i < FR / 2; i++) { ph += step; const u32 b = src[ph >> 16] * vol >> 8; *o++ += a + ((a + b) >> 1 << 16); a = b; }
 }
 static void snd_voice(u32 *o, const u32 *src, u32 vol)
 {
@@ -60,7 +69,6 @@ static void snd_pack(u32 *out, const u32 *a, const s8 *limit)
     s8 *o = (s8 *)out; for (int i = 0; i < FR / 2; i++) { *o++ = limit[a[i] & 0xffff]; *o++ = limit[a[i] >> 16]; }
 }
 static void snd_first(u32 *o, const u8 *src, u32 ph, u32 step, u32 vol, u32 w) { snd_fill(o, w); snd_layer(o, src, ph, step, vol); }
-static void snd_pack_low(u32 *out, const u32 *a) { s8 *o = (s8 *)out; for (int i = 0; i < FR / 2; i++) { *o++ = (s8)a[i]; *o++ = (s8)(a[i] >> 16); } }
 static const u8 *mus_frame(const u8 *src, s8 *out, MusState *m)
 {
     const u8 *head = src + 3; int map = src[0] | src[1] << 8 | src[2] << 16, s1 = m->s1, s2 = m->s2; src += 14;
@@ -84,24 +92,29 @@ static const u8 *mus_frame(const u8 *src, s8 *out, MusState *m)
 _Static_assert(sizeof songs / sizeof songs[0] == NSONGS, "ten stations, four tracks and the jingle");
 EWRAM_BSS static MusState mus; EWRAM_BSS static const u8 *mus_src;
 EWRAM_BSS static s8 mus_song, mus_vol;                             /* song + 1, 0 = none; loudness 0..16 on its way in or out */
-EWRAM_BSS static u16 mus_left, mus_step; EWRAM_BSS static u8 mus_at[NSONGS];     /* the radio goes on where it was */
+EWRAM_BSS static u16 mus_left, mus_step; EWRAM_BSS static u32 mus_ph; EWRAM_BSS static u8 mus_at[NSONGS];     /* the radio goes on where it was */
 EWRAM_BSS static s8 mus_old[FR] __attribute__((aligned(4)));
 
 static ROM_FN void mus_phrase(void)
 {
     const Song *s = &songs[mus_song - 1]; const Phrase *p = &phrases[s->phrase + song_order[s->order + mus_at[mus_song - 1]]];
-    mus.s1 = p->s1; mus.s2 = p->s2; mus_src = mus_data + p->at; mus_left = p->frames; mus_step = p->step; music_phase = 0;
+    mus.s1 = p->s1; mus.s2 = p->s2; mus_src = mus_data + p->at; mus_left = p->frames; mus_step = p->step; mus_ph = 0;
 }
 static ROM_FN void quieter(s8 *out, int vol)                       /* on the way in or out, or turned down in the options: vol / 256 */
 {
     u32 *o = (u32 *)out; const u32 M = 0x00FF00FFu, off = (u32)(128 - (vol >> 1)) * 0x10001u;
     for (int i = FR / 4; i; i--) { const u32 w = *o ^ 0x80808080u; *o++ = ((((w & M) * vol >> 8 & M) + off) | ((((w >> 8 & M) * vol >> 8 & M) + off) << 8)) ^ 0x80808080u; }
 }
+static ROM_FN int music_want(void)
+{
+    const int want = g_snd.jingle ? NSONGS : g_snd.track ? NSTATIONS + g_snd.track : g_snd.radio_on ? g_snd.station + 1 : 0;
+    return !g_snd.music_vol || want > NSONGS ? 0 : want;
+}
+EWRAM_BSS static s16 mus_ask;                                      /* what the last piece was made for */
 static ROM_FN void music_tick(s8 *out)
 {
-    static const u8 level[5] = { 0, 4, 7, 11, 16 };              /* of 16 */
-    int want = g_snd.jingle ? NSONGS : g_snd.track ? NSTATIONS + g_snd.track : g_snd.radio_on ? g_snd.station + 1 : 0;
-    if (!g_snd.music_vol || want > NSONGS) { want = 0; g_snd.jingle = 0; }
+    static const u8 level[5] = { 0, 4, 7, 11, 16 };                /* of 16 */
+    const int want = music_want(); mus_ask = (s16)(want | g_snd.music_vol << 8); if (!want) g_snd.jingle = 0;
     if (want != mus_song) {                                        /* the old song goes in a tenth of a second */
         if (mus_song && mus_vol > 0) mus_vol -= 3;
         else {
@@ -111,18 +124,18 @@ static ROM_FN void music_tick(s8 *out)
         if (mus_vol < 0) mus_vol = 0;
     } else if (mus_vol < 16) mus_vol++;
     if (!mus_song) {                                               /* silence: both halves cleared once */
-        if (quiet_mus < 2) { quiet_mus++; for (int i = 0; i < FR / 4; i++) ((u32 *)out)[i] = 0; }
+        if (quiet_mus < MUS_N) { quiet_mus++; for (int i = 0; i < FR / 4; i++) ((u32 *)out)[i] = 0; }
         return;
     }
     quiet_mus = 0;
     const int vol = level[g_snd.music_vol > 4 ? 4 : g_snd.music_vol] * mus_vol;
-    if (mus_left) { mus_src = mus_frame(mus_src, out, &mus); mus_left--; music_phase = (music_phase + mus_step) & 0x7ffff; if (vol < 256) quieter(out, vol); return; }
+    if (mus_left) { mus_src = mus_frame(mus_src, out, &mus); mus_left--; mus_ph = (mus_ph + mus_step) & 0x7ffff; if (vol < 256) quieter(out, vol); return; }
     /* the phrase is over: one more refresh of it, fading into the first one of the next */
     const Song *s = &songs[mus_song - 1];
-    if (mus_song == NSONGS) { g_snd.jingle = 0; mus_song = 0; for (int i = 0; i < FR / 4; i++) ((u32 *)out)[i] = 0; return; }
+    if (mus_song == NSONGS) { g_snd.jingle = 0; mus_song = 0; mus_ask = (s16)(music_want() | g_snd.music_vol << 8); for (int i = 0; i < FR / 4; i++) ((u32 *)out)[i] = 0; return; }
     mus_frame(mus_src, mus_old, &mus);
     if (++mus_at[mus_song - 1] >= s->n) mus_at[mus_song - 1] = 0;
-    mus_phrase(); mus_src = mus_frame(mus_src, out, &mus); mus_left--; music_phase = mus_step & 0x7ffff;
+    mus_phrase(); mus_src = mus_frame(mus_src, out, &mus); mus_left--; mus_ph = mus_step & 0x7ffff;
     for (int i = 0; i < FR; i += 2) {                              /* one refresh, fading over */
         const int a = mus_old[i] + ((out[i] - mus_old[i]) * i >> 8), b = mus_old[i + 1] + ((out[i + 1] - mus_old[i + 1]) * i >> 8);
         *(u16 *)(out + i) = (u16)((a & 255) | b << 8);
@@ -162,47 +175,50 @@ static ROM_FN void sfx_tick(void)                                  /* what the g
 }
 static ROM_FN int ease(int v, int to) { const int d = to - v; return v + (d > 24 ? 24 : d < -24 ? -24 : d); }
 /* The engine: a few recorded loops of one kind of car, each at its own revs. The nearest plays at the pitch asked for; half way to
-   the next one both do. Returns how many layers, their place, step and loudness in l[]. */
-typedef struct { const u8 *p; u32 ph, step; int vol; } Layer;
-static ROM_FN int engine_plan(Layer *l)
+   the next one both do. Planned every second refresh, without a division. The loops have nothing above 3.5 kHz in them, so the mixer
+   reads them at half the rate and draws a line between the samples. */
+typedef struct { const u8 *p; u32 step, end; int vol, k; } Layer;
+EWRAM_BSS static Layer el[2]; EWRAM_BSS static u8 nlay, eng_turn, eng_note; EWRAM_BSS static u16 note_rec;
+static ROM_FN void engine_plan(void)
 {
-    int v = g_snd.engine_vol; v = v < 0 ? 0 : v > 64 ? 64 : v; v = v * 5;
+    int v = g_snd.engine_vol; v = v < 0 ? 0 : v > 46 ? 46 : v; v = v * 11 >> 1;
     const EngSet *S = &eng_sets[g_snd.engine_set & 3]; const int note = g_snd.engine_note ? g_snd.engine_note : 16;
-    int rev = g_snd.engine_rpm * 16 / note; if (rev < 700) rev = 700; if (rev > 7200) rev = 7200;
+    if (note != eng_note) { eng_note = (u8)note; note_rec = (u16)(65536 / note); }
+    int rev = g_snd.engine_rpm * note_rec >> 12; if (rev < 700) rev = 700; if (rev > 7200) rev = 7200;
     if (eng_set != g_snd.engine_set) { eng_set = g_snd.engine_set; eng_rev = rev; }
-    if (rev < eng_rev - 25) v = v * 11 >> 4;                       /* off the gas for the gear change */
-    eng_rev = rev; eng_vol += (v - eng_vol) / 4 + (v > eng_vol) - (v < eng_vol);
-    if (eng_vol < 4) return 0;
-    const int ff = (S->lo * 16 + (S->hi - S->lo) * (rev - 900) / 350) * (16 + (note & 3) - 1) >> 4;      /* firings a second x 16; cars of one kind differ a little */
-    int n = 0;
+    if (rev < eng_rev - 50) v = v * 11 >> 4;                       /* off the gas for the gear change */
+    eng_rev = rev; eng_vol += (v - eng_vol) * 7 / 16 + (v > eng_vol) - (v < eng_vol); nlay = 0;
+    if (eng_vol < 4) return;
+    const int ff = (S->lo * 16 + ((S->hi - S->lo) * (rev - 900) * 187 >> 16)) * (15 + (note & 3)) >> 4;      /* firings a second x 16; cars of one kind differ a little */
+    int in = 64;                                                   /* how much of loop k there is, seen from below */
     for (int k = 0; k < S->n; k++) {
-        const Eng *e = &engs[S->e[k]]; const u32 step = (u32)ff * 65536 / e->fire * 2; int w = 64;
-        const u32 end = (u32)e->len << 16;
-        /* the change-over lies at the middle (on a log scale) between two loops, and is 16% of the pitch wide */
-        if (k) { const int f0 = engs[S->e[k - 1]].fire, r = ff * 64 / e->fire * ff / f0; w = (r - 54) * 64 / 21; }
-        if (k + 1 < S->n) { const int f1 = engs[S->e[k + 1]].fire, r = ff * 64 / e->fire * ff / f1, w1 = 64 - (r - 54) * 64 / 21; if (w1 < w) w = w1; }
-        if (w > 64) w = 64;
-        if (w > 0 && n < 2) { l[n].p = fx_data + e->at; l[n].ph = eng_pos[k]; l[n].step = step; l[n].vol = eng_vol * w >> 6 & ~1; n++; }
-        if (w > 0) { eng_pos[k] += step * FR; while (eng_pos[k] >= end) eng_pos[k] -= end; }
+        int w = in; in = 0;
+        if (k + 1 < S->n) { in = (ff - S->from[k]) * S->inv[k] >> 8; in = in < 0 ? 0 : in > 64 ? 64 : in; if (64 - in < w) w = 64 - in; }
+        if (w > 0 && nlay < 2) { const Eng *e = &engs[S->e[k]]; Layer *l = &el[nlay++]; l->p = fx_data + e->at; l->step = ff * e->rec >> 8; l->end = (u32)e->len << 16; l->vol = eng_vol * w >> 6 & ~1; l->k = k; }
+        if (!in) break;
     }
-    return n;
 }
 static ROM_FN void mix(s8 *out)
 {
     static const u8 rain[4] = { 0, 16, 26, 38 };
-    Layer l[2]; const int nl = engine_plan(l); int lp = 0, on = nl, loud = 0;
+    if ((eng_turn ^= 1)) engine_plan();
+    const int nl = nlay; int lp = 0, on = nl;
     const int want[NLOOP] = { g_snd.skid > 48 ? 100 : g_snd.skid * 2, g_snd.horn ? 110 : 0, g_snd.siren * 2, g_snd.nitro ? 90 : 0, rain[g_snd.rain & 3] };
     u32 bias = 1024;
-    for (int k = 0; k < nl; k++) { bias -= l[k].vol >> 1; loud += l[k].vol; }
-    for (int k = 0; k < NLOOP; k++) { loop_vol[k] = (u8)ease(loop_vol[k], want[k] < 0 ? 0 : want[k] & ~1); lp |= loop_vol[k]; loud += loop_vol[k]; bias -= loop_vol[k] >> 1; }
-    for (int k = 0; k < NV; k++) if (vc[k].left) { on++; if (!vc[k].wait) { bias -= vc[k].vol >> 1; loud += vc[k].vol; } }
+    for (int k = 0; k < nl; k++) bias -= el[k].vol >> 1;
+    for (int k = 0; k < NLOOP; k++) { loop_vol[k] = (u8)ease(loop_vol[k], want[k] < 0 ? 0 : want[k] & ~1); lp |= loop_vol[k]; bias -= loop_vol[k] >> 1; }
+    for (int k = 0; k < NV; k++) if (vc[k].left) { on++; if (!vc[k].wait) bias -= vc[k].vol >> 1; }
     if (!(on | lp)) {
         if (quiet_fx < 2) { quiet_fx++; for (int i = 0; i < FR / 4; i++) ((u32 *)out)[i] = 0; }
         return;
     }
     quiet_fx = 0;
-    if (nl) snd_first(acc, l[0].p, l[0].ph, l[0].step, (u32)l[0].vol, bias * 0x10001u); else snd_fill(acc, bias * 0x10001u);
-    for (int k = 1; k < nl; k++) snd_layer(acc, l[k].p, l[k].ph, l[k].step, (u32)l[k].vol);
+    if (!nl) snd_fill(acc, bias * 0x10001u);
+    for (int k = 0; k < nl; k++) {
+        const Layer *l = &el[k]; u32 *ph = &eng_pos[l->k]; while (*ph >= l->end) *ph -= l->end;
+        if (k) snd_layer(acc, l->p, *ph, l->step, (u32)l->vol); else snd_first(acc, l->p, *ph, l->step, (u32)l->vol, bias * 0x10001u);
+        *ph += l->step * (FR / 2);
+    }
     for (int k = 0; k < NLOOP; k++) if (loop_vol[k]) {
         snd_voice(acc, (const u32 *)(fx_data + loops[k].at + loop_at[k] * FR), loop_vol[k]);
         if (++loop_at[k] >= loops[k].frames) loop_at[k] = 0;
@@ -212,10 +228,18 @@ static ROM_FN void mix(s8 *out)
         if (v->wait) { v->wait--; continue; }
         snd_voice(acc, (const u32 *)v->p, v->vol); v->p += FR; v->left--;
     }
-    if (loud < 256) snd_pack_low((u32 *)out, acc); else snd_pack((u32 *)out, acc, mix_limit);
+    snd_pack((u32 *)out, acc, mix_limit);
 }
 
+static ROM_FN void music_make(void) { const u32 k = mus_made % MUS_N; music_tick(mbuf[k]); mphase[k] = mus_ph; mus_made++; }
 #ifdef __arm__
+ROM_FN int music_ahead(void)                                       /* from the main loop: 1 = it did some work */
+{
+    if (mus_made - mus_play >= MUS_N - 1) return 0;                /* - 1: the interrupt may come between the two reads */
+    mus_busy = 1; music_make(); mus_busy = 0;
+    return 1;
+}
+ROM_FN int music_low(void) { return mus_made - mus_play < MUS_N / 2; }
 __attribute__((section(".romcode"))) void sound_init(void)
 {
     REG16(0x04000084) = 0x0080;                                    /* sound on */
@@ -223,9 +247,9 @@ __attribute__((section(".romcode"))) void sound_init(void)
     REG16(0x04000082) = 0xB30C;                                    /* A and B at full loudness, both ears, timer 0, queues emptied */
     REG16(0x04000088) = (u16)((REG16(0x04000088) & 0x3FFF) | 0x4000);
     REG32(0x040000C0) = 0x040000A0; REG32(0x040000CC) = 0x040000A4;      /* DMA 1 -> FIFO A, DMA 2 -> FIFO B */
-    g_snd.radio_on = 1; g_snd.music_vol = 4; g_snd.sfx_vol = 2; cur = 1;
+    g_snd.radio_on = 1; g_snd.music_vol = 4; g_snd.sfx_vol = 2; cur = 1; mus_play = (u32)-1; mus_made = 2;       /* two silent ones first */
     for (int i = 0; i < NSTATIONS; i++) mus_at[i] = (u8)((i * 7 + 2) % songs[i].n);      /* you never tune in at the very start */
-    REG32(0x040000BC) = (u32)buf[0]; REG16(0x040000C6) = 0xB640; REG32(0x040000C8) = (u32)buf[1]; REG16(0x040000D2) = 0xB640;
+    REG32(0x040000BC) = (u32)buf; REG16(0x040000C6) = 0xB640; REG32(0x040000C8) = (u32)mbuf; REG16(0x040000D2) = 0xB640;
     REG16(0x04000100) = (u16)(65536 - 1064);
     /* The queues ask for 16 samples every 17024 cycles, 16 1/2 times a refresh. Started here, they ask about 4000 cycles after every second
        VBlank and 4000 before the others: never while sound_vblank starts the DMA over, and always past the half it writes next. */
@@ -235,18 +259,20 @@ __attribute__((section(".romcode"))) void sound_init(void)
 }
 ROM_FN void sound_vblank(void)                                     /* from the VBlank interrupt */
 {
-    cur ^= 1;
+    cur ^= 1; mus_play++;
     if (!cur) {                                                    /* both halves played: start over */
-        REG16(0x040000C6) = 0; REG32(0x040000BC) = (u32)buf[0]; REG16(0x040000C6) = 0xB640;
-        REG16(0x040000D2) = 0; REG32(0x040000C8) = (u32)buf[1]; REG16(0x040000D2) = 0xB640;
+        REG16(0x040000C6) = 0; REG32(0x040000BC) = (u32)buf; REG16(0x040000C6) = 0xB640;
+        REG16(0x040000D2) = 0; REG32(0x040000C8) = (u32)mbuf[mus_play % MUS_N]; REG16(0x040000D2) = 0xB640;
     }
 #ifdef NO_SOUND                                                    /* test builds only: what does all the sound cost? */
     return;
 #endif
     REG16(0x04000082) = g_snd.sfx_vol == 0 ? 0x3008 : g_snd.sfx_vol == 1 ? 0x3308 : 0x330C;
     sfx_tick();
-    mix(buf[0] + (cur ^ 1) * FR);                                  /* the half that plays next */
-    music_tick(buf[1] + (cur ^ 1) * FR);
+    mix(buf + (cur ^ 1) * FR);                                     /* the half that plays next */
+    music_phase = mphase[mus_play % MUS_N];
+    if (!mus_busy && mus_ask != (s16)(music_want() | g_snd.music_vol << 8) && mus_made - mus_play > 2) mus_made = mus_play + 2;
+    if (mus_made - mus_play < 2 && !mus_busy) music_make();        /* busy: interrupted in the middle of that very one; it will be ready in time */
 }
 #endif
 #else

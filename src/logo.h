@@ -1,6 +1,6 @@
 #ifndef LOGO_H
 #define LOGO_H
-typedef struct { u16 w, h; const u8 *px; } Img;
+typedef struct { u16 w, h; const u8 *px; u8 kind; } Img;      /* kind: 0 plain, 1 and 2 packed (tools/pack_art.py) */
 extern const Img img_logo;
 extern const Img img_new;
 extern const Img img_new_s;

@@ -28,29 +28,41 @@ snd_fill:
     pop     {r4-r10, lr}
     bx      lr
 
-@ void snd_layer(u32 *o, const u8 *src, u32 ph, u32 step, u32 vol)   nearest sample, 16.16; src + 128
+    .macro  LAYER2 a, b                     @ r5 the sample before (scaled), r6 r7 free
+    add     r2, r2, r3
+    ldrb    r7, [r1, r2, lsr #16]
+    add     \a, \a, r5
+    mul     r6, r7, r4
+    mov     r6, r6, lsr #8
+    add     r5, r5, r6
+    mov     r5, r5, lsr #1
+    add     \a, \a, r5, lsl #16
+    add     r2, r2, r3
+    ldrb    r7, [r1, r2, lsr #16]
+    add     \b, \b, r6
+    mul     r5, r7, r4
+    mov     r5, r5, lsr #8
+    add     r6, r6, r5
+    mov     r6, r6, lsr #1
+    add     \b, \b, r6, lsl #16
+    .endm
+@ void snd_layer(u32 *o, const u8 *src, u32 ph, u32 step, u32 vol)   every second sample from src (+ 128; 16.16), the others half way between
     .global snd_layer
     .type snd_layer, %function
 snd_layer:
-    push    {r4-r9, lr}
-    ldr     r4, [sp, #28]
-    ldr     r5, =0x00FF00FF
-    mov     lr, #66
-1:  .rept 2
-    ldrb    r7, [r1, r2, lsr #16]
-    add     r2, r2, r3
-    ldrb    r8, [r1, r2, lsr #16]
-    add     r2, r2, r3
-    orr     r7, r7, r8, lsl #16
-    mul     r8, r7, r4
-    ldr     r9, [r0]
-    and     r7, r5, r8, lsr #8
-    add     r9, r9, r7
-    str     r9, [r0], #4
-    .endr
+    push    {r4-r10, lr}
+    ldr     r4, [sp, #32]
+    ldrb    r5, [r1, r2, lsr #16]
+    mul     r6, r5, r4
+    mov     r5, r6, lsr #8
+    mov     lr, #33
+1:  ldmia   r0, {r8, r9, r10, r12}
+    LAYER2  r8, r9
+    LAYER2  r10, r12
+    stmia   r0!, {r8, r9, r10, r12}
     subs    lr, lr, #1
     bne     1b
-    pop     {r4-r9, lr}
+    pop     {r4-r10, lr}
     bx      lr
 
 @ void snd_voice(u32 *o, const u32 *src, u32 vol)    264 samples + 128 in the order 0 2 1 3
@@ -85,95 +97,73 @@ snd_voice:
     bx      lr
     .pool
 
-@ void snd_pack(u32 *out, const u32 *acc, const s8 *limit)
+@ void snd_pack(u32 *out, const u32 *acc, const s8 *limit)    eight samples at a time; the table only where one of them is over half loud
     .global snd_pack
     .type snd_pack, %function
 snd_pack:
-    push    {r4-r8, lr}
-    mov     lr, #66
-1:  ldmia   r1!, {r3, r4}
-    ldrb    r6, [r2, r3, lsr #16]
-    mov     r3, r3, lsl #16
-    ldrb    r5, [r2, r3, lsr #16]
-    ldrb    r8, [r2, r4, lsr #16]
-    mov     r4, r4, lsl #16
-    ldrb    r7, [r2, r4, lsr #16]
-    orr     r5, r5, r6, lsl #8
-    orr     r5, r5, r7, lsl #16
-    orr     r5, r5, r8, lsl #24
-    str     r5, [r0], #4
+    push    {r4-r11, lr}
+    ldr     r9, =0x03C003C0                 @ 1024 - 64
+    ldr     r10, =0xFF80FF80
+    ldr     r11, =0x00FF00FF
+    mov     lr, #33
+1:  ldmia   r1!, {r3, r4, r5, r6}
+    sub     r7, r3, r9
+    sub     r8, r4, r9
+    orr     r7, r7, r8
+    sub     r8, r5, r9
+    orr     r7, r7, r8
+    sub     r8, r6, r9
+    orr     r7, r7, r8
+    tst     r7, r10
+    bne     3f
+    .irp    d, r3, r4, r5, r6
+    and     \d, \d, r11                     @ s0 . s1 .
+    orr     \d, \d, \d, lsr #8              @ s0 s1 s1 .
+    mov     \d, \d, lsl #16
+    .endr
+    orr     r3, r4, r3, lsr #16
+    orr     r4, r6, r5, lsr #16
+2:  stmia   r0!, {r3, r4}
     subs    lr, lr, #1
     bne     1b
-    pop     {r4-r8, lr}
+    pop     {r4-r11, lr}
     bx      lr
+3:  .irp    d, r3, r4, r5, r6
+    ldrb    r8, [r2, \d, lsr #16]
+    mov     \d, \d, lsl #16
+    ldrb    r7, [r2, \d, lsr #16]
+    orr     \d, r7, r8, lsl #8
+    .endr
+    orr     r3, r3, r4, lsl #16
+    orr     r4, r5, r6, lsl #16
+    b       2b
 
 @ void snd_first(u32 *o, const u8 *src, u32 ph, u32 step, u32 vol, u32 w)    snd_fill and snd_layer in one
     .global snd_first
     .type snd_first, %function
 snd_first:
-    push    {r4-r10, lr}
-    add     r4, sp, #32
-    ldmia   r4, {r4, r10}
-    ldr     r5, =0x00FF00FF
+    push    {r4-r11, lr}
+    add     r4, sp, #36
+    ldmia   r4, {r4, r11}
+    ldrb    r5, [r1, r2, lsr #16]
+    mul     r6, r5, r4
+    mov     r5, r6, lsr #8
     mov     lr, #33
-1:  .irp    d, r6, r9
-    ldrb    \d, [r1, r2, lsr #16]
-    add     r2, r2, r3
-    ldrb    r8, [r1, r2, lsr #16]
-    add     r2, r2, r3
-    orr     \d, \d, r8, lsl #16
-    mul     r8, \d, r4
-    and     \d, r5, r8, lsr #8
-    add     \d, \d, r10
-    .endr
-    stmia   r0!, {r6, r9}
-    .irp    d, r6, r9
-    ldrb    \d, [r1, r2, lsr #16]
-    add     r2, r2, r3
-    ldrb    r8, [r1, r2, lsr #16]
-    add     r2, r2, r3
-    orr     \d, \d, r8, lsl #16
-    mul     r8, \d, r4
-    and     \d, r5, r8, lsr #8
-    add     \d, \d, r10
-    .endr
-    stmia   r0!, {r6, r9}
+1:  mov     r8, r11
+    mov     r9, r11
+    mov     r10, r11
+    mov     r12, r11
+    LAYER2  r8, r9
+    LAYER2  r10, r12
+    stmia   r0!, {r8, r9, r10, r12}
     subs    lr, lr, #1
     bne     1b
-    pop     {r4-r10, lr}
-    bx      lr
-
-@ void snd_pack_low(u32 *out, const u32 *acc)    nothing that could be too loud: the low byte is the sample
-    .global snd_pack_low
-    .type snd_pack_low, %function
-snd_pack_low:
-    push    {r4-r8, lr}
-    ldr     lr, =0x00FF00FF
-    mov     r2, #33
-1:  ldmia   r1!, {r3, r4, r5, r6}
-    and     r3, r3, lr              @ s0 . s1 .
-    and     r4, r4, lr              @ s2 . s3 .
-    orr     r3, r3, r3, lsr #8      @ s0 s1 s1 .
-    orr     r4, r4, r4, lsr #8
-    mov     r3, r3, lsl #16
-    mov     r4, r4, lsl #16
-    orr     r3, r4, r3, lsr #16
-    and     r5, r5, lr
-    and     r6, r6, lr
-    orr     r5, r5, r5, lsr #8
-    orr     r6, r6, r6, lsr #8
-    mov     r5, r5, lsl #16
-    mov     r6, r6, lsl #16
-    orr     r4, r6, r5, lsr #16
-    stmia   r0!, {r3, r4}
-    subs    r2, r2, #1
-    bne     1b
-    pop     {r4-r8, lr}
+    pop     {r4-r11, lr}
     bx      lr
     .pool
 
 @ const u8 *mus_frame(const u8 *src, s8 *out, MusState *m)    one frame of packed music (tools/mus_pack.c): 264 samples
-@ r0 src  r1 out  r2 groups left  r3 pairs left  r4 r5 the last two samples  r6 c1  r7 c2  r8 bits  r9 shift  r10 rounding carried on
+@ r0 src  r1 out  r2 half groups left  r3 four samples  r4 r5 the last two samples  r6 c1  r7 c2  r8 bits  r9 shift  r10 rounding carried on
     .global mus_frame
     .type mus_frame, %function
 mus_frame:
@@ -205,14 +195,14 @@ mus_frame:
     add     r14, r11, r12, lsl #2
     ldrsh   r6, [r14]
     ldrsh   r7, [r14, #2]
-    mov     r2, #3
+    mov     r2, #6
     add     pc, pc, r3, lsl #2
     nop
     b       .Lbits1
     b       .Lbits2
     b       .Lbits3
     b       .Lbits4
-    .macro SAMPLE n, a, b                   @ \a the last sample, \b the one before it and then the new one
+    .macro SAMPLE n, a, b, at               @ \a the last sample, \b the one before it and then the new one; byte \at of the word in r3
     .if \n < 4
     mov     r14, r8, asr #(31 - \n)         @ 2q + the next bit
     orr     r14, r14, #1
@@ -225,8 +215,16 @@ mus_frame:
     mov     r14, r14, lsl r9
     add     \b, r14, r12, asr #6
     add     r12, \b, r10
-    mov     r14, r12, asr #8
-    strb    r14, [r1], #1
+    and     r14, r12, #0xFF00
+    .if \at == 0
+    mov     r3, r14, lsr #8
+    .elseif \at == 1
+    orr     r3, r3, r14
+    .elseif \at == 2
+    orr     r3, r3, r14, lsl #8
+    .else
+    orr     r3, r3, r14, lsl #16
+    .endif
     and     r10, r12, #255
     .endm
     .macro GROUPS n
@@ -245,13 +243,16 @@ mus_frame:
     ldrb    r12, [r0], #1
     orr     r8, r8, r12
     .endif
-    mov     r3, #4
-.Lpair\n:
-    SAMPLE  \n, r4, r5
-    SAMPLE  \n, r5, r4
-    subs    r3, r3, #1
-    bne     .Lpair\n
-    subs    r2, r2, #1
+.Lfour\n:
+    SAMPLE  \n, r4, r5, 0
+    SAMPLE  \n, r5, r4, 1
+    SAMPLE  \n, r4, r5, 2
+    SAMPLE  \n, r5, r4, 3
+    str     r3, [r1], #4
+    sub     r2, r2, #1
+    tst     r2, #1                          
+    bne     .Lfour\n
+    cmp     r2, #0
     bne     .Lbits\n
     b       .Lnext
     .endm

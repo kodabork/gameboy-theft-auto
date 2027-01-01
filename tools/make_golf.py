@@ -263,14 +263,13 @@ def emit(path):
          '#define GC_PX_M 2           /* raster cells per metre */',
          '#define GC_W %d' % W, '#define GC_H %d' % H, '#define GC_TW %d' % TW, '#define GC_TH %d' % TH,
          '#define GC_NTILES %d' % len(tiles), '#define GC_NHOLES %d' % len(holes), '#define GC_NTREES %d' % len(tr)]
-    L.append('static const u8 gc_tiles[GC_NTILES][64] = {')
-    for t in tiles:
-        b = t.ravel()
-        L.append('{' + ','.join(map(str, b)) + '},')
-    L.append('};')
-    L.append('static const u16 gc_map[GC_TH * GC_TW] = {')
-    for k in range(0, len(tmap), 32): L.append(','.join(map(str, tmap[k:k + 32])) + ',')
-    L.append('};')
+    # v3.15: what repeats is kept once. Tiles are made of bits 2 wide and 4 high, the map of blocks of 4 x 4 tiles.
+    bits = np.array(tiles, np.uint8).reshape(-1, 2, 4, 4, 2).transpose(0, 1, 3, 2, 4).reshape(-1, 8); bu, bi = np.unique(bits, axis=0, return_inverse=True)
+    m = np.pad(np.array(tmap[:TH * TW]).reshape(TH, TW), ((0, -TH % 4), (0, -TW % 4)), mode='edge'); BW = m.shape[1] // 4
+    m = m.reshape(-1, 4, BW, 4).transpose(0, 2, 1, 3).reshape(-1, 16); mu, mi = np.unique(m, axis=0, return_inverse=True)
+    L.append('#define GC_BW %d' % BW)
+    def put(kind, name, v): L.append('static const %s %s[%d] = {' % (kind, name, len(v))); L.extend(','.join(map(str, v[k:k + 40])) + ',' for k in range(0, len(v), 40)); L.append('};')
+    put('u8', 'gc_bits', bu.ravel().tolist()); put('u16', 'gc_tiles', bi.ravel().tolist()); put('u16', 'gc_quad', mu.ravel().tolist()); put('u16', 'gc_map', mi.ravel().tolist())
     L.append('/* par, tee, aim point (the first bend), green centre, pin (1/8 m); green radius (1/8 m); slope x, y (mm/m); crown; yards */')
     L.append('typedef struct { u8 par; u16 tx, ty, ax, ay, gx, gy, px, py, gr; s8 sx, sy; u8 crown; u16 yards; } GolfHole;')
     L.append('static const GolfHole gc_holes[GC_NHOLES] = {')

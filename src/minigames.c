@@ -697,8 +697,10 @@ static void pool_draw(void)
 
 /* =================================================================== shared */
 EWRAM_BSS static int input_lock;   /* A/B ignored until released: the press that picked the game must not play it */
+void hud_big_drop(void);
 void mini_start(int kind)
 {
+    hud_big_drop();
     input_lock = 1;
     game_kind = kind; result = 0; phase_t = 0; banner = 0; banner_t = 0; mini_pal_n = 0;
     if (kind == MINI_BOWL) bowl_start(); else if (kind == MINI_GOLF) golf_start(); else pool_start();

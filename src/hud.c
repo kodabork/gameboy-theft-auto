@@ -177,8 +177,38 @@ static char *fmt_int(char *p, int v)
     return p;
 }
 
+extern u16 ol_buf[];                            /* render.c: a whole-screen buffer, free on the 2D screens */
+static const Img *big_held;                     /* the packed whole-screen picture that lies unpacked in ol_buf */
+void hud_big_drop(void) { big_held = 0; }
+static void unpack_big(const Img *im)           /* tools/pack_art.py, form 1: pairs of pixels */
+{
+    const u16 *s = (const u16 *)im->px; u16 *o = ol_buf, *const end = o + 120 * im->h;
+    while (o < end) {
+        int n = *s++;
+        if (n < 0x8000) { do *o++ = *s++; while (--n); }
+        else { const u16 *b = o - *s++; n &= 0x7fff; for (; n >= 4; n -= 4, b += 4, o += 4) { o[0] = b[0]; o[1] = b[1]; o[2] = b[2]; o[3] = b[3]; } for (; n; n--) *o++ = *b++; }
+    }
+}
+static const u8 *unpack_row(const u8 *s, u8 *row, int w, int *from, int *to)      /* form 2: one row; the pixels from..to-1 hold all there is to see */
+{
+    int x = 0, a = w, b = 0;
+    while (x < w) {
+        int n = *s++;
+        if (n >= 0x80 && n < 0xC0) { for (n -= 0x7f; n; n--) row[x++] = 0; continue; }
+        if (x < a) a = x;
+        if (n < 0x80) { for (n++; n; n--) row[x++] = *s++; } else { const int c = *s++; for (n -= 0xBD; n; n--) row[x++] = (u8)c; }
+        b = x;
+    }
+    *from = a; *to = b; return s;
+}
 static void blit_img(const Img *im, int x0, int y0)     /* palette-index image, 0 = transparent */
 {
+    Img plain;
+    if (im->kind == 1) {
+        if (FBH == ol_buf) { big_held = 0; unpack_big(im); return; }       /* a room: the rest of the shop goes on top of it there */
+        if (big_held != im) { unpack_big(im); big_held = im; }
+        plain = *im; plain.px = (const u8 *)ol_buf; im = &plain;
+    }
     if (x0 == 0 && y0 == 0 && im->w == 240 && im->h >= 98 && !((u32)im->px & 3)) {   /* opaque and the full width (a room above its menu, or a whole screen): one block copy */
 #ifdef HOST
         for (int i = 0; i < 120 * im->h; i++) FBH[i] = (u16)(im->px[2 * i] | (im->px[2 * i + 1] << 8));
@@ -190,9 +220,17 @@ static void blit_img(const Img *im, int x0, int y0)     /* palette-index image, 
     }
     int xs = x0 < 0 ? 0 : x0, xe = x0 + im->w > 240 ? 240 : x0 + im->w;
     if (xs >= xe) return;
+    const u8 *pk = im->px; u8 line[240];
+    const int xs0 = xs, xe0 = xe;
     for (int y = 0; y < im->h; y++) {
-        int sy = y0 + y; if (sy < 0 || sy >= 160) continue;
-        const u8 *src = im->px + y * im->w - x0;     /* indexed by screen x */
+        int sy = y0 + y;
+        if (im->kind) {
+            int a, b; if (sy >= 160) return;
+            pk = unpack_row(pk, line, im->w, &a, &b);
+            xs = a + x0 > xs0 ? a + x0 : xs0; xe = b + x0 < xe0 ? b + x0 : xe0; if (xs >= xe) continue;
+        }
+        if (sy < 0 || sy >= 160) continue;
+        const u8 *src = im->kind ? line - x0 : im->px + y * im->w - x0;     /* indexed by screen x */
         u16 *row = FBH + sy * 120;
         int sx = xs;
         if (sx & 1) { int v = src[sx]; if (v) { volatile u16 *q = row + (sx >> 1); *q = (u16)((*q & 0x00FF) | (v << 8)); } sx++; }
@@ -250,7 +288,6 @@ static void head(int x, int y, const char *s, int col)      /* x, y: the corner 
     }
 }
 static void head_center(int y, const char *s, int col) { head(120 - head_width(s) / 2, y, s, col); }
-extern u16 ol_buf[];                            /* render.c: a whole-screen buffer, free on the 2D screens */
 #define GARAGE_KEY 0x7f000000
 static int shop_key = -1;                       /* what ol_buf holds for the shop screen (-1: nothing) */
 static void copy_screen(const u16 *src, u16 *dst)
@@ -816,6 +853,7 @@ void hud_draw(u16 *fb)
     FBH = fb;
     if (!g_hud.map) map_forget();                /* other screens draw over both pages */
     if (g_hud.garage_open ? shop_key != GARAGE_KEY : (!g_hud.shop || g_hud.club_booth || g_hud.mini)) shop_key = -1;   /* golf and the city reuse ol_buf */
+    if (!g_hud.mini && !(g_hud.shop && g_hud.club_booth)) big_held = 0;
     g_face = -1;
 #ifndef HOST
     g_ntxt = 0;

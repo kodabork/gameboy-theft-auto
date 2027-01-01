@@ -94,9 +94,10 @@ EWRAM_BSS static int rad_next;                /* first part of this round still 
 EWRAM_BSS static u32 rad_ln[2];               /* scanlines a part took: parts 0..6, part 7 */
 static int idle_work(void)
 {
-    if (!fb_city) return 0;
+    if (!fb_city) return 0;                   /* the 2D screens have time enough */
     if (vbl_n - flip_vbl + 1 >= flip_min) { int v = REG_VCOUNT; if (v < 160 && v > 148) return 0; }   /* the flip is near */
-    if (rad_next >= 7) return car_unpack(400) || fine_ahead();     /* a close car's next view, a walker's next step */
+    if (music_low()) return music_ahead();
+    if (rad_next >= 7) return car_unpack(400) || fine_ahead() || music_ahead();     /* a close car's next view, a walker's next step */
     radar_build(radar_buf, rad_next++);
     return 1;
 }
