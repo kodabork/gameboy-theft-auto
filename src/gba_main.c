@@ -195,6 +195,11 @@ static void make_tiles(void)
         0x288ee882, 0x22222222, 0x02000020, 0
     };
     for (int y = 0; y < 8; y++) OBJ_TILES[152*8+y] = rear_view[y];
+    static const u32 cross[] = {                 /* the crosshair's upright and level strokes (v3.16) */
+        0, 0x00022200, 0x00021200, 0x00021200, 0x00021200, 0x00021200, 0x00022200, 0,
+        0, 0, 0x02222220, 0x02111120, 0x02222220, 0, 0, 0
+    };
+    for (int y = 0; y < 16; y++) OBJ_TILES[157*8+y] = cross[y];
     /* HUD text glyphs (tiles 592..), palette banks 2 white, 3 yellow, 4 red, 5 black */
     for (int g = 0; g < hud_nglyphs(); g++) { u32 t[8]; hud_glyph_tile(g, t); for (int y = 0; y < 8; y++) OBJ_TILES[(80 + g) * 8 + y] = t[y]; }
     static const u16 tcol[4] = { 0x7FFF, 0x03FF, 0x10DF, 0x0000 };

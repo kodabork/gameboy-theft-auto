@@ -110,12 +110,11 @@ def sals_pizza(t):
 def lucky_deli(t):
     box(t, 2, 16, 58, 19, C(26, 100, 52))                              # awning valance with the name painted on
     lightbox(t, 3, 1, 48, 12, C(250, 244, 222), C(30, 80, 44))
-    put(t, 'DELI', 'black', 9, 25, 6, C(26, 100, 52), maxw=40)
+    put(t, 'DELI', 'black', 11, 25, 6, C(26, 100, 52), maxw=40)
     blade(t, 51, 2, 'DELI', C(250, 222, 70), C(170, 30, 30))
 def bodega(t):
     lightbox(t, 2, 1, 58, 12, C(252, 214, 56), C(60, 40, 10))
-    put(t, 'BODEGA', 'black', 10, 23, 6, C(196, 22, 28), maxw=40)
-    box(t, 44, 3, 56, 10, C(196, 22, 28)); put(t, '24H', 'bold', 6, 50, 6, C(255, 255, 255), maxw=11)
+    put(t, 'BODEGA', 'black', 11, 30, 6, C(196, 22, 28), maxw=50)
     put(t, 'OPEN', 'bold', 6, 14, 26, C(255, 60, 60), glow=C(255, 40, 60))          # neon in the window
 def suds(t):
     lightbox(t, 4, 1, 56, 12, C(36, 110, 196), C(20, 50, 100))
@@ -124,7 +123,8 @@ def suds(t):
     for x, y, r in ((46, 5, 2.2), (51, 8, 1.4), (52, 3, 1.2)):
         ring = np.abs(np.hypot(xx - x, yy - y) - r) < 0.6; t[ring] = C(190, 236, 255)
 def rusty_nail(t):
-    put(t, 'RUSTY NAIL', 'black', 9, 30, 6, C(255, 150, 210), maxw=56)
+    lightbox(t, 4, 1, 56, 12, C(32, 25, 47), C(90, 60, 90))
+    put(t, 'TAVERN', 'black', 10, 30, 6, C(255, 150, 210), maxw=48)
     put(t, 'BAR', 'bold', 6, 49, 22, C(120, 230, 255), glow=C(40, 180, 255))
     for i in range(4): t[30 - i, 47 + i] = t[30 - i, 53 - i] = C(120, 230, 255)    # neon martini glass
     t[30:33, 50] = C(120, 230, 255)
@@ -156,36 +156,30 @@ def garage(t):
 SIGNS = {'pizza': sals_pizza, 'deli': lucky_deli, 'bodega': bodega, 'laundry': suds, 'bar': rusty_nail, 'diner': rosas_diner,
          'nails': nails, 'grocery': fresh_market, 'cafe': cafe_luna, 'hardware': bolt_hardware, 'lobby': lobby_number, 'garage': garage}
 
-SMALL_SIGNS = {
-    'deli': ('DELI', (245,240,207), (12,64,44)),
-    'pizza': ('PIZZA', (153,22,32), (255,218,118)),
-    'bodega': ('BODEGA', (251,207,73), (98,25,25)),
-    'laundry': ('SUDS', (19,61,123), (157,231,255)),
-    'bar': ('BAR', (32,25,47), (255,67,88)),
-    'diner': ('DINER', (246,228,180), (174,25,32)),
-    'nails': ('NAILS', (249,172,181), (81,28,60)),
-    'grocery': ('FRESH', (17,84,55), (246,237,190)),
-    'cafe': ('CAFE', (40,28,36), (255,213,125)),
-    'hardware': ('BOLT', (241,131,41), (40,24,21)),
+# v3.16 (owner: the signs "move/shift, and switch when up close and changing angles"): a distant shop used to have a sign of its own, with
+# another word (TOOLS / BOLT, MARKET / FRESH), another board and other colours. Every version is now made from the one drawing above
+# (make_photo_textures.py sign_level). This is where its board and its word are: word, box (10 texels/m), middle of the word.
+BOARDS = {
+    'pizza': ('PIZZA', (3, 1, 57, 12), (30, 6)), 'deli': ('DELI', (3, 1, 48, 12), (25, 6)), 'bodega': ('BODEGA', (2, 1, 58, 12), (30, 6)),
+    'laundry': ('SUDS', (4, 1, 56, 12), (23, 6)), 'bar': ('TAVERN', (4, 1, 56, 12), (30, 6)), 'diner': ('DINER', (1, 1, 59, 13), (30, 7)),
+    'nails': ('NAILS', (6, 2, 54, 12), (30, 7)), 'grocery': ('MARKET', (2, 1, 58, 12), (30, 6)), 'cafe': ('CAFE', (6, 1, 54, 12), (34, 6)),
+    'hardware': ('TOOLS', (2, 1, 58, 12), (30, 6)),
 }
-
-def small_sign(img, key):
-    if key not in SMALL_SIGNS: return
-    word, board, ink = SMALL_SIGNS[key]
-    start = (img.shape[1] - len(word)*4 + 1)//2
-    img[:7, 2:-2] = C(*board)
-    img[7, 2:-2] *= .55
-    if os.environ.get('SMALL_SIGN_TEXT', '1') == '1':      # 3x5 letters: readable since walls are drawn at full width (v2.28)
-        for i, ch in enumerate(word):
-            for y, bits in enumerate(SMALL_TYPE[ch]):
-                for x in range(3):
-                    if int(bits) & (4 >> x):
-                        img[1+y, start+i*4+x] = C(*ink)
-        return
-    # The look of v2.9-v2.34 (wall columns were 2 pixels wide and broke the letters): the word is a soft ink bar of its length:
-    # a lettered board at a distance instead of broken glyphs
-    b, k = C(*board), C(*ink)
-    x0, x1 = start, start + len(word)*4 - 1
-    img[2:5, x0:x1] = b + (k - b) * 0.75
-    img[1, x0+1:x1-1] = b + (k - b) * 0.35
-    img[5, x0+1:x1-1] = b + (k - b) * 0.35
+def word_cells(word):
+    """a word in the 3 x 5 letters: (5, 4 n - 1) of 0 and 1"""
+    m = np.zeros((5, len(word) * 4 - 1), bool)
+    for i, ch in enumerate(word):
+        for y, bits in enumerate(SMALL_TYPE[ch]):
+            for x in range(3): m[y, i * 4 + x] = bool(int(bits, 8) & (4 >> x))
+    return m
+def word_mask(key, shape):
+    """the texels of the name on the board, by drawing the sign with that one text alone"""
+    global put
+    keep = put; m = np.zeros(shape, np.float32)
+    def only(t, text, *a, **k):
+        if text == BOARDS[key][0] and a[0] == 'black':
+            b = m; f = S2(b); k = {n: v for n, v in k.items() if n == 'maxw'}; keep(f, text, *a[:4], C(255, 255, 255), **k)
+    try:
+        put = only; SIGNS[key](S2(np.zeros(shape, np.float32)))
+    finally: put = keep
+    return m.max(-1) > .5

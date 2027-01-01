@@ -1057,6 +1057,14 @@ void hud_draw(u16 *fb)
         city_pause();
         return;
     }
+#ifndef HOST
+    if (g_hud.cross) for (int i = 0; i < 4; i++) {   /* the crosshair: a + with an open middle, its strokes cross_gap from there */
+        static const s8 at[4][4] = { { -3, 0, -5, -1 }, { -3, 0, -2, 1 }, { -5, -1, -3, 0 }, { -2, 1, -3, 0 } };
+        TxtObj *o = &g_txt[g_ntxt++]; const s8 *k = at[i];
+        o->a01 = (u32)((g_hud.cross_y + k[2] + k[3] * g_hud.cross_gap) & 255) | (u32)((g_hud.cross_x + k[0] + k[1] * g_hud.cross_gap) & 511) << 16;
+        o->a2 = (u32)(512 + 157 + (i >> 1)) | (g_hud.cross == 1 ? 2u << 12 : 4u << 12);
+    }
+#endif
     if (g_hud.radio_t > 0 && g_hud.radio_name) {   /* radio station: centred, but clear of the clock and the weapon icon */
         int w = text_width(g_hud.radio_name, 1), x = 120 - w / 2;
         int lim = (g_hud.weapon >= 0 && g_hud.car_hp < 0) ? 237 - 7 * 5 - 4 - 32 - 4 : 196;

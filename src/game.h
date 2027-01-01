@@ -63,6 +63,7 @@ typedef struct {
     int garage_locked;                           /* only looking: not at a safehouse or workshop */
     int shop_fit;                                /* Niko stands in the room: 1 + his outfit (safehouse, clothes shop) */
     const char *stats_title;                     /* STATS or CONTROLS */
+    int cross, cross_x, cross_y, cross_gap;      /* the crosshair: 0 none, 1 white, 2 red; its middle on the screen, how wide it is open */
     int credits;                                 /* rolling credits: how far they have come (pixels + 1), 0 = none */
     const char *const *credit_l; int credit_n;
 } GameHud;

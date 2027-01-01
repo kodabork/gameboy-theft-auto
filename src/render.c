@@ -2550,7 +2550,7 @@ static void prepare_sprites(const Sprite *spr, int n)
     skey[0] = 0;   /* sentinel before the ascending keys */
     for (int i = 0; i < n; i++) {
         int x, z;
-        if (i == C->focus && C->focus_z) { x = 0; z = C->focus_z; }
+        if (i == C->focus && C->focus_z) { x = spr[i].across; z = C->focus_z; }
         else to_cam(spr[i].x, spr[i].y, &x, &z);
         if (z < M(2.0) || z > 4000) continue;
         /* the widest picture is 60 units to a side; allow 64 */

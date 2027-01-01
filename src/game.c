@@ -152,6 +152,10 @@ static void jolt(int amp) { if (amp > shake_amp || shake_t <= 0) { shake_amp = a
    the d-pad circles them, and they get the red outline. */
 SHARED int lock_i = -1; static int punch_t, punch_n;
 static inline int fighting(void) { return lock_i >= 0 && pl.aim_t > 0; }
+/* v3.16, the owner's wish: holding R on foot aims freely, along a crosshair that stays in the middle of the screen; a tap gets in and out of cars.
+   aim_sh: how far the camera has moved over the right shoulder (units), aim_z: how far it has come close (0..256) */
+EWRAM_BSS static int free_aim, aim_sh, aim_z, aim_turn;
+static int free_ped = -1, free_car = -1, shot_car = -1;      /* under the free crosshair; the car the last shot went for */
 enum { VIEW_CLOSE, VIEW_MEDIUM, VIEW_FAR, VIEW_COUNT };
 static int drive_view = VIEW_CLOSE, foot_view = VIEW_MEDIUM;
 static int cam_ang, cam_dist = M(7);
@@ -2426,6 +2430,7 @@ static int toward(int v, int want, int step) { return v < want ? (v + step > wan
    room, then ease into a bounded orbit even on a full about-face. */
 static void follow_on_foot(int step, int dt)
 {
+    if (free_aim) { foot_travel = 0; return; }           /* walk() turns the view itself */
     if (fighting()) {                                    /* over the shoulder, so your own back does not hide them */
         const Ped *q = &peds[lock_i];
         int d = dist_approx((q->x >> 8) - plx(), (q->y >> 8) - ply()); if (d < M(1)) d = M(1);
@@ -2466,10 +2471,66 @@ static int foot_dir(u16 keys)                            /* the heading the d-pa
     if (keys & KEY_UP) return (cam + lr * 512) & 4095;
     return lr ? (cam + lr * 1024) & 4095 : -1;
 }
+/* weapons: 0 fists, 1 pistol, 2 SMG, 3 shotgun, 4 rifle */
+#define NWEAP 6
+#define W_ROCKET 5
+static const char *const weapon_names[NWEAP] = { "FISTS", "PISTOL", "SMG", "SHOTGUN", "RIFLE", "ROCKETS" };
+static const s16 w_rate[NWEAP]  = { 0, TICKS * 3 / 10, TICKS / 11, TICKS * 9 / 10, TICKS * 2 / 5, TICKS * 6 / 5 };
+static const s16 w_range[NWEAP] = { 0, M(32), M(26), M(15), M(55), M(80) };
+static const u8 w_dmg[NWEAP]    = { 0, 50, 22, 70, 100, 0 };
+
+/* What is under the free crosshair: the nearest person or car on the line from the camera, unless a building stands between. */
+static __attribute__((noinline)) void free_find(int range)
+{
+    const int a = cam_ang >> 8, c = icos(a), s = isin(a);
+    int bz = range + 1, tx = 0, ty = 0;
+    free_ped = free_car = -1;
+    for (int i = 0; i < PED_ACTOR; i++) {
+        const Ped *p = &peds[i];
+        if (!p->active || p->down) continue;
+        const int dx = (p->x >> 8) - plx(), dy = (p->y >> 8) - ply();
+        if (iabs(dx) > range || iabs(dy) > range) continue;
+        const int z = (dx * c + dy * s) >> 14;
+        if (z < M(0.8) || z >= bz || iabs(((dx * s - dy * c) >> 14) - aim_sh) > M(0.45) + (z >> 6)) continue;
+        bz = z; free_ped = i; tx = p->x >> 8; ty = p->y >> 8;
+    }
+    for (int k = 0; k < n_near; k++) {
+        const Car *q = &cars[near_cars[k]];
+        if (!q->active || IS_WRECK(q)) continue;
+        const int dx = (q->x >> 8) - plx(), dy = (q->y >> 8) - ply();
+        if (iabs(dx) > range || iabs(dy) > range) continue;
+        const int z = ((dx * c + dy * s) >> 14) - M(1);
+        if (z < 0 || z >= bz) continue;
+        int hl, hw; dims_of(q->model, &hl, &hw);
+        const int r = (q->head >> 8) - a;
+        if (iabs(((dx * s - dy * c) >> 14) - aim_sh) > (hw * iabs(icos(r)) + hl * iabs(isin(r))) >> 14) continue;
+        bz = z; free_ped = -1; free_car = near_cars[k]; tx = q->x >> 8; ty = q->y >> 8;
+    }
+    if ((free_ped >= 0 || free_car >= 0) && wall_between(plx(), ply(), tx, ty)) free_ped = free_car = -1;
+}
+/* LEFT and RIGHT turn the view (slowly at first, slower still on a target), with B they sidestep; UP and DOWN walk */
+static __attribute__((noinline)) void free_walk(u16 keys, int dt, int *side, int *sp)
+{
+    const int lr = (keys & KEY_LEFT) ? 1 : (keys & KEY_RIGHT) ? -1 : 0, w = pl.weapon;
+    int turn = 0;
+    if (keys & KEY_B) *side = lr * Q8(M(2.6)); else turn = lr * (free_ped >= 0 || free_car >= 0 ? 750 : 1700);
+    if (!turn || (turn ^ aim_turn) < 0) aim_turn = turn / 4;
+    aim_turn = toward(aim_turn, turn, 2600 * dt / TICKS + 1);
+    cam_ang = (cam_ang + aim_turn * dt / (TICKS / 256)) & (Q8(4096) - 1);
+    *sp = (keys & KEY_UP) ? Q8(M(2.6)) : (keys & KEY_DOWN) ? -Q8(M(2.2)) : 0;
+    foot_about = -1;
+    free_find(w ? w_range[w] : M(4));
+    const int c = icos(cam_ang >> 8), s = isin(cam_ang >> 8);
+    int dx = ((c * M(25)) + s * aim_sh) >> 14, dy = ((s * M(25)) - c * aim_sh) >> 14;
+    if (free_ped >= 0) { dx = (peds[free_ped].x >> 8) - plx(); dy = (peds[free_ped].y >> 8) - ply(); }
+    pl.head = Q8(iatan2(dy, dx));
+    if (w && pl.aim_t < TICKS / 8) pl.aim_t = TICKS / 8;              /* the gun stays up */
+}
 static void walk(u16 keys, int dt)
 {
     int side = 0, sp = 0;
-    if (fighting() && !(keys & KEY_B)) {                 /* circle the person you are fighting (B: break away) */
+    if (free_aim) free_walk(keys, dt, &side, &sp);
+    else if (fighting() && !(keys & KEY_B)) {                 /* circle the person you are fighting (B: break away) */
         const Ped *q = &peds[lock_i];
         pl.head = Q8(iatan2((q->y >> 8) - ply(), (q->x >> 8) - plx())); foot_about = -1;
         side = ((keys & KEY_LEFT) ? 1 : (keys & KEY_RIGHT) ? -1 : 0) * Q8(M(3.2));
@@ -2545,14 +2606,6 @@ static void walk(u16 keys, int dt)
     else if (touch && !over && (held += dt) > TICKS * 7 / 10) { held = 0; climb = TICKS; }
 }
 
-
-/* weapons: 0 fists, 1 pistol, 2 SMG, 3 shotgun, 4 rifle */
-#define NWEAP 6
-#define W_ROCKET 5
-static const char *const weapon_names[NWEAP] = { "FISTS", "PISTOL", "SMG", "SHOTGUN", "RIFLE", "ROCKETS" };
-static const s16 w_rate[NWEAP]  = { 0, TICKS * 3 / 10, TICKS / 11, TICKS * 9 / 10, TICKS * 2 / 5, TICKS * 6 / 5 };
-static const s16 w_range[NWEAP] = { 0, M(32), M(26), M(15), M(55), M(80) };
-static const u8 w_dmg[NWEAP]    = { 0, 50, 22, 70, 100, 0 };
 
 /* rockets: real projectiles. A direct hit sets the car ablaze at once; the blast does the rest */
 #define MAX_ROCKETS 3
@@ -2681,7 +2734,7 @@ static __attribute__((noinline)) void pick_targets(int range, int cone, int host
 static __attribute__((noinline)) void update_lock(int trig)
 {
     int w = pl.weapon, range = w ? w_range[w] : M(4);
-    if (w == W_ROCKET) { lock_i = -1; return; }
+    if (w == W_ROCKET || (free_aim && w)) { lock_i = -1; return; }
     if (lock_i >= 0) {
         const Ped *p = &peds[lock_i];
         if (!p->active || p->down || dist_approx((p->x >> 8) - plx(), (p->y >> 8) - ply()) > range + M(3) ||
@@ -2725,7 +2778,7 @@ static void player_fire(u16 keys, u16 pressed, int dt)
     }
 #endif
     if (pl.fire_cd > 0) pl.fire_cd -= dt;
-    if (pl.aim_t > 0) pl.aim_t -= dt;
+    if (pl.aim_t > 0) pl.aim_t -= dt; else shot_car = -1;
     if (punch_t > 0) punch_t -= dt;
     /* the trigger counts from a press made here, not from a button still held after a menu or a talk */
     static int trig; static u32 last;
@@ -2753,14 +2806,15 @@ static void player_fire(u16 keys, u16 pressed, int dt)
     pl.aim_t = TICKS / 2;
     if (w == W_ROCKET) {                                        /* aim at the nearest car ahead, else straight on */
         int ph = pl.head >> 8, aim = ph, bd = M(80);
-        for (int i = 0; i < ncars; i++) {
+        shot_car = -1;
+        if (!free_aim) for (int i = 0; i < ncars; i++) {
             const Car *c = &cars[i];
             if (!c->active || IS_WRECK(c)) continue;
             int dx = (c->x >> 8) - plx(), dy = (c->y >> 8) - ply(), d = dist_approx(dx, dy);
             if (d >= bd || d < M(3)) continue;
             int a = iatan2(dy, dx);
             if (iabs(angdiff(a, ph)) > 400 || wall_between(plx(), ply(), c->x >> 8, c->y >> 8)) continue;
-            bd = d; aim = a;
+            bd = d; aim = a; shot_car = i;
         }
         pl.head = Q8(aim);
         rocket_fire(aim);
@@ -2771,11 +2825,11 @@ static void player_fire(u16 keys, u16 pressed, int dt)
     }
     int range = w_range[w];
     int ph = pl.head >> 8;
-    int cand[3] = { lock_i, -1, -1 };
+    int cand[3] = { free_aim ? free_ped : lock_i, -1, -1 };
     if (w == 3) {                                          /* the shotgun also catches people beside the target */
         int c[3], n = 1; pick_targets(range, 380, 0, c);
-        for (int k = 0; k < 3 && n < 3; k++) if (c[k] >= 0 && c[k] != lock_i) cand[n++] = c[k];
-        if (cand[0] < 0) { cand[0] = cand[1]; cand[1] = cand[2]; cand[2] = -1; }
+        for (int k = 0; k < 3 && n < 3; k++) if (c[k] >= 0 && c[k] != cand[0]) cand[n++] = c[k];
+        if (cand[0] < 0 && !free_aim) { cand[0] = cand[1]; cand[1] = cand[2]; cand[2] = -1; }
     }
     if (w >= 3) jolt(w == 3 ? 3 : 2);                      /* the big guns kick */
     int aimang = ph;
@@ -2787,7 +2841,7 @@ static void player_fire(u16 keys, u16 pressed, int dt)
         for (int k = 0; k < nt && cand[k] >= 0; k++) {
             Ped *q = &peds[cand[k]];
             int d = dist_approx((q->x >> 8) - plx(), (q->y >> 8) - ply());
-            int chance = w == 4 ? 97 : d < M(12) ? 95 : 78;
+            int chance = w == 4 || free_aim ? 97 : d < M(12) ? 95 : 78;
             int dmg = w_dmg[w];
             if (w == 3) { dmg = d < M(6) ? 100 : d < M(10) ? 70 : 40; if (k) chance = 70; }
             if ((int)(rnd() % 100) < chance) hit_ped(q, dmg, aimang);
@@ -2796,8 +2850,8 @@ static void player_fire(u16 keys, u16 pressed, int dt)
     }
     else {                                              /* nobody in the sights: shoot the nearest car ahead */
         static const s16 car_dmg[NWEAP] = { 0, 70, 30, 160, 130, 0 };
-        int bc = -1, bd = 0x7fffffff;
-        for (int i = 0; i < ncars; i++) {
+        int bc = free_aim ? free_car : -1, bd = 0x7fffffff;
+        if (!free_aim) for (int i = 0; i < ncars; i++) {
             Car *c = &cars[i];
             if (!c->active || IS_WRECK(c)) continue;
             int dx = (c->x >> 8) - plx(), dy = (c->y >> 8) - ply();
@@ -2806,6 +2860,7 @@ static void player_fire(u16 keys, u16 pressed, int dt)
             if (iabs(angdiff(iatan2(dy, dx), ph)) > 300 || wall_between(plx(), ply(), c->x >> 8, c->y >> 8)) continue;
             if (d < bd) { bd = d; bc = i; }
         }
+        shot_car = bc;
         if (bc >= 0) {
             Car *c = &cars[bc];
             aimang = iatan2((c->y >> 8) - ply(), (c->x >> 8) - plx());
@@ -5292,7 +5347,7 @@ static void controls_show(void)
     static const char *const l[] = {
         "IN A CAR", "  A  GAS         B  BRAKE, BACK", "  A + R          HANDBRAKE", "  L              NITRO", "  R              GET OUT",
         "  UP, DOWN       RADIO", "  SELECT         HORN",
-        "ON FOOT", "  D-PAD          WALK, TURN", "  B + D-PAD      RUN", "  A              PUNCH, FIRE", "  L              NEXT WEAPON", "  R              GET IN A CAR",
+        "ON FOOT", "  D-PAD          WALK, TURN", "  B + D-PAD      RUN", "  A              PUNCH, FIRE", "  L              NEXT WEAPON", "  R              GET IN A CAR", "  HOLD R         FREE AIM",
         "START            MENU, MAP, SAVE" };
     int n = 0;
     for (; n < (int)(sizeof l / sizeof l[0]); n++) g_hud.stats_line[n] = l[n];
@@ -6119,7 +6174,15 @@ void game_update(u16 keys, int dt)
     {   /* R gets in and out (A + R in a car = handbrake). v3.2: held while the car still rolls, it stops the car first */
         EWRAM_BSS static int leaving;
         if (pl.in_car < 0 || !(keys & KEY_R) || (keys & KEY_A)) leaving = 0;
-        if ((pressed & KEY_R) && !(pl.in_car >= 0 && (keys & KEY_A))) { int in = pl.in_car; toggle_car(); leaving = in >= 0 && pl.in_car >= 0; }
+        /* v3.16: on foot a tap does it, as the button comes up again; held, it aims */
+        EWRAM_BSS static int held_t; EWRAM_BSS static u32 seen;
+        if ((u32)frame_no - seen > 1) held_t = free_aim = 0;                   /* not across a menu or a talk */
+        seen = (u32)frame_no;
+        if (pl.in_car >= 0 || pl.dead_t > 0) held_t = free_aim = 0;
+        else if (pressed & KEY_R) held_t = 1;
+        else if (held_t && (keys & KEY_R)) { held_t += dt; if (held_t > TICKS / 5) free_aim = 1; if (keys & ~(KEY_R | KEY_UP)) held_t |= 1 << 20; }
+        else if (held_t) { if (held_t < TICKS * 7 / 20) toggle_car(); held_t = free_aim = 0; }
+        if (pl.in_car >= 0 && (pressed & KEY_R) && !(keys & KEY_A)) { int in = pl.in_car; toggle_car(); leaving = in >= 0 && pl.in_car >= 0; }
         else if (leaving) {
             int v = cars[pl.in_car].speed;
             if (iabs(v) <= Q8(M(3))) toggle_car();
@@ -6424,7 +6487,13 @@ static void push_h(int x, int y, int frame, int h)
     sp[nsp].x = x; sp[nsp].y = y; sp[nsp].frame = (u16)frame; sp[nsp].h = (s16)h; sp[nsp].mods = (u16)next_mods; nsp++;
 }
 static void push_decal(int x, int y, int frame) { push_h(x, y, frame, 0); }      /* flat on the ground: sorted behind what stands on it (IS_DECAL) */
-static void push_subject(int frame, int h) { cm->focus = nsp; push_h(plx(), ply(), frame, h); }   /* you, as the camera follows you */
+static void push_subject(int frame, int h) { cm->focus = nsp; sp[nsp].across = 0; push_h(plx(), ply(), frame, h); }   /* you, as the camera follows you */
+#endif
+/* you stand that far to the left of the middle while you aim freely */
+#ifdef SCENE_ASM
+#define AIM_SIDE(list) do { if (aim_sh && scn.focus >= 0) (list)[scn.focus].across = (s16)-aim_sh; } while (0)
+#else
+#define AIM_SIDE(list) ((list)[cm->focus].across = (s16)-aim_sh)
 #endif
 static void push(int x, int y, int frame) { push_h(x, y, frame, 0); }
 
@@ -7012,7 +7081,7 @@ SHARED __attribute__((noinline)) void scene_fallen(int i, int dd, int view)
         int hx = (icos(p->head >> 8) * M(0.55)) >> 14, hy = (isin(p->head >> 8) * M(0.55)) >> 14;
         push_decal(x + hx, y + hy, BLOOD_POOL + el * 4 + p->pool);
         push(x, y, base + PED_DOWN + dir);
-    } else push_h(x, y, ped_tumble_frame(base, rel, p->rang) | (i == lock_i ? SPR_OUTLINE : 0), -M(0.29));
+    } else push_h(x, y, ped_tumble_frame(base, rel, p->rang) | (i == lock_i && !pl.weapon ? SPR_OUTLINE : 0), -M(0.29));
 }
 /* The cars and people in view, for game_build_scene. Cars that smoke are listed in smoking[]: they come later, over everything else. */
 EWRAM_BSS SHARED u8 smoking[MAX_CARS];
@@ -7056,12 +7125,37 @@ static void scene_peds(void)
         if (p->rag || p->down || p->stun > 0) { scene_fallen(i, dd, view); continue; }
         int f = ped_frame(p->model + (dd > M(13) ? PED_BLOCK : 0), ((p->head >> 8) - view) & 4095, p->state != S_IDLE && !p->aim,
                           p->run, p->aim, p->phase, (int)(frame_time >> 13) + i);
-        if (i == lock_i || (p->crim && i == crim_ped && (frame_no & 8))) f |= SPR_OUTLINE;   /* the one you are aiming at; a street criminal at work: flashing */
+        if ((i == lock_i && !pl.weapon) || (p->crim && i == crim_ped && (frame_no & 8))) f |= SPR_OUTLINE;   /* the one you would punch (guns have the crosshair); a street criminal at work: flashing */
         push(p->x >> 8, p->y >> 8, f);
     }
 }
 #endif
 
+/* The crosshair (hud.c draws it): still in the middle for free aim, red on somebody; on whoever or whatever your shots go for otherwise. */
+static __attribute__((noinline)) void crosshair(const Camera *cam)
+{
+    /* it flies to a target from where it is (at first the middle of the screen), closes round it, and opens with every shot */
+    EWRAM_BSS static int cx, cy, gap, shots, shown;
+    const int was = shown;
+    shown = g_hud.cross = 0;
+    if (!was) { cx = 120 * 16; cy = 75 * 16; gap = 14; }
+    if (shots != st.shots) { shots = st.shots; if (gap < 8) gap = 8; } else if (gap > 3) gap -= gap > 8 ? 2 : 1;
+    if (gstate != GS_PLAY || pl.in_car >= 0 || pl.dead_t > 0) return;
+    if (free_aim) { g_hud.cross = free_ped >= 0 || free_car >= 0 ? 2 : 1; g_hud.cross_x = 120; g_hud.cross_y = 75; g_hud.cross_gap = gap; cx = 120 * 16; cy = 75 * 16; shown = 1; return; }
+    if (!pl.weapon) return;
+    int x, y, h;
+    if (lock_i >= 0) { x = peds[lock_i].x >> 8; y = peds[lock_i].y >> 8; h = M(1.1); }
+    else if (shot_car >= 0 && pl.aim_t > 0 && cars[shot_car].active) { x = cars[shot_car].x >> 8; y = cars[shot_car].y >> 8; h = M(0.75); }
+    else return;
+    h += ground_h(x, y); x -= cam->x; y -= cam->y;
+    const int z = (x * cam->c + y * cam->s) >> 14, r = (x * cam->s - y * cam->c) >> 14;
+    if (z < M(1) || iabs(r) > z) return;
+    /* on foot the picture is shown 256/228 larger, from 13.1 pixels in and 17.5 down (gba_main.c FOOT_STEP) */
+    x = ((120 + r * (2 * FX) / z) * 256 - 3360) / 228; y = ((HORIZON + (cam->h - h) * FY / z) * 256 - 4480) / 228;
+    if (x < 8 || x > 231 || y < 8 || y > 151) return;
+    cx += (x * 16 - cx) * 3 / 8; cy += (y * 16 - cy) * 3 / 8;
+    g_hud.cross = 2; g_hud.cross_x = (cx + 8) >> 4; g_hud.cross_y = (cy + 8) >> 4; g_hud.cross_gap = gap; shown = 1;
+}
 void game_build_scene(Camera *cam, Sprite *out, int *nout)
 {
     int tx, ty, camh, want;
@@ -7086,6 +7180,8 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         static const int distance[VIEW_COUNT] = { M(5), M(5.625), M(6.25) };
         want = distance[foot_view];
         camh = want * 2 / 5;
+        aim_z = toward(aim_z, free_aim ? 256 : 0, 48);
+        want -= (want - M(3.4)) * aim_z >> 8; camh -= (camh - M(1.5)) * aim_z >> 8;
     }
     int a = cam_ang >> 8;
     int c = icos(a), s = isin(a);
@@ -7119,13 +7215,19 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     else cam_dist += (d - cam_dist + 5) / 6;
     /* A wall can collapse the boom before the camera has room to rise.
        Keep the feet inside the rendered page as the boom extends again. */
-    if (pl.in_car < 0 && cam_dist < want) {
+    if (pl.in_car < 0 && cam_dist < want && !aim_z) {
         int limit = cam_dist * 2 / 5;
         if (limit < M(1.25)) limit = M(1.25);
         if (camh > limit) camh = limit;
     }
     cam->x = tx - ((c * cam_dist) >> 14);
     cam->y = ty - ((s * cam_dist) >> 14);
+    {   /* free aim: over the right shoulder, so that you do not stand in front of the crosshair */
+        int sh = pl.in_car >= 0 ? 0 : shot_car >= 0 && pl.aim_t > 0 && !free_aim ? M(0.8) : M(0.8) * aim_z >> 8;      /* (or the car you shoot at) */
+        if (sh && (world_point_blocked(cam->x + ((s * sh) >> 14), cam->y - ((c * sh) >> 14), M(0.3)))) sh = 0;
+        aim_sh = toward(aim_sh, sh, pl.in_car < 0 ? 2 : 99);
+        cam->x += (s * aim_sh) >> 14; cam->y -= (c * aim_sh) >> 14;
+    }
     {   /* ride over the terrain: stay above the ground at both the target and the camera */
         int gc = ground_h(cam->x, cam->y);
         int g = gt;
@@ -7224,6 +7326,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     sp = out; nsp = 0; next_mods = 0;
 #endif
     int view;
+    crosshair(cam);
     SCENE_LIMIT(0x7fffffff);
     if (pl.in_car < 0 && !credits_t && view_dist(plx(), ply(), &view) >= 0) {
         if (chase) view = a;
@@ -7239,7 +7342,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         }
         else { f = ped_frame(PED_PLAYER, rel, pl.moving, pl.running, pl.aim_t > 0 && pl.weapon, pl.phase, (int)(frame_time >> 13)); lift = foot_lift; }
         SCENE_MODS(life.outfit << 8);                         /* what he wears (render.c wear_pixels) */
-        if (chase) push_subject(f, lift); else push_h(plx(), ply(), f, lift);
+        if (chase) { push_subject(f, lift); AIM_SIDE(out); } else push_h(plx(), ply(), f, lift);
         SCENE_MODS(0);
     }
     const int lights = tod_daylight(game_tod()) < 200;

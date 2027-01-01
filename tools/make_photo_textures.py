@@ -217,6 +217,7 @@ def glass_mask(f, w, h):
 import signs
 sign_masks = []
 sign_masks2 = []
+word_w = []                                                       # where the letters of its name are (20 texels/m)
 def signed(f, key):
     t = shrink(f)
     before = t.copy()
@@ -225,6 +226,7 @@ def signed(f, key):
     # the same sign drawn at 20 texels/m for the close-up bank (not the 10 texel/m blow-up)
     hi = close_tiles[-1]; hb = hi.copy()
     if key: signs.SIGNS[key](signs.S2(hi))
+    word_w.append(signs.word_mask(key, hi.shape) if key in signs.BOARDS else None)
     close_tiles[-1] = np.clip(hi, 0, 1)
     sign_masks2.append(np.abs(close_tiles[-1] - hb).max(-1) > .05)
     return np.clip(t, 0, 1)
@@ -255,6 +257,14 @@ def variant(rgb, light, fog):
     c = np.clip((grey + 1.35*(rgb-grey)) * (SUN if light else SHADE), 0, 1)
     return c + (haze - c) * fog_pct[fog] / 100
 
+# v3.16 (owner: "jaggy and sharp"): a wall is drawn one texel a pixel, whichever lies under it, so detail finer than the pixels breaks up.
+# The close bank is therefore softened here, as texture filtering would: each texel takes a part of its neighbours. 0 = as it was.
+SOFT = float(os.environ.get('WALL_SOFT', .8))
+def soften(a, k=1.0, axes=(0, 1)):
+    for ax in axes:
+        b = np.concatenate((a.take([0], ax), a, a.take([-1], ax)), ax); n = a.shape[ax]
+        a = a + SOFT * k * ((b.take(range(0, n), ax) + b.take(range(2, n + 2), ax)) / 4 - a / 2)
+    return a
 def mips(t):
     out = [t]
     for m in range(1, 4):
@@ -264,8 +274,8 @@ def mips(t):
         # Retain the main vertical frames between windows at middle distance.
         if m <= 2:
             smooth = (np.roll(small,1,axis=1)+np.roll(small,-1,axis=1))*.5
-            small = np.clip(small+.14*(small-smooth),0,1)
-        out.append(small)
+            small = np.clip(small+.14*(1-SOFT)*(small-smooth),0,1)
+        out.append(soften(small, .6))
     return out
 
 base_rgb = [(64,72,88),(184,176,161),(255,194,51),(90,156,72),(124,62,48),(98,72,58),(136,135,132),(204,180,134),(80,103,126),(26,113,145),(239,236,218),(56,52,50)]
@@ -333,16 +343,62 @@ def halfgroups(img, spec, g):
             v = s[y][s[y] >= 0]; sp[y, i] = np.bincount(v).argmax()
     if g > 1:                                             # keep some of the window rhythm that averaging washes out
         smooth = (np.roll(out, 1, 1) + np.roll(out, -1, 1)) * .5
-        out = np.clip(out + .12 * (out - smooth), 0, 1)
+        out = np.clip(out + .12 * (1 - SOFT) * (out - smooth), 0, 1)
+        out = soften(out, .8, (1,))
     return out, sp
-def pair_columns(img, spec, g, pad, every=False):
+def pair_columns(img, spec, g, pad, every=False, sign=None):
     rgb, sp = halfgroups(img, spec, g)
     q = quant(rgb, amp=0); q[sp >= 0] = sp[sp >= 0]
+    if sign: sign(q)
     if every:                                             # a pair starting at every pixel: (0,1) (1,2) (2,3) ..
         q = np.stack((q, np.concatenate((q[:, 1:], q[:, -1:]), 1)), 2).reshape(len(q), -1)
     h, n = q.shape
     pr = q.reshape(h, n // 2, 2).transpose(1, 0, 2).astype(np.uint8)
     return np.pad(pr, ((0, 0), (0, pad), (0, 0)), mode='edge').tobytes(), n // 2
+def sign_ink(tile, l, fg):
+    """a shop's board, letters and the shade between them, as palette entries"""
+    x0, y0, x1, y1 = (2 * v for v in signs.BOARDS[GSIGN[tile-NS]][1]); box = np.s_[y0+4:y1-3, x0+4:x1-3]
+    rgb, letters = close_tiles[tile][box], word_w[tile-NS][box]
+    cb, ci = np.median(rgb[~letters], 0), np.median(rgb[letters], 0)
+    def one(c, lamp=True):
+        r, g, b = c
+        if lamp and not fg:                                                        # lit at night, by the rule for all sign paint
+            if b > .62 and b > 1.38*r: return SIGN_BASE+2
+            if r > .80 and g > .65: return SIGN_BASE+1
+            if r > .58 and g < .55*r: return SIGN_BASE
+        return int(quant(variant(c[None, None], l, fg), amp=0)[0, 0])
+    return one(cb), one(ci), one((cb + ci) / 2, False)
+def sign_of(tile, fine, l, fg, m, lv):
+    """paints a shop's sign into one of the coarser versions: the same board, word and colours as close up, in letters as long as
+    there are columns for them (0.2 m), as a bar where the word is beyond that"""
+    if not NS <= tile < NS + NG: return None
+    gx, gy = groups(m, lv) << (m + 1 if m else 0), 1 << (m + 1 if m else 0)         # texels of the close version in one of this
+    key = GSIGN[tile-NS]; lit = sign_masks2[tile-NS] & (fine >= SIGN_BASE)
+    def paint(q):
+        h, n = q.shape
+        for y in range(h):                                                         # lit lettering and neon: what covers most of a texel
+            for x in range(n):
+                if fg: break
+                a = fine[y*gy:y*gy+gy, x*gx:x*gx+gx]; b = lit[y*gy:y*gy+gy, x*gx:x*gx+gx]
+                if b.size and b.mean() > .5: q[y, x] = np.bincount(a[b]).argmax()
+        if key not in signs.BOARDS: return
+        word, (x0, y0, x1, y1), (cx, cy) = signs.BOARDS[key]
+        x0, y0, x1, y1, cx, cy = (2 * v for v in (x0, y0, x1, y1, cx, cy))
+        ib, ii, im = sign_ink(tile, l, fg)
+        ys, xs = np.nonzero(word_w[tile-NS]); ty0, ty1, tx0, tx1 = ys.min(), ys.max() + 1, xs.min(), xs.max() + 1
+        Y, X = np.mgrid[:h, :n]; py, px = (Y + .5) * gy, (X + .5) * gx
+        if gx <= 2:                                                                # close up: clean letters on a clean board
+            q[(py > ty0 - 2) & (py < ty1 + 2) & (px > tx0 - 2) & (px < tx1 + 2)] = ib
+            q[word_w[tile-NS].reshape(h, n, gx).mean(2) >= .5] = ii
+            return
+        q[(py > y0) & (py < y1) & (px > x0) & (px < x1)] = ib
+        if gx == 4:
+            w = signs.word_cells(word); left = int(round(cx / 4 - w.shape[1] / 2)); top = np.ceil(((ty0 + ty1) / 2 - 2.5 * max(gy, (ty1 - ty0) / 5)) / gy) * gy
+            r = np.floor((py - top) / max(gy, (ty1 - ty0) / 5)).astype(int); c = X - left
+            ok = (r >= 0) & (r < 5) & (c >= 0) & (c < w.shape[1])
+            q[ok & w[r.clip(0, 4), c.clip(0, w.shape[1] - 1)]] = ii
+        else: q[(py > ty0 + 2) & (py < ty1 - 2) & (px > tx0) & (px < tx1)] = im
+    return paint
 SHAPES = ((20,10),(40,35),(60,40),(80,70))
 def groups(m, lv): return 1 << lv if m == 0 else 1 << (max(lv, 1) - 1)   # columns (of the 20/m bank or the mip) in one pixel
 def level_width(w, m, lv):
@@ -350,9 +406,12 @@ def level_width(w, m, lv):
     n = max(2, -(-W // groups(m, lv))); n += n & 1; return n if lv == 1 else n // 2   # level 1: a pair at every pixel
 blob = bytearray(); meta = []; preview = []
 for tile, t in enumerate(tiles):
+    shop = NS <= tile < NS + NG
+    if shop:                                              # the sign as drawn for close up, in every version
+        half = lambda a: a.reshape(a.shape[0] // 2, 2, a.shape[1] // 2, 2, -1).mean((1, 3))
+        part = half(sign_masks2[tile-NS].astype(np.float32)); t = t * (1 - part) + half(close_tiles[tile]) * part
+    fine_of = {}
     ms = mips(t)
-    if NS <= tile < NS+NG:
-        signs.small_sign(ms[1], GSIGN[tile-NS])
     lights = []
     for img in ms:
         h, w = img.shape[:2]
@@ -386,24 +445,14 @@ for tile, t in enumerate(tiles):
                 q = quant(variant(img, l, fg), amp=0)
                 if lights[m] is not None:
                     q[lights[m]] = 73 + 2*fg
-                if NS <= tile < NS+NG and fg == 0 and m <= 2:
-                    # Restrict light to painted sign pixels at close range.
-                    mask = sign_masks[tile-NS].resize((img.shape[1],img.shape[0]), Image.BOX)
-                    sign = np.asarray(mask) > 145
-                    if m == 1 and GSIGN[tile-NS] in signs.SMALL_SIGNS:
-                        sign[:7,2:-2] = True
-                    r, g, b = img.transpose(2,0,1)
-                    q[sign & (r > .58) & (g < .55*r)] = SIGN_BASE
-                    q[sign & (r > .80) & (g > .65)] = SIGN_BASE+1
-                    q[sign & (b > .62) & (b > 1.38*r)] = SIGN_BASE+2
                 if fg == 0 and m == 0:
                     hi = close_tiles[tile]
                     h,w = q.shape
                     avg = hi.reshape(h,2,w,2,3).mean((1,3))
                     def twice(a): return a.repeat(2,0).repeat(2,1)
-                    sharp = twice(img) + 1.12*(hi-twice(avg))
+                    sharp = soften(twice(img) + (1.12 - .12*SOFT)*(hi-twice(avg)))
                     if NS <= tile < NS+NG:
-                        sharp[sign_masks2[tile-NS]] = hi[sign_masks2[tile-NS]]   # the 2x sign as drawn
+                        sharp[sign_masks2[tile-NS]] = soften(hi, .5)[sign_masks2[tile-NS]]   # the 2x sign as drawn
                     fine = quant(variant(np.clip(sharp,0,1),l,0),amp=0)
                     keep = (q == 73) | (q >= SIGN_BASE)
                     if NS <= tile < NS+NG:
@@ -415,13 +464,15 @@ for tile, t in enumerate(tiles):
                         fine[sign2 & (r > .80) & (g > .65)] = SIGN_BASE+1
                         fine[sign2 & (b > .62) & (b > 1.38*r)] = SIGN_BASE+2
                     fine[twice(keep)] = twice(q)[twice(keep)]
+                    fine_of[l] = fine
+                    if shop and GSIGN[tile-NS] in signs.BOARDS: sign_of(tile, fine, l, 0, 0, 0)(fine)
                     lit_rgb = variant(np.clip(sharp,0,1),l,0)
                     fspec = np.where((fine == 73) | (fine >= SIGN_BASE), fine, -1)
                     offs.append(len(blob))
                     flat = fine.reshape(2*h,w,2).transpose(1,0,2).astype(np.uint8)
                     blob += np.pad(flat, ((0,0),(0,2*TEX_PAD),(0,0)), mode='edge').tobytes()
                     for lv in (1, 2, 3):
-                        c_, n_ = pair_columns(lit_rgb, fspec, groups(0, lv), 2*TEX_PAD, lv == 1)
+                        c_, n_ = pair_columns(lit_rgb, fspec, groups(0, lv), 2*TEX_PAD, lv == 1, sign_of(tile, fine_of[l], l, 0, 0, lv))
                         assert n_ == level_width(w, 0, lv); blob += c_
                 if l and fg == 0 and m == 0:
                     preview.append(q)
@@ -431,7 +482,7 @@ for tile, t in enumerate(tiles):
                 special = (q >= SIGN_BASE) | ((q >= 73) & (q <= 79) & (q % 2 == 1))
                 rgb, sp = variant(img, l, fg), np.where(special, q, -1)
                 for lv in (1, 2, 3):
-                    c_, n_ = pair_columns(rgb, sp, groups(m, lv), TEX_PAD, lv == 1)
+                    c_, n_ = pair_columns(rgb, sp, groups(m, lv), TEX_PAD, lv == 1, sign_of(tile, fine_of[l], l, fg, m, lv))
                     assert n_ == level_width(t.shape[1], m, lv); blob += c_
     meta.append((t.shape[1], t.shape[0], offs))
 assert len(blob) % 2 == 0
