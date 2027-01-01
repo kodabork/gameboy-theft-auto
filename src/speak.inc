@@ -9,6 +9,9 @@ EWRAM_BSS static int say_t, say_pause, hello_t, cop_say_t, held_t; EWRAM_BSS sta
 #ifdef HOST
 int dbg_said[VOICE_KINDS];
 #endif
+/* their own dice: whoever talks changes nothing else in the city (and two builds can be compared on the same drive) */
+EWRAM_BSS static u32 say_seed;
+static u32 say_rnd(void) { say_seed = say_seed * 1664525u + 1013904223u + (u32)frame_no; return say_seed >> 16; }
 static int is_woman(int model) { return model == PED_WOMAN_A || model == PED_WOMAN_B || model == PED_DEE || model == PED_MARTA; }
 
 __attribute__((noinline)) static int speak(int kind, int woman, int x, int y, int prio)
@@ -18,14 +21,14 @@ __attribute__((noinline)) static int speak(int kind, int woman, int x, int y, in
     if (say_t > 0 ? prio <= say_prio : say_pause > 0 && prio < SAY_URGENT) return 0;
     if (!voice_lines[kind][woman].n) woman ^= 1;
     const int n = voice_lines[kind][woman].n; u32 *const u = &said[kind][woman], all = n > 31 ? ~0u : (1u << n) - 1;
-    int k = (int)(rnd() % (u32)n);
+    int k = (int)(say_rnd() % (u32)n);
     if ((*u & all) == all) *u = n > 1 ? 1u << said_last[kind][woman] : 0;      /* all heard: from the start, but not the last one again */
     while (*u >> k & 1) k = k + 1 < n ? k + 1 : 0;
     *u |= 1u << k; said_last[kind][woman] = (u8)k;
     k += voice_lines[kind][woman].first;
     g_snd.say_vol = (u8)(250 - d * 190 / far); g_snd.say = (u16)(k + 1);
     say_t = voice_frames[k] * 274 + 1000; say_prio = (u8)prio;
-    say_pause = ((prio == SAY_IDLE ? 6 : 1) * TICKS + (int)(rnd() % (2 * TICKS)));
+    say_pause = ((prio == SAY_IDLE ? 6 : 1) * TICKS + (int)(say_rnd() % (2 * TICKS)));
 #ifdef HOST
     dbg_said[kind]++;
 #endif
@@ -69,10 +72,10 @@ static __attribute__((noinline)) void speak_update(int dt)
             const int d = dist_approx((c->x >> 8) - x, (c->y >> 8) - y); if (d < dc) { dc = d; car = i; }
         }
         int ok = 0;
-        if (foot >= 0 && car >= 0 && rnd() % 3 == 0) foot = -1;          /* both: now one, now the other */
+        if (foot >= 0 && car >= 0 && say_rnd() % 3 == 0) foot = -1;          /* both: now one, now the other */
         if (foot >= 0) ok = speak(VOICE_COP, 0, peds[foot].x >> 8, peds[foot].y >> 8, SAY_NORMAL);
-        else if (car >= 0) ok = speak(rnd() % 5 < 2 ? VOICE_RADIO : VOICE_COPCAR, rnd() % 6 == 0, cars[SLOT_POLICE0 + car].x >> 8, cars[SLOT_POLICE0 + car].y >> 8, SAY_NORMAL);
-        if (ok) cop_say_t = (3 * TICKS + (int)(rnd() % (4 * TICKS)));
+        else if (car >= 0) ok = speak(say_rnd() % 5 < 2 ? VOICE_RADIO : VOICE_COPCAR, say_rnd() % 6 == 0, cars[SLOT_POLICE0 + car].x >> 8, cars[SLOT_POLICE0 + car].y >> 8, SAY_NORMAL);
+        if (ok) cop_say_t = (3 * TICKS + (int)(say_rnd() % (4 * TICKS)));
         return;
     }
     /* traffic that has to wait for you */
@@ -93,6 +96,6 @@ static __attribute__((noinline)) void speak_update(int dt)
     /* somebody you walk past, now and then */
     if (pl.in_car < 0 && hello_t <= 0) {
         const int i = speaker_near(x, y, M(3));
-        if (i >= 0 && peds[i].state == S_WALK && speak(VOICE_HELLO, is_woman(peds[i].model), peds[i].x >> 8, peds[i].y >> 8, SAY_IDLE)) hello_t = (14 * TICKS + (int)(rnd() % (20 * TICKS)));
+        if (i >= 0 && peds[i].state == S_WALK && speak(VOICE_HELLO, is_woman(peds[i].model), peds[i].x >> 8, peds[i].y >> 8, SAY_IDLE)) hello_t = (14 * TICKS + (int)(say_rnd() % (20 * TICKS)));
     }
 }
