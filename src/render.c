@@ -1719,51 +1719,74 @@ u8 mod_data[4 << 20] __attribute__((aligned(4)));
 #else
 extern const u8 mod_data[];
 #endif
-/* A packed view's column table (v2.37), written out as draw code reads it: offset | top << 16 | end << 24. The
-   stream has a byte a column: how far its top and end move from the last column's, or 0xF0 and both. The columns'
-   pixels follow each other. Returns where the pixels' codes start. */
+/* A packed picture (v3.17: nibbles; tools/zip_pack.py writes them, its head describes them): u16 pixels, u16 first row of
+   its table, then the columns (offset | top << 16 | end << 24, as draw code reads them) and the pixels. car_open writes
+   the columns out and notes where the pixels start; car_unpack_to unpacks from there until dst reaches stop, or a little
+   further. src: the next nibbles, bits: those read already, above a 1. col: the column dst is in. */
+typedef struct { u8 *dst; const u8 *src; u32 bits; const u8 *rows; const u32 *col; u8 *pixels; } CarStream;
+#define ZIP_ROW 48                                  /* bytes a colour: 14 codes of one nibble, 2 unused, 31 of two; the last: the code follows in full */
+#define ZIP_COPY 103                                /* codes 1..103 are copies, the others a pixel */
 #ifdef HOST
-static const u8 *car_columns(u32 *d, const u8 *src, int w)
+static unsigned car_nibble(CarStream *s)
 {
-    int t = 0, e = 0, rel = 0;
-    for (; w; w--) {
-        int c = *src++;
-        if (c < 0xF0) { t += (c >> 4) - 8; e += (c & 15) - 8; }
-        else { t = *src++; e = *src++; }
-        *d++ = (u32)(rel | t << 16) | (u32)e << 24;
-        if (e > t) rel += e - t;
-    }
-    return src;
+    if (s->bits == 1) { s->bits = 0x10000 | s->src[0] | s->src[1] << 8; s->src += 2; }
+    unsigned n = s->bits & 15;
+    s->bits >>= 4;
+    return n;
 }
-#else
-extern const u8 *car_columns(u32 *d, const u8 *src, int w);    /* wallcol.s */
-#endif
-/* Unpack a near car's pixels (tools/car_pack.py; byte-aligned streams, copies can overlap) from src until dst
-   reaches stop. Returns where the stream goes on; wallcol.s has the ARM version for the GBA. */
-typedef struct { u8 *dst; const u8 *src; } CarStream;
-#ifdef HOST
-static void car_unpack_to(CarStream *cs, const u8 *stop)
+static unsigned car_slot_of(CarStream *s) { unsigned n = car_nibble(s); return n < 14 ? n : 16 * (n - 13) + car_nibble(s); }
+static unsigned car_byte(CarStream *s) { unsigned n = car_nibble(s); return n | car_nibble(s) << 4; }
+/* columns: a token is 1 to 3 column bytes (their number in its top byte), its row goes by the last one */
+static void car_columns(CarStream *s, u32 *d, const u32 *tokens, int w)
 {
-    u8 *dst = cs->dst; const u8 *src = cs->src;
-    while (dst < stop) {
-        unsigned code = *src++;
-        if (code <= 120) {
-            *dst++ = code == 120 ? 0 : 104 + code;
-        } else if (code < 128) {
-            unsigned n = code - 119;
-            u8 color = dst[-1];
-            do { *dst++ = color; } while (--n);
-        } else {
-            unsigned n = 3 + ((code - 128) >> 2);
-            const u8 *ref = dst - (1 + ((code & 3) << 8) + *src++);
-            do { *dst++ = *ref++; } while (--n);
+    unsigned last = 0x88, rel = 0; int t = 0, e = 0;
+    while (w > 0) {
+        u32 tok = tokens[last * 48 + car_slot_of(s)];
+        if (!tok) tok = car_byte(s) | 1 << 24;
+        for (int n = tok >> 24; n; n--, tok >>= 8, w--) {
+            last = tok & 255;
+            if (last < 0xF0) { t += (int)(last >> 4) - 8; e += (int)(last & 15) - 8; }
+            else { t = car_byte(s); e = car_byte(s); }
+            *d++ = (u32)(rel | t << 16) | (u32)e << 24;
+            if (e > t) rel += e - t;
         }
     }
-    cs->dst = dst; cs->src = src;
+}
+static void car_unpack_to(CarStream *cs, const u8 *stop)
+{
+    u8 *dst = cs->dst; const u32 *col = cs->col; const u8 *end = 0; int left = 0;
+    while (dst < stop) {
+        const u8 *row = cs->rows + ZIP_ROW * (dst > cs->pixels ? dst[-1] : 0);
+        unsigned k = row[car_slot_of(cs)];
+        if (k == 224) k = car_byte(cs);
+        if (k - 1 >= ZIP_COPY) { *dst++ = k; continue; }
+        while (dst >= end) {                        /* left: how far back the pixel beside this one is */
+            const u32 c = *col++, b = col[-2]; const int top = c >> 16 & 255, n = (int)(c >> 24) - top;
+            left = (int)(c & 0xffff) - (int)(b & 0xffff) - top + (int)(b >> 16 & 255);
+            end = cs->pixels + (c & 0xffff) + (n > 0 ? n : 0);
+        }
+        int from = left, n = 2, last = 23;
+        if (--k >= 80) { k -= 80; from = 1; last = 22; }
+        else if (k >= 56) { k -= 56; n = 3; from = 1 + car_byte(cs); }
+        else if (k >= 40) { k -= 40; from--; last = 15; }
+        else if (k >= 24) { k -= 24; from++; last = 15; }
+        if ((int)k == last) k += car_byte(cs);
+        for (n += k; n; n--, dst++) *dst = dst[-from];
+    }
+    cs->dst = dst; cs->col = col > cs->col ? col - 1 : col;
 }
 #else
-extern void car_unpack_to(CarStream *cs, const u8 *stop);      /* wallcol.s */
+extern void car_columns(CarStream *s, u32 *d, const u32 *tokens, int w);      /* wallcol.s */
+extern void car_unpack_to(CarStream *cs, const u8 *stop);
 #endif
+__attribute__((noinline, section(".romcode"))) static void car_open(CarStream *s, u32 *col, const u8 *src, int w)
+{
+    const u32 *tables = (const u32 *)spr_pack + SPR_RECORDS;
+    s->src = src + 4; s->bits = 1;
+    s->rows = spr_pack + tables[0] + (src[2] | src[3] << 8) * ZIP_ROW;
+    s->col = col; s->dst = s->pixels = (u8 *)(col + w);
+    car_columns(s, col, (const u32 *)(spr_pack + tables[1]), w);
+}
 
 /* Unpacked near cars (v2.34). The arena is a ring: a new view goes after the last one, past views drawn in the
    last frames (v2.36), and drops whatever it lands on. Golf keeps its overhead picture in the same memory
@@ -1924,7 +1947,8 @@ CAR_ROM static const u32 *wear_pixels(int id, unsigned outfit, const u8 **pix)
         u32 *col = (u32 *)(car_arena + car_slot[slot].at);
         u8 *d = (u8 *)(col + w);
         if (offset >> 31) {
-            CarStream s = { d, car_columns(col, src + 2, w) };
+            CarStream s;
+            car_open(&s, col, src, w);
             car_unpack_to(&s, d + n);
             for (u8 *e = d + n; d < e; d++) *d = wear_lut[*d];
         } else {
@@ -1987,8 +2011,7 @@ CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix, int last)
         slot = car_alloc(key, car_need(id, offset, src));
         u8 *at = car_arena + car_slot[slot].at, *pixels = at + cols;
         if (cols) {
-            car_slot[slot].s.dst = pixels;
-            car_slot[slot].s.src = car_columns((u32 *)at, src + 2, cols >> 2);
+            car_open(&car_slot[slot].s, (u32 *)at, src, cols >> 2);
             car_slot[slot].full = pixels + (src[0] | (src[1] << 8));
             if (mods) {
                 car_unpack_to(&car_slot[slot].s, car_slot[slot].full);
@@ -2039,14 +2062,14 @@ CAR_ROM static void car_start(int id, unsigned mods, int like)      /* like: the
     u8 *at = car_arena + car_slot[car_job.slot].at;
     if (offset >> 31) {
         const int w = spr_frames[id].w;
-        car_job.s.dst = car_job.pixels = at + 4 * w;
+        car_open(&car_job.s, (u32 *)at, src, w);
+        car_job.pixels = at + 4 * w;
         const int n = src[0] | (src[1] << 8);
         car_job.end = car_job.full = car_job.pixels + n;
         if (like >= 0 && !mods && car_slot[like].key && car_slot[like].full) {
             const int all = car_slot[like].full - (car_arena + car_slot[like].at) - 4 * spr_frames[(car_slot[like].key >> 8) - 1].w;
             if (car_slot[like].need < all - (all >> 3)) car_job.end = car_job.pixels + ((((u32)car_slot[like].need << 8) / (u32)all * n) >> 8);
         }
-        car_job.s.src = car_columns((u32 *)at, src + 2, w);
     } else {
         car_job.pixels = at; car_job.s.dst = car_job.end = car_job.full = at + need;
         car_job.s.src = src;

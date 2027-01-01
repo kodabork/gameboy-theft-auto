@@ -1384,132 +1384,221 @@ radar_px_row:
 5:  pop     {r4-r9, lr}
     bx      lr
 
-@ const u8 *car_columns(u32 *d, const u8 *src, int w): a packed car view's column table (v2.37, see render.c).
+@ Packed pictures (v3.17; the C versions are in render.c, tools/zip_pack.py describes the format). CarStream: dst, src,
+@ bits, rows, col, pixels.
+    .macro nibble rd                    @ r1 src, r7 bits: what is left of the last halfword, under a 1
+    cmp     r7, #1
+    ldrheq  r7, [r1], #2
+    orreq   r7, r7, #0x10000
+    and     \rd, r7, #15
+    mov     r7, r7, lsr #4
+    .endm
     .section .iwram, "ax", %progbits
     .arm
     .align 2
+@ void car_columns(CarStream *s, u32 *d, const u32 *tokens, int w)
     .global car_columns
     .type car_columns, %function
 car_columns:
-    push    {r4, r5, lr}
-    mov     r4, #0                      @ top
-    mov     r5, #0                      @ end
-    mov     lr, #0                      @ offset
-1:  ldrb    r3, [r1], #1
-    cmp     r3, #0xF0
-    ldrbhs  r4, [r1], #1
-    ldrbhs  r5, [r1], #1
-    addlo   r4, r4, r3, lsr #4
-    sublo   r4, r4, #8
-    andlo   r3, r3, #15
-    addlo   r5, r5, r3
-    sublo   r5, r5, #8
-    orr     r12, lr, r4, lsl #16
-    orr     r12, r12, r5, lsl #24
-    str     r12, [r0], #4
-    subs    r3, r5, r4
-    addgt   lr, lr, r3
-    subs    r2, r2, #1
-    bne     1b
-    mov     r0, r1
-    pop     {r4, r5, lr}
+    push    {r0, r4-r11, lr}
+    mov     r10, r2                     @ tokens, a row of 48 for every last column byte
+    mov     r2, r1                      @ d
+    ldr     r1, [r0, #4]
+    ldr     r7, [r0, #8]
+    mov     r8, #0x88
+    mov     r5, #0                      @ top
+    mov     r6, #0                      @ end
+    mov     r11, #0                     @ offset
+.Lc_token:
+    nibble  r9
+    cmp     r9, #14
+    blo     1f
+    nibble  r12
+    add     r9, r12, r9, lsl #4
+    sub     r9, r9, #208
+1:  add     r12, r8, r8, lsl #1
+    add     r12, r10, r12, lsl #6
+    ldr     r4, [r12, r9, lsl #2]
+    cmp     r4, #0
+    bne     2f
+    nibble  r4
+    nibble  r12
+    orr     r4, r4, r12, lsl #4
+    orr     r4, r4, #1 << 24
+2:  mov     r9, r4, lsr #24
+3:  and     r8, r4, #255
+    cmp     r8, #0xf0
+    bhs     .Lc_far
+    add     r5, r5, r8, lsr #4
+    sub     r5, r5, #8
+    and     r12, r8, #15
+    add     r6, r6, r12
+    sub     r6, r6, #8
+4:  orr     r12, r11, r5, lsl #16
+    orr     r12, r12, r6, lsl #24
+    str     r12, [r2], #4
+    subs    r12, r6, r5
+    addgt   r11, r11, r12
+    mov     r4, r4, lsr #8
+    sub     r3, r3, #1
+    subs    r9, r9, #1
+    bne     3b
+    cmp     r3, #0
+    bgt     .Lc_token
+    pop     {r0}
+    str     r1, [r0, #4]
+    str     r7, [r0, #8]
+    pop     {r4-r11, lr}
     bx      lr
+.Lc_far:
+    nibble  r5
+    nibble  r12
+    orr     r5, r5, r12, lsl #4
+    nibble  r6
+    nibble  r12
+    orr     r6, r6, r12, lsl #4
+    b       4b
 
-@ car_unpack_to(CarStream *cs, const u8 *stop): unpack a near car's pixels until dst reaches stop (v2.36).
-@ The C version and the format are in render.c. Pixels go to EWRAM (16-bit bus), so copies move halfwords.
-    .section .iwram, "ax", %progbits
-    .arm
-    .align 2
+@ void car_unpack_to(CarStream *cs, const u8 *stop). Pixels go to EWRAM (16-bit bus), so copies move halfwords.
     .global car_unpack_to
     .type car_unpack_to, %function
 car_unpack_to:
-    push    {r0, r4-r6, lr}
-    mov     r6, r1                      @ stop
-    sub     r2, r1, #4
-    ldmia   r0, {r0, r1}                @ dst, src
-.Lu_head:
+    push    {r0, r4-r11, lr}
+    mov     r2, r1                      @ stop
+    ldmia   r0, {r0, r1, r7, r9, r11, r12}      @ dst, src, bits, rows, col, pixels
+    cmp     r0, r12
+    ldrbhi  r4, [r0, #-1]               @ the last pixel
+    movls   r4, #0
+    push    {r12}
+    mov     r6, #0                      @ end of the column
+.Lz_row:                                @ r8 = the row of the last pixel, r4
+    add     r8, r4, r4, lsl #1
+    add     r8, r9, r8, lsl #4
     cmp     r0, r2
-    bhs     .Lu_careful
-    .rept 4
-    ldrb    r3, [r1], #1
-    cmp     r3, #120
-    bhs     .Lu_other
-    add     r3, r3, #104
-    strb    r3, [r0], #1
-    .endr
-    b       .Lu_head
-.Lu_careful:                              @ the last few: looks before every code
+    bhs     .Lz_out
+.Lz_op:
+    nibble  r3
+    cmp     r3, #14
+    bhs     .Lz_two
+    ldrb    r4, [r8, r3]
+.Lz_code:
+    sub     r3, r4, #1
+    cmp     r3, #103
+    blo     .Lz_copy
+    strb    r4, [r0], #1
+    add     r8, r4, r4, lsl #1
+    add     r8, r9, r8, lsl #4
+    cmp     r0, r2
+    blo     .Lz_op
+.Lz_out:
+    pop     {r12}
+    pop     {r3}
+    cmp     r6, #0
+    subne   r11, r11, #4                @ it looks at this column again
+    stmia   r3, {r0, r1, r7, r9, r11}
+    pop     {r4-r11, lr}
+    bx      lr
+.Lz_two:
+    nibble  r12
+    add     r3, r12, r3, lsl #4
+    sub     r3, r3, #208
+    ldrb    r4, [r8, r3]
+    cmp     r4, #224
+    bne     .Lz_code
+    nibble  r4                          @ in full
+    nibble  r12
+    orr     r4, r4, r12, lsl #4
+    b       .Lz_code
+.Lz_column:                             @ on to the column dst is in. r5 = how far back the pixel to the left is
+    ldr     r12, [r11, #-4]
+    ldr     lr, [r11], #4
+    mov     r5, lr, lsl #16
+    sub     r5, r5, r12, lsl #16
+    mov     r5, r5, lsr #16
+    and     r6, lr, #0xff0000
+    sub     r5, r5, r6, lsr #16
+    and     r12, r12, #0xff0000
+    add     r5, r5, r12, lsr #16
+    subs    r12, lr, r6, lsl #8         @ end - top, in the top byte
+    mov     r6, lr, lsl #16
+    mov     r6, r6, lsr #16
+    addhi   r6, r6, r12, lsr #24
+    ldr     r12, [sp]
+    add     r6, r6, r12
+.Lz_copy:
     cmp     r0, r6
-    bhs     .Lu_out
-    ldrb    r3, [r1], #1
-    cmp     r3, #120
-    bhs     .Lu_other
-    add     r3, r3, #104
-    strb    r3, [r0], #1
-    b       .Lu_careful
-.Lu_other:
-    subs    r4, r3, #128
-    bhs     .Lu_copy
-    subs    r3, r3, #120                @ 120: transparent
-    strbeq  r3, [r0], #1
-    beq     .Lu_head
-.Lu_run:
-    ldrb    r12, [r0, #-1]              @ 121..127: the last colour 2..8 times more
-1:  strb    r12, [r0], #1
-    subs    r3, r3, #1
-    bpl     1b
-    b       .Lu_head
-@ Copies write whole halfwords; a pixel too many at the end is written over by the next code (or falls into the
-@ padding of the view's place in the arena).
-.Lu_copy:
-    ldrb    r12, [r1], #1
-    and     r3, r4, #3
-    orr     r12, r12, r3, lsl #8        @ distance - 1
-    mvn     r12, r12
-    add     r12, r0, r12                @ from
-    mov     r4, r4, lsr #2
-    add     r4, r4, #3                  @ length 3..34
-    add     r5, r0, r4                  @ to
+    bhs     .Lz_column
+    mov     r12, r5                     @ from: the left neighbour,
+    mov     lr, #23
+    mov     r4, #2
+    cmp     r3, #24
+    blo     1f
+    mov     lr, #15
+    sub     r3, r3, #24
+    add     r12, r5, #1                 @ the one above it,
+    cmp     r3, #16
+    blo     1f
+    sub     r3, r3, #16
+    sub     r12, r5, #1                 @ or below it,
+    cmp     r3, #16
+    blo     1f
+    subs    r3, r3, #40
+    movhs   r12, #1                     @ the pixel before, over and over,
+    movhs   lr, #22
+    bhs     1f
+    add     r3, r3, #24
+    nibble  r12                         @ or any
+    nibble  lr
+    add     r12, r12, lr, lsl #4
+    add     r12, r12, #1
+    mov     lr, #23
+    mov     r4, #3
+1:  cmp     r3, lr
+    add     r4, r4, r3
+    bne     2f
+    nibble  r3
+    nibble  lr
+    add     r4, r4, r3
+    add     r4, r4, lr, lsl #4
+2:  add     r10, r0, r4                 @ to
+    sub     r12, r0, r12
+@ Whole halfwords; a pixel too many at the end is written over by the next code (or falls into the padding of the
+@ view's place in the arena).
     tst     r0, #1
     ldrbne  r3, [r12], #1
     strbne  r3, [r0], #1
     addeq   r4, r4, #1
     mov     r4, r4, lsr #1              @ halfwords
+    tst     r12, #1
+    bne     .Lz_odd
     rsb     r3, r4, #0
     and     r3, r3, #3
-    tst     r12, #1
-    bne     .Lu_odd
     add     pc, pc, r3, lsl #3
     nop
-1:  .rept 4
+3:  .rept 4
     ldrh    r3, [r12], #2
     strh    r3, [r0], #2
     .endr
     subs    r4, r4, #4
-    bgt     1b
-    mov     r0, r5
-    b       .Lu_head
-.Lu_odd:                                  @ the two ends differ in alignment: a halfword read gives halves of two written
-    sub     lr, r0, r12
-    cmp     lr, #1
-    beq     2f
+    bgt     3b
+.Lz_done:
+    mov     r0, r10
+    ldrb    r4, [r0, #-1]
+    b       .Lz_row
+.Lz_odd:                                @ the two ends differ in alignment: a halfword read gives halves of two written
     ldrb    lr, [r12], #1
-    add     pc, pc, r3, lsl #4
-    nop
-1:  .rept 4
-    ldrh    r3, [r12], #2
+    sub     r3, r0, r12
+    cmp     r3, #0
+    beq     5f
+4:  ldrh    r3, [r12], #2
     orr     lr, lr, r3, lsl #8
     strh    lr, [r0], #2
     mov     lr, r3, lsr #8
-    .endr
-    subs    r4, r4, #4
-    bgt     1b
-    mov     r0, r5
-    b       .Lu_head
-2:  sub     r3, r5, r0                  @ one colour
-    sub     r3, r3, #1
-    b       .Lu_run
-.Lu_out:
-    pop     {r3-r6, lr}
-    stmia   r3, {r0, r1}
-    bx      lr
+    subs    r4, r4, #1
+    bgt     4b
+    b       .Lz_done
+5:  orr     lr, lr, lr, lsl #8          @ one colour
+6:  strh    lr, [r0], #2
+    subs    r4, r4, #1
+    bgt     6b
+    b       .Lz_done

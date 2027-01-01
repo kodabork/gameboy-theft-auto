@@ -65,13 +65,18 @@ if [ ! -f build/sprpack.bin ] || [ ! -f build/mods.bin ] || [ ! -f build/chase.b
     touch build/borough.stamp
 fi
 # trees, lamps and the marker light also get their pixels in ready-made pairs (half a second)
-if [ ! -f build/pairs.stamp ] || [ build/borough.stamp -nt build/pairs.stamp ] || [ tools/pixel_pairs.py -nt build/pairs.stamp ]; then
-    python3 tools/pixel_pairs.py src/assets.c src/assets.h build/sprpack_rows.bin build/sprpack.bin
+if [ ! -f build/pairs.stamp ] || [ ! -f build/sprpack_pairs.bin ] || [ build/borough.stamp -nt build/pairs.stamp ] || [ tools/pixel_pairs.py -nt build/pairs.stamp ]; then
+    python3 tools/pixel_pairs.py src/assets.c src/assets.h build/sprpack_rows.bin build/sprpack_pairs.bin
     touch build/pairs.stamp
+fi
+# the last squeeze for all that is unpacked before it is drawn (20 seconds)
+if [ ! -f build/zip.stamp ] || [ build/pairs.stamp -nt build/zip.stamp ] || [ tools/zip_pack.py -nt build/zip.stamp ] || [ tools/zip_pack.c -nt build/zip.stamp ]; then
+    python3 tools/zip_pack.py build/sprpack_pairs.bin build/sprpack.bin
+    touch build/zip.stamp
 fi
 # the solid blocks in the near car pictures (10 seconds): no street is drawn under them
 if [ ! -f build/cover.bin ] || [ build/borough.stamp -nt build/cover.bin ] || [ tools/cover_blocks.py -nt build/cover.bin ]; then
-    python3 tools/cover_blocks.py src/assets.c build/sprpack.bin build/cover.bin
+    python3 tools/cover_blocks.py src/assets.c build/sprpack_pairs.bin build/cover.bin
 fi
 NM_O=
 if [ -n "$NEWMAP" ]; then
