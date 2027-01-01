@@ -35,6 +35,9 @@ shading tables (0.3 MB).
 
 None of these is being built. They wait for the owner to pick one.
 
+- **On the list (owner, after v3.16): getting into cars.** Doors that open, drivers pulled out, and the player climbing in. New pictures for people and doors,
+  so it needs some of the free ROM.
+- A 3D model for the car you drive: looked at and put aside
 - Two players passing one Game Boy back and forth at bowling, pool and golf
 - Taxi fares
 - Playing finished missions again

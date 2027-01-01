@@ -32,6 +32,8 @@ music = {}
 for g in json.load(open('art/sound/songs.json')):
     if 'artist' in g: music.setdefault(plain(g['artist']), []).append(plain(re.sub(r' *\(.*', '', g['title'])))
 songs = []
+# the engines: these recordings are CC BY, so their names must stay
+ENGINES = ['*ENGINES RECORDED BY', '', 'SOUNDHOLDER', '', 'YLEARKISTO', 'IKBENRAAR', 'ENGINEMUSIC', '', 'DEZORIS', 'BIHOLAO', '', '', 'FLORIANREICHELT', 'EDITBOY23', '', '', '', 'FREESOUND.ORG', 'CHANGED FOR THIS GAME', '', '', '', '', '']
 for i, (a, t) in enumerate(music.items()):
     if i % 4 == 0: songs += ['', '', '*MUSIC BY', '', '']
     songs += [a] + list(dict.fromkeys(t)) + ['', '']
@@ -40,7 +42,7 @@ TEXT = ["*GAMEBOY THEFT AUTO", "*NEW YORK", '', '', "A GAME BY", 'KODABORK', '',
         '*THE PEOPLE OF NEW YORK', '', 'NIKO', 'ROMAN', 'MARTA', 'JINX', 'INES', 'ZOYA', 'DANNY', 'RICO', 'DEE', 'RUDY', '',
         '*AND THE ONES WHO HAD IT COMING', '', 'VICTOR MORAN', 'TESTA', 'BELLOSI', 'KANE', 'COLE MERCER', 'LEV', '', '',
         '*AND', '', 'STEVE THE ROACH', 'AS HIMSELF', '', '', '', '',
-        '*MADE WITH', '', 'MAKEHUMAN', 'POLY HAVEN', 'AMBIENTCG', 'FREESOUND', 'OPENGAMEART', '', '', '', '', '', ''] + songs + ['', '', 'CREATIVE COMMONS SONGS,', 'CUT FOR THIS GAME', '', '', '', '', '', '', '', '', '', '',
+        '*MADE WITH', '', 'MAKEHUMAN', 'POLY HAVEN', 'AMBIENTCG', 'FREESOUND', 'OPENGAMEART', '', '', '', '', '', ''] + songs + ['', '', 'CREATIVE COMMONS SONGS,', 'CUT FOR THIS GAME', '', '', '', '', '', ''] + ENGINES + ['', '', '', '',
         '*THE CARS', '', 'MODELS FROM SKETCHFAB AND OBJAVERSE', 'CC BY 4.0, CHANGED FOR THIS GAME', '', '', '', ''] + lines + ['', '', '', '',
         'NO CATS WERE HARMED.', 'ONE PUDDLE WAS SWUM IN.', '', '', '', '', '*THANK YOU FOR PLAYING', '', 'THE CITY IS STILL YOURS']
 for t in TEXT:

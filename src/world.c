@@ -241,7 +241,7 @@ __attribute__((section(".romcode"))) void palette_tod(volatile u16 *out, const u
         return;
     }
     /* world and sprites: scale each channel; night is moonlit blue, dusk adds orange */
-    int mr = 256 - (n * 130 >> 8) + (w * 61 >> 8), mg = 256 - (n * 112 >> 8) + (w * 6 >> 8), mb = 256 - (n * 62 >> 8) - (w * 21 >> 8);
+    int mr = 256 - (n * 92 >> 8) + (w * 61 >> 8), mg = 256 - (n * 78 >> 8) + (w * 6 >> 8), mb = 256 - (n * 34 >> 8) - (w * 21 >> 8);     /* v3.16: a little lighter (was 130, 112, 62) */
     for (int i = 8; i < TEX_SIGN_BASE; i++) {
         u16 c = day[i];
         int r = (c & 31) << 3, g = ((c >> 5) & 31) << 3, b = ((c >> 10) & 31) << 3;

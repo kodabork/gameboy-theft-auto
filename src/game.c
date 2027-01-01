@@ -154,7 +154,7 @@ SHARED int lock_i = -1; static int punch_t, punch_n;
 static inline int fighting(void) { return lock_i >= 0 && pl.aim_t > 0; }
 /* v3.16, the owner's wish: holding R on foot aims freely, along a crosshair that stays in the middle of the screen; a tap gets in and out of cars.
    aim_sh: how far the camera has moved over the right shoulder (units), aim_z: how far it has come close (0..256) */
-EWRAM_BSS static int free_aim, aim_sh, aim_z, aim_turn;
+EWRAM_BSS static int free_aim, aim_sh, aim_z, aim_turn, aim_in, aim_side, aim_want;
 static int free_ped = -1, free_car = -1, shot_car = -1;      /* under the free crosshair; the car the last shot went for */
 enum { VIEW_CLOSE, VIEW_MEDIUM, VIEW_FAR, VIEW_COUNT };
 static int drive_view = VIEW_CLOSE, foot_view = VIEW_MEDIUM;
@@ -2425,6 +2425,8 @@ static void (player_hurt)(int dmg)
     }
 }
 
+/* 0..256 along a line to 0..256 with a soft start and a soft stop */
+static int soft_step(int t) { return t * t * (768 - 2 * t) >> 16; }
 static int toward(int v, int want, int step) { return v < want ? (v + step > want ? want : v + step) : (v - step < want ? want : v - step); }
 /* Turning on the spot leaves the view fixed. Give the first few steps
    room, then ease into a bounded orbit even on a full about-face. */
@@ -2523,7 +2525,10 @@ static __attribute__((noinline)) void free_walk(u16 keys, int dt, int *side, int
     const int c = icos(cam_ang >> 8), s = isin(cam_ang >> 8);
     int dx = ((c * M(25)) + s * aim_sh) >> 14, dy = ((s * M(25)) - c * aim_sh) >> 14;
     if (free_ped >= 0) { dx = (peds[free_ped].x >> 8) - plx(); dy = (peds[free_ped].y >> 8) - ply(); }
-    pl.head = Q8(iatan2(dy, dx));
+    {   /* looking elsewhere when you take aim: you turn round quickly, you don't jump round */
+        const int d = angdiff(iatan2(dy, dx), pl.head >> 8), most = 4096 * 6 * dt / TICKS + 1;
+        pl.head = (pl.head + Q8(clampi(d, -most, most))) & (Q8(4096) - 1);
+    }
     if (w && pl.aim_t < TICKS / 8) pl.aim_t = TICKS / 8;              /* the gun stays up */
 }
 static void walk(u16 keys, int dt)
@@ -7180,7 +7185,14 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         static const int distance[VIEW_COUNT] = { M(5), M(5.625), M(6.25) };
         want = distance[foot_view];
         camh = want * 2 / 5;
-        aim_z = toward(aim_z, free_aim ? 256 : 0, 48);
+        {   /* into free aim and out of it: one glide of a quarter of a second, the same at any frame rate, for the way in, the height
+               and the step to the side together (v3.16, owner: smooth, but too quick to be in the way) */
+            EWRAM_BSS static u32 last; u32 el = frame_time - last; last = frame_time; if (el > TICKS / 10) el = TICKS / 10;
+            const int step = (int)el * 1024 / TICKS;
+            aim_in = toward(aim_in, free_aim ? 256 : 0, step);
+            aim_side = toward(aim_side, free_aim || (shot_car >= 0 && pl.aim_t > 0) ? 256 : 0, step);
+            aim_z = soft_step(aim_in);
+        }
         want -= (want - M(3.4)) * aim_z >> 8; camh -= (camh - M(1.5)) * aim_z >> 8;
     }
     int a = cam_ang >> 8;
@@ -7210,22 +7222,25 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     }
 #endif
     if (d < M(1.5)) d = M(1.5);
+    /* out of free aim the camera goes back along with the glide, not after it */
+    if (pl.in_car < 0) { if (want > aim_want && aim_want && aim_in) cam_dist += want - aim_want; aim_want = want; } else aim_want = 0;
     /* Retract immediately at walls, ease back out after passing the corner. */
     if (d < cam_dist) cam_dist = d;
     else cam_dist += (d - cam_dist + 5) / 6;
     /* A wall can collapse the boom before the camera has room to rise.
        Keep the feet inside the rendered page as the boom extends again. */
-    if (pl.in_car < 0 && cam_dist < want && !aim_z) {
+    if (pl.in_car < 0 && cam_dist < want) {
         int limit = cam_dist * 2 / 5;
         if (limit < M(1.25)) limit = M(1.25);
+        limit += M(0.25) * aim_z >> 8;
         if (camh > limit) camh = limit;
     }
     cam->x = tx - ((c * cam_dist) >> 14);
     cam->y = ty - ((s * cam_dist) >> 14);
     {   /* free aim: over the right shoulder, so that you do not stand in front of the crosshair */
-        int sh = pl.in_car >= 0 ? 0 : shot_car >= 0 && pl.aim_t > 0 && !free_aim ? M(0.8) : M(0.8) * aim_z >> 8;      /* (or the car you shoot at) */
+        int sh = pl.in_car >= 0 ? 0 : M(0.8) * soft_step(aim_side) >> 8;      /* (or the car you shoot at) */
         if (sh && (world_point_blocked(cam->x + ((s * sh) >> 14), cam->y - ((c * sh) >> 14), M(0.3)))) sh = 0;
-        aim_sh = toward(aim_sh, sh, pl.in_car < 0 ? 2 : 99);
+        aim_sh = pl.in_car >= 0 ? 0 : toward(aim_sh, sh, 3);
         cam->x += (s * aim_sh) >> 14; cam->y -= (c * aim_sh) >> 14;
     }
     {   /* ride over the terrain: stay above the ground at both the target and the camera */

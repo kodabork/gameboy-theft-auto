@@ -12,7 +12,7 @@ An original open-city game for the Game Boy Advance, written from scratch in C a
 and talk your way through a pseudo-3D New York. The story and the look are a nod to GTA IV, but there is no
 Rockstar code and there are no Rockstar assets in it.
 
-Current version: **v3.15.1**. The newest changes are under [What's new](#whats-new-in-v3151).
+Current version: **v3.16**. The newest changes are under [What's new](#whats-new-in-v316).
 
 ## What's in it
 
@@ -36,12 +36,12 @@ The main story takes an estimated 8 to 10 hours, or 12 to 14 with every side sto
 | | In a car | On foot |
 |---|---|---|
 | A | Gas | Punch or fire; hold to keep firing (locks on to whoever is after you, or the nearest person in front) |
-| B | Brake / reverse; B + steer at speed = handbrake drift | Run (hold with Up) |
+| B | Brake / reverse; B + steer at speed = handbrake drift | Run (hold with a direction) |
 | A + R | Handbrake (hold A, press R): the back end slides | |
 | L | Nitro | Switch weapon (fists, pistol, SMG, shotgun, rifle, rockets) |
-| Left / Right | Steer | Turn |
-| Up / Down | Change radio station | Walk forward / back (Down + B: turn right round) |
-| R | Get out (hold it while rolling to brake first; any speed if the car is burning); with A held it is the handbrake | Get in the nearest car (any car) |
+| Left / Right | Steer | Walk that way; in free aim, turn (with B: sidestep) |
+| Up / Down | Change radio station | Walk that way; in free aim, forward / back |
+| R | Get out (hold it while rolling to brake first; any speed if the car is burning); with A held it is the handbrake | Tap: get in the nearest car (any car). Hold: free aim |
 | SELECT | Horn | |
 | START | Pause menu (map, save, garage, stats, controls, options, quit) | Same |
 | SELECT + START | Toggle FPS counter (off at startup) | |
@@ -107,6 +107,20 @@ copyright holder (kodabork).
 The vehicle sprites are made from CC BY 4.0 models; their creators are credited in `art/fleet/CREDITS.md` and `art/borough/CREDITS.md`.
 The songs belong to their artists and are used under Creative Commons licences, some of them for non-commercial use only:
 see `art/sound/CREDITS.md`.
+
+## What's new in v3.16
+
+- **Cars sit flat on the road.** All 69 were drawn again from an angle that matches the street. They no longer look as if they were doing a wheelie.
+- **Lamps in the right shape.** Taillights, brake lights and headlights light up in each car's own lamp shape and no longer float beside it.
+- **New engines.** Nine recorded engines, from a small four to a V10, a diesel and a turbo six, matched to the cars, with gear changes that take their time.
+- **On foot, you run where you point.** The d-pad moves you in that direction as you see it, and the camera swings in behind you.
+- **Crosshair.** With a gun, a red + flies to whoever or whatever is targeted, closes round it and kicks open with every shot.
+- **Free aim.** Hold R on foot: the camera glides over your shoulder and the + stays in the middle. Left and Right turn, Up and Down walk, B with Left or Right
+  sidesteps, A fires. It turns red on a person or a car. A tap on R still gets you into a car.
+- **Softer buildings.** Walls are smoother and flicker less. There is no cost in speed.
+- **Shop signs stay put.** A shop keeps its name, its board and its colours at every distance and angle.
+- **Nights are a little lighter.**
+- **Fixed:** some buildings turned blue.
 
 ## What's new in v3.15.1
 

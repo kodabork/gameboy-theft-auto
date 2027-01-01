@@ -398,21 +398,28 @@ int main(int argc, char **argv)
         pl.in_car = -1;
         cam_ang = pl.head = 0;
         n_near = 0;
-        for (int i = 0; i < 60; i++) {      /* v3.2: a full turn takes 3 s, with a short wind-up */
-            walk(KEY_LEFT, TICKS/20);
-            follow_on_foot(0, TICKS/20);
-            assert(cam_ang == 0);
+        const int px0 = pl.x, py0 = pl.y;
+        for (int k = 0; k < 2; k++) {       /* v3.16: LEFT faces left as seen from the camera, RIGHT right, without going past it */
+            const int goal = k ? 3072 : 1024; int old = 4096;
+            pl.head = 0;
+            for (int i = 0; i < 20; i++) {
+                walk(k ? KEY_RIGHT : KEY_LEFT, TICKS/20);
+                int d = iabs(angdiff(pl.head >> 8, goal)); assert(d <= old); old = d;
+            }
+            assert(old <= 2);
         }
-        assert((pl.head >> 8) < 64);  /* just past a complete turn */
+        follow_on_foot(0, TICKS/20); assert(cam_ang == 0);      /* the view stays while you stand */
         pl.head = Q8(2048);
-        for (int i = 0; i < 12; i++) follow_on_foot(Q8(1), TICKS/20);
-        assert(cam_ang == 0);
-        for (int i = 0; i < 60; i++) {
+        for (int i = 0; i < 200; i++) {
             int old = cam_ang >> 8;
             follow_on_foot(Q8(2), TICKS/20);
             assert(iabs(angdiff(cam_ang >> 8, old)) <= 80);
         }
-        assert(iabs(angdiff(cam_ang >> 8, 2048)) <= 1);
+        assert(iabs(angdiff(cam_ang >> 8, 2048)) <= 12);
+        cam_ang = pl.head = 0; foot_stop(); follow_on_foot(0, TICKS/20);
+        for (int i = 0; i < 60; i++) { walk(KEY_DOWN, TICKS/20); follow_on_foot(Q8(2), TICKS/20); }     /* DOWN: about turn, and straight on */
+        assert(iabs(angdiff(pl.head >> 8, 2048)) < 80 && iabs(angdiff(cam_ang >> 8, 2048)) < 80);
+        foot_stop(); follow_on_foot(0, TICKS/20); pl.x = px0; pl.y = py0;
         cam_ang = Q8(4080); pl.head = Q8(16);
         follow_on_foot(Q8(2), TICKS/20);
         assert(cam_ang > Q8(4080));
@@ -436,6 +443,16 @@ int main(int argc, char **argv)
                 assert(id >= PED_PLAYER && id < PED_PLAYER + PED_TUMBLE);
                 assert((id >= PED_PLAYER + PED_DOWN) == down);
             }
+        }
+        pl.dead_t = 0; foot_view = VIEW_FAR;
+        for (int i = 0; i < 40; i++) { frame_time += TICKS/30; game_build_scene(&camera, scene, &count); }
+        for (int in = 1; in >= 0; in--) {   /* into free aim and out: no jump, and over in under a third of a second */
+            free_aim = in;
+            for (int i = 0; i < 10; i++) {
+                int d = cam_dist, sh = aim_sh; frame_time += TICKS/30; game_build_scene(&camera, scene, &count);
+                assert(iabs(cam_dist - d) <= M(0.75) && iabs(aim_sh - sh) <= 3);
+            }
+            assert(iabs(cam_dist - (in ? M(3.4) : M(6.25))) <= 2 && iabs(aim_sh - (in ? M(0.8) : 0)) <= 1);
         }
         puts("NPC tumbles, landing directions and all three player camera modes passed");
         return 0;

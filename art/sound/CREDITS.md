@@ -25,12 +25,26 @@ own order, mixed down to mono, compressed, filtered for the small speaker and pa
 | quiet scenes | Peter Rudenko | [Snowing](http://freemusicarchive.org/music/Peter_Rudenko/15_Etudes/12_-_Peter_Rudenko_-_Snowing) | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
 | dark scenes | Kai Engel | [Anxiety](http://freemusicarchive.org/music/Kai_Engel/ICD-10/Kai_Engel_-_ICD-10_-_02_Anxiety_1425) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 
-## Effects and engines
+## Engines (v3.16)
+
+Recordings from Freesound, cut into short steady loops and filtered for this game (`tools/make_engines.py`). Keep this table: four of them ask for credit.
+
+| Engine in the game | By | Recording | Licence |
+|---|---|---|---|
+| small four, diesel | Soundholder | [425384](https://freesound.org/s/425384/), [425397](https://freesound.org/s/425397/) | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
+| flat four | YleArkisto | [253283](https://freesound.org/s/253283/) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| straight six | ikbenraar | [415276](https://freesound.org/s/415276/) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| big V8 | enginemusic | [43485](https://freesound.org/s/43485/) | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
+| sport four | dezoris | [183654](https://freesound.org/s/183654/) | CC0 |
+| V8, big V8 | biholao | [370277](https://freesound.org/s/370277/) | CC0 |
+| V10 | florianreichelt | [457560](https://freesound.org/s/457560/) | CC0 |
+| turbo six | editboy23 | [496171](https://freesound.org/s/496171/) | CC0 |
+
+## Effects
 
 All CC0 (public domain), so no credit is required; thank you all the same.
 
 - **Freesound** (through the FSD50K dataset), sound number and uploader: 427592 michorvath, 391328, 156904 duesto, 386842 nioczkus, 388329 morganpurkis, 404436 Duesenbert, 393910 Pogmog,
   405322 tberger2168, 345450 Artmasterrich, 209578 Zott820, 145046 thanvannispen, 337233 Anthousai, 398077 SukritSen, 426021 HoBoTrails, 346299 PauliusI, 420356 Eponn,
-  273113 and 273115 sturmankin, 131385 musicmasta1, 431841 Audy_Leonard, 159754. Engines: 162507, 162510, 162501 and 162513 Chippy569, 370277 biholao, 127981 Henaway,
-  205505 music.boy, 90404 mmplisskin, 401552, 401555 and 401551 GiocoSound. Each is at `https://freesound.org/s/<number>/`.
+  273113 and 273115 sturmankin, 131385 musicmasta1, 431841 Audy_Leonard, 159754. Each is at `https://freesound.org/s/<number>/`.
 - **OpenGameArt**: radio_noise_loop, 75 CC0 breaking / falling / hit sounds, 100 CC0 SFX, yelling sounds, female_scream_1, shotguncock, reload, qubodupPunch, car sound effects pack, amb_rain_loop_1.

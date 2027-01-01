@@ -251,7 +251,7 @@ static u32 cs_at;
 static void slot_check(void)
 {
     for (int i = 0; i < 24; i++) {
-        const u32 *s = (const u32 *)&ewram[(cs_at & 0x3FFFF) + i * 28];     /* key, at | end, used, dst, src, full, need */
+        const u32 *s = (const u32 *)&ewram[(cs_at & 0x3FFFF) + i * 32];     /* key, at | end, used, dst, src, full, need, brake */
         if (s[0] && s[5] && (s[3] > s[5] || (s[3] < s[5] && s[4] < 0x08000000))) { fprintf(stderr, "car picture %x: dst %x src %x full %x, ", s[0], s[3], s[4], s[5]); fatal("slot", (u32)i); }
     }
 }
