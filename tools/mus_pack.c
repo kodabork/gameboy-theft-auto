@@ -3,7 +3,7 @@
    mus_pack in.raw out.bin <bits a sample, or -noise heard> [preview.raw [cuts.txt]]      in: 16-bit mono at 15768 Hz, whole 264-sample frames
    out: 16 pairs of s16 coefficients (/ 64), then frame after frame: 3 bytes with the bits of its 11 blocks (2 bits each, less 1,
    block 0 lowest), 11 heads (predictor << 4 | shift), then for each block 3 groups of 8 samples, `bits` bytes a group, first
-   sample in the lowest bits. cuts.txt: frame numbers whose place and predictor state are printed ("@ frame offset s1 s2"). */
+   sample in the highest bits of the first byte. cuts.txt: frame numbers whose place and predictor state are printed ("@ frame offset s1 s2"). */
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -27,7 +27,7 @@ static double block(const short *x, St *st, int p, int sh, int bits, const float
         float want = x[i] - pr + c;                                                    /* error that sounds best: err = -c */
         int q = bits == 4 ? (int)floorf(want / (1 << sh) + .5f) : (int)floorf(want / (2 << sh));
         if (q > hi) q = hi; if (q < lo) q = lo;
-        int s = pr + lev(q, bits, sh); if (s > 32767 || s < -32768) return 1e30;
+        int s = pr + lev(q, bits, sh); if (s > 32500 || s < -32700) return 1e30;     /* room for the rounding the player carries on */
         float d = x[i] - s, y = d + c; e += y * y * wt; if (e > lim) return 1e30;
         memmove(m + 1, m, (OR - 1) * 4); m[0] = d; memmove(w + 1, w, (OR - 1) * 4); w[0] = y;
         st->n[i] = (signed char)q; s2 = s1; s1 = s;
@@ -115,7 +115,7 @@ int main(int ac, char **av)
         unsigned char *h = w; at[fr] = w - o; st[fr * 2] = s1; st[fr * 2 + 1] = s2; w += 14; int map = 0;
         for (int bi = 0; bi < 11; bi++) {
             int b = fr * 11 + bi; St *t = &T[b + 1][path[b + 1]]; map |= (t->bits - 1) << (bi * 2); h[3 + bi] = (unsigned char)(t->p << 4 | t->sh); hist[t->bits]++;
-            for (int g = 0; g < 3; g++) { unsigned v = 0; for (int i = 0; i < 8; i++) v |= (t->n[g * 8 + i] & ((1u << t->bits) - 1)) << (i * t->bits); for (int i = 0; i < t->bits; i++) *w++ = v >> (i * 8); }
+            for (int g = 0; g < 3; g++) { unsigned v = 0; for (int i = 0; i < 8; i++) v = v << t->bits | (t->n[g * 8 + i] & ((1u << t->bits) - 1)); for (int i = t->bits - 1; i >= 0; i--) *w++ = v >> (i * 8); }
             for (int i = 0; i < BL; i++) { int s = ((s1 * co[t->p][0] + s2 * co[t->p][1]) >> 6) + lev(t->n[i], t->bits, t->sh), k = b * BL + i; s2 = s1; s1 = s; pv[k] = (short)s; double d = s - x[k]; se += d * d; ss += (double)x[k] * x[k]; }
         }
         h[0] = map; h[1] = map >> 8; h[2] = map >> 16;

@@ -92,7 +92,7 @@ def main():
         for m_ in bk[::-1]: q.append(m_[q[-1], q[-2]])
         return c.min() / N, [S[i] for i in q[::-1]]
     c, order = play(S)
-    t0 = lambda b: int(bt[b]) * HOP + 2048 - int(.010 * SR); fd = int(.016 * SR); seg = {}
+    t0 = lambda b: int(bt[b]) * HOP + 2048 - int(.010 * SR); fd = int(.020 * SR); seg = {}
     for s in S: a, b = max(0, t0(ph[s])), t0(ph[s] + P); seg[s] = (a, b)
     def write(p, y): w = wave.open(p, 'wb'); w.setparams((1, 2, SR, 0, 'NONE', '')); w.writeframes((np.clip(y, -1, 1) * 32767).astype('<i2').tobytes()); w.close()
     os.makedirs(out, exist_ok=True); b_ = os.path.join(out, name)

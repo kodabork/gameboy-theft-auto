@@ -824,8 +824,8 @@ static void spawn_police(void)
 static const char *const station_name[NSTATIONS] = { "HARBOR FM", "KICK 104.5", "IRON 97", "LOW END 88", "SMOOTH 101",
                                                      "GULL 99.9", "NEON 106", "RIOT 94.1", "FUNK 102.7", "HERITAGE 90.5" };
 static const char *const station_label[NSTATIONS] = {   /* shown when you tune in */
-    "HARBOR FM - SYNTH-POP", "KICK 104.5 - CLUB HOUSE", "IRON 97 - ROCK", "LOW END 88 - HIP-HOP", "SMOOTH 101 - LATE-NIGHT JAZZ",
-    "GULL 99.9 - REGGAE", "NEON 106 - SYNTHWAVE", "RIOT 94.1 - PUNK", "FUNK 102.7 - DISCO FUNK", "HERITAGE 90.5 - CLASSICAL" };
+    "HARBOR FM - POP", "KICK 104.5 - CLUB HOUSE", "IRON 97 - ROCK", "LOW END 88 - HIP-HOP", "SMOOTH 101 - LATE-NIGHT JAZZ",
+    "GULL 99.9 - REGGAE", "NEON 106 - SYNTHWAVE", "RIOT 94.1 - PUNK", "FUNK 102.7 - FUNK", "HERITAGE 90.5 - CLASSICAL" };
 static const char *radio_label(void) { return g_snd.radio_on ? station_label[g_snd.station] : "RADIO OFF"; }
 static void radio_show(void) { g_hud.radio_name = radio_label(); g_hud.radio_t = TICKS * 5 / 2; }
 /* step through the stations and "off" (UP/DOWN in a car, or A on the pause menu) */
@@ -889,6 +889,8 @@ static const Handling handling[CAR_NSETS] = {     /* the owner's fleet (tools/fl
 #undef VEHICLE
 };
 static int car_set_of(int model);
+/* whose engine was recorded for it (sound.h ENG_*): 0 small four, 1 V8, 2 sports car, 3 diesel */
+static const u8 engine_kind[CAR_NSETS] = { 0,1,1,1,0,0,2,2,0,0,1,0,3,1,2,0,1,1,0,2,2,1,3,3,1,3,1,2,2,2,0,2,0,0,2,3,2,0,1,2,0,2,1,0,1,2,0,2,0,0,1,0,0,3,2,0,0,0,0,2,0,0,1,3,0,1,1,0,0 };
 /* police cars: two patrol sedans and, now and then, the retro patrol coupe (in the CAR_LIMO slot) */
 static u16 cop_model(void)
 {
@@ -6274,7 +6276,7 @@ void game_update(u16 keys, int dt)
             int to = rpm * hd->note >> 4, d = to - g_snd.engine_rpm;
             g_snd.engine_rpm += d * clampi(dt * (d > 0 ? 8 : 6) / (TICKS / 32), 1, 32) / 32;
         }
-        g_snd.engine_vol = (keys & (KEY_A | KEY_B)) ? 38 : 24;
+        g_snd.engine_vol = (keys & KEY_A) ? 40 : 24; g_snd.engine_note = hd->note; { const int k = car_set_of(c->model); g_snd.engine_set = engine_kind[k < 0 ? 8 : k]; }
         g_snd.horn = (keys & KEY_SELECT) ? 1 : 0;
         if (pressed & KEY_UP) radio_step(1);
         if (pressed & KEY_DOWN) radio_step(-1);
@@ -6304,11 +6306,11 @@ void game_update(u16 keys, int dt)
             if (d < best) { best = d; bi = i; }
         }
         if (bi >= 0 && best < M(40)) {
-            g_snd.engine_rpm = 1400 + iabs(cars[bi].speed / 4096) * 120;
+            g_snd.engine_rpm = 1400 + iabs(cars[bi].speed / 4096) * 120; g_snd.engine_note = 16; { const int k = car_set_of(cars[bi].model); g_snd.engine_set = engine_kind[k < 0 ? 8 : k]; }
             g_snd.engine_vol = 24 - best * 24 / M(40);
         } else g_snd.engine_vol = 0;
         int st = pl.phase >> 8;
-        if (pl.moving && st != prev_step) g_snd.step = 1;
+        if (pl.moving && st != prev_step) g_snd.step = 2;
         prev_step = st;
     }
     g_hud.near_car = 0;
