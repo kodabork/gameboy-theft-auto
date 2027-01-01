@@ -14,14 +14,14 @@ void door_compose(int step, int car, unsigned mods, int door, int in, int out1, 
 #define DOOR_STEPS 3
 enum { GET_NONE, GET_WALK, GET_IN, GET_OUT };
 EWRAM_BSS static struct {
-    u8 on, n, made, side, ai; s8 car, who;      /* side: 1 the right door; n: what shows; made: how much of the next is ready; ai: the car's, until the door is open; who: the driver, -1 nobody */
+    u8 on, n, made, side, ai; s8 car, who, far; /* side: 1 the right door; n: what shows; made: how much of the next is ready; ai: the car's, until the door is open; who: sits at this door, -1 nobody; far: in the other front seat */
     int t, cam;                                 /* time at it; cam: how far the camera is there, 0..256 */
 } getin;
-enum { EV_NONE, EV_OPEN, EV_PULL, EV_FREE, EV_SHUT };
+enum { EV_NONE, EV_OPEN, EV_BAIL, EV_PULL, EV_FREE, EV_SHUT };
 typedef struct { u8 cs, door; s8 in, out1, out2; u8 ev; } GetPic;       /* hundredths of a second, door, who sits (100 + n: the driver), who stands in front, what happens */
 #define DRV(p) (100 + DRIVER_##p)
 static const GetPic get_in[] = {
-    { 12, 0, -1, NIKO_HANDLE, -1, 0 }, { 9, 1, DRV(DRIVE), NIKO_OPEN, -1, EV_OPEN }, { 10, 2, DRV(DRIVE), NIKO_OPEN, -1, 0 },
+    { 12, 0, -1, NIKO_HANDLE, -1, 0 }, { 9, 1, DRV(DRIVE), NIKO_OPEN, -1, EV_OPEN }, { 10, 2, DRV(DRIVE), NIKO_OPEN, -1, EV_BAIL },
     { 18, 3, DRV(DRIVE), NIKO_GRAB, -1, 0 }, { 20, 3, -1, DRV(DRAGGED), NIKO_PULL, EV_PULL }, { 26, 3, -1, DRV(FALL), NIKO_PULL, 0 },
     { 17, 3, -1, NIKO_STEP, -1, EV_FREE }, { 17, 3, -1, NIKO_LOWER, -1, 0 }, { 10, 3, NIKO_SIT, -1, -1, 0 }, { 9, 2, NIKO_SIT, -1, -1, 0 }, { 9, 1, NIKO_SIT, -1, -1, 0 } };
 static const GetPic get_out[] = {
@@ -75,18 +75,24 @@ static void getin_begin(int on, int i)
     Car *c = &cars[i];
     static const u8 drivers[NCIV_MODELS] = { 0, 7, 1, 2, 8, 3, 4, 5 };   /* of civ_models[], in the order of tools/mh_getin_names.py */
     getin.on = (u8)on; getin.car = (s8)i; getin.n = 255; getin.made = 0; getin.t = 0; getin.ai = c->ai;
-    getin.who = -1;
-    if (on == GET_WALK) { if (c->crew) getin.who = 6; else if (c->ai == AI_TRAFFIC || c->ai == AI_RIVAL) getin.who = (s8)(rnd() % NCIV_MODELS); if (getin.who >= 0 && !c->crew) getin.who = (s8)drivers[getin.who]; }
+    getin.who = getin.far = -1;
+    if (on == GET_WALK) {
+        if (c->crew) getin.who = getin.far = 6;
+        else if (c->ai == AI_TRAFFIC || c->ai == AI_RIVAL) {             /* the driver, always on the left (owner), and now and then somebody beside them */
+            const int a = (int)(rnd() % NCIV_MODELS), b = rnd() % 5 < 2 ? (a + 1 + (int)(rnd() % (NCIV_MODELS - 1))) % NCIV_MODELS : -1, rider = b < 0 ? -1 : drivers[b];
+            getin.who = (s8)(getin.side ? rider : drivers[a]); getin.far = (s8)(getin.side ? drivers[a] : rider);
+        }
+    }
     c->ai = AI_NONE; c->brk |= CAR_AWAKE; c->speed = 0; c->vx = c->vy = c->kx = c->ky = 0; c->spin = 0;
     door_on = -1; free_aim = 0; pl.aim_t = 0; foot_stop();
 }
-/* R: the next car's door, or out of yours */
+/* R: the nearer door of the next car; out of yours by the driver's door only (owner) */
 static void door_use(void)
 {
     if (getin.on) return;
     if (pl.in_car >= 0) {
         const Car *c = &cars[pl.in_car];
-        if (iabs(c->speed) > Q8(M(3)) || c->dmg >= CAR_FIRE || car_set_of(c->model) < 0 || !(door_free(c, 0) || door_free(c, 1))) { toggle_car(); return; }
+        if (iabs(c->speed) > Q8(M(3)) || c->dmg >= CAR_FIRE || car_set_of(c->model) < 0 || !door_free(c, 0)) { toggle_car(); return; }
         getin_begin(GET_OUT, pl.in_car);
         return;
     }
@@ -110,6 +116,7 @@ static void getin_cancel(void)
 static void getin_event(int ev)
 {
     Car *c = &cars[getin.car];
+    static const u8 models[9] = { 0, 2, 3, 5, 6, 7, 0, 1, 4 };             /* drivers[] the other way round */
     int f, l, x, y; door_place(c, &f, &l); if (getin.side) l = -l;
     if (ev == EV_OPEN) {
         g_snd.door = 1;
@@ -117,9 +124,12 @@ static void getin_event(int ev)
             if (getin.ai == AI_TRAFFIC && cop_nearby(M(30))) crime(1);     /* carjacking in front of cops */
             if (c->police) crime(2);
         }
+    } else if (ev == EV_BAIL && getin.on == GET_IN && getin.far >= 0 && !c->crew) {     /* the other one doesn't wait to be pulled: out at their own door */
+        int hl, hw; dims_of(c->model, &hl, &hw); (void)hl;
+        car_point(c, f - M(0.3), (getin.side ? 1 : -1) * (hw + M(0.5)), &x, &y);
+        eject_driver(c, x, y, civ_models[models[getin.far]]); g_snd.door = 1;
     } else if (ev == EV_FREE && getin.who >= 0) {
         if (c->crew) { crew_exit(c); return; }                             /* both of them, and they are after you */
-        static const u8 models[9] = { 0, 2, 3, 5, 6, 7, 0, 1, 4 };         /* drivers[] the other way round */
         car_point(c, f - M(0.95), l + (getin.side ? -M(0.4) : M(0.4)), &x, &y);
         eject_driver(c, x, y, civ_models[models[getin.who]]);
     } else if (ev == EV_SHUT) g_snd.door = 1;
@@ -178,8 +188,9 @@ static __attribute__((noinline)) int getin_update(u16 keys, int dt)
     int next = getin.n == 255 ? 0 : getin.n + 1;
     if (getin.on != GET_OUT && getin.who < 0) { if (next == 3) next = 6; }               /* nobody to pull out */
     if (next < GET_LEN && getin.made < DOOR_STEPS) {
-        const GetPic *p = &list[next]; const int drv = 7 + getin.who * DRIVER_POSES;
-        #define WHOM(v) ((v) < 100 ? (v) : getin.who < 0 ? -1 : drv + (v) - 100)
+        const GetPic *p = &list[next]; const int drv = DOOR_DRIVER - DOOR_NIKO + getin.who * DRIVER_POSES;
+        /* in the right seat nobody has a wheel in their hands */
+        #define WHOM(v) ((v) < 100 ? getin.side && (v) == NIKO_SIT ? NIKO_RIDE : (v) : getin.who < 0 ? -1 : drv + (getin.side && (v) == DRV(DRIVE) ? DRIVER_RIDE : (v) - 100))
         door_compose(getin.made++, car_set_of(c->model), (c->mods & 255) | life.outfit << 8, p->door, WHOM(p->in), WHOM(p->out1), WHOM(p->out2));
     }
     if (getin.on == GET_WALK) return 1;

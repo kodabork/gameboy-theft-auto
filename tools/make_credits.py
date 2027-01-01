@@ -34,6 +34,10 @@ for g in json.load(open('art/sound/songs.json')):
 songs = []
 # the engines: these recordings are CC BY, so their names must stay
 ENGINES = ['*ENGINES RECORDED BY', '', 'SOUNDHOLDER', '', 'YLEARKISTO', 'IKBENRAAR', 'ENGINEMUSIC', '', 'DEZORIS', 'BIHOLAO', '', '', 'FLORIANREICHELT', 'EDITBOY23', '', '', '', 'FREESOUND.ORG', 'CHANGED FOR THIS GAME', '', '', '', '', '']
+# the voices: EARS and most of the others ask for it too
+VOICES = ['*VOICES', '', '', 'THE 107 SPEAKERS OF EARS', '', '', 'JULIUS RICHTER', 'YI-CHIAO WU', '', 'STEVEN KRENN', 'SIMON WELKER', '', '', '', '', 'BUNLONG LAY', 'SHINJI WATANABE', '', '', 'ALEXANDER RICHARD', 'TIMO GERKMANN', '', '', '',
+          '*POLICE VOICES', '', '', 'XCVG SYSTEMS', 'ANGUS MACNAUGHTON', '', 'TIM.KAHN', 'THEUNCERTAINMAN', '', '', '', 'MOUSEPATROL', 'PYRO13DJT', 'DERSUPERANTON', '', '', '', 'TEKGNOSIS', 'CONLEEC', 'THEF1LIKE', '', '', 'DRAGONBOI50120', 'CIARANM758', '', '',
+          '', 'CUT FOR THIS GAME', '', '', '', '', '']
 for i, (a, t) in enumerate(music.items()):
     if i % 4 == 0: songs += ['', '', '*MUSIC BY', '', '']
     songs += [a] + list(dict.fromkeys(t)) + ['', '']
@@ -42,7 +46,7 @@ TEXT = ["*GAMEBOY THEFT AUTO", "*NEW YORK", '', '', "A GAME BY", 'KODABORK', '',
         '*THE PEOPLE OF NEW YORK', '', 'NIKO', 'ROMAN', 'MARTA', 'JINX', 'INES', 'ZOYA', 'DANNY', 'RICO', 'DEE', 'RUDY', '',
         '*AND THE ONES WHO HAD IT COMING', '', 'VICTOR MORAN', 'TESTA', 'BELLOSI', 'KANE', 'COLE MERCER', 'LEV', '', '',
         '*AND', '', 'STEVE THE ROACH', 'AS HIMSELF', '', '', '', '',
-        '*MADE WITH', '', 'MAKEHUMAN', 'POLY HAVEN', 'AMBIENTCG', 'FREESOUND', 'OPENGAMEART', 'MOCAP.CS.CMU.EDU', '', '', '', '', '', ''] + songs + ['', '', 'CREATIVE COMMONS SONGS,', 'CUT FOR THIS GAME', '', '', '', '', '', ''] + ENGINES + ['', '', '', '',
+        '*MADE WITH', '', 'MAKEHUMAN', 'POLY HAVEN', 'AMBIENTCG', 'FREESOUND', 'OPENGAMEART', 'MOCAP.CS.CMU.EDU', '', '', '', '', '', ''] + songs + ['', '', 'CREATIVE COMMONS SONGS,', 'CUT FOR THIS GAME', '', '', '', '', '', ''] + ENGINES + VOICES + ['', '', '', '',
         '*THE CARS', '', 'MODELS FROM SKETCHFAB AND OBJAVERSE', 'CC BY 4.0, CHANGED FOR THIS GAME', '', '', '', ''] + lines + ['', '', '', '',
         'NO CATS WERE HARMED.', 'ONE PUDDLE WAS SWUM IN.', '', '', '', '', '*THANK YOU FOR PLAYING', '', 'THE CITY IS STILL YOURS']
 for t in TEXT:

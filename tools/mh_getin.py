@@ -28,6 +28,8 @@ POSES = {
     'sit':    (SEAT, dict(hips=(.00, .00, .08), face=0, back=(-10, 0, 0), head=6, feet=((.74, .10, -.28), (.74, -.10, -.28)), hands=((.48, .15, .42), (.48, -.15, .42)))),
     # the driver
     'drive':  (SEAT, dict(hips=(.00, .00, .08), face=0, back=(-10, 0, 0), head=4, feet=((.74, .10, -.28), (.74, -.10, -.28)), hands=((.48, .15, .42), (.48, -.15, .42)))),
+    # whoever sits in the other front seat, hands in the lap (v3.19)
+    'ride':   (SEAT, dict(hips=(.00, .00, .08), face=6, back=(-12, 0, 0), head=8, feet=((.72, .11, -.28), (.74, -.09, -.28)), hands=((.30, .14, .24), (.32, -.10, .24)))),
     'dragged': (SEAT, dict(hips=(.00, .34, .06), face=40, back=(10, 46, 20), head=-10, feet=((.46, .30, -.34), (.56, .02, -.26)), hands=((-.04, 1.00, .18), (.36, .74, .40)))),
     'fall':   (STAND, dict(hips=(-.95, .40, .52), face=150, back=(52, 0, 0), head=-16, feet=((-.67, .00, .10), (-.59, .38, .10)), hands=((-1.43, .60, .06), (-1.39, .24, .12)))),
 }

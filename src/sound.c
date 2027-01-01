@@ -29,13 +29,17 @@ typedef struct { u32 at; s16 s1, s2; u16 frames, step; } Phrase;   /* step: 16.1
 typedef struct { u32 at; u16 phrase, order, n; } Song;
 #include "fx_data.h"
 #include "music_data.h"
+typedef struct { u32 at; s16 s1, s2; u16 frames; } Say;
+#include "voice_data.h"
 #ifdef SOUND_PC
 extern const u8 *fx_p, *mus_p, *eng_p;
 #define eng_data eng_p
 #define fx_data fx_p
 #define mus_data mus_p
+#define say_data say_p
+extern const u8 *say_p;
 #else
-extern const u8 fx_data[], mus_data[], eng_data[];
+extern const u8 fx_data[], mus_data[], eng_data[], say_data[];
 #endif
 
 /* two buffers in a row: the sound DMA takes 16 samples at a time and 264 is 16 1/2 of those, so it runs through both and starts over every second refresh */
@@ -148,6 +152,34 @@ static ROM_FN void music_tick(s8 *out)
     if (vol < 256) quieter(out, vol);
 }
 
+/* ------------------------------------------------------------ voices (v3.19) */
+/* One person talks at a time. The lines are packed like the music (tools/make_voices.py) and unpacked a few refreshes ahead in waiting time
+   (voice_ahead); if there was none, the interrupt does the one it needs. What lies ready is in the effects' form: + 128, in the order 0 2 1 3. */
+#define SAY_N 8                                                    /* a power of two */
+EWRAM_BSS static s8 say_buf[SAY_N][FR] __attribute__((aligned(4)));
+EWRAM_BSS static MusState say_m; EWRAM_BSS static const u8 *say_src;
+EWRAM_BSS static u16 say_left; EWRAM_BSS static u8 say_vol;
+EWRAM_BSS static volatile u8 say_made, say_play, say_busy;
+static ROM_FN void say_make(void)
+{
+    u32 *o = (u32 *)say_buf[say_made % SAY_N];
+    say_src = mus_frame(say_src, (s8 *)o, &say_m); say_left--;
+    for (int i = FR / 4; i; i--) { const u32 w = *o ^ 0x80808080u; *o++ = (w & 0xFF0000FFu) | (w >> 8 & 0xFF00u) | (w << 8 & 0xFF0000u); }
+    say_made++;
+}
+static ROM_FN void say_start(void)
+{
+    const Say *s = &says[g_snd.say - 1];
+    say_m.s1 = s->s1; say_m.s2 = s->s2; say_m.err = 0; say_m.co = (const s16 *)say_data; say_src = say_data + s->at;
+    say_left = s->frames; say_vol = g_snd.say_vol & ~1; say_made = say_play = 0; g_snd.say = 0; g_snd.saying = 1;
+}
+ROM_FN int voice_ahead(void)                                       /* from the main loop */
+{
+    if (!say_left || (u8)(say_made - say_play) >= SAY_N - 1) return 0;
+    say_busy = 1; if (say_left) say_make(); say_busy = 0;
+    return 1;
+}
+
 /* ------------------------------------------------------------ effects */
 #define NV 5
 typedef struct { const u8 *p; u16 left; u8 vol, wait, id; } Voice;
@@ -173,6 +205,7 @@ static ROM_FN void sfx_tick(void)                                  /* what the g
     if (m) { g_snd.sfx = 0; for (int k = 0; k < NSFX; k++) if (m >> k & 1) play(id[k], k == 6 ? NN_YELP : k == 8 ? NN_RICOCHET : 1, 64); }
     if (g_snd.crash) { play(SN_CRASH, NN_CRASH, g_snd.crash < 12 ? 12 : g_snd.crash); g_snd.crash = 0; }
     if (g_snd.step) { if (g_snd.step == 2) play(SN_STEP, NN_STEP, 64); else play(SN_CLICK, 1, 64); g_snd.step = 0; }
+    if (g_snd.say && !say_busy) say_start();
     if (g_snd.door) { play(SN_DOOR, 1, 64); g_snd.door = 0; }
     if (g_snd.hit) { play(SN_HIT, NN_HIT, g_snd.hit < 8 ? 64 : g_snd.hit); g_snd.hit = 0; }
     if (g_snd.shot) { int s = g_snd.shot; play(SN_SHOT_PISTOL + (s > 6 ? 0 : s - 1), 1, g_snd.shot_vol ? g_snd.shot_vol : 64); g_snd.shot = 0; g_snd.shot_vol = 0; }
@@ -237,6 +270,11 @@ static ROM_FN void mix(s8 *out)
     for (int k = 0; k < nl; k++) bias -= el[k].vol >> 1;
     for (int k = 0; k < NLOOP; k++) { loop_vol[k] = (u8)ease(loop_vol[k], want[k] < 0 ? 0 : want[k] & ~1); lp |= loop_vol[k]; bias -= loop_vol[k] >> 1; }
     for (int k = 0; k < NV; k++) if (vc[k].left) { on++; if (!vc[k].wait) bias -= vc[k].vol >> 1; }
+    if (g_snd.saying) {
+        if (say_made == say_play && say_left && !say_busy) say_make();
+        if (say_made != say_play) { on++; bias -= say_vol >> 1; }
+        else if (!say_left) g_snd.saying = 0;
+    }
     if (!(on | lp)) {
         if (quiet_fx < 2) { quiet_fx++; for (int i = 0; i < FR / 4; i++) ((u32 *)out)[i] = 0; }
         return;
@@ -255,6 +293,7 @@ static ROM_FN void mix(s8 *out)
         if (v->wait) { v->wait--; continue; }
         snd_voice(acc, (const u32 *)v->p, v->vol); v->p += FR; v->left--;
     }
+    if (g_snd.saying && say_made != say_play) { snd_voice(acc, (const u32 *)say_buf[say_play % SAY_N], say_vol); say_play++; }
     snd_pack((u32 *)out, acc, mix_limit);
 }
 

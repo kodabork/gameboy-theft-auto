@@ -26,6 +26,7 @@ cd ../build
 ./golf_test
 ./street_test grid
 ./street_test doors
+./street_test voices
 ./street_test cardoors
 ./street_test sky
 ./street_test respawn

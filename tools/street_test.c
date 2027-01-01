@@ -281,8 +281,57 @@ int main(int argc, char **argv)
         printf("Letters, 100 per cent, saved games, options, credits and weather passed (rain %d%% of the time)\n", wet / 360);
         return 0;
     }
+    if (argc > 1 && !strcmp(argv[1], "voices")) {
+        /* v3.19: people say something, each line of a kind once before any comes back, never two at a time, and everything that should make them speak does */
+        while (gstate == GS_DIALOG) { game_update(KEY_A, TICKS / 30); game_update(0, TICKS / 30); }
+        g_snd.sfx_vol = 2; say_t = say_pause = 0;
+        for (int k = 0; k < VOICE_KINDS; k++) for (int w = 0; w < 2; w++) {
+            const int n = voice_lines[k][w].n, a = voice_lines[k][w].first; if (!n) continue;
+            u8 seen[32]; int last = -1;
+            for (int r = 0; r < 40; r++) {
+                memset(seen, 0, sizeof seen); said[k][w] = r ? said[k][w] : 0;
+                for (int i = 0; i < n; i++) { say_t = say_pause = 0; assert(speak(k, w, plx(), ply(), SAY_NORMAL)); const int l = g_snd.say - 1 - a; assert(l >= 0 && l < n && (n < 3 || l != last)); if (!r) assert(!seen[l]); seen[l] = 1; last = l; assert(!speak(k, w, plx(), ply(), SAY_NORMAL)); }
+            }
+        }
+        static Sprite sprites[MAX_SPRITES]; Camera cam; int n;
+        #define TURN(keys) (g_snd.say = 0, pl.hp = 100, game_update(keys, TICKS / 30), game_build_scene(&cam, sprites, &n))
+        #define QUIET() (say_t = say_pause = cop_say_t = 0, memset(dbg_said, 0, sizeof dbg_said))
+        int all[VOICE_KINDS] = { 0 };
+        #define HEARD(k, what) do { if (!dbg_said[k]) { printf("nobody spoke: %s\n", what); return 1; } for (int q = 0; q < VOICE_KINDS; q++) all[q] += dbg_said[q]; } while (0)
+        mstate = 0; Car *me = &cars[pl.in_car]; const int mine = pl.in_car, px = M(2680), py = M(1425); me->ai = AI_NONE;
+        #define CLEAR() do { for (int i = 0; i < MAX_CARS; i++) if (i != mine) cars[i].active = 0; for (int i = 0; i < MAX_PEDS; i++) peds[i].active = 0; ped_holes = 1; } while (0)
+        #define AT(car, f) (Car *)(*(car) = (Car){ 0 }, (car)->model = CAR_SET_FRAMES, (car)->active = 1, (car)->x = Q8(px + (f)), (car)->y = Q8(py), (car))
+        /* into the back of somebody's car */
+        CLEAR(); QUIET(); me->x = Q8(px); me->y = Q8(py); me->head = 0; me->vx = me->vy = 0; { Car *c = AT(&cars[SLOT_MISSION], M(12)); c->ai = AI_TRAFFIC; }
+        for (int f = 0; f < 120; f++) { Car *c = AT(&cars[SLOT_MISSION], M(12)); c->ai = AI_TRAFFIC; TURN(KEY_A); }
+        HEARD(VOICE_RAGE, "a car you drive into");
+        /* on foot in front of a car that cannot go on */
+        pl.in_car = -1; me->active = 0; CLEAR(); pl.x = Q8(px + M(5)); pl.y = Q8(py); held_t = 0; QUIET();
+        for (int f = 0; f < 300; f++) { Car *c = AT(&cars[SLOT_MISSION], 0); c->ai = AI_TRAFFIC; pl.x = Q8(px + M(5)); pl.y = Q8(py); TURN(0); }
+        HEARD(VOICE_RAGE, "a car you stand in front of");
+        /* somebody you walk past; then you punch them, then a shot */
+        CLEAR(); hello_t = 0; QUIET();
+        #define SOMEBODY() do { Ped *p = &peds[0]; *p = (Ped){ 0 }; p->active = 1; p->type = P_CIV; p->model = civ_models[2]; p->hp = 100; p->state = S_WALK; p->x = pl.x + Q8(M(1.5)); p->y = pl.y; } while (0)
+        for (int f = 0; f < 60; f++) { SOMEBODY(); TURN(0); }
+        HEARD(VOICE_HELLO, "somebody you walk past");
+        QUIET(); SOMEBODY(); hit_ped(&peds[0], 5, 0); HEARD(VOICE_HURT, "somebody you hit");
+        QUIET(); SOMEBODY(); panic(plx(), ply(), M(40)); HEARD(VOICE_SCARE, "somebody near a shot");
+        /* a car taken with the driver in it */
+        CLEAR(); QUIET(); { Car *c = AT(&cars[SLOT_MISSION], 0); c->ai = AI_TRAFFIC; pl.x = Q8(px); pl.y = Q8(py - M(2.5)); door_use(); }
+        for (int f = 0; f < 200; f++) { cars[SLOT_MISSION].active = 1; TURN(0); }
+        HEARD(VOICE_JACK, "a driver you pull out");
+        /* chased in the car, caught on foot */
+        QUIET(); for (int f = 0; f < 30 * 90; f++) { wanted = 2; wanted_cool = lost_t = 0; if (pl.in_car >= 0) cars[pl.in_car].dmg = 0; pl.arrest_t = 0; TURN(pl.in_car < 0 ? KEY_R * !(f & 31) : f / 90 % 3 ? KEY_A : KEY_A | KEY_LEFT); }
+        HEARD(VOICE_COPCAR, "the police car behind you"); HEARD(VOICE_RADIO, "its radio");
+        if (pl.in_car >= 0) { cars[pl.in_car].vx = cars[pl.in_car].vy = cars[pl.in_car].speed = 0; toggle_car(); }
+        QUIET(); for (int f = 0; f < 30 * 60 && pl.dead_t <= 0; f++) { wanted = 1; wanted_cool = lost_t = 0; if (!dbg_said[VOICE_COP]) pl.arrest_t = 0; TURN(0); }
+        HEARD(VOICE_COP, "an officer on foot"); HEARD(VOICE_BUST, "the one who arrests you");
+        memcpy(dbg_said, all, sizeof all);
+        for (int k = 0; k < VOICE_KINDS; k++) printf("%d%s", dbg_said[k], k + 1 < VOICE_KINDS ? " " : " times said\n");
+        return 0;
+    }
     if (argc > 1 && !strcmp(argv[1], "cardoors")) {
-        /* v3.18: in and out of every car, at both doors, with a driver and without, from in front, behind and beside */
+        /* v3.18: in and out of every car, at both doors, with somebody in it and without (the driver always on the left), from in front, behind and beside */
         FILE *f = fopen("../build/doors.bin", "rb"); assert(f && fread(door_data, 1, 1 << 18, f) > 100000); fclose(f);
         static Sprite sprites[MAX_SPRITES]; Camera cam; int n, shown = 0, longest = 0, rode = 0, atonce = 0;
         while (gstate == GS_DIALOG) { game_update(KEY_A, TICKS / 30); game_update(0, TICKS / 30); }
@@ -300,11 +349,12 @@ int main(int argc, char **argv)
             for (int k = 0; k < 5; k++) { game_update(0, TICKS / 30); c->active = 1; for (int i = 0; i < MAX_CARS; i++) if (i != SLOT_MISSION) cars[i].active = 0; c->x = Q8(px); c->y = Q8(py); c->speed = 0; }
             door_use();
             if (getin.on != GET_WALK) { assert(pl.in_car == SLOT_MISSION || near_car() < 0); pl.in_car = -1; atonce++; continue; }      /* a house is in the camera's way on that side: at once, as ever */
-            int t = 0, out = 0;
-            while (getin.on && t < 200) { game_update(0, TICKS / 30); game_build_scene(&cam, sprites, &n); assert(pl.in_car < 0 || !getin.on); if (door_on > 0) shown++; t++; }
-            assert(pl.in_car == SLOT_MISSION && !door_on && t > 15 && t < 110); if (t > longest) longest = t;
+            int t = 0, out = 0, two = 0;
+            while (getin.on && t < 200) { game_update(0, TICKS / 30); game_build_scene(&cam, sprites, &n); assert(pl.in_car < 0 || !getin.on); if (door_on > 0) shown++; t++;
+                if (getin.on) { const int a = c->head >> 8, dx = plx() - (c->x >> 8), dy = ply() - (c->y >> 8), f0 = (dx * icos(a) + dy * isin(a)) >> 14, l0 = (dy * icos(a) - dx * isin(a)) >> 14; assert(getin.on == GET_IN ? (getin.side ? -l0 : l0) >= hw && (!(how & 1) || (getin.side ? getin.far : getin.who) >= 0) : iabs(f0) > hl - 5 || iabs(l0) > hw - 5); two |= getin.who >= 0 && getin.far >= 0; } }      /* round the car, not through it */
+            assert(pl.in_car == SLOT_MISSION && !door_on && t > 15 && t < 190); if (t > longest) longest = t;
             for (int i = 0; i < MAX_PEDS; i++) out += peds[i].active && peds[i].state == S_FLEE;
-            assert(!!out == (how & 1));
+            assert(out == (how & 1) * (1 + two));
             for (int k = 0; k < 20; k++) { game_update(0, TICKS / 30); game_build_scene(&cam, sprites, &n); }
             door_use(); if (getin.on != GET_OUT) { assert(pl.in_car < 0); continue; }
             for (t = 0; getin.on && t < 200; t++) { game_update(0, TICKS / 30); game_build_scene(&cam, sprites, &n); }

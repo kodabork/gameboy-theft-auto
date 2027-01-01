@@ -9,11 +9,11 @@
 #define TICKS 16384
 #endif
 #include "../src/gearbox.h"
-const u8 *fx_p, *mus_p, *eng_p;
+const u8 *fx_p, *mus_p, *eng_p, *say_p;
 static u8 *load(const char *n) { FILE *f = fopen(n, "rb"); if (!f) { perror(n); exit(1); } fseek(f, 0, 2); long l = ftell(f); rewind(f); u8 *b = malloc(l + 64); fread(b, 1, l, f); fclose(f); return b; }
 int main(int n, char **a)
 {
-    fx_p = load("art/sound/effects.bin"); eng_p = load("art/sound/engines.bin"); mus_p = load("build/music.bin"); g_snd.sfx_vol = 2;
+    fx_p = load("art/sound/effects.bin"); eng_p = load("art/sound/engines.bin"); mus_p = load("build/music.bin"); say_p = load("art/sound/voices.bin"); g_snd.sfx_vol = 2;
     FILE *o = fopen(a[1], "wb"); const Motor m = { atoi(a[2]), atoi(a[3]), atoi(a[4]) }; const double top = atof(a[5]), acc = atof(a[6]) / 10, T = atof(a[7]); double v = 0; Gearbox b = { 0 };
     for (int f = 0; f < T * 60; f++) {
         const double t = f / 60.; const int gas = t > .9 && t < T - 3.2 || t > T - 2.1 && t < T - .9;      /* idle, a long pull, off, on again, off */

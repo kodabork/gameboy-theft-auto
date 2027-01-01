@@ -40,6 +40,23 @@ Recordings from Freesound, cut into short steady loops and filtered for this gam
 | V10 | florianreichelt | [457560](https://freesound.org/s/457560/) | CC0 |
 | turbo six | editboy23 | [496171](https://freesound.org/s/496171/) | CC0 |
 
+## Voices (v3.19)
+
+What passers-by, drivers and the police say. Cut into single lines, filtered for the small speaker and packed (`tools/make_voices.py`; which line
+comes from which recording is in `voices.txt`). **Keep this table: most of them ask for credit, and EARS is for non-commercial use only.**
+
+| Who | By | Source | Licence |
+|---|---|---|---|
+| passers-by, drivers, some officers (p001 to p107) | the 107 speakers of EARS; Julius Richter, Yi-Chiao Wu, Steven Krenn, Simon Welker, Bunlong Lay, Shinji Watanabe, Alexander Richard, Timo Gerkmann | [EARS: An Anechoic Fullband Speech Dataset](https://github.com/facebookresearch/ears_dataset) | [CC-BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) |
+| officers, dispatcher (`tw/`) | XCVG Systems | [Tactical Weapons and Tactics sound pack](https://opengameart.org/content/tactical-weapons-and-tactics-sound-pack) | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
+| officers (`tr/`) | Angus Macnaughton | [Sci-Fi Trooper Voice Pack](https://opengameart.org/content/sci-fi-trooper-voice-pack-54-lines) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| dispatcher | tim.kahn | [109834](https://freesound.org/s/109834/) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| officers | theuncertainman | [397108](https://freesound.org/s/397108/), [402642](https://freesound.org/s/402642/) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| officer | mousepatrol | [405273](https://freesound.org/s/405273/) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
+| officer | pyro13djt | [331936](https://freesound.org/s/331936/) | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
+| officer | dersuperanton | [436151](https://freesound.org/s/436151/) | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
+| officers, loudspeaker, radio | tekgnosis, conleec, thef1like, dragonboi50120, ciaranm758 | 144702, 159749, 427418, 427422, 592684, 422839 on freesound.org | CC0 |
+
 ## Effects
 
 All CC0 (public domain), so no credit is required; thank you all the same.

@@ -1221,6 +1221,7 @@ static int car_set_of(int model)
     return k < CAR_NSETS ? k : -1;
 }
 static int witnessed(int x, int y, int cop_range);
+#include "speak.inc"
 static void msg(const char *a, const char *b, int secs);
 
 static void car_damage(Car *c, int d, int by_player)
@@ -1246,8 +1247,9 @@ static void car_damage(Car *c, int d, int by_player)
 static int step_out(const Car *c, int *ox, int *oy)
 {
     int a = c->head >> 8, ca = icos(a), sa = isin(a), hl, hw; dims_of(c->model, &hl, &hw);
-    for (int k = 0; k < 4; k++) {
-        int l = k == 0 ? M(2) : k == 1 ? -M(2) : 0, f = k == 2 ? -hl - M(0.6) : k == 3 ? hl + M(0.6) : 0;
+    /* by the driver's door (owner), close to the car if there is a wall; only when that side is shut off past an end, and last of all on the right */
+    for (int k = 0; k < 5; k++) {
+        int l = k == 0 ? M(2) : k == 1 ? hw + M(0.42) : k == 4 ? -M(2) : 0, f = k == 2 ? -hl - M(0.6) : k == 3 ? hl + M(0.6) : 0;
         int x = (c->x >> 8) + ((ca * f - sa * l) >> 14), y = (c->y >> 8) + ((sa * f + ca * l) >> 14);
         if (!world_point_blocked(x, y, M(0.4))) { *ox = x; *oy = y; return 1; }
     }
@@ -1388,6 +1390,7 @@ __attribute__((noinline)) SHARED void collide_pair(Car *A, Car *B, u32 delta)
     if (pa_ || pb_) {
         int v = -vn / 4096; if (v > impact) impact = v;
         Car *o = pa_ ? B : A;
+        if (v > 3 && o->ai == AI_TRAFFIC && !o->police) speak(VOICE_RAGE, (int)(o - cars) & 1, o->x >> 8, o->y >> 8, SAY_NORMAL);
         if (o->police && wanted == 0 && -vn / 4096 > 9) { wanted = 1; wanted_cool = 0; heat = 5; }   /* a real ram, not a scrape */
         Car *p = pa_ ? A : B;
         int a2 = p->head >> 8;
@@ -1784,6 +1787,13 @@ static void hit_sound(int x, int y)
     int v = 64 - d * 56 / M(45);
     if (v > g_snd.hit) g_snd.hit = v;
 }
+/* somebody is struck: the thud, and what they say to it */
+static __attribute__((noinline)) void ouch(const Ped *p)
+{
+    const int x = p->x >> 8, y = p->y >> 8;
+    hit_sound(x, y);
+    if (p->type == P_CIV) speak(VOICE_HURT, is_woman(p->model), x, y, SAY_NORMAL);
+}
 static void kill_ped(Ped *p, int vx, int vy, int by_player, int fling_m)
 {
     if (p == &peds[PED_ACTOR]) return;           /* the one you were just talking to: A turns the pages, so it must not hurt */
@@ -1884,6 +1894,7 @@ static void panic(int x, int y, int range)
         p->state = S_FLEE; p->timer = 8 * 256; p->fx = x; p->fy = y;
     }
     car_panic(x, y, range < M(40) ? range : M(40));
+    speak_near(VOICE_SCARE, plx(), ply(), M(26), SAY_NORMAL);
 }
 
 FAST_CODE(2) static void ped_move(Ped *p, int head_target, int speed, int dt, int collide)
@@ -2029,7 +2040,7 @@ FAST_CODE(2) static void ped_cars(Ped *p, int dpl, int k)
         } else if (pl.in_car == c && sp > Q8(M(2))) {     /* v3.2: your car: the bumper knocks people down, its sides only push them away */
             int nx = ox - x, ny = oy - y, along = nx * (vx >> 8) + ny * (vy >> 8), across = nx * (vy >> 8) - ny * (vx >> 8);
             if (along < iabs(across)) sp = 0;
-            else if (sp <= Q8(M(5))) { sp = 0; if (p->stun < 90) { p->stun = 90; p->rang = 512; hit_sound(x, y); } }     /* a nudge: they stagger */
+            else if (sp <= Q8(M(5))) { sp = 0; if (p->stun < 90) { p->stun = 90; p->rang = 512; ouch(p); } }     /* a nudge: they stagger */
         }
         if (sp > Q8(M(4))) {
             int fling = sp / 4096 / 3 + 1; if (fling > 6) fling = 6;
@@ -2707,7 +2718,7 @@ static void hit_ped(Ped *p, int dmg, int aimang)
         int kx = (p->x >> 8) + ((icos(aimang) * (dmg >= 45 ? 5 : 2)) >> 14), ky = (p->y >> 8) + ((isin(aimang) * (dmg >= 45 ? 5 : 2)) >> 14);
         world_collide(&kx, &ky, M(0.35));
         p->x = Q8(kx); p->y = Q8(ky);
-        hit_sound(p->x >> 8, p->y >> 8);
+        ouch(p);
         if (p->type == P_CIV) { p->state = S_FLEE; p->timer = 10 * 256; p->fx = plx(); p->fy = ply(); }
         else if (p->type == P_COP) { p->state = S_CHASE; crime(2); }
         else if (p->type == P_TARGET) { p->state = S_FLEE; p->timer = 20 * 256; p->fx = plx(); p->fy = ply(); }
@@ -2936,7 +2947,7 @@ static void eject_driver(Car *c, int ex, int ey, int model)          /* where an
     p->bx = ex >> 10; p->by = ey >> 10;
     p->state = S_FLEE; p->timer = 8 * 256; p->fx = model ? c->x >> 8 : plx(); p->fy = model ? c->y >> 8 : ply();      /* pulled out at the door: off to the side, not into the camera */
     static const char *const shouts[4] = { "HEY! THAT'S MY CAR!", "NOT AGAIN!", "SOMEBODY CALL THE COPS!", "TAKE IT, JUST DON'T HURT ME!" };
-    msg(shouts[rnd() & 3], "", 2);
+    if (!speak(VOICE_JACK, is_woman(p->model), ex, ey, SAY_URGENT) && !g_snd.sfx_vol) msg(shouts[rnd() & 3], "", 2);      /* with the sound off, in writing */
 }
 
 static int near_car(void);
@@ -3729,6 +3740,7 @@ static void shop_update(u16 keys, u16 pressed, int dt)
         static const s16 goal[NSHOP_TYPES] = { 1200, 450, 900, 2000, 700, 600, 600, 1500, 0, 0, 800 };
         shop_goal = goal[h->type] + (int)(rnd() % (u32)(goal[h->type] / 2));
         shop_say("HANDS UP! EMPTY THE REGISTER!");
+        speak(VOICE_ROB, (int)(h - shops) & 1, plx(), ply(), SAY_URGENT);
         g_snd.sfx |= SFX_PUMP;
         return;
     }
@@ -6052,6 +6064,7 @@ void game_crowd(void)
     crowd_dt = 0;
     if (!dt || gstate != GS_PLAY) return;
     update_peds(dt);
+    speak_update(dt);
     update_cats(dt);
 }
 
@@ -6333,7 +6346,7 @@ void game_update(u16 keys, int dt)
             wanted_cool += dt; lost_t += dt;
             if (wanted_cool > 7 * TICKS) { wanted--; wanted_cool = 0; heat = heat_star[wanted]; }
         }
-        if (pl.arrest_t > TICKS * 6 / 5 && pl.dead_t <= 0) { pl.dead_t = 3 * TICKS; pl.dead_kind = 1; big("BUSTED", 0, 3); g_hud.big_img = 2; g_snd.sfx |= SFX_FAIL; }
+        if (pl.arrest_t > TICKS * 6 / 5 && pl.dead_t <= 0) { pl.dead_t = 3 * TICKS; pl.dead_kind = 1; speak(VOICE_BUST, 0, plx(), ply(), SAY_URGENT); big("BUSTED", 0, 3); g_hud.big_img = 2; g_snd.sfx |= SFX_FAIL; }
     } else {
         lost_t = 0;
         for (int i = 0; i < NPOLICE; i++) {
@@ -6403,6 +6416,7 @@ void game_update(u16 keys, int dt)
         int dv = iabs(pspeed_before - c->speed) / 4096;
         if (impact > dv) dv = impact;
         if (dv > 5 && !(keys & KEY_B)) { g_snd.crash = dv > 20 ? 64 : dv * 3; g_snd.hit = g_snd.crash; }   /* crunch and thud */
+        if (dv > 10) speak_near(VOICE_WOW, plx(), ply(), M(20), SAY_NORMAL);
         if (dv > 16) g_snd.sfx |= SFX_GLASS;                    /* hard hit: breaking glass */
         if (dv > 7) { int amp = dv * M(0.012); jolt(amp > M(0.3) ? M(0.3) : amp); }
 #ifdef NEWMAP

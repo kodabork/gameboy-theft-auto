@@ -89,7 +89,7 @@ def main(assets, dst, header, folder="art/doors"):
                 blob, box = picture(idx, paint, z[name + "_pivot"])
                 blobs.append(blob); extent = wide(box, (0, 0))
             stand, sit = z["stand"], z["sit"]
-            for pose, box in boxes: extent = wide(box, sit if pose in ("lower", "sit", "drive", "dragged") else stand)
+            for pose, box in boxes: extent = wide(box, sit if pose in ("lower", "sit", "ride", "drive", "dragged") else stand)
         at, head = 14, b""
         for b in blobs: head += at.to_bytes(2, "little"); at += len(b)
         out += head + bytes(int(v) & 255 for v in (*stand, *sit, round(((DOORS[c][0] + DOORS[c][1]) / 2 - 0.1) * 16), 0)) + b"".join(blobs)

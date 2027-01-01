@@ -16,6 +16,7 @@ typedef struct {
     volatile u8 music_vol, sfx_vol;        /* 0 (off) .. 4, 0 (off) .. 2 (full) */
     volatile u8 rain;                      /* the hiss of rain, 0 off .. 3 */
     volatile int shot, shot_vol;           /* shot: 1 pistol 2 SMG 3 shotgun 4 rifle 5 explosion 6 rocket launch; vol 0..64 (0 = full) */
+    volatile u16 say; volatile u8 say_vol, saying;      /* v3.19: a spoken line (voice_data.h) + 1, how loud (..255); saying: somebody is talking */
 } SoundState;
 enum { TRACK_RADIO, TRACK_TITLE, TRACK_WARM, TRACK_DARK, TRACK_END, NTRACKS = 5 };     /* the fifth song is the jingle */
 enum { ENG_FOUR, ENG_SPORT4, ENG_FLAT4, ENG_V8, ENG_BIG8, ENG_SIX, ENG_V10, ENG_DIESEL, ENG_TURBO6, NENG };      /* in the order of tools/make_engines.py */
@@ -28,5 +29,6 @@ enum { SFX_TUNE = 1, SFX_PICKUP = 2, SFX_GLASS = 4, SFX_START = 8, SFX_PASS = 16
        SFX_PUMP = 1024, SFX_BOLT = 2048, SFX_SHELL = 4096, SFX_LAUNCH = 8192, SFX_DRY = 16384, SFX_SWAP = 32768, NSFX = 16 };
 void sound_init(void);
 int music_ahead(void), music_low(void);      /* unpack the next bit of music while there is time; is there little left? */
+int voice_ahead(void);       /* the next bit of what somebody is saying: 1 = it did some work */
 void sound_vblank(void);    /* called from the VBlank interrupt */
 #endif
