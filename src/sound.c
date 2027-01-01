@@ -155,27 +155,38 @@ static ROM_FN void music_tick(s8 *out)
 /* ------------------------------------------------------------ voices (v3.19) */
 /* One person talks at a time. The lines are packed like the music (tools/make_voices.py) and unpacked a few refreshes ahead in waiting time
    (voice_ahead); if there was none, the interrupt does the one it needs. What lies ready is in the effects' form: + 128, in the order 0 2 1 3. */
-#define SAY_N 8                                                    /* a power of two */
+#define SAY_N 16                                                   /* a power of two */
 EWRAM_BSS static s8 say_buf[SAY_N][FR] __attribute__((aligned(4)));
 EWRAM_BSS static MusState say_m; EWRAM_BSS static const u8 *say_src;
-EWRAM_BSS static u16 say_left; EWRAM_BSS static u8 say_vol;
+EWRAM_BSS static u16 say_left; EWRAM_BSS static u8 say_vol, say_half, say_wait; EWRAM_BSS static u32 say_prev;
 EWRAM_BSS static volatile u8 say_made, say_play, say_busy;
 static ROM_FN void say_make(void)
 {
     u32 *o = (u32 *)say_buf[say_made % SAY_N];
+    const u32 sign = 0x80808080u;
+    if (say_half) {                                                /* loudspeaker and radio: half the rate. Unpacked into the second of two places, drawn out from there over both */
+        const u32 *i = o + FR / 4; u32 prev = say_prev; const u32 low = 0xFEFEFEFEu, *const end = i + FR / 4;
+        say_src = mus_frame(say_src, (s8 *)i, &say_m); say_left -= 2;
+        do { const u32 w = *i++ ^ sign, b = w << 8 | prev, m = (w & b) + (((w ^ b) & low) >> 1); prev = w >> 24; o[0] = (m & 0xFFFF) | w << 16; o[1] = m >> 16 | (w >> 16 << 16); o += 2; } while (i != end);
+        say_prev = prev; say_made += 2;
+        return;
+    }
     say_src = mus_frame(say_src, (s8 *)o, &say_m); say_left--;
-    for (int i = FR / 4; i; i--) { const u32 w = *o ^ 0x80808080u; *o++ = (w & 0xFF0000FFu) | (w >> 8 & 0xFF00u) | (w << 8 & 0xFF0000u); }
+    const u32 mid = 0xFF00, *const end = o + FR / 4;
+    #define TURN(k) { u32 w = o[k], t = (w ^ w >> 8) & mid; w ^= t; w ^= t << 8; o[k] = w ^ sign; }       /* bytes 1 and 2 change places */
+    do { TURN(0) TURN(1) TURN(2) TURN(3) TURN(4) TURN(5) o += 6; } while (o != end);
+    #undef TURN
     say_made++;
 }
 static ROM_FN void say_start(void)
 {
     const Say *s = &says[g_snd.say - 1];
     say_m.s1 = s->s1; say_m.s2 = s->s2; say_m.err = 0; say_m.co = (const s16 *)say_data; say_src = say_data + s->at;
-    say_left = s->frames; say_vol = g_snd.say_vol & ~1; say_made = say_play = 0; g_snd.say = 0; g_snd.saying = 1;
+    say_left = s->frames & 0x7FFF; say_half = s->frames >> 15; say_prev = 128; say_wait = 8; say_vol = g_snd.say_vol & ~1; say_made = say_play = 0; g_snd.say = 0; g_snd.saying = 1;
 }
 ROM_FN int voice_ahead(void)                                       /* from the main loop */
 {
-    if (!say_left || (u8)(say_made - say_play) >= SAY_N - 1) return 0;
+    if (!say_left || (u8)(say_made - say_play) > SAY_N - 1 - (1 + say_half)) return 0;
     say_busy = 1; if (say_left) say_make(); say_busy = 0;
     return 1;
 }
@@ -245,6 +256,7 @@ EWRAM_BSS static Layer el[2];
 static ROM_FN int engine_plan(void)
 {
     int v = g_snd.engine_vol, n = 0; v = v < 0 ? 0 : v > 46 ? 46 : v; v = v * 11 >> 1;
+    if (g_snd.saying) v = v * 5 >> 3;                             /* engine and siren step back a little while somebody speaks */
     eng_vol += (v - eng_vol) / 4 + (v > eng_vol) - (v < eng_vol);
     if (eng_vol < 4) { eng_on = 0; return 0; }
     int want = g_snd.engine_rpm * (g_snd.engine_note ? g_snd.engine_note : 32) >> 5; want = want < 500 ? 500 : want > 8400 ? 8400 : want;
@@ -264,16 +276,19 @@ static ROM_FN int engine_plan(void)
 static ROM_FN void mix(s8 *out)
 {
     static const u8 rain[4] = { 0, 16, 26, 38 };
-    const int nl = engine_plan(); int lp = 0, on = nl;
-    const int want[NLOOP] = { g_snd.skid > 48 ? 100 : g_snd.skid * 2, g_snd.horn ? 110 : 0, g_snd.siren * 2, g_snd.nitro ? 90 : 0, rain[g_snd.rain & 3] };
+    const int nl = engine_plan(); int lp = 0, on = nl, say_on = 0;
+    const int want[NLOOP] = { g_snd.skid > 48 ? 100 : g_snd.skid * 2, g_snd.horn ? 110 : 0, g_snd.saying ? g_snd.siren * 5 >> 2 : g_snd.siren * 2, g_snd.nitro ? 90 : 0, rain[g_snd.rain & 3] };
     u32 bias = 1024;
     for (int k = 0; k < nl; k++) bias -= el[k].vol >> 1;
     for (int k = 0; k < NLOOP; k++) { loop_vol[k] = (u8)ease(loop_vol[k], want[k] < 0 ? 0 : want[k] & ~1); lp |= loop_vol[k]; bias -= loop_vol[k] >> 1; }
     for (int k = 0; k < NV; k++) if (vc[k].left) { on++; if (!vc[k].wait) bias -= vc[k].vol >> 1; }
     if (g_snd.saying) {
-        if (say_made == say_play && say_left && !say_busy) say_make();
-        if (say_made != say_play) { on++; bias -= say_vol >> 1; }
-        else if (!say_left) g_snd.saying = 0;
+        /* nobody notices a tenth of a second before the first word: time for the main loop to get ahead, or the interrupt would start every line */
+        const int wait = say_wait && say_left && (u8)(say_made - say_play) < 6; if (wait) say_wait--; else say_wait = 0;
+        if (!wait && say_made == say_play && say_left && !say_busy) say_make();
+        say_on = !wait && say_made != say_play;
+        if (say_on) { on++; bias -= say_vol >> 1; }
+        else if (!say_left && !wait) g_snd.saying = 0;
     }
     if (!(on | lp)) {
         if (quiet_fx < 2) { quiet_fx++; for (int i = 0; i < FR / 4; i++) ((u32 *)out)[i] = 0; }
@@ -293,7 +308,7 @@ static ROM_FN void mix(s8 *out)
         if (v->wait) { v->wait--; continue; }
         snd_voice(acc, (const u32 *)v->p, v->vol); v->p += FR; v->left--;
     }
-    if (g_snd.saying && say_made != say_play) { snd_voice(acc, (const u32 *)say_buf[say_play % SAY_N], say_vol); say_play++; }
+    if (say_on) { snd_voice(acc, (const u32 *)say_buf[say_play % SAY_N], say_vol); say_play++; }
     snd_pack((u32 *)out, acc, mix_limit);
 }
 

@@ -72,10 +72,10 @@ static __attribute__((noinline)) void speak_update(int dt)
             const int d = dist_approx((c->x >> 8) - x, (c->y >> 8) - y); if (d < dc) { dc = d; car = i; }
         }
         int ok = 0;
-        if (foot >= 0 && car >= 0 && say_rnd() % 3 == 0) foot = -1;          /* both: now one, now the other */
+        if (foot >= 0 && car >= 0 && (say_rnd() & 3) < (pl.in_car >= 0 ? 3 : 1)) foot = -1;          /* both: now one, now the other */
         if (foot >= 0) ok = speak(VOICE_COP, 0, peds[foot].x >> 8, peds[foot].y >> 8, SAY_NORMAL);
         else if (car >= 0) ok = speak(say_rnd() % 5 < 2 ? VOICE_RADIO : VOICE_COPCAR, say_rnd() % 6 == 0, cars[SLOT_POLICE0 + car].x >> 8, cars[SLOT_POLICE0 + car].y >> 8, SAY_NORMAL);
-        if (ok) cop_say_t = (3 * TICKS + (int)(say_rnd() % (4 * TICKS)));
+        if (ok) cop_say_t = (4 * TICKS + (int)(say_rnd() % (5 * TICKS)));
         return;
     }
     /* traffic that has to wait for you */
@@ -85,9 +85,10 @@ static __attribute__((noinline)) void speak_update(int dt)
         const Car *c = &cars[i];
         if (!c->active || c->ai != AI_TRAFFIC || i == pl.in_car || c->police || IS_WRECK(c) || iabs(c->speed) > Q8(M(0.5))) continue;
         const int dx = x - (c->x >> 8), dy = y - (c->y >> 8);
-        if (iabs(dx) + iabs(dy) > M(14)) continue;
+        if (iabs(dx) + iabs(dy) > M(18)) continue;
         const int a = c->head >> 8, on = (dx * icos(a) + dy * isin(a)) >> 14, off = (dx * isin(a) - dy * icos(a)) >> 14;
-        if (on > M(2) && on < M(9) && iabs(off) < M(1.6)) {
+        int hl, hw; dims_of(c->model, &hl, &hw);                  /* a van stops as far off as a small car, but its middle is further away */
+        if (on > M(1) && on < hl + M(7) && iabs(off) < hw + M(0.7)) {
             held = 1;
             if (held_t > 2 * TICKS && speak(VOICE_RAGE, i & 1, c->x >> 8, c->y >> 8, SAY_NORMAL)) held_t = -3 * TICKS;
         }

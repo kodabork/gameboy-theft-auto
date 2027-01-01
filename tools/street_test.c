@@ -324,8 +324,20 @@ int main(int argc, char **argv)
         QUIET(); for (int f = 0; f < 30 * 90; f++) { wanted = 2; wanted_cool = lost_t = 0; if (pl.in_car >= 0) cars[pl.in_car].dmg = 0; pl.arrest_t = 0; TURN(pl.in_car < 0 ? KEY_R * !(f & 31) : f / 90 % 3 ? KEY_A : KEY_A | KEY_LEFT); }
         HEARD(VOICE_COPCAR, "the police car behind you"); HEARD(VOICE_RADIO, "its radio");
         if (pl.in_car >= 0) { cars[pl.in_car].vx = cars[pl.in_car].vy = cars[pl.in_car].speed = 0; toggle_car(); }
-        QUIET(); for (int f = 0; f < 30 * 60 && pl.dead_t <= 0; f++) { wanted = 1; wanted_cool = lost_t = 0; if (!dbg_said[VOICE_COP]) pl.arrest_t = 0; TURN(0); }
+        CLEAR(); pl.x = Q8(px); pl.y = Q8(py);
+        QUIET(); for (int f = 0; f < 30 * 120 && pl.dead_t <= 0; f++) { wanted = 1; wanted_cool = lost_t = 0; if (!dbg_said[VOICE_COP]) pl.arrest_t = 0; if (f == 300) { SOMEBODY(); peds[0].type = P_COP; peds[0].state = S_CHASE; } TURN(0); }
         HEARD(VOICE_COP, "an officer on foot"); HEARD(VOICE_BUST, "the one who arrests you");
+        /* a hard crash with somebody watching: the driver is you, so it is the watcher who speaks */
+        for (int i = 0; i < MAX_PEDS; i++) peds[i].active = 0;
+        wanted = 0; heat = 0; pl.dead_t = 0; pl.arrest_t = 0; pl.in_car = mine; me->active = 1; me->ai = AI_NONE; me->dmg = 0; me->burn = 0; CLEAR(); QUIET();
+        me->x = Q8(px); me->y = Q8(py); me->head = 0; me->vx = Q8(M(25)); me->vy = 0; me->speed = Q8(M(25)); pl.x = me->x; pl.y = me->y;
+        for (int f = 0; f < 60 && !dbg_said[VOICE_WOW]; f++) { Car *c = AT(&cars[SLOT_MISSION], M(9)); c->ai = AI_NONE; SOMEBODY(); peds[0].y = pl.y + Q8(M(6)); TURN(KEY_A); }
+        HEARD(VOICE_WOW, "somebody who sees you crash");
+        /* a till held up */
+        for (shop_cur = 0; shop_cur < nshops && shops[shop_cur].type != 1; shop_cur++) ;
+        QUIET(); gstate = GS_SHOP; shop_rob = 0; shop_away = 1; pl.owned = 31; pl.weapon = 1; pl.ammo[1] = 50; mstate = 0;
+        for (menu_sel = 0; menu_sel < 12 && !shop_rob; ) { const int was = menu_sel; shop_update(0, 0, TICKS / 30); if (menu_sel >= g_hud.menu_n) break; if (!strncmp(g_hud.menu_item[menu_sel], "ROB", 3)) shop_update(KEY_A, KEY_A, TICKS / 30); menu_sel = was + 1; }
+        HEARD(VOICE_ROB, "the one behind the till"); shop_leave();
         memcpy(dbg_said, all, sizeof all);
         for (int k = 0; k < VOICE_KINDS; k++) printf("%d%s", dbg_said[k], k + 1 < VOICE_KINDS ? " " : " times said\n");
         return 0;

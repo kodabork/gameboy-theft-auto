@@ -1,6 +1,6 @@
 # Roadmap
 
-Where the game stands at **v3.18**, what is still open and what could come next. What each version changed is in
+Where the game stands at **v3.19**, what is still open and what could come next. What each version changed is in
 `README.md`; how things work inside is in `CLAUDE.md`. The older plans are in this file's git history.
 
 ## Where it stands
@@ -10,18 +10,18 @@ every side job.
 
 | | Now | Limit |
 |---|---|---|
-| Frame rate | 30 fps; the latest full measurements (v3.17, emulated) had 0.2% late frames in normal driving, 3.6% in five-star chases | 30 fps, with an even rhythm |
-| ROM | 28.65 million bytes | 32 million bytes |
+| Frame rate | 30 fps; the latest full measurements (v3.19, emulated) had 0.5% late frames in normal driving, 3.5% in five-star chases | 30 fps, with an even rhythm |
+| ROM | 30.1 million bytes | 32 million bytes |
 | Fast memory (IWRAM) | nearly full | 1,056 bytes between the data and the deepest stack seen |
 | Main memory (EWRAM) | 237 KB | 256 KB |
 | Picture numbers | 16,382 (Roman's, Dee's and Marta's distant ones were reused in v3.16.1 and v3.17) | 16,384 |
 
-About 3.3 MB of ROM is free. What could still be packed without any loss: the height and collision maps (0.2 MB) and the street
+About 1.9 MB of ROM is free. What could still be packed without any loss: the height and collision maps (0.2 MB) and the street
 shading tables (0.3 MB).
 
 ## Waiting for players
 
-- **v3.16 to v3.18 on a real Game Boy.** They have only been tried in emulators so far.
+- **v3.16 to v3.19 on a real Game Boy.** They have only been tried in emulators so far.
 - **The new controls on foot, the crosshair and free aim:** do they feel right?
 - **Which songs stay.** There were two candidates for every station; the first of each is in the game.
 - **Feedback on v3.13:** is the steering calm enough now, and are the garages easy to find?
@@ -31,6 +31,7 @@ shading tables (0.3 MB).
 - **Everybody else's run.** Only Niko has the new one, made from motion capture in v3.16.1. The others still turn their shoulders the same way as their hips.
   Fixing it means drawing all their pictures again.
 - **v3.16 costs about 1% more work a frame** than v3.15.1 (late frames in 18 test drives: normal 16 -> 27, five-star 265 -> 436 of 12,060; v3.16.1 and v3.17 are level with v3.16). To be won back.
+- **Officers on foot run straight at you** and can get stuck behind a building. Those who come by car get out near you, so it seldom shows.
 - **The last late frames in five-star chases:** a big tree right in front of the camera, or a long fight with many police cars.
 
 ## Ideas, not decided
@@ -39,8 +40,6 @@ None of these is being built. They wait for the owner to pick one.
 
 - **On the list (owner): the club dancers.** Motion-captured dancing in which the whole body carries its weight, hair and costume following a beat late,
   a closer camera, and the clubs in the title screen's list of minigames. Stage costumes, nothing more explicit.
-- **On the list (owner, after v3.16): voices.** People on the street say things when something happens (gunfire, crashes, being pushed, robbed or carjacked), and
-  police have lines of their own. Enough different lines that they don't sound repetitive. About 3.3 MB of ROM is free.
 - **On the list (owner): a 3D model for the car you drive,** which dents and bends in crashes. First a test to look at
 - Two players passing one Game Boy back and forth at bowling, pool and golf
 - Taxi fares

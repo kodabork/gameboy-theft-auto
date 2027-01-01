@@ -54,6 +54,7 @@ grep its name there.** New findings go there; only what every session must know 
 noise, whoosh or warble (the present ones are approved).
 
 **Play**
+- Every car is left-hand drive. Niko uses the nearer door (on the right sometimes a passenger sits there too), but always gets out at the driver's.
 - A crash alone never kills; a burning car can always be left in time.
 - Steering changes gradually (testers: "twitchy"). Streets end only at other streets.
 - Minigames are never locked. Money neither hard nor pointless; shops can be robbed. Car parts cost money; the garage
@@ -78,6 +79,7 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
 |---|---|
 | `src/game.c` | All game logic: player, cars, traffic, police, people, weapons, jobs, shops, save, menus, what the camera sees. |
 | `src/getin.inc` | Car doors: walking there, the camera, the order of pictures (v3.18). |
+| `src/speak.inc` | Who says something and when (v3.19). The lines: `art/sound/voices.txt` -> `tools/make_voices.py` (needs the recordings; its output is committed). |
 | `src/render.c` | Renderer, mode 4, 120x160 logical (sprites and wall textures at 240). Its C routines are the **reference for the assembly** and draw the PC build. |
 | `src/wallcol.s`, `nmrun.s`, `sprites.s`, `actors.s`, `scene.s`, `hills.s`, `mix.s` | ARM: buildings and picture unpacking, ground, sprites, moving cars and people, what is in view, hills, sound. Change C and assembly together; `_Static_assert`s pin offsets. |
 | `src/collide.c`, `sound.c`, `hud.c`, `gba_main.c` | Collision; mixer control; HUD, menus, maps; main loop, page flips and frame pacing. |
@@ -92,6 +94,7 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
 | `tools/make_music.py`, `make_fx.py`, `make_engines.py` | Sound. |
 
 ## Traps
+- Voices use their own dice (`say_rnd`): `rnd()` there changes every test drive.
 - **Directions:** +x right, +y north (up) on maps; the right of heading (c, s) is (s, -c).
 - **IWRAM:** stack top 0x7E00; `__bss_end` 0x75C0 and the lowest stack seen 0x7858: **free some before adding more.**
   Big arrays go to `EWRAM_BSS` (nearly full too), rare code to `.romcode`. Const tables in render, collide or sound land

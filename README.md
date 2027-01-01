@@ -12,7 +12,7 @@ An original open-city game for the Game Boy Advance, written from scratch in C a
 and talk your way through a pseudo-3D New York. The story and the look are a nod to GTA IV, but there is no
 Rockstar code and there are no Rockstar assets in it.
 
-Current version: **v3.18**. The newest changes are under [What's new](#whats-new-in-v318).
+Current version: **v3.19**. The newest changes are under [What's new](#whats-new-in-v319).
 
 ## See and hear it
 
@@ -21,6 +21,10 @@ Click a picture to open the video, with sound.
 | The new sounds: engines, ten radio stations, guns and crashes | The new crosshair: auto-lock and free aim |
 |---|---|
 | [![The new sounds](docs/video/new-sounds.gif)](docs/video/new-sounds.mp4) | [![The new crosshair](docs/video/crosshair.gif)](docs/video/crosshair.mp4) |
+
+| The voices of the street and the police, with subtitles |
+|---|
+| [![The voices](docs/video/voices.gif)](docs/video/voices.mp4) |
 
 All of it is recorded from the game itself. The artists' names are at the end of the sound video and in `art/sound/CREDITS.md`.
 
@@ -34,6 +38,7 @@ All of it is recorded from the game itself. The artists' names are at the end of
   eight safehouses. Shops can be robbed, and businesses can be bought
 - **Bowling, pool and nine holes of golf**, open from the very start, also from the title screen
 - Police with five wanted levels, street crime, day and night, rain, ten radio stations with real recorded songs, and 50 lost letters to find
+- **People who talk:** 268 recorded lines from passers-by, drivers and police
 - Three saved games
 
 ## The story
@@ -117,6 +122,16 @@ copyright holder (kodabork).
 The vehicle sprites are made from CC BY 4.0 models; their creators are credited in `art/fleet/CREDITS.md` and `art/borough/CREDITS.md`.
 The songs belong to their artists and are used under Creative Commons licences, some of them for non-commercial use only:
 see `art/sound/CREDITS.md`.
+
+## What's new in v3.19
+
+- **People talk.** Passers-by mutter as you walk past, cry out when they are hit, and shout at gunfire and crashes. Drivers
+  curse when you run into them, stand in their way or take their car. There are 268 recorded lines by real people, men and women, and
+  nobody repeats a line before all the others of its kind have been heard.
+- **The police have lines of their own:** officers on foot, the loudspeaker of the car behind you, their radio, and the one who arrests you.
+- **Engine and siren step back a little** while somebody speaks, so you can make out the words.
+- **Every car is left-hand drive.** Get in on the passenger's side and sometimes there is a passenger to pull out while the driver jumps out on
+  the other side; sometimes only the driver is in it. Niko always gets out at the driver's door.
 
 ## What's new in v3.18
 
