@@ -535,9 +535,10 @@ static void map_fill(int step, int tx0, int ya, int yb, int qa, int qb)
             continue;
         }
         const u16 *row = nm_radar_index + (ty >> 3) * NM_RADAR_T;
-        const u8 *tl = (const u8 *)(nm_radar_tiles + (ty & 7));   /* this texel row of every tile */
+        const u16 *tl = nm_radar_tiles + ((ty & 7) >> 1);           /* this pair of texel rows of every tile */
+        const u8 *rw = (const u8 *)(nm_radar_rows + (ty & 1));
         const u16 *lw = map_lutw;
-#define MAPB(u) tl[row[(u) >> 3] * 32 + (((u) >> 1) & 3)]
+#define MAPB(u) rw[tl[row[(u) >> 3] * 4] * 8 + (((u) >> 1) & 3)]
 #define MAPC(c) ((c) >= xa && (c) < xb ? (lw[MAPB(coff[c])] >> csh[c]) & 255 : sea)
         for (int x = qa; x < pa; x++) d[x] = (u16)(MAPC(2 * x) | (MAPC(2 * x + 1) << 8));   /* west edge */
         {   const u16 *co = coff + 2 * pa; const u8 *cs = csh + 2 * pa;
@@ -1341,9 +1342,9 @@ static __attribute__((noinline, section(".romcode"))) void radar_window(int mx, 
         int id = ((y + 16) << 8) | (x + 16);
         if (*tag == id) continue;
         *tag = (u16)id;
-        const u32 *s = (unsigned)x < NM_RADAR_T && (unsigned)y < NM_RADAR_T ? nm_radar_tiles + nm_radar_index[y * NM_RADAR_T + x] * 8 : 0;
+        const u16 *s = (unsigned)x < NM_RADAR_T && (unsigned)y < NM_RADAR_T ? nm_radar_tiles + nm_radar_index[y * NM_RADAR_T + x] * 4 : 0;
         u32 *d = &radar_win[(y & 15) * 8][(x & 15)];
-        for (int k = 0; k < 8; k++, d += 16) *d = s ? s[k] : 0x33333333u;
+        for (int k = 0; k < 8; k++, d += 16) *d = s ? nm_radar_rows[s[k >> 1] * 2 + (k & 1)] : 0x33333333u;
     }
 }
 #endif

@@ -1752,18 +1752,16 @@ def ground_tiles(chunks, table):
                          for block in blocks[~uniform].astype('<u2')]
     if len(unique) > 32768:
         raise ValueError('ground tile dictionary exceeds 15-bit indices')
-    data = np.frombuffer(b''.join(unique), dtype='<u2').copy()
-    mark_quadrants(data)
-    return np.asarray(indices, dtype='<u2').tobytes(), data.tobytes()
-
-
-def mark_quadrants(data):
-    """Bit 14 marks a 4 m road square inside a mixed 8 m tile."""
-    quadrants = data.reshape(-1, 2, 2, 2, 2)
-    first = quadrants[:, :, :1, :, :1]
-    uniform = (first < 0x4000) & (quadrants == first).all(axis=(2, 4), keepdims=True)
-    quadrants |= uniform.astype(np.uint16) << 14
-
+    # v3.15.1: a tile is four 4 m squares: bit 15 and the road piece that covers all of it, or a square's number
+    squares = np.frombuffer(b''.join(unique), dtype='<u2').reshape(-1, 2, 2, 2, 2).transpose(0, 1, 3, 2, 4).reshape(-1, 4)
+    whole = (squares[:,0] < 0x4000) & (squares == squares[:,:1]).all(axis=1)
+    quads, number = np.unique(squares[~whole], axis=0, return_inverse=True)
+    if len(quads) > 32768:
+        raise ValueError('ground square dictionary exceeds 15-bit indices')
+    data = np.empty(len(squares), dtype='<u2')
+    data[whole] = squares[whole,0] | 0x8000
+    data[~whole] = number.reshape(-1)
+    return np.asarray(indices, dtype='<u2').tobytes(), data.tobytes(), quads.astype('<u2').tobytes()
 
 
 # ------------------------------------------------------------------ street details: building shadows
@@ -1932,7 +1930,7 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
                           int(round(L / 2 * U)), int(round(w * 8)), CLS_ID[cls], side[k][0], side[k][1], s0)
     # chunk records and data
     cb = bytearray(); refs = bytearray()
-    ground_index, ground_data = ground_tiles(chunks, table)
+    ground_index, ground_data, ground_quads = ground_tiles(chunks, table)
     for ids, c_ in chunks:
         cb += struct.pack('<HH', len(refs) // 2, len(ids))
         refs += struct.pack('<%dH' % len(ids), *ids)
@@ -2014,10 +2012,14 @@ def write_blob(path, hdr_path, chunks, table, segs, side, blds, trees, lamps, HC
     radar_tiles, radar_index = np.unique(px.reshape(192, 8, 192, 4).transpose(0, 2, 1, 3).reshape(-1, 32), axis=0, return_inverse=True)
     assert len(radar_tiles) < 65536
     radar_index = radar_index.reshape(-1).astype('<u2')
+    # ... and a tile is four numbers of stored pairs of texel rows (v3.15.1: 201 -> 73 KB)
+    radar_rows, radar_tiles = np.unique(radar_tiles.reshape(-1, 8), axis=0, return_inverse=True)
+    assert len(radar_rows) < 65536
+    radar_tiles = radar_tiles.reshape(-1).astype('<u2')
     shb = b''.join(struct.pack('<HHbbBB', int(round(x * U)), int(round(y * U)), int(round(ex * U)), int(round(ey * U)), t, 0) for x, y, ex, ey, t in shops)
-    secs = [('chunk_tab', ct), ('chunk_rec', bytes(cb)), ('ground_index', ground_index), ('ground_data', ground_data), ('seg_refs', bytes(refs)), ('segs', bytes(sb)), ('seg_x', segx), ('zvar', zvar),
+    secs = [('chunk_tab', ct), ('chunk_rec', bytes(cb)), ('ground_index', ground_index), ('ground_data', ground_data), ('ground_quads', ground_quads), ('seg_refs', bytes(refs)), ('segs', bytes(sb)), ('seg_x', segx), ('zvar', zvar),
             ('bld_start', bstart), ('blds', bytes(bb)), ('tree_start', tstart), ('trees', tb), ('tree_kind', tk),
-            ('lamp_start', lstart), ('lamps', lb), ('hmap', HC.tobytes()), ('radar_index', radar_index.tobytes()), ('radar_tiles', radar_tiles.tobytes()), ('shops', shb), ('dist_chunk', dist[0]), ('tower_start', wstart), ('towers', bytes(wb))] + list(navsecs)
+            ('lamp_start', lstart), ('lamps', lb), ('hmap', HC.tobytes()), ('radar_index', radar_index.tobytes()), ('radar_tiles', radar_tiles.tobytes()), ('radar_rows', radar_rows.tobytes()), ('shops', shb), ('dist_chunk', dist[0]), ('tower_start', wstart), ('towers', bytes(wb))] + list(navsecs)
     secs += [('furn_start', fstart), ('furn', fb)]
     secs.append(('letters', b''.join(struct.pack('<HHBBH', int(round(x * U)), int(round(y * U)), d, 0, 0) for x, y, d in letters)))
     secs.append(('collision', collision_grid(chunks, table, side, bb)))

@@ -12,7 +12,7 @@ An original open-city game for the Game Boy Advance, written from scratch in C a
 and talk your way through a pseudo-3D New York. The story and the look are a nod to GTA IV, but there is no
 Rockstar code and there are no Rockstar assets in it.
 
-Current version: **v3.15**. The newest changes are under [What's new](#whats-new-in-v315).
+Current version: **v3.15.1**. The newest changes are under [What's new](#whats-new-in-v3151).
 
 ## What's in it
 
@@ -68,10 +68,10 @@ tips and rain.
 
 ## Playing it
 
-The ROM is 32.6 million bytes, fits a 256 Mbit (32 MB) cart and runs in emulators and on a real GBA from a flash cart. Set the save type to **32 KB SRAM**. Saves from
+The ROM is 31.1 million bytes, fits a 256 Mbit (32 MB) cart and runs in emulators and on a real GBA from a flash cart. Set the save type to **32 KB SRAM**. Saves from
 versions before v3.11 don't load.
 
-The game runs at 30 frames a second. In the latest full measurements (v3.15, emulated) about 1 in 1,000 frames of normal driving
+The game runs at 30 frames a second. In the latest full measurements (v3.15.1, emulated) about 1 in 1,000 frames of normal driving
 came late, and about 1 in 50 in five-star police chases. **SELECT + START** shows the frame rate.
 
 ## Building
@@ -107,6 +107,12 @@ copyright holder (kodabork).
 The vehicle sprites are made from CC BY 4.0 models; their creators are credited in `art/fleet/CREDITS.md` and `art/borough/CREDITS.md`.
 The songs belong to their artists and are used under Creative Commons licences, some of them for non-commercial use only:
 see `art/sound/CREDITS.md`.
+
+## What's new in v3.15.1
+
+- **The ROM is smaller: 31.1 million bytes instead of 32.6.** It now stays below 32 million, with about 0.9 million free for additions.
+  The map, the radar and the pictures of people standing, running and aiming are packed tighter, and tables left over from the
+  very first map are gone. The picture and the sound are exactly the same.
 
 ## What's new in v3.15
 

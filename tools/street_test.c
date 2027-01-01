@@ -94,20 +94,13 @@ int main(int argc, char **argv)
                     word = tile & 0x7fff;
                     assert(word < NM_N_SEGS);
                 } else {
-                    assert(tile < NM_LEN_GROUND_DATA / 32);
-                    word = nm_tiles[tile * 16 + ((y >> 5) & 3) * 4 + ((x >> 5) & 3)];
+                    assert(tile < NM_LEN_GROUND_DATA / 8);
+                    int q = nm_tiles[tile * 4 + ((y >> 6) & 1) * 2 + ((x >> 6) & 1)];
+                    assert(q & 0x8000 ? (q & 0x7fff) < NM_N_SEGS : q < NM_LEN_GROUND_QUADS / 8);
+                    word = nm_word(tile, x, y);
                 }
                 int c = nm_cell(x, y), wet = c == NM_WATER;
                 if (c < NM_JUNCTION) {
-                    /* Mixed tiles may mark a uniform 2x2 road quadrant.
-                       Check all four raw words before decoding the ID. */
-                    if (word & 0x4000) {
-                        assert(!(tile & 0x8000));
-                        int base = tile * 16 + ((y >> 5) & 2) * 4 + ((x >> 5) & 2);
-                        for (int k = 0; k < 4; k++)
-                            assert(nm_tiles[base + (k / 2) * 4 + k % 2] == word);
-                        word ^= 0x4000;
-                    }
                     assert(~c == word && word < NM_N_SEGS);
                 } else if (c == NM_JUNCTION) {
                     if (word != 0xff00 + 9 + MAT_ASPHALT * 8 && word != 0xff00 + 9 + MAT_TRIM * 8) {   /* plain, or in a building's shadow */ printf("junction word %x at %d,%d expect %x\n", word, x, y, 0xff00 + 9 + MAT_ASPHALT * 8); exit(1); }

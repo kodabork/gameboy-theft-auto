@@ -267,7 +267,7 @@ C = ['#include "terrain.h"', '',
      'const short coast_wp[%d][2] = {' % len(wp)] + ['  {%d,%d},' % (u(a), u(b)) for a, b in wp] + ['};',
      'const short ring_trees[%d][2] = {' % len(ring_trees)] + ['  {%d,%d},' % (u(a), u(b)) for a, b in ring_trees] + ['};',
      'const short coast_lamps[%d][3] = {' % len(lamps)] + ['  {%d,%d,%d},' % (u(a), u(b), c) for a, b, c in lamps] + ['};',
-     'const unsigned char terrain_hc[%d] = {' % (HCW * HCW)] + ['  ' + ','.join(str(int(v)) for v in row) + ',' for row in HC] + ['};',
+     '#ifndef NEWMAP', 'const unsigned char terrain_hc[%d] = {' % (HCW * HCW)] + ['  ' + ','.join(str(int(v)) for v in row) + ',' for row in HC] + ['};', '#endif',
      'const unsigned char city_kind[%d] = {' % (NB * NB)] + ['  ' + ','.join(str(int(v)) for v in row) + ',' for row in KIND] + ['};',
      'const unsigned char city_district[%d] = {' % (NB * NB)] + ['  ' + ','.join(str(int(v)) for v in row) + ',' for row in DIST] + ['};']
 open(out_c, 'w').write('\n'.join(C) + '\n')

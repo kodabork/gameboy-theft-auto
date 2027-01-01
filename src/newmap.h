@@ -48,7 +48,8 @@ extern const u8 nm_blob[];             /* newmap.s */
 #define nm_ctab   NM_T(u16, CHUNK_TAB)
 #define nm_crec   NM_T(NmChunk, CHUNK_REC)
 #define nm_index  NM_T(u16, GROUND_INDEX)
-#define nm_tiles  NM_T(u16, GROUND_DATA)
+#define nm_tiles  NM_T(u16, GROUND_DATA)           /* 4 of its 4 m squares: bit 15 + a road piece, or a square's number */
+#define nm_quads  NM_T(u16, GROUND_QUADS)          /* the 4 cells of a square */
 #define nm_refs   NM_T(u16, SEG_REFS)
 #define nm_segs   NM_T(NmSeg, SEGS)
 #define nm_segvar NM_T(u16, SEG_X)          /* per segment: its shadow variant, 0 none */
@@ -71,7 +72,8 @@ extern const u8 nm_zones[];            /* nmzones.s */
 #define nm_furn   NM_T(NmLamp, FURN)
 #define nm_hmap   NM_T(u8, HMAP)
 #define nm_radar_index NM_T(u16, RADAR_INDEX)      /* tile number per 16 m square */
-#define nm_radar_tiles NM_T(u32, RADAR_TILES)      /* 8 x 8 texels, a word a row, low nibble first */
+#define nm_radar_tiles NM_T(u16, RADAR_TILES)      /* 8 x 8 texels: 4 numbers of row pairs */
+#define nm_radar_rows NM_T(u32, RADAR_ROWS)        /* 2 rows of 8 texels, a word a row, low nibble first */
 #define NM_RADAR_T (NM_RADAR_W / 8)
 #define nm_nnodes NM_T(NmNode, NAV_NODES)
 #define nm_nlinks NM_T(u16, NAV_NEDGES)
@@ -96,13 +98,18 @@ static inline const NmChunk *nm_chunk(int x, int y) { return &nm_crec[nm_ctab[(y
 #ifndef NM_CODE
 #define NM_CODE            /* render.c and collide.c put these two in ROM: only their ROM and VRAM code asks (v3.5) */
 #endif
+static inline __attribute__((always_inline)) int nm_word(int tile, int x, int y)   /* a mixed tile's cell */
+{
+    int q = nm_tiles[tile * 4 + ((y >> 6) & 1) * 2 + ((x >> 6) & 1)];
+    return q & 0x8000 ? q & 0x7fff : nm_quads[q * 4 + ((y >> 5) & 1) * 2 + ((x >> 5) & 1)];
+}
 static inline NM_CODE int nm_cell(int x, int y)
 {
     if ((unsigned)x >= NM_UNITS || (unsigned)y >= NM_UNITS) return NM_WATER;
     int tile = nm_index[(y >> 7) * (NM_NC * 8) + (x >> 7)];
     if (tile & 0x8000) return ~(tile & 0x7fff);
-    int word = nm_tiles[tile * 16 + ((y >> 5) & 3) * 4 + ((x >> 5) & 3)];
-    if (word < 0x8000) return ~(word & 0x3fff);  /* bit 14 is the quadrant flag */
+    int word = nm_word(tile, x, y);
+    if (word < 0x8000) return ~word;
     return word >= 0xff00 ? NM_JUNCTION : word >> 8;
 }
 /* the palette base stored with a background or junction cell (junctions in a building's shadow are darker) */
@@ -111,7 +118,7 @@ static inline __attribute__((always_inline)) int nm_cell_pal(int x, int y)
     if ((unsigned)x >= NM_UNITS || (unsigned)y >= NM_UNITS) return -1;
     int tile = nm_index[(y >> 7) * (NM_NC * 8) + (x >> 7)];
     if (tile & 0x8000) return -1;
-    int word = nm_tiles[tile * 16 + ((y >> 5) & 3) * 4 + ((x >> 5) & 3)];
+    int word = nm_word(tile, x, y);
     return word < 0x8000 ? -1 : word & 255;
 }
 static inline NM_CODE const NmSeg *nm_seg_of(int cell)
@@ -126,6 +133,6 @@ int nm_surface(int x, int y);
 static inline int nm_radar(int tx, int ty)
 {
     if ((unsigned)tx >= NM_RADAR_W || (unsigned)ty >= NM_RADAR_W) return 3;
-    return (nm_radar_tiles[nm_radar_index[(ty >> 3) * NM_RADAR_T + (tx >> 3)] * 8 + (ty & 7)] >> ((tx & 7) * 4)) & 15;
+    return (nm_radar_rows[nm_radar_tiles[nm_radar_index[(ty >> 3) * NM_RADAR_T + (tx >> 3)] * 4 + ((ty & 7) >> 1)] * 2 + (ty & 1)] >> ((tx & 7) * 4)) & 15;
 }
 #endif

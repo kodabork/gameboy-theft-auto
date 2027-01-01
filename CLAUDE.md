@@ -5,7 +5,7 @@ Original open-city game for the Game Boy Advance in the style of GTA: a pseudo-3
 ## Hard rules
 - **Crash guard: keep stock memory timing.** The crash after 15-20 minutes on real GBAs came from fast (1 wait state) EWRAM. Release builds keep EWRAM at Nintendo's 2 wait states (0x04000800 is never written) and the Game Pak at 3/1 (`WAITCNT` 0x4317). gba_main.c refuses to compile `EWRAM_FAST` or another `WAITCNT_VAL`, and build.sh fails if the ROM references 0x04000800, unless `EXTRA_CF` has `-DALLOW_FAST_MEMORY` (hardware tests only, never a ROM for the owner).
 - **Never commit ROMs** (`*.gba`) or any commercial ROM. `.gitignore` already excludes `build/`, `*.gba`, `*.elf`, `*.o`.
-- **ROM size: at most 33,554,432 bytes (a 256 Mbit cart), and keep room free for additions** (owner, v3.15). tools/fixrom.py enforces it. Older notes about 30 or 31 MB are out of date.
+- **ROM size: below 32,000,000 bytes, and keep room free for additions** (owner, v3.15.1: "below 32mb dude. Not 32.6 or whatever"). tools/fixrom.py enforces it. Older notes about 30, 31 or 33.5 million are out of date.
 - **Keep the repo private.** It uses GTA and Game Boy trademarks.
 - **Cars:** the owner's own fleet (`art/fleet`, 39 vehicles, v1.6) plus 30 more from the codex repo (`art/borough`, v2.34; the owner asked for the cars and **nothing else** from that build). Body shapes follow real models; the owner knows the risk. Don't add more real-car shapes on your own, and keep both `CREDITS.md` files (CC BY 4.0 attribution) with the project.
 - **All cars must look like one set** (owner): same windows, same light, same highlights, little noise. Never give one group of cars its own finishing step.
@@ -493,6 +493,16 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - `drive()` steering ramp: `steer_q` (-256..256) moves toward the d-pad at 2600/s (4300/s back to centre, twice as fast when reversing direction); the turn rate is `omega * steer_q / 256`. Handbrake detection still uses the raw d-pad. Reset on foot.
 - Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
 - Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
+
+## Below 32 million (v3.15.1)
+- 32,644,064 -> 31.11 million bytes, lossless: every sprite column (`check_columns.py`), ground cell and radar texel equal, 4,317 frames and the pause map identical to v3.15 (both built with `-DCAR_LAG=-1`).
+- **People** (share_columns.py): passers-by's idle, run and aim pictures at normal size are packed like the finer ones (unpacked into `car_arena`, next step ahead by `fine_ahead`, 8 people); their walk is still drawn straight from ROM. -0.9 MB.
+- **Ground:** an 8 m tile is 4 entries in `GROUND_DATA`: bit 15 + the road piece that covers the 4 m square, or its number in `GROUND_QUADS` (4 cells). `nm_word` (newmap.h) and the `lookup` macro (nmrun.s). 875 -> 429 KB.
+- **Radar:** a tile is 4 numbers of row pairs (`RADAR_ROWS`). 201 -> 73 KB.
+- `terrain_hc` and `ground_tile` are only built for the old grid map (`#ifndef NEWMAP`).
+- 18 seeded drives, v3.15 -> v3.15.1: normal 12 -> 16 late frames of 12,060, five-star 243 -> 265. IWRAM `__bss_end` 0x7470.
+- **Tried and left:** dropping the starter car's ready-made views (`NO_CHASE_CACHE`, -196 KB): five-star late frames 252 -> 344, rhythm breaks 432 -> 589.
+- Still possible: `HMAP` in 8 x 8 blocks (-110 KB, but `ground_h` is hot), `COLLISION` (-60 KB).
 
 ## Packed 2D art, golf map and speed (v3.15)
 - `tools/pack_art.py` (build.sh, every time; packs in place, checks itself): `Img.kind` 1 = a whole picture as LZ over pixel pairs, unpacked into `ol_buf` once (`hud_big_drop` forgets it: call it whenever something else writes there); 2 = rows with runs and holes, drawn straight from ROM in `blit_img`. Going through a line buffer halved golf to 30 fps.

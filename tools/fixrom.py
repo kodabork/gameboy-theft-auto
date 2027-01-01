@@ -23,9 +23,9 @@ d[0xB3:0xBD] = bytes(10)
 chk = (-(sum(d[0xA0:0xBD]) + 0x19)) & 0xFF
 d[0xBD] = chk
 while len(d) % 4: d.append(0)
-CART = 32 * 1024 * 1024          # the owner's carts: 256 Mbit, not a byte more
-if len(d) > CART:
-    raise SystemExit(f"ROM is {len(d):,} bytes, {len(d) - CART:,} too many for a 256 Mbit cart.")
-print(f'{CART - len(d):,} bytes free on a 256 Mbit cart')
+LIMIT = 32_000_000               # the owner: "below 32mb", and room for additions (the cart itself holds 33,554,432)
+if len(d) > LIMIT:
+    raise SystemExit(f"ROM is {len(d):,} bytes, {len(d) - LIMIT:,} over the limit.")
+print(f'{LIMIT - len(d):,} bytes free under the limit of 32,000,000')
 open(path, 'wb').write(d)
 print('header ok, checksum %02X, %d bytes' % (chk, len(d)))

@@ -1941,7 +1941,7 @@ CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix, int last)
     if (id >= CAR_NSETS * CAR_SET_FRAMES) mods = 0;               /* people and wrecks (v2.40): packed, never tuned */
     if (!mods && !(offset >> 31)) return cent;
     unsigned key = ((id+1) << 8) | mods;
-    if (id >= SPR_FINE_PEOPLE || (id >= PED_BOHDAN && id < PED_WOMAN_A)) fine_shown(id);
+    if (id >= SPR_FINE_PEOPLE || (id >= PED_GREY && id < PED_WOMAN_B + PED_BLOCK)) fine_shown(id);
     if (car_job.key == key) {
         if (mods) {
             one_off += car_job.end - car_job.s.dst;
@@ -2011,16 +2011,16 @@ CAR_ROM static void car_start(int id, unsigned mods, int like)      /* like: the
         car_job.s.src = src;
     }
 }
-_Static_assert(PED_WOMAN_A == PED_BOHDAN + 6 * PED_BLOCK, "story characters");
+_Static_assert(PED_WOMAN_B == PED_GREY + 22 * PED_BLOCK, "twelve people, near and far");
 /* People beside the camera (v2.40): their finest pictures are packed. A walker shows a new one about every second
    frame, so the next step's is unpacked ahead, in time spent waiting for the screen. */
-EWRAM_BSS static u16 fine_next[4];
+EWRAM_BSS static u16 fine_next[8];
 EWRAM_BSS static u8 fine_n;                         /* people drawn from packed pictures in the last frame */
 CAR_ROM static void fine_shown(int id)
 {
     int i = id - SPR_FINE_PEOPLE;
-    if (i < 0) i = (id - PED_BOHDAN) % (2 * PED_BLOCK);    /* a story character (tools/share_columns.py) */
-    if ((i >= PED_DOWN && id < SPR_FINE_PEOPLE) || fine_n >= 4) return;
+    if (i < 0) i = (id - PED_GREY) % (2 * PED_BLOCK);      /* the normal size (tools/share_columns.py) */
+    if ((i >= PED_DOWN && id < SPR_FINE_PEOPLE) || fine_n >= 8) return;
     int k = i % 37, step = k < PED_IDLE || k >= PED_IDLE + 2 * PED_CYCLE ? 0 : ((k - PED_IDLE) & (PED_CYCLE - 1)) == PED_CYCLE - 1 ? 1 - PED_CYCLE : 1;
     if (step) fine_next[fine_n++] = (u16)(id + step);
 }

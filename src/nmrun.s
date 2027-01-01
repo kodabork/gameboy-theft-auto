@@ -592,7 +592,7 @@ nm_gr_toggles:
     cmp     r2, #0xC0000000
     cmpcc   r3, #0xC0000000
     bcs     .L\k\()water
-    mov     lr, r3, lsr #23             @ the 8 m tile: bit 15 one road piece, else a block of 16 cells
+    mov     lr, r3, lsr #23             @ the 8 m tile: bit 15 one road piece, else four squares
     add     lr, lr, lr, lsl #1
     ldr     r12, =nm_blob+NM_OFF_GROUND_INDEX
     add     lr, r12, lr, lsl #8
@@ -602,15 +602,23 @@ nm_gr_toggles:
     add     r12, r12, #0x48000
     movs    lr, lr, lsl #17
     bcs     .L\k\()whole
-    add     r12, r12, lr, lsr #12
-    and     lr, r3, #0x00600000
-    add     r12, r12, lr, lsr #18
-    and     lr, r2, #0x00600000
+    add     r12, r12, lr, lsr #14       @ its 4 m square (v3.15.1)
+    and     lr, r3, #0x00400000
     add     r12, r12, lr, lsr #20
+    and     lr, r2, #0x00400000
+    add     r12, r12, lr, lsr #21
+    ldrh    r12, [r12]
+    movs    r12, r12, lsl #17
+    bcs     .L\k\()quad                 @ bit 15: the same road piece in all of it
+    ldr     lr, =nm_blob+NM_OFF_GROUND_QUADS
+    add     r12, lr, r12, lsr #14
+    tst     r3, #0x00200000
+    addne   r12, r12, #4
+    tst     r2, #0x00200000
+    addne   r12, r12, #2
     ldrh    r12, [r12]
     movs    r12, r12, lsl #17
     bcs     .L\k\()bg                   @ bit 15: background, its colour in the low byte
-    bmi     .L\k\()quad                 @ bit 14: the same road piece in all of this 4 m square
     local_xy 21, 1
 .L\k\()road:                            @ r12: the road piece's number << 17
     ldr     lr, [sp, #F_SEG]
@@ -620,7 +628,6 @@ nm_gr_toggles:
 
     .macro cells k                      @ the rarer ends of the look-up
 .L\k\()quad:
-    bic     r12, r12, #0x80000000
     local_xy 22, 2
     b       .L\k\()road
 .L\k\()whole:

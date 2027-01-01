@@ -81,6 +81,11 @@ def share(header, source, dest):
     # shown at this size while running, and unpacking every step cost 0.6 fps on foot.
     for name in ('PED_BOHDAN', 'PED_DEE', 'PED_MARTA'):
         packed.update(range(constant(name), constant(name) + block))
+    # And what passers-by show only now and then (v3.15.1): standing still, running away, aiming. Their walk is drawn
+    # straight from ROM. 37 pictures a direction: 4 idle, 16 of the walk, 16 of the run, 1 aiming.
+    for name, first in re.findall(r'#define (PED_[A-Z_]+) (\d+)', h):
+        if int(first) >= cars and name != 'PED_PLAYER':
+            packed.update(int(first) + i for i in range(down) if not 4 <= i % 37 < 20)
     entry = [None]*count                    # columns [(pixels, top, bottom)] of each frame
     for j in range(cars,count):
         end = tables[j+1] if j+1<count else bases[0]

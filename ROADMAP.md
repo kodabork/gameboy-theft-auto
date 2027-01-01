@@ -1,6 +1,6 @@
 # Roadmap
 
-Where the game stands at **v3.15**, what is still open and what could come next. What each version changed is in
+Where the game stands at **v3.15.1**, what is still open and what could come next. What each version changed is in
 `README.md`; how things work inside is in `CLAUDE.md`. The older plans are in this file's git history.
 
 ## Where it stands
@@ -10,13 +10,14 @@ every side job.
 
 | | Now | Limit |
 |---|---|---|
-| Frame rate | 30 fps; the latest full measurements (v3.15, emulated) had 0.1% late frames in normal driving, 2% in five-star chases | 30 fps, with an even rhythm |
-| ROM | 32.63 million bytes | 33.55 million bytes (a 256 Mbit cart) |
+| Frame rate | 30 fps; the latest full measurements (v3.15.1, emulated) had 0.1% late frames in normal driving, 2% in five-star chases | 30 fps, with an even rhythm |
+| ROM | 31.11 million bytes | 32 million bytes |
 | Fast memory (IWRAM) | nearly full | 1,056 bytes between the data and the deepest stack seen |
 | Main memory (EWRAM) | 237 KB | 256 KB |
 | Picture numbers | 16,382 | 16,384 |
 
-About 0.9 MB of ROM is free. What could still be packed without any loss: the map (about 2.5 MB) and the street shading tables (0.3 MB).
+About 0.9 MB of ROM is free. What could still be packed without any loss: the height and collision maps (0.2 MB) and the street
+shading tables (0.3 MB).
 
 ## Waiting for players
 

@@ -258,6 +258,8 @@ if len(sys.argv) > 2:
                 a, b = x*41, ((x+delta) % 1024)*41
                 n = next((2*y for y in range(40) if sky_words[a+y] != sky_words[b+y]), 80)
                 turns.write(bytes([n]))
+out.append("#ifndef NEWMAP")                            # only the old grid map reads it
 arr("unsigned char", "ground_tile", t, 32)
+out.append("#endif")
 arr("int", "recip_atan", [0] + [round((256 << 16) / n) for n in range(1, 512)], 8)
 open(sys.argv[1], "w").write('#include "tables.h"\n' + "\n".join(out) + "\n")
