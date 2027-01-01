@@ -1,6 +1,6 @@
 # Roadmap
 
-Where the game stands at **v3.16**, what is still open and what could come next. What each version changed is in
+Where the game stands at **v3.16.1**, what is still open and what could come next. What each version changed is in
 `README.md`; how things work inside is in `CLAUDE.md`. The older plans are in this file's git history.
 
 ## Where it stands
@@ -14,21 +14,21 @@ every side job.
 | ROM | 31.25 million bytes | 32 million bytes |
 | Fast memory (IWRAM) | nearly full | 1,056 bytes between the data and the deepest stack seen |
 | Main memory (EWRAM) | 237 KB | 256 KB |
-| Picture numbers | 16,382 | 16,384 |
+| Picture numbers | 16,382 (Roman's, Dee's and Marta's distant ones were partly reused in v3.16.1) | 16,384 |
 
 About 0.75 MB of ROM is free. What could still be packed without any loss: the height and collision maps (0.2 MB) and the street
 shading tables (0.3 MB).
 
 ## Waiting for players
 
-- **v3.16 on a real Game Boy.** It has only been tried in emulators so far.
+- **v3.16.1 on a real Game Boy.** It has only been tried in emulators so far.
 - **The new controls on foot, the crosshair and free aim:** do they feel right?
 - **Which songs stay.** There were two candidates for every station; the first of each is in the game.
 - **Feedback on v3.13:** is the steering calm enough now, and are the garages easy to find?
 
 ## Still open
 
-- **Everybody else's run.** Only Niko has the new one. The others still turn their shoulders the same way as their hips.
+- **Everybody else's run.** Only Niko has the new one, made from motion capture in v3.16.1. The others still turn their shoulders the same way as their hips.
   Fixing it means drawing all their pictures again.
 - **v3.16 costs about 1% more work a frame** than v3.15.1 (late frames in 18 test drives: normal 16 -> 27, five-star 265 -> 436 of 12,060). To be won back.
 - **The last late frames in five-star chases:** a big tree right in front of the camera, or a long fight with many police cars.
@@ -56,4 +56,5 @@ None of these is being built. They wait for the owner to pick one.
 - No outlines on people, cars, trees or props. No crosswalks, no paving lines, no sparkling water.
 - People don't dive away from cars.
 - The minigames are open from the start.
+- Niko leans into a sprint only as seen from behind. From the side he runs as in the jog.
 - All cars keep one look: the same light, glass and highlights.

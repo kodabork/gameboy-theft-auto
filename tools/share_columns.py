@@ -93,15 +93,22 @@ def share(header, source, dest):
                     for rel,top,bottom in iter_unpack('<HBB',src[tables[j]+4:end])]
     out = bytearray(4*count)
     at = [0]*count                          # each frame's table
+    first, same = {}, {}                    # a picture that is exactly like an earlier one is that one (v3.16.1: Niko's faster runs from the side)
     for j in range(cars,count):
+        k = first.setdefault((j in packed, tuple(entry[j])), j)
+        if k != j: same[j] = k
+    for j in range(cars,count):
+        if j in same:
+            pack_into('<I',out,4*j,at[same[j]])
+            continue
         at[j] = len(out)
         pack_into('<I',out,4*j,len(out))
         out += bytes(4 if j in packed else 4+4*len(entry[j]))
-    for j in sorted(packed):
+    for j in sorted(packed - set(same)):
         pack_into('<I',out,at[j],len(out) | 1<<31)
         columns = [(t,b) if b>t else (0,0) for _,t,b in entry[j]]
         out += car_pack.stream(columns,b''.join(p for p,_,_ in entry[j]))
-    rest = [j for j in range(cars,count) if j not in packed]
+    rest = [j for j in range(cars,count) if j not in packed and j not in same]
     size = {j: sum(len(p) for p,_,_ in entry[j]) for j in rest}
     while rest:
         n = total = 0

@@ -762,7 +762,12 @@ scene_peds:
     ldrh    r1, [r10, #PED_MODEL]
     ldr     r11, [sp, #Q_AWAY]
     add     r0, r2, r1
-    cmp     r11, #13 * 16               @ the smaller set
+    ldr     r2, =PED_BOHDAN             @ the smaller set; not for these two: the player's faster runs have taken
+    ldr     lr, =PED_DEE                @ the numbers of their distant running pictures (near_sprites.py run)
+    cmp     r1, r2
+    cmpne   r1, lr
+    moveq   r11, #0
+    cmp     r11, #13 * 16
     addgt   r0, r0, #PED_BLOCK & 0xff
     addgt   r0, r0, #PED_BLOCK & 0xff00
     ldr     r1, [sp, #Q_LOCK]

@@ -9,14 +9,14 @@ S = 'raw/x_sfx_breaking_and_falling/bfh1_'; K = 'raw/x_100-CC0-SFX_0/'
 # name: (file, start, seconds, loudness 0..1, drive[, frames to wait, pitch]); start None = from the first sound on
 FX = [
     ('SHOT_PISTOL', ('427592', .12, .50, .85, 2.2)), ('SHOT_SMG', ('391328', 0, .26, .70, 1.8)), ('SHOT_SHOTGUN', ('156904', .015, .75, 1, 2.6)),
-    ('SHOT_RIFLE', ('386842', 0, .95, .95, 2.2)), ('SHOT_EXPLOSION', ('388329', .10, 1.9, 1, 2.0)), ('SHOT_LAUNCH', ('404436', 5.88, .42, .9, 2.0)),
+    ('SHOT_RIFLE', ('386842', 0, .95, .95, 2.2)), ('SHOT_EXPLOSION', ('388329', .10, 1.9, 1, 3.4)), ('SHOT_LAUNCH', ('404436', 5.88, .42, 1, 2.4)),
     ('TUNE', ('raw/radio_noise_loop.wav', .6, .34, .30, 1)), ('PICKUP', ('393910', .05, .30, .6, 1.2)), ('GLASS', (S + 'glass_breaking_01.ogg', 0, .5, .75, 1.5)),
     ('START', ('405322', .10, 1.05, .6, 1.3)), ('PASS', (K + 'bell_01.ogg', 0, 1.1, .6, 1.2)), ('FAIL', (K + 'gong_01.ogg', 0, 1.35, .85, 1.6, 0, .8)),
     ('YELP', ('345450', .08, .75, .5, 1.3)), ('YELP', ('raw/x_yelling_20sounds/yelling sounds/3grunt1.wav', .52, .36, .5, 1.3)), ('YELP', ('raw/female_scream_1.ogg', .64, .55, .42, 1)),
     ('YELP', ('raw/x_yelling_20sounds/yelling sounds/1yell2.wav', .14, .36, .5, 1.3)),
     ('CASH', ('209578', .03, 1.1, .6, 1.3)), ('RICOCHET', (S + 'metal_hit_06.ogg', 0, .2, .42, 1.2)), ('RICOCHET', (S + 'metal_hit_03.ogg', .04, .25, .42, 1.2)),
     ('MEOW', ('145046', .52, .9, .5, 1)), ('PUMP', ('raw/shotguncock_0.wav', .05, .40, .5, 1.4, 16)), ('BOLT', ('raw/reload.wav', .92, .42, .5, 1.3, 16)),
-    ('SHELL', ('337233', 0, .42, .16, 1, 14)), ('LAUNCH', ('398077', 1.3, .7, .35, 1.2)), ('DRY', (K + 'switch_02.ogg', .02, .1, .5, 1.5)),
+    ('SHELL', ('337233', 0, .42, .16, 1, 14)), ('LAUNCH', ('398077', 1.3, .9, .95, 2.2)), ('DRY', (K + 'switch_02.ogg', .02, .1, .5, 1.5)),
     ('SWAP', ('raw/reload.wav', .52, .16, .45, 1.3)),
     ('CRASH', ('426021', 1.385, .85, .95, 2)), ('CRASH', ('346299', 3.63, .6, .95, 2)), ('CRASH', ('420356', 0, .6, .95, 2)),
     ('HIT', ('raw/x_qubodupPunch/qubodupPunch/qubodupPunch01.ogg', 0, .28, .8, 2)), ('HIT', ('raw/x_qubodupPunch/qubodupPunch/qubodupPunch02.ogg', 0, .25, .8, 2)),
@@ -40,6 +40,8 @@ def tone(x, pitch=1.):
 
 
 SOFT = {'NITRO': 2600, 'LAUNCH': 2800, 'PICKUP': 3600, 'PASS': 3600, 'BOLT': 3800, 'GLASS': 4200, 'SHELL': 4200}      # hiss and jingle are what testers called harsh
+def thump(y):                                                  # v3.16.1: more of the blast's low end (owner)
+    f = np.fft.rfftfreq(len(y) + 2000, 1 / RATE); return np.fft.irfft(np.fft.rfft(np.pad(y, (0, 2000))) * 10 ** (7 / 20 * np.exp(-(np.log2(np.maximum(f, 1) / 170) / 1.1) ** 2)), len(y) + 2000)[:len(y)]
 def soften(y, cut, wrap=False):
     n = 0 if wrap else 2000; f = np.fft.rfftfreq(len(y) + n, 1 / RATE); return np.fft.irfft(np.fft.rfft(np.pad(y, (0, n))) / np.sqrt(1 + (f / cut) ** 4), len(y) + n)[:len(y)]
 
@@ -65,7 +67,7 @@ def main():
     d = sys.argv[1]; blob = b''; names = []; rows = []; at = {}
     for name, a in FX:
         f, s, n, vol, drive, wait, pitch = a + (0, 1.)[len(a) - 5:]
-        y = tone(load(d, f, s, n * pitch), pitch); y = soften(y, SOFT[name]) if name in SOFT else y; y = y / np.abs(y).max(); y = np.tanh(y * drive) / np.tanh(drive); k = min(len(y) // 3, 1600); y[-k:] *= np.linspace(1, 0, k) ** 1.5; y[:12] *= np.linspace(0, 1, 12)
+        y = tone(load(d, f, s, n * pitch), pitch); y = soften(y, SOFT[name]) if name in SOFT else y; y = thump(y) if name == 'SHOT_EXPLOSION' else y; y = y / np.abs(y).max(); y = np.tanh(y * drive) / np.tanh(drive); k = min(len(y) // 3, 1600); y[-k:] *= np.linspace(1, 0, k) ** 1.5; y[:12] *= np.linspace(0, 1, 12)
         b, fr = store(y); at.setdefault(name, []).append(len(rows)); rows.append('{%d,%d,%d,%d}' % (len(blob), fr, int(vol * 254), wait)); blob += b; print('%-15s %5.2f s' % (name, fr * FR / RATE), f)
     L = []
     for name, f, s, e, lo, hi, vol in LOOPS:

@@ -494,6 +494,19 @@ The engine is built around the street grid. Build the new map behind a `NEWMAP` 
 - Camera shake: crash `dv > 7` sets `shake_amp` (dv x 0.012 m, at most 0.3 m) and `shake_t` 0.3 s; `game_build_scene` offsets the camera sideways and up by a fixed 8-step pattern, fading out. In-car play only.
 - Tyre smoke: `tyre_smoke()` (game.c, before `car_frame`) spawns a puff behind alternate rear wheels 10 times a second while the skid sound plays above 4 m/s; 6 puffs (`puff[]`, EWRAM), 0.7 s life, drawn as `FX_TSMOKE` + age (append_fx.py: 4 light, low, wide dithered puffs, 0.03 m/px).
 
+## Niko's run, guns and muzzle flashes (v3.16.1)
+- **Run** (owner: real motion capture, no bulging knees or elbows, no sway from behind): `tools/run_mocap.json` is one stride of the CMU database (78_12, cut by `tools/mocap_run.py`; free for any use, named in the
+  credits and must stay). `tools/mh_run.py` puts it on the body, `STRIDE` 2.85 must equal the divisor in `walk()`. This replaces "Niko's run (v3.14)".
+- **Three speeds** (jog, over 4.4 m/s, over 5.3 m/s): `LEAN`, `SWING`, `ELBOWS`, `DIP`, and `SHARE` = which views get them. **Only views from behind** (owner: the side with more lean was "too Naruto").
+  A lean alone can't be seen from behind and above, so `DIP` lowers head and shoulders there. The faster two sets have the numbers of Roman's (`PED_BOHDAN`) and Dee's (`PED_DEE`) distant RUNNING pictures, so those
+  two are always drawn with their near set (scene.s, `scene_peds`).
+- share_columns.py stores pictures that are exactly alike once (his side views at three speeds: -274 KB).
+- **Guns:** `tools/mh_aim.py` (arms only; the owner rejected a wide or crouched stance and wants the rocket launcher as it was). `LOW` = shotgun and rifle lower in the views from behind. It prints where the muzzles are: copy
+  changes to `barrel[][]` in `flash_at_gun` (game.c).
+- **Flash** pictures (blood.py `FLASH`) have the numbers of Marta's distant aiming pictures: she must never hold a gun. Owner: small, dull, not orange.
+- Rocket 32 m/s (was 42). Whoosh and explosion louder in make_fx.py.
+- README videos: `docs/video`, a GIF that links to the mp4 (GitHub only plays a video inside a page if it was uploaded in its web editor).
+
 ## Cars on the road, engines, free aim, signs (v3.16)
 - **Car angle** (owner: "like they are all doing wheelies"; chose version B of five): `tools/car_camera.py` has the distance and height every level is baked from, now with perspective. `bake_fleet.py` also bakes which pixels are lamps.
 - **Lamps:** near views light the baked lamp pixels (`CAR_LIT`, `car_lamps_set`, `car_slot[].brake`; gbaprof's `CHECK_SLOTS` knows the size of `car_slot`: 32 bytes). Far views use dots at the places in `src/car_dots.h`. This replaces the lamp positions of older notes.

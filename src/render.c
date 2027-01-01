@@ -1942,7 +1942,8 @@ CAR_ROM static const u32 *wear_pixels(int id, unsigned outfit, const u8 **pix)
     }
     /* the next step of the walk: 37 pictures a view, 41 in the finer set (4 of them with a gun) */
     int i = id - PED_PLAYER, per = 37, k;
-    if (i < 0 || i >= PED_DOWN) { i = id - (SPR_NFRAMES - 1 + (spr_frames[PED_PLAYER].off & 0xffff)); per = 41; }
+    if (id >= PED_BOHDAN && id < PED_MARTA) i = (id - PED_BOHDAN) % (2 * PED_BLOCK) - PED_BLOCK;      /* his faster runs (game.c) */
+    else if (i < 0 || i >= PED_DOWN) { i = id - (SPR_NFRAMES - 1 + (spr_frames[PED_PLAYER].off & 0xffff)); per = 41; }
     k = i % per;
     if (i >= 0 && i < 9 * per && k >= PED_IDLE && k < PED_IDLE + 2 * PED_CYCLE)
         wear_next = (u16)(id + (((k - PED_IDLE) & (PED_CYCLE - 1)) == PED_CYCLE - 1 ? 1 - PED_CYCLE : 1));

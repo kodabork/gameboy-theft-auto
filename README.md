@@ -12,7 +12,17 @@ An original open-city game for the Game Boy Advance, written from scratch in C a
 and talk your way through a pseudo-3D New York. The story and the look are a nod to GTA IV, but there is no
 Rockstar code and there are no Rockstar assets in it.
 
-Current version: **v3.16**. The newest changes are under [What's new](#whats-new-in-v316).
+Current version: **v3.16.1**. The newest changes are under [What's new](#whats-new-in-v3161).
+
+## See and hear it
+
+Click a picture to open the video, with sound.
+
+| The new sounds: engines, ten radio stations, guns and crashes | The new crosshair: auto-lock and free aim |
+|---|---|
+| [![The new sounds](docs/video/new-sounds.gif)](docs/video/new-sounds.mp4) | [![The new crosshair](docs/video/crosshair.gif)](docs/video/crosshair.mp4) |
+
+All of it is recorded from the game itself. The artists' names are at the end of the sound video and in `art/sound/CREDITS.md`.
 
 ## What's in it
 
@@ -107,6 +117,14 @@ copyright holder (kodabork).
 The vehicle sprites are made from CC BY 4.0 models; their creators are credited in `art/fleet/CREDITS.md` and `art/borough/CREDITS.md`.
 The songs belong to their artists and are used under Creative Commons licences, some of them for non-commercial use only:
 see `art/sound/CREDITS.md`.
+
+## What's new in v3.16.1
+- **A new run for Niko, from motion capture of a real runner.** The faster he goes, the more he leans into it, which you see from behind.
+  His knees and elbows stay in and he no longer sways or shakes his head.
+- **Guns held properly:** pistol, SMG, shotgun and rifle. From behind he now aims straight ahead, and the two long guns point a little lower.
+- **Muzzle flashes come out of the barrel,** whichever way he faces. They are small, pale and short.
+- **Rocket launcher:** the rocket flies slower, the whoosh is louder and the explosion has a deeper thump.
+- Two videos at the top of this page: the new sounds and the new crosshair.
 
 ## What's new in v3.16
 

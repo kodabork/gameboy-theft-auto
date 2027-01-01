@@ -6,6 +6,7 @@ Replaces pictures in the finished sprite set, in the existing palette (nothing e
   BLOOD_DROP   one flying drop (was the unused FX_MARKER)
   BLOOD_BURST  3 steps of the burst at a hit (was the unused PROP_BENCH)
   FX_LETTER    a hidden letter: an airmail envelope (v3.11)
+  muzzle flashes (v3.16.1), in the numbers of Marta's distant aiming pictures: she never holds a gun (game.c flash_at_gun)
   FX_GARAGE    the gate of green light to park in at a safehouse or workshop (v3.13)
 Run by build.sh after street_props.py, on build/assets.bin; running it again gives the same pictures.
   python3 tools/blood.py build/base/assets.c build/base/assets.h build/assets.bin [preview.png]
@@ -148,6 +149,28 @@ def garage():
     return a, -W // 2, -H
 
 
+FLASH = [(156, 156, 156), (197, 172, 106), (213, 189, 98), (246, 246, 246)]      # smoke, dull yellow, white: the owner found fire colours "way too orange"
+def muzzle(big, side, late):
+    """burning gas at the end of a barrel: seen along it a ragged star, from the side a tongue to the right of (0, 0)"""
+    s, R = 0.024, (0.25 if big else 0.20) * (0.66 if late else 1)
+    x, y = grid(-0.9, 0.9, -0.6, 0.6, s / SS); rng = np.random.default_rng(5 + 4 * big + 2 * side + late)
+    def spike(a, r, w):                                       # from the middle out, to a point
+        u, v = x * np.cos(a) + y * np.sin(a), -x * np.sin(a) + y * np.cos(a)
+        return np.where(u > 0, u / r + np.abs(v) / w, 9)
+    if side:
+        L = R * 2.1; u = x / L
+        f = np.where(x > 0, np.abs(y) / (R * 0.50 * np.sqrt(np.clip(u, 1e-6, 1)) * np.clip(1.15 - u, 0.02, 1)) * 0.6 + u * 0.55, 9)      # a tongue
+        for a in (0.62, -0.62, 1.25, -1.25): f = np.minimum(f, spike(a, R * (1.0 if abs(a) < 1 else 0.72), R * 0.24))
+    else:
+        f = np.hypot(x, y) / (R * 0.55); n = 7 if big else 6; a0 = 0.35
+        for k in range(n): f = np.minimum(f, spike(a0 + (k + rng.uniform(-0.18, 0.18)) * 2 * np.pi / n, R * rng.uniform(0.85, 1.25), R * 0.30))
+    h, w = x.shape[0] // SS, x.shape[1] // SS
+    f = f[::-1].reshape(h, SS, w, SS).mean((1, 3))
+    a = np.select([f < 0.45, f < 0.74, f < 0.95, f < 1.08], [4, 3, 2, 1], 0) if not late else np.select([f < 0.30, f < 0.68, f < 0.95, f < 1.08], [4, 3, 2, 1], 0)
+    rows, cols = np.flatnonzero(a.any(1)), np.flatnonzero(a.any(0)); t, b, l, r = rows[0], rows[-1] + 1, cols[0], cols[-1] + 1
+    return a[t:b, l:r], l - w // 2, t - h // 2, s
+
+
 def pictures():
     out = {}
     for e, (deg, s) in enumerate(EYES):
@@ -184,6 +207,12 @@ if __name__ == '__main__':
     while len(blob) & 3: blob.append(0)
     table[at['FX_LETTER']] = (len(a[0]), len(a), ox, oy, int(round(0.034 * 16 * 256)), len(blob))
     blob += np.array([[1 + int(((rgb - np.array(c)) ** 2).sum(1).argmin()) for c in row] for row in a], np.uint8).T.tobytes()
+    flash = [0] + [1 + int(((rgb - np.array(c)) ** 2).sum(1).argmin()) for c in FLASH]
+    for k in range(8):
+        a, ox, oy, s = muzzle(k >> 2, k >> 1 & 1, k & 1)
+        while len(blob) & 3: blob.append(0)
+        table[number('PED_MARTA') + number('PED_BLOCK') + number('PED_DIR_FRAMES') * k + 36] = (a.shape[1], a.shape[0], ox, oy, int(round(s * 16 * 256)), len(blob))
+        blob += np.array(flash, np.uint8)[a].T.tobytes()
     a, ox, oy = garage(); at['FX_GARAGE'] = number('PROP_BENCH') + 3
     while len(blob) & 3: blob.append(0)
     table[at['FX_GARAGE']] = (a.shape[1], a.shape[0], ox, oy, int(round(0.035 * 16 * 256)), len(blob))

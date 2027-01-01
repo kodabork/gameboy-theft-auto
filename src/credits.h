@@ -46,6 +46,7 @@ static const char *const credit_lines[] = {
     "AMBIENTCG",
     "FREESOUND",
     "OPENGAMEART",
+    "MOCAP.CS.CMU.EDU",
     "",
     "",
     "",
@@ -335,4 +336,4 @@ static const char *const credit_lines[] = {
     "",
     "THE CITY IS STILL YOURS",
 };
-#define NCREDITS 334
+#define NCREDITS 335

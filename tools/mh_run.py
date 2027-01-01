@@ -1,94 +1,91 @@
-# The player's run (v3.14, owner: "make it look more natural"). Its own file so that the renders of everybody else
-# (cached by the hash of their sources) stay as they are.
-# One stride = two steps, 16 pictures, starting when the left foot lands. Angles follow measurements of people running
-# at about 5 m/s: a third of the stride on the ground, the knee gives and then straightens at push-off, a short float,
-# the heel comes up to the seat, the thigh drives forward. Hips and shoulders turn against each other, the elbows stay
-# bent near 90 degrees and swing from behind the ribs to the chest, the head keeps looking ahead.
+# The player's run (v3.16.1, owner: "way too stiff"): a recording of a real person. Its own file so that the renders of
+# everybody else (cached by the hash of their sources) stay as they are.
+# tools/run_mocap.json is one stride, 16 moments from the left foot's landing on, out of the CMU Graphics Lab motion capture
+# database (mocap.cs.cmu.edu, free for any use; made with funding from NSF EIA-0196217), cut by tools/mocap_run.py. Its
+# bones' directions, the turning of hips and shoulders, the lean and the bounce go onto Niko's skeleton here.
+import json
 import os
 import sys
 import numpy as np
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 import mh_pose
-from mh_pose import BONES, SK, WT, axis_rot
+from mh_pose import BONES, WT, axis_rot
 from mh_street import StreetMH
 
-STRIDE = 3.2                      # metres on the ground per 16 pictures (game.c walk(): the running divisor)
-#          land      mid-stance      push off  heel up             knee drive             reach
-THIGH = (  30,  24,  13,  -3, -20, -27, -25, -13,   5,  24,  40,  50,  53,  49,  42,  35)    # from straight down, forward +
-KNEE  = (  18,  34,  40,  32,  17,  19,  46,  82, 106, 114, 104,  83,  57,  35,  20,  13)
-FOOT  = (  98,  90,  90,  82,  56,  27,   5, -14,  -8,  12,  36,  60,  78,  90,  98, 100)    # 90 = level, less = toes down
-PLANT = {0: .33, 1: .13, 2: -.07, 3: -.265, 4: -.44}   # where the standing ankle is, from the hip: 1/16 stride a picture
+CLIP = json.load(open(os.environ.get('RUN_CLIP', os.path.join(HERE, 'run_mocap.json'))))
+X = np.array(CLIP['frames']); AT = {n: X[:, i] for i, n in enumerate(CLIP['joints'])}      # ahead, left, up; metres
+STRIDE = 2.85                     # metres on the ground per 16 pictures (game.c walk(): the running divisor), measured on Niko's feet
+# Ahead and up he moves as recorded. Sideways he does not: the runner splays his knees, tips his hips and rocks, which from
+# behind, where you see Niko, looked wrong (owner: "knees bulge out", "too much side to side sway").
+ROCK, TIP = .2, .25               # what is left of the trunk's rocking and of the tipping of hips and shoulders
+# He also leaned 17 degrees and kept his elbows behind his back all the time (a football player). Same swing, moved forward.
+# The faster he goes the further he leans and the wider his arms swing (owner): three sets of pictures, jog to sprint.
+# Only seen from behind: from the side that much lean looked like a cartoon ninja, so those views stay as in the jog (owner).
+SHARE = {0: 1., 1: 1., 2: .5}     # how much of it a view gets (0 from behind, 4 the side, of 16), the others none
+LEAN = (6, -2, -10)               # degrees taken off the lean
+SWING = (.95, 1.1, 1.3)           # share of the upper arm's swing
+# The camera stands behind and above him, where a lean can't be seen: what he loses in height he gains going up the picture.
+# So in the views from behind that gain is taken away (DIP, by how much), and the elbows come out.
+DIP = (0, .55, 1.)
+ELBOWS = (.17, .24, .33)          # how far they stand out
+ARM, BEND = -18, (95, .6)         # the middle of that swing (+ = forward); elbow: middle and share
+# how high the lower shoe is, twice a stride: what gives his hips the height they have in the recording
+SOLE = (.045, .015, .012, .012, .015, .090, .135, .100)
+unit = lambda v: v / np.linalg.norm(v)
 
-SOLE = (.015, .015, .015, .015, .015, .048, .108, .070)      # the lower shoe's height, twice a stride: down, and the float
 
-def reach(x, z):
-    """thigh and knee angles that put the ankle x in front of and z below the hip"""
-    a, b = .43, .415
-    d = min(np.hypot(x, z), a + b - .002)
-    return (np.arctan2(x, z) + np.arccos((a * a + d * d - b * b) / (2 * a * d)),
-            np.pi - np.arccos((a * a + b * b - d * d) / (2 * a * b)))
+def _feet():
+    """per moment: how far each foot points down from level"""
+    pitch = {}
+    for s in ('Left', 'Right'):
+        d = AT[s + 'ToeBase'] - AT[s + 'Foot']; a = np.arctan2(-d[:, 2], np.hypot(d[:, 0], d[:, 1]))
+        stand = np.argsort(AT[s + 'Foot'][:, 2])[:3]; pitch[s] = a - np.median(a[stand])
+    return pitch
+PITCH = _feet()
 
-def curve(vals, t):
-    """periodic cubic (Catmull-Rom) through evenly spaced values"""
-    v = np.asarray(vals, float); n = len(v)
-    x = (t % 1.0) * n; i = int(np.floor(x)); f = x - i
-    a, b, c, d = v[(i - 1) % n], v[i % n], v[(i + 1) % n], v[(i + 2) % n]
-    return b + .5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a)))
 
-def wave(t, peak): return np.cos(2 * np.pi * (t - peak))
+def _arms():
+    u, e = {}, {}                                         # u without the middle
+    for s in ('Left', 'Right'):
+        a, b = (AT[s + 'ForeArm'] - AT[s + 'Arm']), (AT[s + 'Hand'] - AT[s + 'ForeArm'])
+        a, b = (np.unwrap(np.arctan2(v[:, 0], -v[:, 2])) for v in (a, b)); b = (b - a) % (2 * np.pi)
+        u[s] = a - a.mean(); e[s] = np.radians(BEND[0]) + (b - b.mean()) * BEND[1]
+    return u, e
+UPPER, ELBOW = _arms()
 
-def run_skeleton(H, phase):
-    """replace the joints of a sprites_people.Human by this run"""
-    t0 = phase / (2 * np.pi)
+
+def run_skeleton(H, i, fast=0, share=1.):
+    lean, swing, elbows = (T[0] + (T[fast] - T[0]) * share for T in (LEAN, SWING, ELBOWS))
+    """replace the joints of a sprites_people.Human by moment i of the recording"""
     V = lambda x, y, z: np.array((x, y, z), float)
-    hipyaw = np.radians(9) * wave(t0, .80)              # + = left hip forward, with the left knee
-    shyaw = -np.radians(18) * wave(t0, .78)             # the shoulders answer
-    lean = np.radians(9.5) + np.radians(1.5) * np.cos(4 * np.pi * (t0 - .30))
-    sway = .020 * wave(t0, .14)                         # over the foot that carries him
-    roll = .021 * wave(t0, .16)                         # and that hip is the higher one
-    legs = []
-    hz = .872 - .055 * np.cos(4 * np.pi * (t0 - .11))   # lowest as the knee gives, highest in the float
-    for sg in (1, -1):
-        t = t0 if sg > 0 else t0 + .5
-        th, kn, fa = (np.radians(curve(c, t)) for c in (THIGH, KNEE, FOOT))
-        inward = -.055 + .045 * wave(t, .70)            # the feet land close to one line
-        i = int(round((t % 1.0) * 16)) % 16
-        drop = hz - .045 + sg * roll                    # hip above the road
-        low = lambda f: max(np.cos(f) * .17 + .05, -np.cos(f) * .05 + .045) - .015     # ankle above the lowest point of the foot
-        if i in PLANT: th, kn = reach(PLANT[i], drop - low(fa))
-        else:                                           # the swinging foot stays clear of the road
-            while drop - .43 * np.cos(th) - .415 * np.cos(th - kn) - low(fa) < .025: kn += .02; th += .01
-        hip = V(sg * .098 * np.sin(hipyaw), sg * .098 * np.cos(hipyaw), -.045 + sg * roll)
-        knee = hip + V(np.sin(th), sg * inward, -np.cos(th)) * .43
-        ankle = knee + V(np.sin(th - kn), sg * inward, -np.cos(th - kn)) * .415
-        fd = V(np.sin(fa), 0, -np.cos(fa))
-        legs.append([hip, knee, ankle, ankle - fd * .05 + V(0, 0, -.045), ankle + fd * .17 + V(0, 0, -.05)])
-    P = V(0, sway, hz)
-    c, s = np.cos(lean), np.sin(lean)
-    def up(v): return V(v[0] * c + v[2] * s, v[1] - sway * .7 * v[2] / .7, -v[0] * s + v[2] * c) + P
-    J = H.J
-    J['pelvis'] = P.copy()
-    for k, x, z in (('waist', .005, .18), ('chest', .01, .355), ('neck0', 0, .53), ('neck1', .03, .60), ('head', .03, .70)):
-        J[k] = up(V(x, 0, z))
-    arms = []
-    for sg in (1, -1):
-        t = t0 if sg > 0 else t0 + .5
-        w = wave(t, .28)                                # forward with the other knee
-        fwd = np.radians(-14 + 41 * w)
-        out = .28 + .13 * max(0., -w)
-        bend = np.radians(92 + 14 * w + 8 * max(0., -w))
-        sh = up(V(-.19 * sg * np.sin(-shyaw), sg * .19 * np.cos(shyaw), .455 - sg * roll * .8))
-        ud = V(np.sin(fwd) * np.cos(out), sg * np.sin(out), -np.cos(fwd) * np.cos(out))
-        fa = fwd + bend
-        fd = V(np.sin(fa), -sg * (.10 + .26 * max(0., w)), -np.cos(fa)); fd /= np.linalg.norm(fd)
-        el = sh + ud * .28; wr = el + fd * .25
-        arms.append((sh, el, wr, wr + fd * .05))
-    H.hz = hz
-    H.legs = [[v + P for v in l] for l in legs]
-    H.arms = arms
-    H.twist = hipyaw
-    H.run_yaw = shyaw
-    H.run_sole = curve(SOLE, t0 * 2)
+    at = lambda n: AT[n][i]
+    def across(a, b, more):                              # the line between two joints, left to right: turn and tilt
+        d = at(a) - at(b); return np.arctan2(d[0], d[1]) * more, np.arctan2(d[2], np.hypot(d[0], d[1])) * TIP
+    def aside(v, y):                                     # the same direction seen from the side, leaning y to the left
+        y = np.clip(y, -.9, .9); q = np.hypot(v[0], v[2]); return V(v[0] / q * np.sqrt(1 - y * y), y, v[2] / q * np.sqrt(1 - y * y))
+    hy, hr = across('LeftUpLeg', 'RightUpLeg', 1.4); sy, sr = across('LeftArm', 'RightArm', 1.)
+    P = V(0, at('Hips')[1] * .5, at('Hips')[2])
+    up = at('Neck') - at('Hips'); up[1] *= ROCK; a = np.radians(lean); up = unit(V(up[0] * np.cos(a) - up[2] * np.sin(a), up[1], up[2] * np.cos(a) + up[0] * np.sin(a))); f = unit(V(1, 0, 0) - up * up[0])
+    J = H.J; J['pelvis'] = P.copy()
+    for k, x, z in (('waist', .005, .18), ('chest', .01, .355), ('neck0', 0, .53), ('neck1', .03, .60)): J[k] = P + up * z + f * x
+    nod = at('Head') - at('Neck'); nod[1] *= ROCK; nod = unit(nod); J['head'] = J['neck0'] + unit(.5 * nod + .5 * up) * .17 + V(.035, 0, 0)
+    side = lambda y, r: V(np.sin(y) * np.cos(r), np.cos(y) * np.cos(r), np.sin(r))
+    H.legs, H.arms = [], []
+    for sg, s in ((1, 'Left'), (-1, 'Right')):
+        hip = P + sg * .098 * side(hy, hr) - V(0, 0, .045)
+        knee = hip + aside(at(s + 'Leg') - at(s + 'UpLeg'), -.05 * sg) * .43          # knees under the hips, the feet closer to one line
+        ankle = knee + aside(at(s + 'Foot') - at(s + 'Leg'), -.07 * sg) * .415
+        p = PITCH[s][i]; fd = V(np.cos(p), 0, -np.sin(p)); dn = V(-np.sin(p), 0, -np.cos(p))
+        H.legs.append([hip, knee, ankle, ankle - fd * .05 + dn * .045, ankle + fd * .17 + dn * .05])
+        sh = P + up * .455 + sg * .19 * side(sy, sr)
+        ua = np.radians(ARM) + UPPER[s][i] * swing; fa = ua + ELBOW[s][i]
+        el = sh + aside(V(np.sin(ua), 0, -np.cos(ua)), elbows * sg) * .28            # elbows close to the ribs
+        fd = aside(V(np.sin(fa), 0, -np.cos(fa)), -sg * (.08 + .20 * np.clip((ua + .6) / .9, 0, 1))); wr = el + fd * .25
+        H.arms.append((sh, el, wr, wr + fd * .05))
+    H.hz = P[2]; H.twist = -hy
+    H.run_yaw = sy; H.run_sole = SOLE[i % 8]
+
 
 # vertices carried by the head and, in part, by the neck
 _hw = np.zeros(len(mh_pose.V0))
@@ -105,23 +102,50 @@ _hw = np.clip(_hw / np.maximum(mh_pose._tot, 1e-9), 0, 1)
 
 _shoes = mh_pose.REG == 'shoes'
 _pose = mh_pose.pose
+def _down(q, H):
+    hip = H.J['pelvis']
+    return np.clip((q[..., 2] - hip[2]) / .2, 0, 1) * (q[..., 0] - hip[0]) * H.run_dip * np.tan(np.radians(21))
+
+
 def pose(P, H, H0):
     Q, (R, h0, h1) = _pose(P, H, H0)
     yaw = getattr(H, 'run_yaw', None)
     if yaw is None: return Q, (R, h0, h1)
-    dz = H.run_sole - Q[_shoes, 2].min()                # this body's legs are not quite the skeleton's: set him down again
-    Q[:, 2] += dz; h1 = h1 + np.array((0, 0, dz))
-    pivot = Q[_hw > .5].mean(0)                         # turn the head back to where he is going
-    a = -yaw * .85 * _hw
+    dz = H.run_sole - Q[_shoes, 2].min()                # this body's legs are not quite the recorded ones: set him down again
+    H.run_up = dz; Q[:, 2] += dz; h1 = h1 + np.array((0, 0, dz))
+    back = yaw * .9                                     # the head keeps looking where he runs (+ = to the left; the old run had the sign wrong and shook its head)
+    pivot = Q[_hw > .5].mean(0)
+    a = back * _hw
     x, y = (Q[:, :2] - pivot[:2]).T
     Q[:, 0] = pivot[0] + x * np.cos(a) - y * np.sin(a)
     Q[:, 1] = pivot[1] + x * np.sin(a) + y * np.cos(a)
-    T = axis_rot((0, 0, 1), -yaw * .85)
-    return Q, (T @ R, h0, pivot + T @ (h1 - pivot))
+    T = axis_rot((0, 0, 1), back); h1 = pivot + T @ (h1 - pivot)
+    if H.run_dip:
+        h1 = h1 - np.array((0, 0, _down(h1, H))); Q[:, 2] -= _down(Q, H)
+    return Q, (T @ R, h0, h1)
 mh_pose.pose = pose
 
+
 class RunMH(StreetMH):
-    def __init__(self, outfit, phase=0.0, mode='run'):
+    def __init__(self, outfit, phase=0.0, mode='run', fast=0, view=4):
+        share = SHARE.get(view, 0); fast = fast if share else 0
         StreetMH.__init__(self, outfit, phase, mode='run')
-        run_skeleton(self.H, phase)
-        self.key = 'run' + self.key
+        run_skeleton(self.H, int(round(phase / (2 * np.pi) * 16)) % 16, fast, share)
+        self.H.run_dip = DIP[fast] * share              # view: 0 from behind, of 16
+        self.key = 'run%d_%g' % (fast, self.H.run_dip if fast else 0) + self.key; self.fast, self.at = fast, phase
+
+    def build(self):
+        """his hood (mh_street.py) lies as the head turns, and sank into the jacket when he leant far forward: here it sits on
+        his back just as it does when he jogs"""
+        StreetMH.build(self)
+        if not self.fast: return
+        jog = RunMH(self.name, self.at); jog.build()
+        a, b = jog.tags == 'hood', self.tags == 'hood'; R0, R1 = _back(jog.H), _back(self.H); R = R1 @ R0.T
+        T = (jog.tris[a] - jog.H.J['neck0'] - (0, 0, jog.H.run_up)) @ R.T + self.H.J['neck0'] + (0, 0, self.H.run_up)
+        T[..., 2] -= _down(T, self.H)
+        self.tris[b] = T; self.vn[b] = jog.vn[a] @ R.T; self.fn[b] = jog.fn[a] @ R.T
+
+
+def _back(H):
+    up = unit(H.J['neck0'] - H.J['pelvis']); y = H.arms[0][0] - H.arms[1][0]; y = unit(y - up * (y @ up))
+    return np.stack([np.cross(y, up), y, up], 1)

@@ -114,7 +114,7 @@ typedef struct {
 } Ped;
 
 typedef struct { int x, y, h, vx, vy, vh; s16 life; } Drop;
-typedef struct { int x, y, h; s16 t; } Flash;
+typedef struct { int x, y, h; s16 t; s8 who, gun; } Flash;      /* who: 0 a spark where a bullet lands, 1 at your gun, 2 + n at ped n's */
 typedef struct { int x, y; u8 type, avail; s16 timer; } Pickup;
 
 EWRAM_BSS SHARED Car cars[MAX_CARS];
@@ -1508,12 +1508,12 @@ static void update_drops(int dt)
     for (int i = 0; i < MAX_FLASH; i++) if (flashes[i].t > 0) flashes[i].t -= dt >> 6;
 }
 
-static void muzzle(int x, int y, int head, int h)
+/* v3.16.1: a muzzle flash belongs to whoever shot; flash_at_gun puts it at the barrel as drawn */
+static void muzzle(int who, int gun)
 {
     for (int i = 0; i < MAX_FLASH; i++) if (flashes[i].t <= 0) {
-        flashes[i].x = x + ((icos(head) * M(0.65)) >> 14);
-        flashes[i].y = y + ((isin(head) * M(0.65)) >> 14);
-        flashes[i].h = h; flashes[i].t = 20;
+        flashes[i].who = (s8)who; flashes[i].gun = (s8)gun; flashes[i].t = 24;
+        flashes[i].x = who == 1 ? plx() : peds[who - 2].x >> 8; flashes[i].y = who == 1 ? ply() : peds[who - 2].y >> 8;
         return;
     }
 }
@@ -1953,7 +1953,7 @@ static void ped_shoot_at_player(Ped *p, int dt, int d)
     if (p->cd <= 0) {
         last_shot = frame_time;
         p->cd = 230 + (int)(rnd() % 80);
-        muzzle(p->x >> 8, p->y >> 8, want, M(1.35));
+        muzzle((int)(p - peds) + 2, 1);
         car_panic(p->x >> 8, p->y >> 8, M(30));                /* gunfire: nearby traffic gets out of there */
         g_snd.shot = 1; g_snd.shot_vol = d < M(8) ? 56 : d < M(20) ? 40 : 26;
         int chance = d < M(10) ? 55 : 35;
@@ -2340,7 +2340,7 @@ __attribute__((noinline)) static void street_copchase(Ped *p, int dt)
         p->cd -= dt >> 6;
         if (p->cd <= 0) {
             p->cd = 200 + (int)(rnd() % 80);
-            muzzle(x, y, a, M(1.35));
+            muzzle((int)(p - peds) + 2, 1);
             { int dp = dist_approx(x - plx(), y - ply());                  /* heard only nearby, fading with distance */
               int v = dp < M(20) ? 40 : dp < M(45) ? 22 : dp < M(80) ? 10 : 0;
               if (v && v >= g_snd.shot_vol) { g_snd.shot = 1; g_snd.shot_vol = v; } }
@@ -2567,7 +2567,7 @@ static void walk(u16 keys, int dt)
         pl.x -= (sd * isin(a)) >> 14; pl.y += (sd * icos(a)) >> 14;
         if (!dist) adist = iabs(sd);
     }
-    if (sp >= 0) pl.phase += adist * 512 / (pl.running ? Q8(M(3.2)) : Q8(M(1.4)));
+    if (sp >= 0) pl.phase += adist * 512 / (pl.running ? Q8(M(2.85)) : Q8(M(1.4)));
     else pl.phase -= adist * 512 / Q8(M(1.2));
     if (knock_x | knock_y) {
         pl.x += knock_x / 64 * dt / (TICKS / 64); pl.y += knock_y / 64 * dt / (TICKS / 64);
@@ -2623,9 +2623,9 @@ static void rocket_fire(int head)
         Rocket *r = &rockets[i];
         if (r->active) continue;
         int c = icos(head), sn = isin(head);
-        r->x = pl.x + Q8((c * M(1.2)) >> 14); r->y = pl.y + Q8((sn * M(1.2)) >> 14);
-        r->vx = (c * M(42)) >> 6; r->vy = (sn * M(42)) >> 6;              /* 42 m/s, q8 (no int overflow) */
-        r->life = (s16)(TICKS * 2 >> 6); r->h = M(1.3); r->active = 1;
+        r->x = pl.x + Q8((c * M(1.2) + sn * M(0.17)) >> 14); r->y = pl.y + Q8((sn * M(1.2) - c * M(0.17)) >> 14);      /* out of the tube on the right shoulder */
+        r->vx = (c * M(32)) >> 6; r->vy = (sn * M(32)) >> 6;              /* 32 m/s (42 before v3.16.1), q8 (no int overflow) */
+        r->life = (s16)(TICKS * 21 / 8 >> 6); r->h = M(1.5); r->active = 1;
         return;
     }
 }
@@ -2704,7 +2704,7 @@ static __attribute__((noinline)) void bullet_impact(int ang, int range)
         int h = M(0.55) + (int)(rnd() & 15);
         if (pl.weapon != 2 || !(pl.ammo[2] & 3)) add_puff(x, y, h);     /* the SMG would bury the wall in smoke */
         for (int i = 0; i < MAX_FLASH; i++) if (flashes[i].t <= 0) {
-            flashes[i].x = x; flashes[i].y = y; flashes[i].h = h; flashes[i].t = 20; break;
+            flashes[i].x = x; flashes[i].y = y; flashes[i].h = h; flashes[i].t = 20; flashes[i].who = 0; break;
         }
         return;
     }
@@ -2823,7 +2823,7 @@ static void player_fire(u16 keys, u16 pressed, int dt)
         }
         pl.head = Q8(aim);
         rocket_fire(aim);
-        muzzle(plx(), ply(), aim, M(1.35));
+        muzzle(1, W_ROCKET);
         g_snd.shot = 6; g_snd.shot_vol = 64; g_snd.sfx |= SFX_LAUNCH;
         panic(plx(), ply(), M(50));
         return;
@@ -2878,8 +2878,7 @@ static void player_fire(u16 keys, u16 pressed, int dt)
             if ((rnd() & 3) == 0) g_snd.sfx |= SFX_RICOCHET;   /* a miss whines off a wall */
         }
     }
-    /* a little to the right: straight ahead, the player's own back hid the flash */
-    muzzle(plx() + ((isin(aimang) * M(0.32)) >> 14), ply() - ((icos(aimang) * M(0.32)) >> 14), aimang, M(1.35));
+    muzzle(1, w);
     st.shots++;
     g_snd.shot = w; g_snd.shot_vol = 64;
     if (w == 3) g_snd.sfx |= SFX_PUMP; else if (w == 4) g_snd.sfx |= SFX_BOLT; else if (w == 1) g_snd.sfx |= SFX_SHELL;
@@ -7128,7 +7127,8 @@ static void scene_peds(void)
         int view, dd;
         if (!p->active || (dd = view_dist(p->x >> 8, p->y >> 8, &view)) < 0) continue;
         if (p->rag || p->down || p->stun > 0) { scene_fallen(i, dd, view); continue; }
-        int f = ped_frame(p->model + (dd > M(13) ? PED_BLOCK : 0), ((p->head >> 8) - view) & 4095, p->state != S_IDLE && !p->aim,
+        int f = ped_frame(p->model + (dd > M(13) && p->model != PED_BOHDAN && p->model != PED_DEE ? PED_BLOCK : 0),       /* those two: see scene.s */
+                          ((p->head >> 8) - view) & 4095, p->state != S_IDLE && !p->aim,
                           p->run, p->aim, p->phase, (int)(frame_time >> 13) + i);
         if ((i == lock_i && !pl.weapon) || (p->crim && i == crim_ped && (frame_no & 8))) f |= SPR_OUTLINE;   /* the one you would punch (guns have the crosshair); a street criminal at work: flashing */
         push(p->x >> 8, p->y >> 8, f);
@@ -7160,6 +7160,33 @@ static __attribute__((noinline)) void crosshair(const Camera *cam)
     if (x < 8 || x > 231 || y < 8 || y > 151) return;
     cx += (x * 16 - cx) * 3 / 8; cy += (y * 16 - cy) * 3 / 8;
     g_hud.cross = 2; g_hud.cross_x = (cx + 8) >> 4; g_hud.cross_y = (cy + 8) >> 4; g_hud.cross_gap = gap; shown = 1;
+}
+/* The flash at the end of the barrel (v3.16.1). People are pictures taken from 16 directions, from a fixed height, so the barrel is
+   looked up in the picture shown: barrel[] has its end on the 3D figure (1/256 m: ahead, to the right, up), turned the way the picture is. */
+static __attribute__((noinline)) void flash_at_gun(const Camera *cam, const Flash *f, int chase, int chase_view)
+{
+    static const s16 barrel[7][3] = { { 0 }, { 165, 44, 369 }, { 166, 51, 351 }, { 256, 54, 345 }, { 266, 52, 358 }, { 177, 45, 398 }, { 174, 21, 361 } };      /* 1..4 as mh_aim.py prints them, 6 = a cop's pistol */
+    const int mine = f->who == 1; chase &= mine;
+    const Ped *p = mine ? 0 : &peds[f->who - 2];
+    const int x = mine ? plx() : p->x >> 8, y = mine ? ply() : p->y >> 8;
+    int view, dd = view_dist(x, y, &view);
+    if (dd < 0 || (mine ? pl.in_car >= 0 || pl.dead_t > 0 : !p->active || p->down || p->stun > 0)) return;
+    if (chase) view = chase_view;
+    const int d = ((((mine ? pl.head : p->head) >> 8) - view + 128) >> 8) & 15,
+        turn = mine && !d && f->gun < 5 ? 4096 - 57 : d << 8, c = icos(turn), s = isin(turn);      /* 57: mh_aim.py YAW0 */
+    const s16 *b = barrel[mine ? f->gun : 6];
+    const int side = d > 8 ? -b[1] : b[1];                         /* the other side is the same picture mirrored */
+    const int right = (side * c - b[0] * s) >> 14, away = (b[0] * c + side * s) >> 14;
+    const int es = mine ? 5871 : dd > M(13) ? 1713 : 4240, ec = mine ? 15296 : dd > M(13) ? 16294 : 15826;      /* the height it was taken from: 21, 15 or 6 degrees */
+    const int low = mine && (f->gun == 3 || f->gun == 4) ? d == 0 ? 49 : d == 1 || d == 15 ? 23 : 0 : 0;      /* from behind the long guns point lower (mh_aim.py LOW) */
+    const int up = ((b[2] - low) * ec + away * es) >> 14, near = away > 0 ? 2 : -2;
+    int k = PED_MARTA + PED_BLOCK + PED_IDLE + 2 * PED_CYCLE, n = f->t > 12 ? 0 : 1;      /* in the numbers of her distant aiming pictures (blood.py): she never holds a gun */
+    if (mine && f->gun >= 3) n += 4;
+    if (iabs(s) > 8192) n += 2 ;
+    k += n * PED_DIR_FRAMES;
+    if (n & 2 ? s > 0 : st.shots & 1) k |= 0x8000;
+    const int z = chase ? cam->focus_z + near : near, across = ((right + 8) >> 4) - (chase ? aim_sh : 0);
+    push_h((chase ? cam->x : x) + ((cam->c * z + cam->s * across) >> 14), (chase ? cam->y : y) + ((cam->s * z - cam->c * across) >> 14), k, ((up + 8) >> 4) + (mine ? foot_lift : 0));
 }
 void game_build_scene(Camera *cam, Sprite *out, int *nout)
 {
@@ -7355,7 +7382,10 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
             if (d > 8) { d = 16 - d; flip = 0x8000; }
             f = (PED_PLAYER + PED_STANCE + d * PED_NSTANCE + pl.weapon - 2) | flip;
         }
-        else { f = ped_frame(PED_PLAYER, rel, pl.moving, pl.running, pl.aim_t > 0 && pl.weapon, pl.phase, (int)(frame_time >> 13)); lift = foot_lift; }
+        else {                                         /* the faster he runs the further he leans: two more sets, in the numbers of Roman's and Dee's distant running */
+            const int armed = pl.aim_t > 0 && pl.weapon, fast = pl.running && !armed ? foot_v > Q8(M(5.3)) ? 2 : foot_v > Q8(M(4.4)) : 0;
+            f = ped_frame(fast == 2 ? PED_DEE + PED_BLOCK : fast ? PED_BOHDAN + PED_BLOCK : PED_PLAYER, rel, pl.moving, pl.running, armed, pl.phase, (int)(frame_time >> 13)); lift = foot_lift;
+        }
         SCENE_MODS(life.outfit << 8);                         /* what he wears (render.c wear_pixels) */
         if (chase) { push_subject(f, lift); AIM_SIDE(out); } else push_h(plx(), ply(), f, lift);
         SCENE_MODS(0);
@@ -7402,7 +7432,10 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     }
     SCENE_LIMIT(M(50));
     for (int i = 0; i < MAX_FLASH; i++)
-        if (flashes[i].t > 0) push_h(flashes[i].x, flashes[i].y, FX_FLASH, flashes[i].h);
+        if (flashes[i].t > 0) {
+            if (flashes[i].who) flash_at_gun(cam, &flashes[i], chase, a);
+            else push_h(flashes[i].x, flashes[i].y, FX_FLASH, flashes[i].h);
+        }
     /* mission markers and checkpoints */
     if (mk_col >= 0 && pl.dead_t <= 0 && !cut_on && view_dist(mk_x, mk_y, 0) >= 0) push(mk_x, mk_y, FX_BEAM + mk_col);
     if (!cut_on) scene_doors();

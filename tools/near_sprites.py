@@ -192,6 +192,7 @@ def render(jobs):
 
 def player():
     """from make_assets.py's cached 0.016 m renders; also the two-handed weapon stances"""
+    from mh_aim import YAW0, AimMH
     from mh_run import RunMH
     from mh_street import StreetMH
 
@@ -204,9 +205,10 @@ def player():
     jobs = []
     for d in range(9):
         yaw = d * 2 * np.pi / 16
-        jobs += [(37 * d + i, H("player", k["phase"], mode=k["mode"]), yaw, 128) for i, k in enumerate(poses())]
-        jobs += [(first + 4 * d + i, H("player", 0, mode="aim", weapon=w), yaw, 156)
-                 for i, w in enumerate(("smg", "shotgun", "rifle", "rocket"))]
+        aim = yaw or np.radians(YAW0)
+        jobs += [(37 * d + i, H("player", k["phase"], mode=k["mode"]), yaw, 128) for i, k in enumerate(poses()[:-1])]
+        jobs += [(37 * d + 36, AimMH("player", "pistol"), aim, 156), (first + 4 * d + 3, H("player", 0, mode="aim", weapon="rocket"), yaw, 156)]
+        jobs += [(first + 4 * d + i, AimMH("player", w, d), aim, 156) for i, w in enumerate(("smg", "shotgun", "rifle"))]
     got = {}
     done = render([(m, (yaw, el, 0.016, w, 132, 24), dict(shadow=True, ss=2, outline=False)) for _, m, yaw, w in jobs])
     for (i, *_), f in zip(jobs, done):
@@ -218,9 +220,10 @@ def player():
 
 
 def run():
-    """v3.14: the player's 9 x 16 running pictures, and the two of his old run that a punch shows (game.c), which take
+    """v3.14: the player's 9 x 16 running pictures (v3.16.1: at three speeds), and the two of his old run that a punch shows (game.c), which take
     the numbers of Roman's and Dee's distant aiming pictures: those two never hold a gun. The colours, the numbers and
-    every other picture stay as they are, so it can run again on a finished set."""
+    every other picture stay as they are, so it can run again on a finished set. v3.16.1: also his aiming pictures (mh_aim.py)."""
+    from mh_aim import YAW0, AimMH
     from mh_run import RunMH
     from mh_street import StreetMH
 
@@ -235,10 +238,14 @@ def run():
     for d in range(9):
         yaw = d * 2 * np.pi / 16
         for f in range(16):
-            jobs.append((number("PED_PLAYER") + 37 * d + 20 + f, RunMH("player", f * 2 * np.pi / 16), yaw, 0.032))
+            # the faster two take the numbers of Roman's and Dee's distant running pictures (scene.s draws the near ones instead)
+            for fast, at in enumerate((number("PED_PLAYER"), number("PED_BOHDAN") + number("PED_BLOCK"), number("PED_DEE") + number("PED_BLOCK"))):
+                jobs.append((at + 37 * d + 20 + f, RunMH("player", f * 2 * np.pi / 16, fast=fast, view=d), yaw, 0.032))
+        for i, w in ((37 * d + 36, "pistol"), *((number("PED_STANCE") + 4 * d + i, w) for i, w in enumerate(("smg", "shotgun", "rifle")))):
+            jobs.append((number("PED_PLAYER") + i, AimMH("player", w, d), yaw or np.radians(YAW0), 0.032))
         for k, who in enumerate(("PED_BOHDAN", "PED_DEE")):
             jobs.append((number(who) + number("PED_BLOCK") + 37 * d + 36, StreetMH("player", k * np.pi, mode="run"), yaw, PLAYER))
-    done = render([(m, (yaw, np.radians(21), 0.016, 128, 132, 24), dict(shadow=True, ss=2, outline=False)) for _, m, yaw, _ in jobs])
+    done = render([(m, (yaw, np.radians(21), 0.016, 156 if isinstance(m, AimMH) else 128, 132, 24), dict(shadow=True, ss=2, outline=False)) for _, m, yaw, _ in jobs])
     blob = bytearray(open(bfile, "rb").read())
     for (i, _, _, metres), f in zip(jobs, done):
         rgb, a, sh, ox, oy, upx = resample(f, metres)
@@ -252,7 +259,7 @@ def run():
     open(cfile, "w").write(head + "spr_frames" + body.split("{", 1)[0] + "{\n" + rows + "\n};" + tail)
     for f, s in times:
         os.utime(f, ns=(s.st_atime_ns, s.st_mtime_ns))    # build.sh goes by build/run.stamp
-    print("player's run:", len(jobs), "pictures")
+    print("player's run and aim:", len(jobs), "pictures")
 
 
 def people():
