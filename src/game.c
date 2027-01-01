@@ -3568,7 +3568,7 @@ static void shop_update(u16 keys, u16 pressed, int dt)
         if (g_hud.floor_mode) {
 #ifdef HOST
             /* The PC preview has no VBlank audio interrupt. */
-            static const u8 bpm[NSTATIONS] = {92,124,140,88,100,76,112,172,116,84};
+            static const u8 bpm[NSTATIONS] = {125,126,97,130,89,89,88,140,109,108};
             music_phase = (music_phase + dt * bpm[g_snd.station] * 4 / 15) & 0x7ffff;
 #endif
             floor_update(pressed);

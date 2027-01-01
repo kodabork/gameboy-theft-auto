@@ -39,6 +39,11 @@ def tone(x, pitch=1.):
     return np.interp(np.arange(0, len(x) - 1, 3 * pitch), np.arange(len(x)), x)
 
 
+SOFT = {'NITRO': 2600, 'LAUNCH': 2800, 'PICKUP': 3600, 'PASS': 3600, 'BOLT': 3800, 'GLASS': 4200, 'SHELL': 4200}      # hiss and jingle are what testers called harsh
+def soften(y, cut, wrap=False):
+    n = 0 if wrap else 2000; f = np.fft.rfftfreq(len(y) + n, 1 / RATE); return np.fft.irfft(np.fft.rfft(np.pad(y, (0, n))) / np.sqrt(1 + (f / cut) ** 4), len(y) + n)[:len(y)]
+
+
 def store(y):
     y = np.pad(y, (0, -len(y) % FR)); q = np.clip(np.round(y * 127), -127, 127).astype(int) + 128
     return q.reshape(-1, 4)[:, [0, 2, 1, 3]].astype('u1').tobytes(), len(y) // FR
@@ -60,15 +65,15 @@ def main():
     d, eng = sys.argv[1:3]; blob = b''; names = []; rows = []; at = {}
     for name, a in FX:
         f, s, n, vol, drive, wait, pitch = a + (0, 1.)[len(a) - 5:]
-        y = tone(load(d, f, s, n * pitch), pitch); y = y / np.abs(y).max(); y = np.tanh(y * drive) / np.tanh(drive); k = min(len(y) // 3, 1600); y[-k:] *= np.linspace(1, 0, k) ** 1.5; y[:12] *= np.linspace(0, 1, 12)
+        y = tone(load(d, f, s, n * pitch), pitch); y = soften(y, SOFT[name]) if name in SOFT else y; y = y / np.abs(y).max(); y = np.tanh(y * drive) / np.tanh(drive); k = min(len(y) // 3, 1600); y[-k:] *= np.linspace(1, 0, k) ** 1.5; y[:12] *= np.linspace(0, 1, 12)
         b, fr = store(y); at.setdefault(name, []).append(len(rows)); rows.append('{%d,%d,%d,%d}' % (len(blob), fr, int(vol * 254), wait)); blob += b; print('%-15s %5.2f s' % (name, fr * FR / RATE), f)
     L = []
     for name, f, s, e, lo, hi, vol in LOOPS:
-        y, c = loop(tone(load(d, f, s, e - s)), lo, hi); env = np.sqrt(np.convolve(np.pad(y ** 2, 1500, 'wrap'), np.ones(1500) / 1500, 'same'))[1500:-1500]; y = y / (env + .25 * env.mean()); y = np.tanh(y / np.sqrt((y ** 2).mean()) * .42) 
+        y, c = loop(soften(tone(load(d, f, s, e - s)), SOFT.get(name, 1e5)), lo, hi); env = np.sqrt(np.convolve(np.pad(y ** 2, 1500, 'wrap'), np.ones(1500) / 1500, 'same'))[1500:-1500]; y = y / (env + .25 * env.mean()); y = np.tanh(y / np.sqrt((y ** 2).mean()) * .42) 
         b, fr = store(y); L.append('{%d,%d}' % (len(blob), fr)); blob += b; print('%-15s %5.2f s loop, match %.2f' % (name, fr * FR / RATE, c), f)
     E = json.load(open(os.path.join(eng, 'engines.json'))); q = np.fromfile(os.path.join(eng, 'engines.bin'), 'i1').astype(int) + 128; eo = len(blob); rowsE = []
     for n, j in E.items():                                                     # each loop plus a little of its start, so that the mixer looks for the end once a frame only
-        z = q[j['off']:j['off'] + j['len']]; z = np.concatenate([z, z[:1100]]).astype('u1').tobytes(); z += bytes(-len(z) % 4); rowsE.append('{%d,%d,%d}' % (len(blob), j['len'], round(j['fire'] * 16))); blob += z
+        z = np.clip(np.round(soften(q[j['off']:j['off'] + j['len']] - 128., 3200, True)), -127, 127).astype(int) + 128; z = np.concatenate([z, z[:1100]]).astype('u1').tobytes(); z += bytes(-len(z) % 4); rowsE.append('{%d,%d,%d}' % (len(blob), j['len'], round(j['fire'] * 16))); blob += z
     SETS = [('four1 four2 four3 four4', 30, 225), ('v8a v8b v8c v8d v8e', 54, 425), ('spa spb four4 spc', 62, 530), ('dia dib dic', 27, 142)]; ix = {n: i for i, n in enumerate(E)}
     open(os.path.join(ROOT, 'art/sound/effects.bin'), 'wb').write(blob)
     o = '/* written by tools/make_fx.py */\nenum { ' + ', '.join('SN_%s = %d, NN_%s = %d' % (n, v[0], n, len(v)) for n, v in at.items()) + ' };\n'

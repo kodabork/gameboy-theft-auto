@@ -26,7 +26,13 @@ typedef struct { u32 at; s16 s1, s2; u16 frames, step; } Phrase;   /* step: 16.1
 typedef struct { u32 at; u16 phrase, order, n; } Song;
 #include "fx_data.h"
 #include "music_data.h"
+#ifdef SOUND_PC
+extern const u8 *fx_p, *mus_p;
+#define fx_data fx_p
+#define mus_data mus_p
+#else
 extern const u8 fx_data[], mus_data[];
+#endif
 
 /* two buffers in a row: the sound DMA takes 16 samples at a time and 264 is 16 1/2 of those, so it runs through both and starts over every second refresh */
 static s8 buf[2][2 * FR] __attribute__((aligned(4)));   /* [effects, music]; IWRAM: the DMA reads every sample of it */
