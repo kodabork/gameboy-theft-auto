@@ -78,7 +78,7 @@ tips and rain.
 
 ## Playing it
 
-The ROM is 31.3 million bytes, fits a 256 Mbit (32 MB) cart and runs in emulators and on a real GBA from a flash cart. Set the save type to **32 KB SRAM**. Saves from
+The ROM is 28.5 million bytes, fits a 256 Mbit (32 MB) cart and runs in emulators and on a real GBA from a flash cart. Set the save type to **32 KB SRAM**. Saves from
 versions before v3.11 don't load.
 
 The game runs at 30 frames a second. In the latest full measurements (v3.17, emulated) about 1 in 415 frames of normal driving
@@ -127,7 +127,7 @@ see `art/sound/CREDITS.md`.
   quickly but smoothly.
 - **Cars no longer turn into blue and white blobs.** A distant car that braked or had its lights on could be drawn in the colours
   of Niko's clothes.
-- **The game is 3.8 MB smaller** (31.25 -> 27.44 million bytes) with every picture exactly the same, pixel for pixel. That leaves room for
+- **The game is 2.8 MB smaller** (31.25 -> 28.45 million bytes) with every picture exactly the same, pixel for pixel. That leaves room for
   what comes next.
 
 ## What's new in v3.16.1

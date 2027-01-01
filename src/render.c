@@ -1754,6 +1754,7 @@ static void car_columns(CarStream *s, u32 *d, const u32 *tokens, int w)
 }
 static void car_unpack_to(CarStream *cs, const u8 *stop)
 {
+    if (!cs->bits) { while (cs->dst < stop) *cs->dst++ = *cs->src++; return; }      /* (the assembly: whole words) */
     u8 *dst = cs->dst; const u32 *col = cs->col; const u8 *end = 0; int left = 0;
     while (dst < stop) {
         const u8 *row = cs->rows + ZIP_ROW * (dst > cs->pixels ? dst[-1] : 0);
@@ -1786,6 +1787,9 @@ __attribute__((noinline, section(".romcode"))) static void car_open(CarStream *s
     s->rows = spr_pack + tables[0] + (src[2] | src[3] << 8) * ZIP_ROW;
     s->col = col; s->dst = s->pixels = (u8 *)(col + w);
     car_columns(s, col, (const u32 *)(spr_pack + tables[1]), w);
+    if (src[2] + src[3] == 510) {                   /* its pixels are not packed (police cars), and start at a whole word */
+        s->src = spr_pack + ((s->src - spr_pack + 3) & ~3); s->bits = 0;
+    }
 }
 
 /* Unpacked near cars (v2.34). The arena is a ring: a new view goes after the last one, past views drawn in the

@@ -8,7 +8,7 @@ is unpacked again and compared. The new pack: the offset table, then two words (
 outlines), then everything as before, with new streams.
 A stream: u16 pixels; u16 first row of its table, in rows of 48 bytes, less the colour it is for; then nibbles, low ones
 first: the columns (tokens of one to three column bytes as in car_pack.py; 0xF0 is followed by its two bytes), then the
-pixels' operations (zip_pack.c plan).
+pixels' operations (zip_pack.c plan). With 0xFFFF for the row the pixels follow as they are, at the next whole word.
 """
 import bisect, collections, ctypes, multiprocessing, os, re, struct, subprocess, sys
 import numpy as np
@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import car_pack
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOKENS, ROW = 45, 48
+PLAIN = ('CAR_POLICE', 'CAR_POLICE_SUV', 'CAR_LIMO')        # half of all the unpacking in a chase: these pixels stay as they are
 P = lambda a: a.ctypes.data_as(ctypes.c_void_p)
 
 
@@ -123,7 +124,7 @@ def main(src, dst):
         s = base & 0x7FFFFFFF; n, = struct.unpack_from('<H', pack, s); w = int(frames[i][0])
         cols, p = car_pack.unpack_columns(pack, s + 2, w); raw, end = decode(pack, p, n)
         at[t] = len(raws); raws.append(raw); spans.append(np.array([(a, b) for _, a, b in cols], np.uint8).reshape(-1, 2)); groups.append(group(i, h)); old.append((t, s, end))
-    kinds = sorted(set(groups)); who = {g: [k for k, x in enumerate(groups) if x == g] for g in kinds}
+    plain = {h[n] // 100 for n in PLAIN}; kinds = sorted(set(groups) - plain); who = {g: [k for k, x in enumerate(groups) if x == g] for g in kinds}
     with multiprocessing.Pool(4) as pool:
         big = sorted(kinds, key=lambda g: -len(who[g]))
         got = dict(zip(big, pool.imap(train, [([(spans[k], raws[k]) for k in who[g]], 5) for g in big])))
@@ -138,6 +139,9 @@ def main(src, dst):
     heads, tokens = outlines(spans)
     new = {}
     for k, (t, s, end) in enumerate(old):
+        if groups[k] in plain:
+            nib = np.frombuffer(heads[k] + bytes(-len(heads[k]) % 4), np.uint8); data = struct.pack('<HH', len(raws[k]), 0xFFFF) + (nib[::2] | nib[1::2] << 4).tobytes()
+            new[s] = (end, data + bytes(-len(data) % 4) + raws[k]); continue
         nib = np.frombuffer(heads[k] + pixels[k] + bytes(-(len(heads[k]) + len(pixels[k])) % 4), np.uint8)
         new[s] = (end, struct.pack('<HH', len(raws[k]), first[groups[k]]) + (nib[::2] | nib[1::2] << 4).tobytes())
     # put together: everything between the old streams moves up as it is
@@ -151,7 +155,7 @@ def main(src, dst):
     for s, after in zip(starts, starts[1:]):
         end, data = new[s]
         if end + -end % 4 <= after - 4 and not any(pack[end:end + -end % 4]) and not used.intersection(range(end, end + -end % 4)): end += -end % 4
-        assert s >= pos; out += pack[pos:s]; out += bytes(-len(out) % 2); cuts.append(s); moved.append(len(out) - s)
+        assert s >= pos; out += pack[pos:s]; out += bytes(-len(out) % 4); cuts.append(s); moved.append(len(out) - s)
         out += data; out += bytes((end - len(out)) % 4); cuts.append(end); moved.append(len(out) - end); pos = end
     out += pack[pos:]; out += bytes(-len(out) % 4)
     shift = lambda a: a + moved[bisect.bisect_right(cuts, a) - 1]
@@ -175,7 +179,7 @@ def main(src, dst):
     struct.pack_into('<II', out, 4 * count, len(out), len(out) + rows.size); out += rows.tobytes() + tokens
     raw = check(pack, out, frames)
     open(dst, 'wb').write(out)
-    print('zip: %d pictures and %d others the same, %d -> %d bytes (pixels %d, outlines %d, tables %d + %d)' % (len(raws), raw, len(pack), len(out), sum(map(len, pixels)) // 2, sum(map(len, heads)) // 2, rows.size, len(tokens)))
+    print('zip: %d pictures and %d others the same, %d -> %d bytes (pixels %d, outlines %d, tables %d + %d)' % (len(raws), raw, len(pack), len(out), sum(len(p) for p in pixels if p) // 2, sum(map(len, heads)) // 2, rows.size, len(tokens)))
 
 
 def check(old, new, frames):

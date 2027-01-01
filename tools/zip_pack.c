@@ -6,6 +6,9 @@ typedef uint8_t u8;
 enum { MAX=32000, FAR=256, LONG=66, TOP=14, ROW=48, HARD=12 };   // ROW: 14 codes of one nibble, 32 of two, 2 unused
 // operations: 0 and 104..223 a pixel of that colour; the other bytes are copies. Families: left column, one lower, one higher, anywhere, run
 static const int fb[6]={0,24,40,56,80,103}, fm[5]={2,2,2,3,2};
+// What a step costs: its nibbles and about the cycles car_unpack_to takes for it. NIB is a nibble's 7 cycles and its room in ROM:
+// 64 packs 0.1 MB smaller and unpacks 4% slower, 14 the other way round, 0.3 MB for 1%.
+enum { NIB=37, LIT=22, RUN=32, ANY=50, LEFT=42 };
 static int op_byte(int k){ return k<103 ? k+1 : k+121; }
 typedef struct { int cost, from; short d, len; u8 op, fam; } Node;
 static int family_op(int f,int n){ int q=n-fm[f], m=fb[f+1]-fb[f]-1; return op_byte(fb[f]+(q<m?q:m)); }
@@ -21,11 +24,12 @@ int plan(const u8*p,int n,const u8*spans,int w,const u8*bits,uint32_t*count,cons
   for(int i=n-1;i>=0;i--){ u8*l=L+(long)i*(FAR+1),*m=l+FAR+1; int lim=i<FAR?i:FAR; l[0]=0; for(int d=1;d<=FAR;d++) l[d]= d<=lim&&p[i]==p[i-d] ? (m[d]<LONG?m[d]+1:LONG) : 0; }
   for(int i=0;i<=n;i++) a[i].cost=1<<29; a[0].cost=0;
   for(int i=0;i<n;i++){ int cc=a[i].cost; const u8*h=bits+256*(i?p[i-1]:0),*l=L+(long)i*(FAR+1);
-#define TRY(q,o,x,dd,f) { int v=cc+h[o]+(x); if(v<a[i+(q)].cost) a[i+(q)]=(Node){v,i,dd,q,o,f}; }
+#define TRY(q,o,x,dd,f) { int v=cc+NIB*(h[o]+(x))+(f==9?LIT:f==4?RUN+(q):f==3?ANY+(q)*4:LEFT+(q)*4); if(v<a[i+(q)].cost) a[i+(q)]=(Node){v,i,dd,q,o,f}; }
     TRY(1,p[i],0,0,9);
     for(int q=2;q<=l[1];q++){ int o=family_op(4,q); TRY(q,o,2*family_ext(4,q),1,4); }
-    for(int j=0;j<3;j++){ int d=dl[i]+(j==1)-(j==2); if(d<1||d>FAR||d>i) continue; for(int q=2;q<=l[d];q++){ int o=family_op(j,q); TRY(q,o,2*family_ext(j,q),d,j); } }
-    int best=2; for(int d=1;d<=FAR;d++) if(l[d]>best){ for(int q=best+1;q<=l[d];q++){ int o=family_op(3,q); TRY(q,o,2+2*family_ext(3,q),d,3); } best=l[d]; }
+    for(int j=0;j<3;j++){ int d=dl[i]+(j==1)-(j==2); if(d<2||d>FAR||d>i) continue;      // (one back is a run: the unpacker counts on it)
+      for(int q=2;q<=l[d];q++){ int o=family_op(j,q); TRY(q,o,2*family_ext(j,q),d,j); } }
+    int best=2; for(int d=2;d<=FAR;d++) if(l[d]>best){ for(int q=best+1;q<=l[d];q++){ int o=family_op(3,q); TRY(q,o,2+2*family_ext(3,q),d,3); } best=l[d]; }
   }
   int total=0;
   if(count||out){ int i=n,k=0; int*at=malloc(4*(n+1)); while(i>0){ at[k++]=i; i=a[i].from; } int pos=0;

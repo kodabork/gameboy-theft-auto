@@ -252,7 +252,7 @@ static void slot_check(void)
 {
     for (int i = 0; i < 24; i++) {
         const u32 *s = (const u32 *)&ewram[(cs_at & 0x3FFFF) + i * 48];     /* key, at | end, used, CarStream (dst, src, bits, rows, col, pixels), full, need, brake */
-        if (s[0] && s[9] && (s[3] > s[9] || (s[3] < s[9] && s[4] < 0x08000000))) { fprintf(stderr, "car picture %x: dst %x src %x full %x, ", s[0], s[3], s[4], s[9]); fatal("slot", (u32)i); }
+        if (s[0] && s[9] && (s[3] > ((s[9] + 3) & ~3u) || (s[3] < s[9] && s[4] < 0x08000000))) { fprintf(stderr, "car picture %x: dst %x src %x full %x, ", s[0], s[3], s[4], s[9]); fatal("slot", (u32)i); }
     }
 }
 static void beam_check(u32 a)

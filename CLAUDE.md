@@ -91,7 +91,7 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
 
 ## Traps
 - **Directions:** +x right, +y north (up) on maps; the right of heading (c, s) is (s, -c).
-- **IWRAM:** stack top 0x7E00; `__bss_end` 0x76A8 and the lowest stack seen 0x7858: **free some before adding more.**
+- **IWRAM:** stack top 0x7E00; `__bss_end` 0x75C0 and the lowest stack seen 0x7858: **free some before adding more.**
   Big arrays go to `EWRAM_BSS` (nearly full too), rare code to `.romcode`. Const tables in render, collide or sound land
   in IWRAM.
 - Code also runs from gaps in VRAM (`FAST_CODE`, `.fast0`-`.fast3`): no direct calls between the two VRAM banks.

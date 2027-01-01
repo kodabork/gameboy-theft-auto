@@ -11,12 +11,12 @@ every side job.
 | | Now | Limit |
 |---|---|---|
 | Frame rate | 30 fps; the latest full measurements (v3.17, emulated) had 0.2% late frames in normal driving, 3.6% in five-star chases | 30 fps, with an even rhythm |
-| ROM | 27.44 million bytes | 32 million bytes |
+| ROM | 28.45 million bytes | 32 million bytes |
 | Fast memory (IWRAM) | nearly full | 1,056 bytes between the data and the deepest stack seen |
 | Main memory (EWRAM) | 237 KB | 256 KB |
 | Picture numbers | 16,382 (Roman's, Dee's and Marta's distant ones were reused in v3.16.1 and v3.17) | 16,384 |
 
-About 4.5 MB of ROM is free. What could still be packed without any loss: the height and collision maps (0.2 MB) and the street
+About 3.5 MB of ROM is free. What could still be packed without any loss: the height and collision maps (0.2 MB) and the street
 shading tables (0.3 MB).
 
 ## Waiting for players
@@ -42,7 +42,7 @@ None of these is being built. They wait for the owner to pick one.
 - **On the list (owner): the club dancers.** Motion-captured dancing in which the whole body carries its weight, hair and costume following a beat late,
   a closer camera, and the clubs in the title screen's list of minigames. Stage costumes, nothing more explicit.
 - **On the list (owner, after v3.16): voices.** People on the street say things when something happens (gunfire, crashes, being pushed, robbed or carjacked), and
-  police have lines of their own. Enough different lines that they don't sound repetitive. About 4.5 MB of ROM is free.
+  police have lines of their own. Enough different lines that they don't sound repetitive. About 3.5 MB of ROM is free.
 - A 3D model for the car you drive: looked at and put aside
 - Two players passing one Game Boy back and forth at bowling, pool and golf
 - Taxi fares

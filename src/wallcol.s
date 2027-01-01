@@ -1393,7 +1393,7 @@ radar_px_row:
     and     \rd, r7, #15
     mov     r7, r7, lsr #4
     .endm
-    .section .iwram, "ax", %progbits
+    .section .fast3, "ax", %progbits     @ a few times a frame: slower memory will do
     .arm
     .align 2
 @ void car_columns(CarStream *s, u32 *d, const u32 *tokens, int w)
@@ -1459,6 +1459,10 @@ car_columns:
     orr     r6, r6, r12, lsl #4
     b       4b
 
+    .pool
+    .section .iwram, "ax", %progbits
+    .arm
+    .align 2
 @ void car_unpack_to(CarStream *cs, const u8 *stop). Pixels go to EWRAM (16-bit bus), so copies move halfwords.
     .global car_unpack_to
     .type car_unpack_to, %function
@@ -1466,11 +1470,13 @@ car_unpack_to:
     push    {r0, r4-r11, lr}
     mov     r2, r1                      @ stop
     ldmia   r0, {r0, r1, r7, r9, r11, r12}      @ dst, src, bits, rows, col, pixels
+    mov     r6, #0                      @ end of the column
+    push    {r12}
+    cmp     r7, #0
+    beq     .Lz_plain
     cmp     r0, r12
     ldrbhi  r4, [r0, #-1]               @ the last pixel
     movls   r4, #0
-    push    {r12}
-    mov     r6, #0                      @ end of the column
 .Lz_row:                                @ r8 = the row of the last pixel, r4
     add     r8, r4, r4, lsl #1
     add     r8, r9, r8, lsl #4
@@ -1498,6 +1504,17 @@ car_unpack_to:
     stmia   r3, {r0, r1, r7, r9, r11}
     pop     {r4-r11, lr}
     bx      lr
+.Lz_plain:                              @ not packed (police cars): whole words, up to 3 pixels further into the padding
+    subs    r12, r2, r0
+    bls     .Lz_out
+    subs    r12, r12, #16
+    ldmiahs r1!, {r3-r5, r8}
+    stmiahs r0!, {r3-r5, r8}
+    bhi     .Lz_plain
+    ldrlo   r3, [r1], #4
+    strlo   r3, [r0], #4
+    blo     .Lz_plain
+    b       .Lz_out
 .Lz_two:
     nibble  r12
     add     r3, r12, r3, lsl #4
@@ -1529,43 +1546,42 @@ car_unpack_to:
 .Lz_low:
     subs    r3, r4, #1
     bmi     .Lz_pixel
+    subs    r12, r3, #56
+    bhs     .Lz_any
 .Lz_copy:
     cmp     r0, r6
     bhs     .Lz_column
-    mov     r12, r5                     @ from: the left neighbour,
-    mov     lr, #23
-    mov     r4, #2
-    cmp     r3, #24
-    blo     1f
-    mov     lr, #15
-    sub     r3, r3, #24
-    add     r12, r5, #1                 @ the one above it,
-    cmp     r3, #16
-    blo     1f
-    sub     r3, r3, #16
-    sub     r12, r5, #1                 @ or below it,
-    cmp     r3, #16
-    blo     1f
-    subs    r3, r3, #40
-    movhs   r12, #1                     @ the pixel before, over and over,
-    movhs   lr, #22
+    subs    r12, r3, #24
     bhs     1f
-    add     r3, r3, #24
-    nibble  r12                         @ or any
-    nibble  lr
-    add     r12, r12, lr, lsl #4
-    add     r12, r12, #1
-    mov     lr, #23
-    mov     r4, #3
-1:  cmp     r3, lr
-    add     r4, r4, r3
-    bne     2f
+    add     r4, r3, #2
+    sub     r12, r0, r5                 @ from: the left neighbour,
+    cmp     r3, #23
+    bne     .Lz_go
+    b       .Lz_long
+1:  subs    r3, r12, #16
+    sublo   r3, r12, #0
+    sub     r12, r0, r5
+    sublo   r12, r12, #1                @ the one above it,
+    addhs   r12, r12, #1                @ or below it
+    add     r4, r3, #2
+    cmp     r3, #15
+    bne     .Lz_go
+.Lz_long:
     nibble  r3
     nibble  lr
     add     r4, r4, r3
     add     r4, r4, lr, lsl #4
-2:  add     r10, r0, r4                 @ to
-    sub     r12, r0, r12
+.Lz_go:                                 @ r4 pixels from r12 on
+    cmp     r4, #3                      @ mostly 2 or 3: no set-up
+    bhi     3f
+    ldrbeq  r3, [r12], #1
+    strbeq  r3, [r0], #1
+    ldrb    r3, [r12], #1
+    strb    r3, [r0], #1
+    ldrb    r4, [r12]
+    strb    r4, [r0], #1
+    b       .Lz_row
+3:  add     r10, r0, r4                 @ to
 @ Whole halfwords; a pixel too many at the end is written over by the next code (or falls into the padding of the
 @ view's place in the arena).
     tst     r0, #1
@@ -1575,25 +1591,16 @@ car_unpack_to:
     mov     r4, r4, lsr #1              @ halfwords
     tst     r12, #1
     bne     .Lz_odd
-    rsb     r3, r4, #0
-    and     r3, r3, #3
-    add     pc, pc, r3, lsl #3
-    nop
-3:  .rept 4
-    ldrh    r3, [r12], #2
+4:  ldrh    r3, [r12], #2
+    subs    r4, r4, #1
     strh    r3, [r0], #2
-    .endr
-    subs    r4, r4, #4
-    bgt     3b
+    bgt     4b
 .Lz_done:
     mov     r0, r10
     ldrb    r4, [r0, #-1]
     b       .Lz_row
 .Lz_odd:                                @ the two ends differ in alignment: a halfword read gives halves of two written
     ldrb    lr, [r12], #1
-    sub     r3, r0, r12
-    cmp     r3, #0
-    beq     5f
 4:  ldrh    r3, [r12], #2
     orr     lr, lr, r3, lsl #8
     strh    lr, [r0], #2
@@ -1601,8 +1608,36 @@ car_unpack_to:
     subs    r4, r4, #1
     bgt     4b
     b       .Lz_done
-5:  orr     lr, lr, lr, lsl #8          @ one colour
-6:  strh    lr, [r0], #2
-    subs    r4, r4, #1
+.Lz_any:
+    subs    r4, r12, #24
+    bhs     .Lz_same
+    nibble  r3                          @ from anywhere before (no run: those have a code of their own)
+    nibble  lr
+    add     r3, r3, lr, lsl #4
+    add     r4, r12, #3
+    cmp     r12, #23
+    mvn     r3, r3
+    add     r12, r0, r3
+    beq     .Lz_long
+    b       .Lz_go
+.Lz_same:                               @ the pixel before, over and over: r8 stays
+    cmp     r4, #22
+    bne     5f
+    nibble  r3
+    nibble  lr
+    add     r4, r4, r3
+    add     r4, r4, lr, lsl #4
+5:  add     r4, r4, #2
+    ldrb    r3, [r0, #-1]
+    add     r10, r0, r4
+    tst     r0, #1
+    strbne  r3, [r0], #1
+    subne   r4, r4, #1
+    orr     r3, r3, r3, lsl #8
+6:  strh    r3, [r0], #2
+    subs    r4, r4, #2
     bgt     6b
-    b       .Lz_done
+    mov     r0, r10
+    cmp     r0, r2
+    blo     .Lz_op
+    b       .Lz_out

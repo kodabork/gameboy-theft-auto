@@ -15,18 +15,21 @@ here (`grep -n "^## " docs/notes/history.md`) for how a part works, what was tri
 - **Blobs:** `car_pixels` took the lamp bits of `Sprite.mods` (11, 12) for an outfit number. Mask with 7.
 - **Packing** (`tools/zip_pack.py/.c`, after pixel_pairs.py: `build/sprpack_pairs.bin` -> `build/sprpack.bin`): everything that is unpacked before it is drawn
   is a stream of nibbles; a table a car or person (48 bytes a colour: 14 codes of 1 nibble, 31 of 2) says what they mean after each colour. The tables of all
-  interlock. Column outlines are tokens of 1 to 3 column bytes. 31.7 -> 27.4 million bytes. `car_open`, `car_columns`, `car_unpack_to` (wallcol.s; C in render.c).
+  interlock. Column outlines are tokens of 1 to 3 column bytes. 31.7 -> 28.45 million bytes (27.4 with the police cars packed). `car_open`, `car_columns`, `car_unpack_to` (wallcol.s; C in render.c).
   cover_blocks.py and the checks read the pack before this step.
 - Checked: all 14,189 pictures through the ROM's own ARM code in an emulator library (unicorn), whole and in random pieces, pixel by pixel.
 - **Check the pictures that are NOT packed too.** The first version took the see-through pixels right behind a stream for padding and garbled Niko's normal pictures;
   the check of the packed ones, soaks and all tests passed. zip_pack.py now compares every picture of both kinds, and 3,344 frames of four drives are
   identical to the unpacked build. Always look at pictures from the final ROM, on foot and in a car.
-- It takes about 21 cycles a pixel (was 12): 10k to 20k cycles a frame in the heaviest drives. `UNPACK_LINES` and `car_room` (gba_main.c) had to learn that:
-  without it late frames in normal driving doubled. 18 drives, before -> after: normal 27 -> 29 late of 12,060, five-star 408 -> 437; busy 552.4k -> 551.6k, 567.4k -> 568.0k.
-- **Tried and dropped:** making the packer prefer fewer, longer steps (+0.5 MB, no faster); a short path for copies of 2 and 3 pixels (3% of the unpacking, 36 bytes of IWRAM).
+- Unpacking: 18 cycles a pixel for cars, 19-20 for people (first version 20 and 23, before this packing 12). Runs of one colour are filled without reading back,
+  copies of 2 and 3 pixels skip the set-up, and the packer weighs cycles against size (`NIB` and friends in zip_pack.c). **The three police cars
+  (`PLAIN` in zip_pack.py) keep their pixels unpacked**: half of all unpacking in a chase, +0.9 MB. `car_columns` runs from `.fast3`, the rest from IWRAM.
+- `UNPACK_LINES` and `car_room` (gba_main.c) must know the unpacking speed: with the old values late frames in normal driving doubled. 4 instead of 5 changes nothing.
+- 18 drives, before packing -> now: normal 27 -> 42 late of 12,060, breaks 66 -> 88, busy 552.4k -> 553.0k; five-star late 408 -> 401, breaks 741 -> 716, busy 567.4k -> 567.3k.
+- **Tried and dropped:** weighing cycles more than `NIB` 37 does (14: +0.3 MB for 1%).
 - **Looked at and left:** wall textures (every column is different; the repetition is inside them, and rows must be read at once), garage masks (at most 0.1 MB
   without more work a pixel), map, music (packed already), far cars and walkers' pictures read straight from ROM (packing them costs frames).
-- `car_slot` is 48 bytes a slot (gbaprof `CHECK_SLOTS` knows). IWRAM `__bss_end` 0x76A8, lowest stack in four soaks 0x7858.
+- `car_slot` is 48 bytes a slot (gbaprof `CHECK_SLOTS` knows). IWRAM `__bss_end` 0x75C0, lowest stack in four soaks 0x7858.
 
 ## Hard rules
 - **Crash guard: keep stock memory timing.** The crash after 15-20 minutes on real GBAs came from fast (1 wait state) EWRAM. Release builds keep EWRAM at Nintendo's 2 wait states (0x04000800 is never written) and the Game Pak at 3/1 (`WAITCNT` 0x4317). gba_main.c refuses to compile `EWRAM_FAST` or another `WAITCNT_VAL`, and build.sh fails if the ROM references 0x04000800, unless `EXTRA_CF` has `-DALLOW_FAST_MEMORY` (hardware tests only, never a ROM for the owner).

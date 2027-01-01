@@ -73,7 +73,7 @@ extern u32 one_off; int car_step(void); extern int car_room;      /* render.c */
 #define ROOM_LEFT 6      /* scanlines */
 #endif
 #ifndef UNPACK_LINES
-#define UNPACK_LINES(px) ((u32)(px) * 5 >> 8)   /* scanlines: about 23 cycles a pixel (v3.17) */
+#define UNPACK_LINES(px) ((u32)(px) * 5 >> 8)   /* scanlines: 18-20 cycles a pixel and what comes with each piece (v3.17) */
 #endif
 /* Head start (v2.31). The back page is on screen until the queued frame flips, so drawing used to wait for
    the flip. In the last refresh before it, the rows the beam has passed are never shown again, though:
