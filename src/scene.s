@@ -762,11 +762,11 @@ scene_peds:
     ldrh    r1, [r10, #PED_MODEL]
     ldr     r11, [sp, #Q_AWAY]
     add     r0, r2, r1
-    ldr     r2, =PED_BOHDAN             @ the smaller set; not for these two: the player's faster runs have taken
-    ldr     lr, =PED_DEE                @ the numbers of their distant running pictures (near_sprites.py run)
-    cmp     r1, r2
-    cmpne   r1, lr
-    moveq   r11, #0
+    ldr     r2, =PED_BOHDAN             @ the smaller set; not for Roman, Dee and Marta: the player's faster runs and what
+    sub     lr, r1, r2                  @ he shows on the move with a gun have taken the numbers of their distant pictures
+    ldr     r2, =4 * PED_BLOCK          @ (near_sprites.py run)
+    cmp     lr, r2
+    movls   r11, #0
     cmp     r11, #13 * 16
     addgt   r0, r0, #PED_BLOCK & 0xff
     addgt   r0, r0, #PED_BLOCK & 0xff00

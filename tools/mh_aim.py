@@ -40,7 +40,7 @@ _pose = mh_pose.pose
 def pose(P, H, H0):
     turn = getattr(H, 'aim_turn', None)
     if turn is None: return _pose(P, H, H0)
-    g = GUNS[H.aim_gun]; p = np.radians(g['pitch'] + H.aim_low); fw, dn = V(np.cos(p), 0, -np.sin(p)), V(-np.sin(p), 0, -np.cos(p))
+    g = getattr(H, 'aim_g', None) or GUNS[H.aim_gun]; p = np.radians(g['pitch'] + H.aim_low); fw, dn = V(np.cos(p), 0, -np.sin(p)), V(-np.sin(p), 0, -np.cos(p))
     at = lambda a, side=0: V(*g['butt']) + fw * a[0] - dn * a[1] + V(0, side, 0)
     want = {'R': at(g['grip'], -.012), 'L': at(g['hold'], .018)}; wrist = {}
     for turn_no in range(5):                                # the hands are a little beyond the wrists: a few rounds settle it
@@ -68,9 +68,9 @@ def pose(P, H, H0):
 mh_pose.pose = pose
 
 
-def gun(weapon, low=0):
+def gun(weapon, low=0, g=None):
     """triangles and tags; also the end of the barrel"""
-    g = GUNS[weapon]; T, G = [], []; lf = Loft(T, G); p = np.radians(g['pitch'] + low); fw, up = V(np.cos(p), 0, -np.sin(p)), V(np.sin(p), 0, np.cos(p)); B = V(*g['butt'])
+    g = g or GUNS[weapon]; T, G = [], []; lf = Loft(T, G); p = np.radians(g['pitch'] + low); fw, up = V(np.cos(p), 0, -np.sin(p)), V(np.sin(p), 0, np.cos(p)); B = V(*g['butt'])
     def bar(x0, x1, z0, z1, w0, h0, w1, h1, tag='gun', e=4.0): lf.add([B + fw * x0 + up * z0, B + fw * x1 + up * z1], [(0, w0, h0), (1, w1, h1)], tag, fwd=up, e=e)
     def post(x, z0, z1, rake, a, b, tag='gun'): lf.add([B + fw * x + up * z0, B + fw * (x - rake) + up * z1], [(0, a, b), (1, a, b)], tag, fwd=(1, 0, 0), e=4.0)
     if weapon == 'pistol':
@@ -98,7 +98,7 @@ class AimMH(StreetMH):
 
     def build(self):
         StreetMH.build(self)
-        T, G, self.tip = gun(self.weapon, self.low); T = np.array(T, np.float32)
+        T, G, self.tip = gun(self.weapon, self.low, getattr(self.H, 'aim_g', None)); T = np.array(T, np.float32)
         n = np.cross(T[:, 1] - T[:, 0], T[:, 2] - T[:, 0]); n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
         self.tris = np.concatenate([self.tris, T]); self.tags = np.concatenate([self.tags, np.array(G)])
         self.vn = np.concatenate([self.vn, np.repeat(n[:, None], 3, 1).astype(np.float32)]); self.fn = np.concatenate([self.fn, n.astype(self.fn.dtype)])

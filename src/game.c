@@ -152,6 +152,7 @@ static void jolt(int amp) { if (amp > shake_amp || shake_t <= 0) { shake_amp = a
    the d-pad circles them, and they get the red outline. */
 SHARED int lock_i = -1; static int punch_t, punch_n;
 static inline int fighting(void) { return lock_i >= 0 && pl.aim_t > 0; }
+EWRAM_BSS static int shot_to;                /* where the last shot went (a heading): the body turns there, quickly but without a jump (walk) */
 /* v3.16, the owner's wish: holding R on foot aims freely, along a crosshair that stays in the middle of the screen; a tap gets in and out of cars.
    aim_sh: how far the camera has moved over the right shoulder (units), aim_z: how far it has come close (0..256) */
 EWRAM_BSS static int free_aim, aim_sh, aim_z, aim_turn, aim_in, aim_side, aim_want;
@@ -2458,8 +2459,13 @@ static void follow_on_foot(int step, int dt)
 
 /* v3.2: legs have weight, and a car that hits you throws you aside. v3.16: you run where the d-pad points, seen from the camera (it used
    to be LEFT and RIGHT to turn on the spot and UP to go): left is left, DOWN turns you round and holding it runs on that way. */
-EWRAM_BSS static int foot_v, knock_x, knock_y;
-static void foot_stop(void) { foot_v = knock_x = knock_y = 0; foot_about = -1; }
+EWRAM_BSS static int foot_v, foot_s, knock_x, knock_y;
+/* v3.17: on the move with a gun up, or squaring up to somebody. Then he is two pictures: legs that go the way he does, and the upper
+   body, which faces the target (mh_legs.py). */
+static int stepping(void) { return pl.moving && (free_aim || fighting() || (pl.aim_t > 0 && pl.weapon) || punch_t > 0); }
+/* 0 the legs run forwards (turned up to 67 degrees aside), 1 sideways, 2 backwards */
+static int leg_way(void) { const int f = iabs(foot_v), l = iabs(foot_s); return l * 53 > f * 128 ? 1 : foot_v < 0 ? 2 : 0; }
+static void foot_stop(void) { foot_v = foot_s = knock_x = knock_y = 0; foot_about = -1; }
 static int foot_dir(u16 keys)                            /* the heading the d-pad asks for, or -1 */
 {
     static u8 round;
@@ -2510,6 +2516,19 @@ static __attribute__((noinline)) void free_find(int range)
     }
     if ((free_ped >= 0 || free_car >= 0) && wall_between(plx(), ply(), tx, ty)) free_ped = free_car = -1;
 }
+/* Is that place in the picture? The guns only find what you can see (v3.17, owner). On foot the screen shows 228 / 256 of the
+   picture's width. more: that much further out still counts. */
+static int on_screen(int x, int y, int more)
+{
+    const int dx = x - vw.x, dy = y - vw.y, z = (dx * vw.c + dy * vw.s) >> 14;
+    return !vw.ok || (z > M(1) && iabs((dx * vw.s - dy * vw.c) >> 14) * FX < z * 53 + more * FX);
+}
+/* turn to that heading: a quarter of a turn takes a sixteenth of a second */
+static void turn_to(int a, int dt)
+{
+    const int d = angdiff(a, pl.head >> 8), most = 4096 * 4 * dt / TICKS + 1;
+    pl.head = (pl.head + Q8(clampi(d, -most, most))) & (Q8(4096) - 1);
+}
 /* LEFT and RIGHT turn the view (slowly at first, slower still on a target), with B they sidestep; UP and DOWN walk */
 static __attribute__((noinline)) void free_walk(u16 keys, int dt, int *side, int *sp)
 {
@@ -2525,19 +2544,17 @@ static __attribute__((noinline)) void free_walk(u16 keys, int dt, int *side, int
     const int c = icos(cam_ang >> 8), s = isin(cam_ang >> 8);
     int dx = ((c * M(25)) + s * aim_sh) >> 14, dy = ((s * M(25)) - c * aim_sh) >> 14;
     if (free_ped >= 0) { dx = (peds[free_ped].x >> 8) - plx(); dy = (peds[free_ped].y >> 8) - ply(); }
-    {   /* looking elsewhere when you take aim: you turn round quickly, you don't jump round */
-        const int d = angdiff(iatan2(dy, dx), pl.head >> 8), most = 4096 * 6 * dt / TICKS + 1;
-        pl.head = (pl.head + Q8(clampi(d, -most, most))) & (Q8(4096) - 1);
-    }
+    turn_to(iatan2(dy, dx), dt);                         /* looking elsewhere when you take aim: you turn round quickly, you don't jump round */
     if (w && pl.aim_t < TICKS / 8) pl.aim_t = TICKS / 8;              /* the gun stays up */
 }
 static void walk(u16 keys, int dt)
 {
     int side = 0, sp = 0;
+    const int was = pl.head >> 8, duel = free_aim || ((fighting() || (shot_car >= 0 && pl.aim_t > 0)) && !(keys & KEY_B));
     if (free_aim) free_walk(keys, dt, &side, &sp);
-    else if (fighting() && !(keys & KEY_B)) {                 /* circle the person you are fighting (B: break away) */
-        const Ped *q = &peds[lock_i];
-        pl.head = Q8(iatan2((q->y >> 8) - ply(), (q->x >> 8) - plx())); foot_about = -1;
+    else if (duel) {                                          /* circle whoever or whatever you are shooting at (B: break away) */
+        if (fighting()) { const Ped *q = &peds[lock_i]; shot_to = iatan2((q->y >> 8) - ply(), (q->x >> 8) - plx()); }
+        turn_to(shot_to, dt); foot_about = -1;
         side = ((keys & KEY_LEFT) ? 1 : (keys & KEY_RIGHT) ? -1 : 0) * Q8(M(3.2));
         sp = (keys & KEY_UP) ? Q8(M(3.2)) : (keys & KEY_DOWN) ? -Q8(M(2.2)) : 0;
     } else {
@@ -2548,13 +2565,21 @@ static void walk(u16 keys, int dt)
             if (da < least) da = least;
             if (da > most) da = most;
             pl.head = (pl.head + (d < 0 ? -da : da)) & (Q8(4096) - 1);
-            sp = (keys & KEY_B) ? Q8(M(6)) : Q8(M(3.8));
+            sp = (keys & KEY_B) && !(pl.aim_t > 0 && pl.weapon) ? Q8(M(6)) : Q8(M(3.8));       /* nobody sprints with a gun up */
             if (iabs(d) > 700) sp /= 4;                  /* turning on your heel comes first */
         }
     }
-    foot_v = toward(foot_v, sp, Q8(M(1)) / 64 * (iabs(sp) > iabs(foot_v) ? 24 : 34) * (dt >> 2) / (TICKS / 256) + 1);
-    sp = foot_v;
-    if (side) sp = sp > 0 ? Q8(M(2)) : sp;
+    /* v3.17: speed has a sideways part too (foot_s, to the left). When the body turns to or from a target he keeps going the way he
+       went and his legs bring him round: it used to turn with the body, so he shot off backwards. */
+    if (duel || foot_s || foot_v < 0) {
+        const int d = ((pl.head >> 8) - was) & 4095, c = icos(d) >> 4, s = isin(d) >> 4, f = foot_v >> 4, l = foot_s >> 4;
+        foot_v = (f * c + l * s) >> 6; foot_s = (l * c - f * s) >> 6;
+    }
+    if (side && sp) { side = side * 3 / 4; sp = sp * 3 / 4; }
+    const int more = Q8(M(1)) / 64 * (dt >> 2) / (TICKS / 256) + 1;
+    foot_v = toward(foot_v, sp, more * (iabs(sp) > iabs(foot_v) ? 24 : 34));
+    foot_s = toward(foot_s, side, more * (iabs(side) > iabs(foot_s) ? 24 : 34));
+    sp = foot_v; side = foot_s;
     pl.moving = sp != 0 || side != 0;
     pl.running = sp > Q8(M(2.8));
     int dist = (sp / 64) * dt / (TICKS / 64);
@@ -2565,9 +2590,10 @@ static void walk(u16 keys, int dt)
     if (side) {                                          /* left of the heading is (-s, c) */
         int sd = (side / 64) * dt / (TICKS / 64);
         pl.x -= (sd * isin(a)) >> 14; pl.y += (sd * icos(a)) >> 14;
-        if (!dist) adist = iabs(sd);
+        adist = dist_approx(adist, sd);
     }
-    if (sp >= 0) pl.phase += adist * 512 / (pl.running ? Q8(M(2.85)) : Q8(M(1.4)));
+    if (stepping()) pl.phase += (leg_way() == 2 ? -adist : adist) * 512 / Q8(M(1.8));       /* mh_legs.py STRIDE */
+    else if (sp >= 0) pl.phase += adist * 512 / (pl.running ? Q8(M(2.85)) : Q8(M(1.4)));
     else pl.phase -= adist * 512 / Q8(M(1.2));
     if (knock_x | knock_y) {
         pl.x += knock_x / 64 * dt / (TICKS / 64); pl.y += knock_y / 64 * dt / (TICKS / 64);
@@ -2725,7 +2751,8 @@ static __attribute__((noinline)) void pick_targets(int range, int cone, int host
         int d = dist_approx(dx, dy);
         if (d > range) continue;
         int ad = iabs(angdiff(iatan2(dy, dx), ph));
-        if (ad > cone && !(bad && d < M(22))) continue;     /* attackers close by count all round: you turn to them */
+        if (ad > cone && !(bad && d < M(22))) continue;     /* attackers close by count whichever way you face: you turn to them */
+        if (!on_screen(p->x >> 8, p->y >> 8, 0)) continue;  /* but never what you can't see */
         int score = d + ad * 4 - (bad ? M(8) : 0);          /* whoever is after you comes before a passer-by */
         if (score >= cs[2] || wall_between(plx(), ply(), p->x >> 8, p->y >> 8)) continue;
         for (int k = 0; k < 3; k++) if (score < cs[k]) {
@@ -2743,6 +2770,7 @@ static __attribute__((noinline)) void update_lock(int trig)
     if (lock_i >= 0) {
         const Ped *p = &peds[lock_i];
         if (!p->active || p->down || dist_approx((p->x >> 8) - plx(), (p->y >> 8) - ply()) > range + M(3) ||
+            !on_screen(p->x >> 8, p->y >> 8, M(1)) ||
             ((frame_no & 7) == 0 && wall_between(plx(), ply(), p->x >> 8, p->y >> 8))) lock_i = -1;
         else if (pl.aim_t > 0) return;
     }
@@ -2818,10 +2846,10 @@ static void player_fire(u16 keys, u16 pressed, int dt)
             int dx = (c->x >> 8) - plx(), dy = (c->y >> 8) - ply(), d = dist_approx(dx, dy);
             if (d >= bd || d < M(3)) continue;
             int a = iatan2(dy, dx);
-            if (iabs(angdiff(a, ph)) > 400 || wall_between(plx(), ply(), c->x >> 8, c->y >> 8)) continue;
+            if (iabs(angdiff(a, ph)) > 400 || !on_screen(c->x >> 8, c->y >> 8, 0) || wall_between(plx(), ply(), c->x >> 8, c->y >> 8)) continue;
             bd = d; aim = a; shot_car = i;
         }
-        pl.head = Q8(aim);
+        shot_to = aim;
         rocket_fire(aim);
         muzzle(1, W_ROCKET);
         g_snd.shot = 6; g_snd.shot_vol = 64; g_snd.sfx |= SFX_LAUNCH;
@@ -2841,7 +2869,7 @@ static void player_fire(u16 keys, u16 pressed, int dt)
     if (cand[0] >= 0) {
         Ped *p = &peds[cand[0]];
         aimang = iatan2((p->y >> 8) - ply(), (p->x >> 8) - plx());
-        pl.head = Q8(aimang);
+        shot_to = aimang;                              /* walk() turns him there */
         int nt = w == 3 ? 3 : 1;                       /* the shotgun's spread can drop a small group */
         for (int k = 0; k < nt && cand[k] >= 0; k++) {
             Ped *q = &peds[cand[k]];
@@ -2862,14 +2890,14 @@ static void player_fire(u16 keys, u16 pressed, int dt)
             int dx = (c->x >> 8) - plx(), dy = (c->y >> 8) - ply();
             int d = dist_approx(dx, dy);
             if (d > range || d < M(1.5)) continue;
-            if (iabs(angdiff(iatan2(dy, dx), ph)) > 300 || wall_between(plx(), ply(), c->x >> 8, c->y >> 8)) continue;
+            if (iabs(angdiff(iatan2(dy, dx), ph)) > 300 || !on_screen(c->x >> 8, c->y >> 8, 0) || wall_between(plx(), ply(), c->x >> 8, c->y >> 8)) continue;
             if (d < bd) { bd = d; bc = i; }
         }
         shot_car = bc;
         if (bc >= 0) {
             Car *c = &cars[bc];
             aimang = iatan2((c->y >> 8) - ply(), (c->x >> 8) - plx());
-            pl.head = Q8(aimang);
+            shot_to = aimang;
             car_damage(c, car_dmg[w], 1);
             if (c->police) crime(2); else if (c->ai == AI_TRAFFIC && cop_nearby(M(25))) crime(1);
             g_snd.hit = 1; g_snd.sfx |= SFX_RICOCHET;              /* bullet on sheet metal */
@@ -6491,7 +6519,7 @@ static void push_h(int x, int y, int frame, int h)
     sp[nsp].x = x; sp[nsp].y = y; sp[nsp].frame = (u16)frame; sp[nsp].h = (s16)h; sp[nsp].mods = (u16)next_mods; nsp++;
 }
 static void push_decal(int x, int y, int frame) { push_h(x, y, frame, 0); }      /* flat on the ground: sorted behind what stands on it (IS_DECAL) */
-static void push_subject(int frame, int h) { cm->focus = nsp; sp[nsp].across = 0; push_h(plx(), ply(), frame, h); }   /* you, as the camera follows you */
+static void push_subject(int frame, int h) { cm->focus_n = cm->focus == nsp - 1 ? cm->focus_n + 1 : 1; cm->focus = nsp; sp[nsp].across = 0; push_h(plx(), ply(), frame, h); }   /* you, as the camera follows you */
 #endif
 /* you stand that far to the left of the middle while you aim freely */
 #ifdef SCENE_ASM
@@ -6730,6 +6758,13 @@ static int ped_frame(int base, int rel, int moving, int running, int aiming, int
     else if (running) k = PED_IDLE + PED_CYCLE + cyc;
     else if (moving) k = PED_IDLE + cyc;
     return (base + d * PED_DIR_FRAMES + k) | flip;
+}
+/* the numbers of the player's pictures on the move with a gun up: tools/mh_legs_numbers.py has the same */
+static int leg_picture(int n)
+{
+    if (n >= 318) return PED_MARTA + PED_BLOCK + 37 * ((n - 318) / 36) + (n - 318) % 36;
+    const int set = n >= 180 ? PED_DEE : PED_BOHDAN; if (n >= 180) n -= 180;
+    return set + PED_BLOCK + 37 * (n / 20) + n % 20;
 }
 /* ragdoll in flight: 3 stored views (behind, side, front) x 8 pitch angles; the other side mirrored */
 static int ped_tumble_frame(int base, int rel, int ang)
@@ -7127,7 +7162,7 @@ static void scene_peds(void)
         int view, dd;
         if (!p->active || (dd = view_dist(p->x >> 8, p->y >> 8, &view)) < 0) continue;
         if (p->rag || p->down || p->stun > 0) { scene_fallen(i, dd, view); continue; }
-        int f = ped_frame(p->model + (dd > M(13) && p->model != PED_BOHDAN && p->model != PED_DEE ? PED_BLOCK : 0),       /* those two: see scene.s */
+        int f = ped_frame(p->model + (dd > M(13) && (p->model < PED_BOHDAN || p->model > PED_MARTA) ? PED_BLOCK : 0),       /* those three: see scene.s */
                           ((p->head >> 8) - view) & 4095, p->state != S_IDLE && !p->aim,
                           p->run, p->aim, p->phase, (int)(frame_time >> 13) + i);
         if ((i == lock_i && !pl.weapon) || (p->crim && i == crim_ped && (frame_no & 8))) f |= SPR_OUTLINE;   /* the one you would punch (guns have the crosshair); a street criminal at work: flashing */
@@ -7359,7 +7394,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     /* Project the subject directly on the camera axis. Reconstructing it
        from integral world coordinates makes it wobble as the boom turns. */
     int chase = gstate != GS_TITLE && !credits_t && !(gstate == GS_DIALOG && cut_on);
-    cam->focus = -1;
+    cam->focus = -1; cam->focus_n = 0;
     cam->focus_z = chase ? cam_dist : 0;
 #ifdef SCENE_ASM
     skey_[0] = skey_[1] = 0;                                 /* two zeros end the list */
@@ -7373,8 +7408,26 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     if (pl.in_car < 0 && !credits_t && view_dist(plx(), ply(), &view) >= 0) {
         if (chase) view = a;
         const int rel = ((pl.head >> 8) - view) & 4095, dir = ((rel + 256) >> 9) & 7;
-        int f, lift = 0;
-        if (pl.dead_t > 0 && pl.dead_kind == 0) f = PED_PLAYER + PED_DOWN + dir;
+        int f, lift = 0, legs = -1;
+        if (pl.dead_t > 0 && pl.dead_kind == 0) legs = -1;
+        else if (stepping()) {                                /* legs and upper body (v3.17): mh_legs.py pictures() has the order */
+            static const s8 down[6] = { -1, -1, -1, -1, 0, 0 };       /* his hips, mh_legs.py LIFT */
+            int cyc = ((pl.phase & 511) * 12) >> 9, d = ((rel + 128) >> 8) & 15, flip = 0;
+            const int way = leg_way(), sway = cyc >> 1, w = pl.aim_t > 0 || free_aim ? pl.weapon : 0;
+            lift = foot_lift + down[cyc % 6];
+            if (way == 1) {                                   /* to the left from all sides; to the right is that mirrored */
+                int k = d; if (foot_s < 0) { k = -d & 15; flip = 0x8000; }
+                legs = leg_picture(108 + k * 12 + cyc) | flip;
+            } else {
+                int k = ((rel + (way == 2 ? iatan2(-foot_s, -foot_v) : iatan2(foot_s, foot_v)) + 128) >> 8) & 15;
+                if (k > 8) { k = 16 - k; flip = 0x8000; cyc = (cyc + 6) % 12; }
+                legs = leg_picture(k * 12 + cyc) | flip;
+            }
+            flip = 0; if (d > 8) { d = 16 - d; flip = 0x8000; }
+            f = leg_picture(punch_t > 0 ? 300 + (punch_n & 1 ? 0 : 9) + d : 318 + (w * 9 + d) * 6 + (flip ? (sway + 3) % 6 : sway)) | flip;
+        }
+        if (legs >= 0) ;
+        else if (pl.dead_t > 0 && pl.dead_kind == 0) f = PED_PLAYER + PED_DOWN + dir;
         else if (punch_t > 0)                                 /* a jab, left and right in turn: in the numbers of distant aiming pictures nobody uses (near_sprites.py run) */
             f = ped_frame(((punch_n & 1) ? PED_BOHDAN : PED_DEE) + PED_BLOCK, rel, 0, 0, 1, 0, 0);
         else if (pl.aim_t > 0 && pl.weapon >= 2) {     /* two-handed stance for the SMG, shotgun, rifle, rocket launcher */
@@ -7388,6 +7441,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         }
         SCENE_MODS(life.outfit << 8);                         /* what he wears (render.c wear_pixels) */
         if (chase) { push_subject(f, lift); AIM_SIDE(out); } else push_h(plx(), ply(), f, lift);
+        if (legs >= 0) { if (chase) { push_subject(legs, foot_lift); AIM_SIDE(out); } else push_h(plx(), ply(), legs, foot_lift); }      /* behind the upper body: of two at the same depth the later one is drawn first */
         SCENE_MODS(0);
     }
     const int lights = tod_daylight(game_tod()) < 200;

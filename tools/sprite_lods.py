@@ -126,7 +126,7 @@ def append(pack, lines, header, pal, lut):
                     ox, oy, upx = map(int, z[key + "_at"])
                     assert upx < rows[frame][4], key
                     people = "people" in path.name         # packed: only the one or two beside the camera are unpacked
-                    rows[frame][5] |= add(z[key], ox, oy, upx, "people" if people else "near", people)
+                    rows[frame][5] |= add(z[key], ox, oy, upx, "people" if people else "near", people or "legs" in path.name)
     # a longer offset table moves everything behind it
     shift = 4 * len(extra)
     tables = struct.unpack_from("<%dI" % count, pack)

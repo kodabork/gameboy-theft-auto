@@ -217,6 +217,25 @@ def player():
         got["PED_PLAYER_%d_at" % i] = np.array((ox, oy, upx))
     np.savez_compressed(out + "/near_player.npz", **got)
     print("near player:", len(got) // 2, "pictures")
+    got = {}
+    for i, f in legs():
+        rgb, a, sh, ox, oy, upx = resample(f, PLAYER)
+        got["PED_PLAYER_%d" % (i - number("PED_PLAYER"))] = match(crisp(rgb, a, 0.6), a, sh, cie_lab)
+        got["PED_PLAYER_%d_at" % (i - number("PED_PLAYER"))] = np.array((ox, oy, upx))
+    np.savez_compressed(out + "/near_legs.npz", **got)
+    print("near legs:", len(got) // 2, "pictures")
+
+
+def number(name):
+    return int(re.search(r"#define %s (\d+)" % name, open(out + "/assets.h").read())[1])
+
+
+def legs():
+    """v3.17: him on the move with a gun up, in two halves (mh_legs.py)"""
+    import mh_legs
+    all = list(mh_legs.pictures()); at = [number(n) for n in ("PED_BOHDAN", "PED_DEE", "PED_BLOCK")]
+    done = render([(m, (yaw, np.radians(21), 0.016, 156, 132, 24), dict(shadow=True, ss=2, outline=False)) for _, m, yaw in all])
+    return [(mh_legs.number(n, *at), f) for (n, _, _), f in zip(all, done)]
 
 
 def run():
@@ -229,8 +248,6 @@ def run():
 
     cfile, bfile = out + "/assets.c", sys.argv[3]
     times = [(f, os.stat(f)) for f in (cfile, bfile)]
-    h = open(out + "/assets.h").read()
-    number = lambda n: int(re.search(r"#define %s (\d+)" % n, h)[1])
     head, rest = src.split("spr_frames", 1)
     body, tail = rest.split("};", 1)
     table = [tuple(map(int, r)) for r in re.findall(r"\{(-?\d+),(-?\d+),(-?\d+),(-?\d+),(-?\d+),(-?\d+)\}", body)]
@@ -247,7 +264,7 @@ def run():
             jobs.append((number(who) + number("PED_BLOCK") + 37 * d + 36, StreetMH("player", k * np.pi, mode="run"), yaw, PLAYER))
     done = render([(m, (yaw, np.radians(21), 0.016, 156 if isinstance(m, AimMH) else 128, 132, 24), dict(shadow=True, ss=2, outline=False)) for _, m, yaw, _ in jobs])
     blob = bytearray(open(bfile, "rb").read())
-    for (i, _, _, metres), f in zip(jobs, done):
+    for i, metres, f in [(j[0], j[3], f) for j, f in zip(jobs, done)] + [(i, 0.032, f) for i, f in legs()]:
         rgb, a, sh, ox, oy, upx = resample(f, metres)
         img = match(crisp(rgb, a, 0.7), a, sh, cie_lab)
         img[img > 0] -= BASE                          # assets.bin counts the colours from 1
@@ -259,7 +276,7 @@ def run():
     open(cfile, "w").write(head + "spr_frames" + body.split("{", 1)[0] + "{\n" + rows + "\n};" + tail)
     for f, s in times:
         os.utime(f, ns=(s.st_atime_ns, s.st_mtime_ns))    # build.sh goes by build/run.stamp
-    print("player's run and aim:", len(jobs), "pictures")
+    print("player's run and aim:", len(jobs), "pictures, and on the move with a gun")
 
 
 def people():

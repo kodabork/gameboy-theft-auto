@@ -59,6 +59,7 @@ typedef struct { s16 x0, y0, x1, y1; u16 h; s16 base; u8 mat, wmat; } Building; 
 typedef struct {
     int x, y, h, c, s, gh;
     int focus, focus_z;  /* subject index and exact boom length, zero depth for a free camera */
+    int focus_n;         /* how many sprites up to focus are the subject (PC build) */
 } Camera;   /* h: eye height (absolute), gh: ground under it; c,s Q14 */
 
 /* A sprite to draw. frame: index into spr_frames, bit 15 mirrored; h: height over the ground it stands on (units);

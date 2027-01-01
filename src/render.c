@@ -1945,6 +1945,7 @@ CAR_ROM static const u32 *wear_pixels(int id, unsigned outfit, const u8 **pix)
     if (id >= PED_BOHDAN && id < PED_MARTA) i = (id - PED_BOHDAN) % (2 * PED_BLOCK) - PED_BLOCK;      /* his faster runs (game.c) */
     else if (i < 0 || i >= PED_DOWN) { i = id - (SPR_NFRAMES - 1 + (spr_frames[PED_PLAYER].off & 0xffff)); per = 41; }
     k = i % per;
+    if (per == 37 && id < PED_MARTA && id >= PED_BOHDAN && k < PED_IDLE + PED_CYCLE) i = -1;       /* (his legs with a gun up) */
     if (i >= 0 && i < 9 * per && k >= PED_IDLE && k < PED_IDLE + 2 * PED_CYCLE)
         wear_next = (u16)(id + (((k - PED_IDLE) & (PED_CYCLE - 1)) == PED_CYCLE - 1 ? 1 - PED_CYCLE : 1));
     const u8 *at = car_arena + car_slot[slot].at;
@@ -1954,7 +1955,10 @@ CAR_ROM static const u32 *wear_pixels(int id, unsigned outfit, const u8 **pix)
 /* A sprite frame's columns, and its pixels in *pix, up to column last at least. Packed and tuned cars come from the arena. */
 CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix, int last)
 {
-    if (id >= CAR_NSETS * CAR_SET_FRAMES && mods >> 8) return wear_pixels(id, mods >> 8, pix);
+    /* (bits 8..10 only: a far car's half-size picture comes here with SPR_LIT or SPR_BRAKE, and was given the player's
+       clothes for it: blue and white blobs, v3.16 to v3.16.1) */
+    _Static_assert(!((SPR_LIT | SPR_BRAKE) & 7 << 8), "outfit bits");
+    if (id >= CAR_NSETS * CAR_SET_FRAMES && (mods >> 8 & 7)) return wear_pixels(id, mods >> 8 & 7, pix);
     const u32 *cent = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[id]);
     const u32 offset = *cent++;
     const u8 *src = spr_pack + (offset & 0x7fffffff);
@@ -2551,7 +2555,7 @@ static void prepare_sprites(const Sprite *spr, int n)
     skey[0] = 0;   /* sentinel before the ascending keys */
     for (int i = 0; i < n; i++) {
         int x, z;
-        if (i == C->focus && C->focus_z) { x = spr[i].across; z = C->focus_z; }
+        if ((unsigned)(C->focus - i) < (unsigned)C->focus_n && C->focus_z) { x = spr[i].across; z = C->focus_z; }
         else to_cam(spr[i].x, spr[i].y, &x, &z);
         if (z < M(2.0) || z > 4000) continue;
         /* the widest picture is 60 units to a side; allow 64 */

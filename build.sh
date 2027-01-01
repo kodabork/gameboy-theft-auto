@@ -38,12 +38,12 @@ if [ ! -f build/blood.stamp ] || [ tools/blood.py -nt build/blood.stamp ]; then
     touch build/blood.stamp
 fi
 # The player's run (tools/mh_run.py), the same way (v3.14). Needs the MakeHuman files.
-if [ -f build/dl/mh/base.obj ] && { [ ! -f build/run.stamp ] || [ tools/mh_run.py -nt build/run.stamp ] || [ tools/mh_aim.py -nt build/run.stamp ] || [ tools/run_mocap.json -nt build/run.stamp ]; }; then
+if [ -f build/dl/mh/base.obj ] && { [ ! -f build/run.stamp ] || [ tools/mh_run.py -nt build/run.stamp ] || [ tools/mh_aim.py -nt build/run.stamp ] || [ tools/mh_legs.py -nt build/run.stamp ] || [ tools/mh_legs_numbers.py -nt build/run.stamp ] || [ tools/run_mocap.json -nt build/run.stamp ]; }; then
     python3 tools/near_sprites.py build/base run build/assets.bin
     touch build/run.stamp
 fi
 # Finer pictures of what gets stretched close to the camera (tools/sprite_lods.py links them).
-if [ ! -f build/base/near_people.npz ] || [ build/assets.bin -nt build/base/near_people.npz ] || [ tools/near_sprites.py -nt build/base/near_people.npz ] || [ tools/mh_run.py -nt build/base/near_people.npz ] || [ tools/mh_aim.py -nt build/base/near_people.npz ]; then
+if [ ! -f build/base/near_people.npz ] || [ build/assets.bin -nt build/base/near_people.npz ] || [ tools/near_sprites.py -nt build/base/near_people.npz ] || [ tools/mh_run.py -nt build/base/near_people.npz ] || [ tools/mh_aim.py -nt build/base/near_people.npz ] || [ tools/mh_legs.py -nt build/base/near_people.npz ] || [ ! -f build/base/near_legs.npz ]; then
     python3 tools/near_sprites.py build/base
 fi
 # Everything but the cars: packed and shared first.

@@ -86,6 +86,9 @@ def share(header, source, dest):
     for name, first in re.findall(r'#define (PED_[A-Z_]+) (\d+)', h):
         if int(first) >= cars and name != 'PED_PLAYER':
             packed.update(int(first) + i for i in range(down) if not 4 <= i % 37 < 20)
+    # Niko on the move with a gun (v3.17), in the numbers of Roman's and Dee's distant pictures
+    import mh_legs_numbers
+    packed.update(mh_legs_numbers.number(n, constant('PED_BOHDAN'), constant('PED_DEE'), block) for n in range(mh_legs_numbers.COUNT))
     entry = [None]*count                    # columns [(pixels, top, bottom)] of each frame
     for j in range(cars,count):
         end = tables[j+1] if j+1<count else bases[0]
