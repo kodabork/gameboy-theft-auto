@@ -8,6 +8,11 @@
 EWRAM_BSS SoundState g_snd;
 volatile unsigned music_phase;
 
+typedef struct { u32 at; u16 mark, idle, top; } Eng;
+#include "eng_data.h"
+__attribute__((section(".romcode"))) int engine_idle(int set) { return engs[set].idle; }
+__attribute__((section(".romcode"))) int engine_top(int set) { return engs[set].top; }
+
 #if !defined HOST || defined SOUND_PC
 #ifdef __arm__
 #define ROM_FN __attribute__((noinline, section(".romcode"), target("thumb")))      /* the planning: once a refresh, from ROM */
@@ -20,18 +25,17 @@ volatile unsigned music_phase;
 #define FR 264
 typedef struct { u32 at; u16 frames; u8 vol, wait; } Fx;
 typedef struct { u32 at; u16 frames; } Loop;
-typedef struct { u32 at; u16 len; u32 rec; } Eng;                  /* rec: 2^25 / (firings a second at the recorded speed x 16) */
-typedef struct { u8 n, e[5]; u16 lo, hi, from[4], inv[4]; } EngSet;      /* firings a second at 900 and at 6500 rpm; where loop k hands over to k + 1, and how fast */
 typedef struct { u32 at; s16 s1, s2; u16 frames, step; } Phrase;   /* step: 16.16 sixteenths a refresh */
 typedef struct { u32 at; u16 phrase, order, n; } Song;
 #include "fx_data.h"
 #include "music_data.h"
 #ifdef SOUND_PC
-extern const u8 *fx_p, *mus_p;
+extern const u8 *fx_p, *mus_p, *eng_p;
+#define eng_data eng_p
 #define fx_data fx_p
 #define mus_data mus_p
 #else
-extern const u8 fx_data[], mus_data[];
+extern const u8 fx_data[], mus_data[], eng_data[];
 #endif
 
 /* two buffers in a row: the sound DMA takes 16 samples at a time and 264 is 16 1/2 of those, so it runs through both and starts over every second refresh */
@@ -57,8 +61,9 @@ const u8 *mus_frame(const u8 *src, s8 *out, MusState *m);
 static void snd_fill(u32 *o, u32 w) { for (int i = 0; i < FR / 2; i++) o[i] = w; }
 static void snd_layer(u32 *o, const u8 *src, u32 ph, u32 step, u32 vol)
 {
-    u32 a = src[ph >> 16] * vol >> 8;                              /* every second sample from the loop, the others half way between */
-    for (int i = 0; i < FR / 2; i++) { ph += step; const u32 b = src[ph >> 16] * vol >> 8; *o++ += a + ((a + b) >> 1 << 16); a = b; }
+#define AT(p) (((u32)(src[(p) >> 16] << 8) + (src[((p) >> 16) + 1] - src[(p) >> 16]) * (int)((p) >> 8 & 255)) * vol >> 16)
+    u32 a = AT(ph);                                                /* every second sample from the recording (between two of its own), the others half way between */
+    for (int i = 0; i < FR / 2; i++) { ph += step; const u32 b = AT(ph); *o++ += a + ((a + b) >> 1 << 16); a = b; }
 }
 static void snd_voice(u32 *o, const u32 *src, u32 vol)
 {
@@ -148,7 +153,6 @@ static ROM_FN void music_tick(s8 *out)
 typedef struct { const u8 *p; u16 left; u8 vol, wait, id; } Voice;
 EWRAM_BSS static Voice vc[NV];
 EWRAM_BSS static u16 loop_at[NLOOP]; EWRAM_BSS static u8 loop_vol[NLOOP], turn;
-EWRAM_BSS static u32 eng_pos[5]; EWRAM_BSS static int eng_vol, eng_rev; EWRAM_BSS static u8 eng_set;
 
 static ROM_FN void play(int id, int n, int vol)                    /* one of n takes, loudness vol / 64 */
 {
@@ -174,35 +178,60 @@ static ROM_FN void sfx_tick(void)                                  /* what the g
     if (g_snd.shot) { int s = g_snd.shot; play(SN_SHOT_PISTOL + (s > 6 ? 0 : s - 1), 1, g_snd.shot_vol ? g_snd.shot_vol : 64); g_snd.shot = 0; g_snd.shot_vol = 0; }
 }
 static ROM_FN int ease(int v, int to) { const int d = to - v; return v + (d > 24 ? 24 : d < -24 ? -24 : d); }
-/* The engine: a few recorded loops of one kind of car, each at its own revs. The nearest plays at the pitch asked for; half way to
-   the next one both do. Planned every second refresh, without a division. The loops have nothing above 3.5 kHz in them, so the mixer
-   reads them at half the rate and draws a line between the samples. */
-typedef struct { const u8 *p; u32 step, end; int vol, k; } Layer;
-EWRAM_BSS static Layer el[2]; EWRAM_BSS static u8 nlay, eng_turn, eng_note; EWRAM_BSS static u16 note_rec;
-static ROM_FN void engine_plan(void)
+/* The engine (v3.16): real pulls on the gas and lifts off it, with every engine cycle marked (tools/make_engines.py). One reader runs
+   on through the recording at the speed that gives the revs asked for. When the recording's own revs are too far from those, when the
+   foot goes on or off the gas, or when it has held the same revs for a while, it fades over to another place at the right revs, at the
+   same point of the cycle. So nothing ever loops, and the sound changes with the revs as the real engine's does. */
+typedef struct { u32 pos; u16 k; } Reader;                         /* 16.16 in the engine's samples; the mark before it */
+#define FADE 6
+static const u8 fade_in[FADE] = { 10, 22, 35, 46, 55, 61 };        /* of 64 */
+EWRAM_BSS static Reader er[2]; EWRAM_BSS static u16 eng_was[3]; EWRAM_BSS static u8 eng_set, eng_gas, eng_on, eng_fade, eng_hold, eng_rnd, eng_age; EWRAM_BSS static s16 eng_lo, eng_hi; EWRAM_BSS static int eng_vol, eng_rev, eng_sway;
+static ROM_FN int span4(const Eng *e, int k) { const u16 *m = eng_mark + e->mark + k; const int l = eng_left[e->mark + k]; return l > 3 ? m[4] - m[0] : (m[l] - m[l - 4]); }      /* four cycles, in samples */
+static ROM_FN void engine_jump(const Eng *e, Reader *to, const Reader *from, int rev)
 {
-    int v = g_snd.engine_vol; v = v < 0 ? 0 : v > 46 ? 46 : v; v = v * 11 >> 1;
-    const EngSet *S = &eng_sets[g_snd.engine_set & 3]; const int note = g_snd.engine_note ? g_snd.engine_note : 16;
-    if (note != eng_note) { eng_note = (u8)note; note_rec = (u16)(65536 / note); }
-    int rev = g_snd.engine_rpm * note_rec >> 12; if (rev < 700) rev = 700; if (rev > 7200) rev = 7200;
-    if (eng_set != g_snd.engine_set) { eng_set = g_snd.engine_set; eng_rev = rev; }
-    if (rev < eng_rev - 50) v = v * 11 >> 4;                       /* off the gas for the gear change */
-    eng_rev = rev; eng_vol += (v - eng_vol) * 7 / 16 + (v > eng_vol) - (v < eng_vol); nlay = 0;
-    if (eng_vol < 4) return;
-    const int ff = (S->lo * 16 + ((S->hi - S->lo) * (rev - 900) * 187 >> 16)) * (15 + (note & 3)) >> 4;      /* firings a second x 16; cars of one kind differ a little */
-    int in = 64;                                                   /* how much of loop k there is, seen from below */
-    for (int k = 0; k < S->n; k++) {
-        int w = in; in = 0;
-        if (k + 1 < S->n) { in = (ff - S->from[k]) * S->inv[k] >> 8; in = in < 0 ? 0 : in > 64 ? 64 : in; if (64 - in < w) w = 64 - in; }
-        if (w > 0 && nlay < 2) { const Eng *e = &engs[S->e[k]]; Layer *l = &el[nlay++]; l->p = fx_data + e->at; l->step = ff * e->rec >> 8; l->end = (u32)e->len << 16; l->vol = eng_vol * w >> 6 & ~1; l->k = k; }
-        if (!in) break;
+    int b = (rev - ENG_BIN0) * 205 >> 16, best = -1; b = b < 0 ? 0 : b >= ENG_BINS ? ENG_BINS - 1 : b;
+    const u16 *s = eng_seek[e - engs][eng_gas][b]; eng_rnd = (u8)(eng_rnd * 5 + 51); int n = (eng_rnd >> 3) * ENG_PICKS >> 5;
+    for (int i = 0; i < ENG_PICKS && (s[n] == eng_was[0] || s[n] == eng_was[1] || s[n] == eng_was[2]); i++) n = n + 1 == ENG_PICKS ? 0 : n + 1;      /* not where it has just been */
+    best = s[n]; eng_was[2] = eng_was[1]; eng_was[1] = eng_was[0]; eng_was[0] = s[n];
+    const u16 *m = eng_mark + e->mark, *f = m + from->k; const int len = f[1] - f[0], in = (int)(from->pos >> 12) - (f[0] << 4);
+    to->k = (u16)best; to->pos = ((u32)m[best] << 16) + ((u32)(in * ((m[best + 1] - m[best]) << 4) / len) << 8);
+}
+static ROM_FN u32 engine_read(const Eng *e, Reader *r, int rev, u32 *pos)
+{
+    const u16 *m = eng_mark + e->mark; const u32 step = ((u32)(span4(e, r->k) * rev) >> 8) * 1135 >> 8;      /* 4 cycles x revs / (4 x 120 x 7884) in 16.16 */
+    *pos = r->pos; r->pos += step * (FR / 2); while (eng_left[e->mark + r->k] > 1 && r->pos >> 16 >= m[r->k + 1]) r->k++;
+    return step;
+}
+typedef struct { const u8 *p; u32 pos, step; int vol; } Layer;
+EWRAM_BSS static Layer el[2];
+static ROM_FN int engine_plan(void)
+{
+    int v = g_snd.engine_vol, n = 0; v = v < 0 ? 0 : v > 46 ? 46 : v; v = v * 11 >> 1;
+    eng_vol += (v - eng_vol) / 4 + (v > eng_vol) - (v < eng_vol);
+    if (eng_vol < 4) { eng_on = 0; return 0; }
+    int want = g_snd.engine_rpm * (g_snd.engine_note ? g_snd.engine_note : 32) >> 5; want = want < 500 ? 500 : want > 8400 ? 8400 : want;
+    const int set = g_snd.engine_set < NENG ? g_snd.engine_set : 0, gas = g_snd.engine_gas & 1; const Eng *e = &engs[set];
+    if (!eng_on || set != eng_set) { eng_set = (u8)set; eng_gas = (u8)gas; eng_on = 1; eng_rev = want; eng_fade = 0; er[1].k = 0; er[1].pos = (u32)eng_mark[e->mark] << 16; engine_jump(e, &er[0], &er[1], want); }
+    const int going = want - eng_rev; eng_rev += going / 3;
+    eng_rnd = (u8)(eng_rnd * 5 + 51); eng_sway += ((eng_rnd >> 3) - 16 - eng_sway) >> 2;      /* no engine holds its revs to the last turn */
+    const int rev = eng_rev + (eng_rev * eng_sway >> 11);
+    if (eng_hold) eng_hold--;
+    if (eng_age < 255) eng_age++;
+    if (!eng_fade) {
+        const int r = ((u32)(rev * span4(e, er[0].k)) >> 8) * 3695 >> 16;      /* revs wanted / the recording's own here, 256 = the same */
+        if (gas != eng_gas || eng_left[e->mark + er[0].k] < 3 + (rev >> 10) || ((r > eng_hi || r < eng_lo) && eng_age > 9) || !eng_hold) {
+            eng_gas = (u8)gas; er[1] = er[0]; engine_jump(e, &er[0], &er[1], rev + (going > 60 ? rev >> 5 : 0)); eng_fade = FADE; eng_age = 0; eng_hold = (u8)(50 + (eng_rnd >> 2));
+            const int l = ((u32)(rev * span4(e, er[0].k)) >> 8) * 3695 >> 16; eng_lo = (s16)(l < 252 ? l - 12 : 240); eng_hi = (s16)(l > 262 ? l + 12 : 274);      /* no better place? then stay */
+        }
     }
+    int in = 64; if (eng_fade) in = fade_in[FADE - eng_fade--];
+    for (int i = 0; i < 2; i++) { const int w = i ? 64 - in : in; if (w) { Layer *l = &el[n++]; l->p = eng_data + e->at; l->step = engine_read(e, &er[i], rev, &l->pos); l->vol = eng_vol * w >> 6 & ~1; } }
+    return n;
 }
 static ROM_FN void mix(s8 *out)
 {
     static const u8 rain[4] = { 0, 16, 26, 38 };
-    if ((eng_turn ^= 1)) engine_plan();
-    const int nl = nlay; int lp = 0, on = nl;
+    const int nl = engine_plan(); int lp = 0, on = nl;
     const int want[NLOOP] = { g_snd.skid > 48 ? 100 : g_snd.skid * 2, g_snd.horn ? 110 : 0, g_snd.siren * 2, g_snd.nitro ? 90 : 0, rain[g_snd.rain & 3] };
     u32 bias = 1024;
     for (int k = 0; k < nl; k++) bias -= el[k].vol >> 1;
@@ -215,9 +244,7 @@ static ROM_FN void mix(s8 *out)
     quiet_fx = 0;
     if (!nl) snd_fill(acc, bias * 0x10001u);
     for (int k = 0; k < nl; k++) {
-        const Layer *l = &el[k]; u32 *ph = &eng_pos[l->k]; while (*ph >= l->end) *ph -= l->end;
-        if (k) snd_layer(acc, l->p, *ph, l->step, (u32)l->vol); else snd_first(acc, l->p, *ph, l->step, (u32)l->vol, bias * 0x10001u);
-        *ph += l->step * (FR / 2);
+        const Layer *l = &el[k]; if (k) snd_layer(acc, l->p, l->pos, l->step, (u32)l->vol); else snd_first(acc, l->p, l->pos, l->step, (u32)l->vol, bias * 0x10001u);
     }
     for (int k = 0; k < NLOOP; k++) if (loop_vol[k]) {
         snd_voice(acc, (const u32 *)(fx_data + loops[k].at + loop_at[k] * FR), loop_vol[k]);

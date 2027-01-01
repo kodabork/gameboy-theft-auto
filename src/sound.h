@@ -3,8 +3,8 @@
 #define NSTATIONS 10
 #include "engine.h"
 typedef struct {
-    volatile int engine_rpm, engine_vol;   /* vol 0..64 */
-    volatile u8 engine_set, engine_note;   /* which recordings (ENG_*), and the car's pitch: engine_rpm = revs * note / 16 */
+    volatile int engine_rpm, engine_vol;   /* real revs a minute; vol 0..64 */
+    volatile u8 engine_set, engine_note, engine_gas;      /* which recordings (ENG_*); the car's own pitch, 32 = as recorded; on the gas 1/0 */
     volatile int horn, skid;               /* horn 0/1, skid 0..48 */
     volatile int crash, step, door;        /* one-shot triggers; step: 1 a menu's click, 2 a foot */
     volatile int radio_on;
@@ -18,7 +18,8 @@ typedef struct {
     volatile int shot, shot_vol;           /* shot: 1 pistol 2 SMG 3 shotgun 4 rifle 5 explosion 6 rocket launch; vol 0..64 (0 = full) */
 } SoundState;
 enum { TRACK_RADIO, TRACK_TITLE, TRACK_WARM, TRACK_DARK, TRACK_END, NTRACKS = 5 };     /* the fifth song is the jingle */
-enum { ENG_FOUR, ENG_V8, ENG_SPORT, ENG_DIESEL };
+enum { ENG_FOUR, ENG_SPORT4, ENG_FLAT4, ENG_V8, ENG_BIG8, ENG_SIX, ENG_V10, ENG_DIESEL, ENG_TURBO6, NENG };      /* in the order of tools/make_engines.py */
+int engine_idle(int set), engine_top(int set);      /* revs a minute */
 extern SoundState g_snd;
 /* Position within two beats, in 16.16 sixteenth notes. */
 extern volatile unsigned music_phase;

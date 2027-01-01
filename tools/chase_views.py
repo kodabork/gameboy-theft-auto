@@ -10,6 +10,9 @@ from pathlib import Path
 import numpy as np
 
 
+TAIL_OFF = (203, 156, 213)                           # as in borough.py
+
+
 def project(image, frame, z, height, flip=False):
     w,h,ox,oy,upx,_ = frame
     if flip:
@@ -76,7 +79,17 @@ def verify(encoded, image, x, y):
     assert pos == len(encoded) and actual == expected.tobytes()
 
 
-def generate(text,data,dest):
+def lamp_list(codes, x, y):
+    """The lamps' pixels (v3.16): place, then for the left and the right pixel 0 or 1 + its shade (render.c spr_focus)"""
+    rows = np.pad(codes, ((0,0),(x%2,(x+codes.shape[1])%2)))
+    x -= x%2
+    out = bytearray()
+    for j,i in zip(*np.nonzero(rows.reshape(len(rows),-1,2).any(2))):
+        out += struct.pack('<HBB',(y+j)*240+x+i*2,*rows[j,2*i:2*i+2])
+    return bytes(out)+bytes(4)
+
+
+def generate(text,data,dest,lamps):
     def table(name):
         return [tuple(map(int,v.split(','))) for v in re.findall(r'\{([-0-9,]+)\}',text.split(name)[1].split('};')[0])]
     frames = table('spr_frames')
@@ -87,7 +100,7 @@ def generate(text,data,dest):
     angles = (33,34,35,34|0x8000,35|0x8000)
     HEIGHT, Z0, NZ = 36, 118, 23
     grid = 0
-    blob = bytearray(len(angles)*NZ*4)
+    blob = bytearray(len(angles)*NZ*8)                    # the poses, then their lamps
     offsets = {}
 
     def add(index, z, height, flip=False):
@@ -106,18 +119,26 @@ def generate(text,data,dest):
         projected = project(im,frame,z,height,flip)
         encoded = encode(*projected)
         verify(encoded, *projected)
-        offsets[key] = len(blob)
-        blob.extend(encoded)
+        shade = np.zeros((h,w),np.uint8)
+        p = 0
+        while lamps[index][p]:
+            kind,x0,top,n = lamps[index][p:p+4]
+            for k,c in enumerate(lamps[index][p+4:p+4+n]):
+                for r in range(top+(c>>4), top+(c>>4)+(c&15)):
+                    if im[r,x0+k] in TAIL_OFF:
+                        shade[r,x0+k] = 1+TAIL_OFF.index(im[r,x0+k])
+            p += 4+n
+        offsets[key] = len(blob), len(blob)+len(encoded)
+        blob.extend(encoded+lamp_list(*project(shade,frame,z,height,flip)))
         return offsets[key]
 
     for pose in angles:
         for z in range(Z0,Z0+NZ):
-            struct.pack_into('<I',blob,grid,add(pose & 0x7fff,z,HEIGHT,bool(pose & 0x8000)))
+            at = add(pose & 0x7fff,z,HEIGHT,bool(pose & 0x8000))
+            struct.pack_into('<I',blob,grid,at[0])
+            struct.pack_into('<I',blob,grid+len(angles)*NZ*4,at[1])
             grid += 4
     print(len(offsets),'unique projections')
     print('Chase views',len(blob),'bytes')
     Path(dest).write_bytes(blob)
 
-
-if __name__ == '__main__':
-    generate(Path(sys.argv[1]).read_text(), Path(sys.argv[2]).read_bytes(), sys.argv[3])

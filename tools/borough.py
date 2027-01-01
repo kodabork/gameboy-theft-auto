@@ -15,6 +15,7 @@ import fleet
 import sprite_lods
 import pack_masks
 from share_columns import compact
+from scipy import ndimage
 
 folder = Path("art/borough")
 first = Path("art/fleet/views")
@@ -89,6 +90,53 @@ def calm(idx, paint):
     return out
 
 
+# ------------------------------------------------------------------ lamps (v3.16)
+# A lamp lights up in its own shape: render.c car_lamps changes the colours of its pixels. Three shades of a tail lamp
+# that is off; render.c has the three that take their place (lamp_run, lamp_brake).
+TAIL_OFF = (203, 156, 213)
+LAMP_LEVELS = 3                                       # the farthest level has dots (game.c car_lights)
+
+
+def patches(lamp, solid, level):
+    """the lamps of a view as patches: kind, first column, top row, and (rows down to it, rows) for each column"""
+    out = []
+    least = (5, 4, 3)[level]
+    for kind in 1, 2:
+        on = (lamp == kind) & solid
+        q = np.pad(on, 2)                                 # holes and ragged edges
+        cross = lambda a, f: f.reduce([a, np.roll(a, 1, 0), np.roll(a, -1, 0), np.roll(a, 1, 1), np.roll(a, -1, 1)])
+        on = on | (cross(cross(q, np.logical_or), np.logical_and)[2:-2, 2:-2] & solid)
+        parts, n = ndimage.label(on, np.ones((3, 3)))
+        for k in range(1, n + 1):
+            part = parts == k
+            if part.sum() < least:
+                continue
+            run = []
+            for x in np.nonzero(part.any(0))[0]:
+                ys = np.nonzero(part[:, x])[0]
+                cut = np.split(ys, np.nonzero(np.diff(ys) > 1)[0] + 1)
+                best = max(cut, key=len)
+                for a in range(0, len(best), 15):
+                    run.append((int(x), int(best[a]), len(best[a : a + 15])))
+            while run:                                    # columns side by side whose tops lie within 15 rows
+                x0 = run[0][0]
+                take, x, lo, hi = [], x0, 255, 0
+                for r in list(run):
+                    if r[0] == x and max(hi, r[1]) - min(lo, r[1]) <= 15:
+                        take.append(r)
+                        run.remove(r)
+                        lo, hi, x = min(lo, r[1]), max(hi, r[1]), x + 1
+                out.append((kind, x0, lo, [(t - lo, m) for _, t, m in take]))
+    return out
+
+
+def lamp_bytes(found):
+    data = bytearray()
+    for kind, x0, top, columns in found:
+        data += bytes((kind, x0, top, len(columns))) + bytes(t << 4 | m for t, m in columns)
+    return bytes(data + b"\0")
+
+
 def view(views, level, i, num, length, tall):
     key = f"v{level}_{i}"
     pixels = views[key]
@@ -100,6 +148,14 @@ def view(views, level, i, num, length, tall):
     rgb = sharpen(pixels[:, :, :3] / 255.0, solid)
     idx = lut[tuple(np.minimum(rgb * 64, 63).astype(int).transpose(2, 0, 1))]
     idx = calm(idx, solid & (tag == 1))
+    found = patches(pixels[:, :, 5], solid, level) if level < LAMP_LEVELS else []
+    for kind, x0, top, columns in found:
+        spots = [(y, x0 + k) for k, (t, m) in enumerate(columns) for y in range(top + t, top + t + m)]
+        light = np.array([rgb[y, x].mean() for y, x in spots])
+        for (y, x), l in zip(spots, light / max(np.median(light), 0.01)):
+            tag[y, x] = 0
+            if kind == 1:
+                idx[y, x] = TAIL_OFF[0 if l < 0.88 else 2 if l > 1.1 else 1]
     height = PLATES.get(num, 0)
     if height and level < 2 and i <= 10:
         # Drawn at sprite resolution so that the border survives.
@@ -121,16 +177,18 @@ def view(views, level, i, num, length, tall):
     idx[mask == 0] = 0
     idx[mask == 2] = 223
     tag[~solid] = 0
+    lamps_found.append(lamp_bytes(found))
     return idx, tag, ox, oy, upx
 
 
+lamps_found = []                                      # of each view, in the order of the pictures
 TAGS = (0, 1, 1, 1, 4, 5)
 
 
 def store(frame, number):
     img, tags, x0, y0, upx = frame
     h, w = img.shape
-    assert h <= 255 and w <= 255 and max(-x0, x0 + w) * upx <= 60 * 256
+    assert h <= 255 and w <= 255 and max(-x0, x0 + w) * upx < 64 * 256                   # scene.s .Lnarrow: shown up to 4 m beside the picture
     cols = bytearray()
     mask = bytearray()
     # Equal and overlapping columns (pixel and material alike) are stored once, except in the packed views
@@ -260,7 +318,6 @@ if __name__ == "__main__":
                 round(wb * 17),
                 13 + mass // 5,
                 mass,
-                round(24 - mass / 2),
             )
         )
         add(model["id"], L, H, folder / f"{model['id']}.npz")
@@ -269,6 +326,28 @@ if __name__ == "__main__":
     sets = [pack_masks.pack(masks[i : i + 100]) for i in range(0, cars, 100)]
     for table, _ in sets:
         mods.extend(table)
+    # where the lamps are (render.c car_lamps): after the guesses the place of: a word per car, two bytes per view
+    at = len(mods)
+    assert at == 4 * cars + 11 * 256 + 120 * (cars // 100) and at % 4 == 0
+    mods.extend(bytes(4))
+    def clean(block):
+        return not any(block[k : k + 4] == b"\x00\x08\x00\x04" for k in range(0, len(block), 4))
+    table, blob = bytearray(cars // 100 * 4 + cars * 2), bytearray()
+    for car in range(cars // 100):
+        begin, have = len(table) + len(blob), {}
+        struct.pack_into("<I", table, 4 * car, begin)
+        for i in range(100):
+            data = lamps_found[100 * car + i]
+            if data not in have:
+                have[data] = len(table) + len(blob) - begin
+                blob.extend(data)
+        for i in range(100):
+            struct.pack_into("<H", table, cars // 100 * 4 + 2 * (100 * car + i), have[lamps_found[100 * car + i]])
+    struct.pack_into("<I", mods, at, len(mods))
+    print("Lamps: %d bytes" % (len(table) + len(blob)))
+    assert clean(table + blob), "the lamps spell the EWRAM timing register"
+    mods.extend(table + blob)
+    mods.extend(bytes(-len(mods) % 4))
     for i, stream in enumerate(m for _, streams in sets for m in streams):
         mods.extend(bytes(len(mods) % 2))
         # build.sh's crash guard refuses any aligned word 0x04000800: a view that spells it by chance moves 2 bytes
@@ -299,7 +378,7 @@ if __name__ == "__main__":
     header = header.replace("CAR_NSETS 39", "CAR_NSETS 69").replace(
         "#define PED_PLAYER", "\n".join(ids) + "\n#define PED_PLAYER"
     )
-    chase_views.generate(src, pack, "build/chase.bin")
+    chase_views.generate(src, pack, "build/chase.bin", lamps_found)
     finished = car_pack.repack(pack, total, cars)
     head, rows = src.split("const SprFrame spr_frames[%d] = {\n" % total, 1)
     rows, tail = rows.split("\n};", 1)

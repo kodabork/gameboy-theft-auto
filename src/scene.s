@@ -56,7 +56,8 @@
     .equ K_AWAY,    44                  @ this car: how far away,
     .equ K_FLAGS,   48
     .equ K_VIEW,    52                  @ and in which direction
-    .equ K_SIZE,    56
+    .equ K_ON,      56                  @ paint and lamps
+    .equ K_SIZE,    60
 
     .equ Q_END,     0                   @ people
     .equ Q_LOCK,    4                   @ the one you aim at, and a street criminal at work: red outlines
@@ -586,13 +587,12 @@ scene_cars:
     mov     r0, r0, lsr #16
     cmp     r10, r2
     orreq   r0, r0, #0x4000             @ the carjacker's
-    and     r1, r1, #0xff               @ what shows of the garage's work
+    bl      .Lon
+    str     r1, [sp, #K_ON]
     far     .Lshow
-    ldr     lr, [sp, #K_FLAGS]
-    ldr     r1, [sp, #K_LIGHTS]
-    tst     lr, #0x7f0000               @ braking?
-    cmpeq   r1, #0
-    bne     .Llamps
+    ldr     r1, [sp, #K_ON]
+    cmp     r1, #0x800
+    bhs     .Llamps
 .Llampsdone:
     ldr     r1, [sp, #K_BLUE]
     cmp     r1, #0
@@ -639,9 +639,12 @@ scene_cars:
     b       1b
 
 .Lnewview:                              @ it has turned: int car_view(int slot, int picture, unsigned mods)
+    mov     r1, r0, lsr #16
+    bl      .Lon
     push    {r0, r3, r12}
-    mov     r1, r2, lsr #16
-    mov     r2, r0, lsr #16
+    mov     r2, r1
+    mov     r1, r0, lsl #16
+    mov     r1, r1, lsr #16
     mov     r0, r11
     c_call  car_view
     pop     {r1, r3, r12}
@@ -649,17 +652,26 @@ scene_cars:
     orr     r0, r0, r1, lsl #16
     b       .Lshown
 
+.Lon:                                   @ r1 mods: what shows of the garage's work, and its lamps (SPR_LIT, SPR_BRAKE); r2 and lr change
+    and     r1, r1, #0xff
+    ldr     r2, [sp, #K_MINE]
+    cmp     r2, r10
+    ldr     r2, [sp, #K_FLAGS]
+    beq     8f
+    tst     r2, #0xff00                 @ somebody at the wheel, or yours?
+    bxeq    lr
+8:  tst     r2, #0x7f0000               @ braking?
+    ldr     r2, [sp, #K_LIGHTS]
+    orrne   r1, r1, #0x1000
+    cmp     r2, #0
+    orrne   r1, r1, #0x800
+    bx      lr
+
 .Llamps:                                @ void car_lights(int slot, int distance, int angle, int lights)
-    ldr     r2, [sp, #K_AWAY]
-    cmp     r2, #90 * 16
+    ldr     r1, [sp, #K_AWAY]
+    cmp     r1, #90 * 16
     bge     .Llampsdone
-    tst     lr, #0xff00                 @ somebody at the wheel?
-    bne     6f
-    ldr     r3, [sp, #K_MINE]           @ or yours?
-    cmp     r3, r10
-    bne     .Llampsdone
-6:  mov     r3, r1
-    mov     r1, r2
+    ldr     r3, [sp, #K_LIGHTS]
     scene_save
     car_slot r0, r2
     ldr     r2, [sp, #K_VIEW]

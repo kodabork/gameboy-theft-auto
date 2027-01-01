@@ -1775,7 +1775,7 @@ extern void car_unpack_to(CarStream *cs, const u8 *stop);      /* wallcol.s */
 EWRAM_BSS u8 car_arena[CAR_ARENA] __attribute__((aligned(4)));
 /* s, full: a packed view without paint is only unpacked as far as its last column on the screen (v3.7); the rest
    follows if it ever shows. need: how far that was when it was last drawn, in pixels. */
-EWRAM_BSS static struct { u32 key; u16 at, end; u32 used; CarStream s; u8 *full; int need; } car_slot[CAR_SLOTS];
+EWRAM_BSS static struct { u32 key; u16 at, end; u32 used; CarStream s; u8 *full; int need, brake; } car_slot[CAR_SLOTS];
 EWRAM_BSS static u16 car_head;
 EWRAM_BSS static u32 car_tick;                      /* frames, for car_slot.used */
 /* One view at a time is unpacked ahead, a piece a frame and in spare time (car_view, car_unpack) */
@@ -1822,7 +1822,32 @@ CAR_ROM static int car_alloc(u32 key, unsigned need)
     }
     car_slot[slot].key = key; car_slot[slot].at = at; car_slot[slot].end = car_head = at + need; car_slot[slot].used = car_tick;
     car_slot[slot].s.dst = car_slot[slot].full = 0;
+    car_slot[slot].brake = 0;
     return slot;
+}
+/* Lamps (v3.16): a lit lamp is the lamp of the picture itself in brighter colours, so it has the shape and the place it
+   has on that car. tools/borough.py lists the lamps of each view, and draws tail lamps in three shades of their own.
+   CAR_LIT (after dark: head and tail lamps) is part of a slot's key, as paint is; the brake lights are switched on and
+   off in the unpacked view. */
+#define CAR_LIT 64
+#define CAR_LOOK(mods) (((mods) & 63) | ((mods) >> 5 & CAR_LIT))      /* Sprite.mods -> paint, wheels, lit */
+_Static_assert(SPR_LIT >> 5 == CAR_LIT, "CAR_LOOK");
+extern const u8 lamp_off[3], lamp_run[3], lamp_brake[3];       /* game.c (a table here would take IWRAM) */
+CAR_ROM static void car_lamps_set(const u32 *cols0, u8 *pixels, int id, const u8 *from, const u8 *to, int head)
+{
+    const u8 *tab = mod_data + *(const u32 *)(mod_data + CAR_NSETS * (CAR_SET_FRAMES * 4 + 120) + 11 * 256);
+    const u8 *p = tab + ((const u32 *)tab)[id / CAR_SET_FRAMES] + ((const u16 *)(tab + CAR_NSETS * 4))[id];
+    for (int kind; (kind = p[0]); ) {
+        const int top = p[2];
+        const u32 *cols = cols0 + p[1];
+        int n = p[3];
+        for (p += 4; n; n--, p++, cols++) {
+            int m = *p & 15;
+            u8 *d = pixels + (int)(*cols & 0xffff) + top + (*p >> 4) - (int)(*cols >> 16 & 255);
+            if (kind == 1) do { const int c = *d; *d++ = c == from[0] ? to[0] : c == from[1] ? to[1] : c == from[2] ? to[2] : c; } while (--m);
+            else if (head) do *d++ = 254; while (--m);
+        }
+    }
 }
 /* garage paint and wheels (mods != 0): src to pixels, may be the same place */
 CAR_ROM static void car_tune(u8 *pixels, const u8 *src, int id, unsigned mods)
@@ -1934,11 +1959,14 @@ CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix, int last)
     const u8 *src = spr_pack + (offset & 0x7fffffff);
     const int cols = (offset >> 31) ? 4 * spr_frames[id].w : 0;
     *pix = src;
-    mods &= 63;
+    const int brake = mods >> 12 & 1;
+    _Static_assert(SPR_BRAKE == 1 << 12, "car_pixels");
+    mods = CAR_LOOK(mods);
 #ifdef HOST
     if (!mod_data[1]) mods = 0;
 #endif
     if (id >= CAR_NSETS * CAR_SET_FRAMES) mods = 0;               /* people and wrecks (v2.40): packed, never tuned */
+    if (!(offset >> 31)) mods &= 63;                              /* from far away the lamps are dots (car_lights) */
     if (!mods && !(offset >> 31)) return cent;
     unsigned key = ((id+1) << 8) | mods;
     if (id >= SPR_FINE_PEOPLE || (id >= PED_GREY && id < PED_WOMAN_B + PED_BLOCK)) fine_shown(id);
@@ -1963,12 +1991,20 @@ CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix, int last)
                 src = pixels;
             }
         }
-        if (mods) car_tune(pixels, src, id, mods);
+        if (mods & 63) car_tune(pixels, src, id, mods);
+        if (mods & CAR_LIT) car_lamps_set((u32 *)at, pixels, id, lamp_off, lamp_run, 1);
     }
     const u8 *at = car_arena + car_slot[slot].at;
     *pix = at + cols;
     if (!cols) return cent;
     cent = (const u32 *)at;
+    if (car_slot[slot].brake != brake && id < CAR_NSETS * CAR_SET_FRAMES) {
+        CarStream *cs = &car_slot[slot].s;                         /* the rest of the packed view is worked out from its first part: all of it, then the lamps */
+        if (car_slot[slot].full && cs->dst < car_slot[slot].full) { one_off += car_slot[slot].full - cs->dst; car_unpack_to(cs, car_slot[slot].full); }
+        const u8 *on = mods & CAR_LIT ? lamp_run : lamp_off;
+        car_lamps_set(cent, (u8 *)at + cols, id, brake ? on : lamp_brake, brake ? lamp_brake : on, 0);
+        car_slot[slot].brake = brake;
+    }
     if (car_slot[slot].full) {
         int n = car_slot[slot].full - *pix;
         if (++last < (cols >> 2) - 1) {                            /* (one to spare) */
@@ -2040,6 +2076,7 @@ CAR_ROM int fine_ahead(void)
 CAR_ROM static int car_ready(int id, unsigned mods)
 {
     u32 offset = *(const u32 *)(spr_pack + ((const u32 *)spr_pack)[id]);
+    if (!(offset >> 31)) mods &= 63;
     return (!mods && !(offset >> 31)) || car_find(((id+1) << 8) | mods) >= 0;
 }
 /* a car frame's heading in 64ths of a turn (game.c car_frame) */
@@ -2065,7 +2102,7 @@ EWRAM_BSS u16 car_shown[64];                         /* scene.s asks car_view on
 CAR_ROM int car_view(int i, int frame, unsigned mods)
 {
     const int id = frame & 0x3fff, old = car_shown[i], oid = old & 0x3fff;
-    mods &= 63;
+    mods = CAR_LOOK(mods);
     if (old != frame && id < CAR_NSETS * CAR_SET_FRAMES && !car_ready(id, mods) && oid / CAR_SET_FRAMES == id / CAR_SET_FRAMES) {
         int d = (car_heading64(old) - car_heading64(frame)) & 63;
         if (CAR_LAG >= 0 && (d <= CAR_LAG || d >= 64 - CAR_LAG) && car_ready(oid, mods)) {
@@ -2102,7 +2139,8 @@ CAR_ROM int car_unpack(int n)
            packed data: v3.7 lost it here, and unpacking the rest wrote rubbish past the view's end. */
         if (car_job.mods) { car_job.s.src = car_job.pixels; return 1; }
     }
-    if (car_job.mods) car_tune(car_job.pixels, car_job.s.src, car_job.id, car_job.mods);
+    if (car_job.mods & 63) car_tune(car_job.pixels, car_job.s.src, car_job.id, car_job.mods);
+    if (car_job.mods & CAR_LIT) car_lamps_set((u32 *)(car_arena + car_slot[car_job.slot].at), car_job.pixels, car_job.id, lamp_off, lamp_run, 1);
     car_job_done();
     return 1;
 }
@@ -2385,7 +2423,7 @@ static __attribute__((noinline,section(".romcode"),THUMB_FN)) void init_lights(v
 FAST_CODE(0) __attribute__((THUMB_FN)) void lamp_dot(int sx8, int sb8, int z, int tail)   /* a few dots a frame: ROM (IWRAM room for the street details) */
 {
     int izs = recip_z[z];
-    static const u8 sz[6] = { M(0.28), M(0.20), M(0.40), M(0.30), M(0.45), M(0.45) }, dmax[6] = { 5, 3, 6, 4, 6, 6 }, dmin[6] = { 1, 1, 1, 2, 2, 2 };
+    static const u8 sz[6] = { M(0.25), M(0.20), M(0.40), M(0.25), M(0.45), M(0.45) }, dmax[6] = { 2, 2, 6, 2, 6, 6 }, dmin[6] = { 1, 1, 1, 2, 2, 2 };   /* cars' lamps (0, 1, 3): only from far away since v3.16 */
     /* 4, 5: a police light bar's red and blue lamps: the street lamp's shape (rim 253, white core) with the rim recoloured */
     int beacon = tail < 4 ? 0 : tail == 4 ? 252 : BEACON_BLUE;
     int d = (sz[tail] * izs) >> 16;
@@ -2542,6 +2580,7 @@ extern void chase_copy(u16 *dst, const u8 *runs);
 #define CHASE_H 36     /* these three: tools/chase_views.py */
 #define CHASE_Z0 118
 #define CHASE_NZ 23
+EWRAM_BSS static int chase_at;                      /* which pose that was */
 static FAST_CODE(2) __attribute__((THUMB_FN)) const u8 *chase_pose(int frame, int z, int height)
 {
     const u32 *index = (const u32 *)chase_data;
@@ -2554,7 +2593,8 @@ static FAST_CODE(2) __attribute__((THUMB_FN)) const u8 *chase_pose(int frame, in
         if (!angle) return 0;
         angle += 2;
     }
-    p = chase_data + index[angle * CHASE_NZ + (z - CHASE_Z0)];
+    chase_at = angle * CHASE_NZ + (z - CHASE_Z0);
+    p = chase_data + index[chase_at];
     int iz = recip_z[z];
 #ifdef HILLS
     if (p[2] > spr_ylim) return 0;
@@ -2584,6 +2624,17 @@ SPR_ROM int spr_focus(const Sprite *s, int sx8, int sb8, int z, int height)
     const u8 *pose = chase_pose(s->frame, z, height);
     if (!pose) return 0;
     chase_copy(FB, pose);
+    if (s->mods & (SPR_LIT | SPR_BRAKE)) {             /* its lamps: place, and the shades of two pixels (tools/chase_views.py) */
+        const u8 *on = s->mods & SPR_BRAKE ? lamp_brake : lamp_run;
+        const u8 *p = chase_data + *(const u32 *)(chase_data + (chase_at + 5 * CHASE_NZ) * 4);
+        for (int k; (k = p[0] | p[1] << 8); p += 4) {
+            u16 *d = (u16 *)((u8 *)FB + k);
+            unsigned pair = *d;
+            if (p[2]) pair = (pair & 0xff00) | on[p[2] - 1];
+            if (p[3]) pair = (pair & 255) | on[p[3] - 1] << 8;
+            *d = (u16)pair;
+        }
+    }
     if (s->mods & 192) draw_body(FB, s->frame, s->mods, (sx8+64)>>7, (sb8+128)>>8, z);
     return 1;
 #endif

@@ -155,7 +155,7 @@ static inline int fighting(void) { return lock_i >= 0 && pl.aim_t > 0; }
 enum { VIEW_CLOSE, VIEW_MEDIUM, VIEW_FAR, VIEW_COUNT };
 static int drive_view = VIEW_CLOSE, foot_view = VIEW_MEDIUM;
 static int cam_ang, cam_dist = M(7);
-static int foot_travel;  /* uninterrupted forward travel in Q8 world units */
+static int foot_travel, foot_about = -1;  /* how far since you set off (Q8 units, at most 1 m); the heading you are turning back to, or -1 */
 static int impact;
 static u16 keys_prev;
 static int prev_step;
@@ -841,56 +841,71 @@ static void radio_step(int d)
 /* ------------------------------------------------------------ handling */
 /* Every model drives differently. top: top speed m/s; acc: 1/10 m/s^2; brk: m/s^2; glo/ghi: tyre grip
    below and above 70% of top speed (10/7 was the old all-car value; lower slides more); r0: turning circle at walking pace,
-   1/10 m; rk: how much it widens with speed (16 = 0.5 m per m/s); mass: 16 = an average car (crashes);
-   note: engine pitch, 16 = normal. Indexed by sprite set (car_set_of). */
-typedef struct { u8 top, acc, brk, glo, ghi, r0, rk, mass, note; } Handling;
+   1/10 m; rk: how much it widens with speed (16 = 0.5 m per m/s); mass: 16 = an average car (crashes).
+   Indexed by sprite set (car_set_of). */
+typedef struct { u8 top, acc, brk, glo, ghi, r0, rk, mass; } Handling;
 static const Handling handling[CAR_NSETS] = {     /* the owner's fleet (tools/fleet.py SLOTS) */
-    /*  0 retro liftback (starter) */ { 52,  90, 28, 11, 8, 42, 15, 15, 19 },
-    /*  1 modern muscle coupe  */ { 60, 115, 28,  9, 6, 48, 16, 19, 14 },
-    /*  2 vintage longnose     */ { 59, 112, 22,  8, 5, 52, 18, 21, 12 },
-    /*  3 classic fastback     */ { 59, 112, 22,  8, 5, 52, 18, 21, 12 },
-    /*  4 performance hatch    */ { 56, 105, 30, 11, 8, 42, 14, 15, 20 },
-    /*  5 vintage city car     */ { 38,  50, 22,  9, 7, 38, 13, 11, 22 },
-    /*  6 aero hypercar        */ { 69, 150, 36, 12, 9, 46, 15, 17, 19 },
-    /*  7 endurance coupe      */ { 68, 146, 36, 13,10, 46, 15, 17, 19 },
-    /*  8 family sedan         */ { 50,  83, 28, 10, 7, 48, 16, 17, 16 },
-    /*  9 commuter wagon       */ { 50,  82, 28, 10, 7, 50, 17, 18, 16 },
-    /* 10 city taxi            */ { 48,  77, 26,  9, 6, 50, 17, 19, 15 },
-    /* 11 short off-roader     */ { 44,  70, 24,  8, 5, 48, 17, 21, 13 },
-    /* 12 expedition utility   */ { 40,  60, 22,  7, 5, 56, 19, 25, 12 },
-    /* 13 patrol sedan         */ { 59,  99, 30, 10, 7, 48, 16, 21, 14 },
-    /* 14 classic mid-engine   */ { 62, 120, 32, 12, 9, 44, 15, 16, 18 },
-    /* 15 mid-engine compact   */ { 58, 108, 30, 12, 9, 42, 14, 14, 18 },
-    /* 16 crew pickup          */ { 46,  76, 22,  7, 5, 60, 20, 29, 12 },
-    /* 17 classic pony coupe   */ { 58, 108, 22,  8, 5, 50, 17, 20, 12 },
-    /* 18 compact minivan      */ { 38,  52, 22,  8, 6, 44, 15, 14, 18 },
-    /* 19 two-tone hypercar    */ { 70, 148, 36, 12, 9, 48, 16, 22, 18 },
-    /* 20 widebody sports      */ { 64, 132, 32, 12, 9, 46, 15, 19, 17 },
-    /* 21 classic full-size    */ { 50,  80, 22,  8, 5, 56, 19, 22, 12 },
-    /* 22 compact delivery van */ { 42,  62, 22,  8, 6, 52, 17, 20, 15 },
-    /* 23 tactical van         */ { 38,  54, 18,  6, 4, 70, 24, 50, 10 },
-    /* 24 classic muscle coupe */ { 59, 112, 22,  8, 5, 52, 18, 21, 12 },
-    /* 25 high-roof ambulance  */ { 44,  62, 22,  7, 5, 62, 21, 32, 12 },
-    /* 26 classic sport hardtop*/ { 58, 110, 22,  8, 5, 52, 18, 21, 12 },
-    /* 27 vintage touring      */ { 59, 110, 24,  9, 6, 50, 17, 19, 12 },
-    /* 28 mid-engine sports    */ { 67, 138, 34, 12, 9, 46, 15, 18, 17 },
-    /* 29 classic wedge        */ { 64, 120, 30, 11, 8, 48, 16, 18, 16 },
-    /* 30 classic panel van    */ { 36,  46, 18,  7, 5, 50, 17, 16, 20 },
-    /* 31 track supercar       */ { 69, 150, 36, 13,10, 48, 16, 19, 16 },
-    /* 32 widebody roadster    */ { 54, 100, 30, 12, 9, 40, 14, 13, 19 },
-    /* 33 hybrid hatch         */ { 48,  80, 28, 10, 7, 42, 14, 15, 24 },
-    /* 34 rear-engine sports   */ { 62, 120, 32, 11, 8, 44, 15, 16, 18 },
-    /* 35 box ambulance        */ { 42,  58, 20,  7, 5, 64, 22, 36, 11 },
-    /* 36 touring supercar     */ { 67, 140, 34, 12, 9, 46, 15, 18, 17 },
-    /* 37 retro patrol coupe   */ { 58, 100, 30, 10, 7, 46, 15, 17, 16 },
-    /* 38 highway patrol sedan */ { 60, 104, 30, 10, 7, 48, 16, 20, 14 },
+    /*  0 retro liftback (starter) */ { 52,  90, 28, 11, 8, 42, 15, 15 },
+    /*  1 modern muscle coupe  */ { 60, 115, 28,  9, 6, 48, 16, 19 },
+    /*  2 vintage longnose     */ { 59, 112, 22,  8, 5, 52, 18, 21 },
+    /*  3 classic fastback     */ { 59, 112, 22,  8, 5, 52, 18, 21 },
+    /*  4 performance hatch    */ { 56, 105, 30, 11, 8, 42, 14, 15 },
+    /*  5 vintage city car     */ { 38,  50, 22,  9, 7, 38, 13, 11 },
+    /*  6 aero hypercar        */ { 69, 150, 36, 12, 9, 46, 15, 17 },
+    /*  7 endurance coupe      */ { 68, 146, 36, 13,10, 46, 15, 17 },
+    /*  8 family sedan         */ { 50,  83, 28, 10, 7, 48, 16, 17 },
+    /*  9 commuter wagon       */ { 50,  82, 28, 10, 7, 50, 17, 18 },
+    /* 10 city taxi            */ { 48,  77, 26,  9, 6, 50, 17, 19 },
+    /* 11 short off-roader     */ { 44,  70, 24,  8, 5, 48, 17, 21 },
+    /* 12 expedition utility   */ { 40,  60, 22,  7, 5, 56, 19, 25 },
+    /* 13 patrol sedan         */ { 59,  99, 30, 10, 7, 48, 16, 21 },
+    /* 14 classic mid-engine   */ { 62, 120, 32, 12, 9, 44, 15, 16 },
+    /* 15 mid-engine compact   */ { 58, 108, 30, 12, 9, 42, 14, 14 },
+    /* 16 crew pickup          */ { 46,  76, 22,  7, 5, 60, 20, 29 },
+    /* 17 classic pony coupe   */ { 58, 108, 22,  8, 5, 50, 17, 20 },
+    /* 18 compact minivan      */ { 38,  52, 22,  8, 6, 44, 15, 14 },
+    /* 19 two-tone hypercar    */ { 70, 148, 36, 12, 9, 48, 16, 22 },
+    /* 20 widebody sports      */ { 64, 132, 32, 12, 9, 46, 15, 19 },
+    /* 21 classic full-size    */ { 50,  80, 22,  8, 5, 56, 19, 22 },
+    /* 22 compact delivery van */ { 42,  62, 22,  8, 6, 52, 17, 20 },
+    /* 23 tactical van         */ { 38,  54, 18,  6, 4, 70, 24, 50 },
+    /* 24 classic muscle coupe */ { 59, 112, 22,  8, 5, 52, 18, 21 },
+    /* 25 high-roof ambulance  */ { 44,  62, 22,  7, 5, 62, 21, 32 },
+    /* 26 classic sport hardtop*/ { 58, 110, 22,  8, 5, 52, 18, 21 },
+    /* 27 vintage touring      */ { 59, 110, 24,  9, 6, 50, 17, 19 },
+    /* 28 mid-engine sports    */ { 67, 138, 34, 12, 9, 46, 15, 18 },
+    /* 29 classic wedge        */ { 64, 120, 30, 11, 8, 48, 16, 18 },
+    /* 30 classic panel van    */ { 36,  46, 18,  7, 5, 50, 17, 16 },
+    /* 31 track supercar       */ { 69, 150, 36, 13,10, 48, 16, 19 },
+    /* 32 widebody roadster    */ { 54, 100, 30, 12, 9, 40, 14, 13 },
+    /* 33 hybrid hatch         */ { 48,  80, 28, 10, 7, 42, 14, 15 },
+    /* 34 rear-engine sports   */ { 62, 120, 32, 11, 8, 44, 15, 16 },
+    /* 35 box ambulance        */ { 42,  58, 20,  7, 5, 64, 22, 36 },
+    /* 36 touring supercar     */ { 67, 140, 34, 12, 9, 46, 15, 18 },
+    /* 37 retro patrol coupe   */ { 58, 100, 30, 10, 7, 46, 15, 17 },
+    /* 38 highway patrol sedan */ { 60, 104, 30, 10, 7, 48, 16, 20 },
 #define VEHICLE(id, name, ...) [id / CAR_SET_FRAMES] = { __VA_ARGS__ },
 #include "borough.inc"
 #undef VEHICLE
 };
 static int car_set_of(int model);
-/* whose engine was recorded for it (sound.h ENG_*): 0 small four, 1 V8, 2 sports car, 3 diesel */
-static const u8 engine_kind[CAR_NSETS] = { 0,1,1,1,0,0,2,2,0,0,1,0,3,1,2,0,1,1,0,2,2,1,3,3,1,3,1,2,2,2,0,2,0,0,2,3,2,0,1,2,0,2,1,0,1,2,0,2,0,0,1,0,0,3,2,0,0,0,0,2,0,0,1,3,0,1,1,0,0 };
+#include "gearbox.h"
+/* whose recorded engine it has (sound.h ENG_*), at which pitch (32 = as recorded), and how many gears; in the order of handling[] */
+static const Motor motors[CAR_NSETS] = {
+    { ENG_SPORT4, 33, 5 }, { ENG_V8, 32, 6 }, { ENG_BIG8, 32, 4 }, { ENG_BIG8, 33, 4 }, { ENG_SPORT4, 34, 6 }, { ENG_FLAT4, 32, 4 },
+    { ENG_V10, 32, 6 }, { ENG_V10, 33, 6 }, { ENG_FOUR, 32, 5 }, { ENG_FOUR, 31, 5 }, { ENG_V8, 30, 4 }, { ENG_SIX, 29, 5 },
+    { ENG_DIESEL, 32, 5 }, { ENG_V8, 31, 5 }, { ENG_V10, 30, 5 }, { ENG_SPORT4, 32, 5 }, { ENG_V8, 30, 6 }, { ENG_BIG8, 34, 4 },
+    { ENG_FOUR, 30, 5 }, { ENG_V10, 29, 6 }, { ENG_SIX, 33, 6 }, { ENG_BIG8, 30, 4 }, { ENG_DIESEL, 34, 5 }, { ENG_DIESEL, 30, 5 },
+    { ENG_BIG8, 31, 4 }, { ENG_DIESEL, 32, 5 }, { ENG_BIG8, 32, 4 }, { ENG_SIX, 30, 5 }, { ENG_V10, 31, 6 }, { ENG_V10, 30, 5 },
+    { ENG_FLAT4, 30, 4 }, { ENG_V10, 33, 6 }, { ENG_SPORT4, 32, 5 }, { ENG_FOUR, 33, 4 }, { ENG_SIX, 34, 5 }, { ENG_DIESEL, 29, 5 },
+    { ENG_V10, 30, 6 }, { ENG_V8, 33, 5 }, { ENG_V8, 31, 6 }, { ENG_TURBO6, 32, 6 }, { ENG_SPORT4, 31, 5 }, { ENG_SIX, 33, 6 },
+    { ENG_V8, 30, 6 }, { ENG_SPORT4, 30, 5 }, { ENG_V8, 31, 6 }, { ENG_SIX, 30, 4 }, { ENG_SIX, 31, 5 }, { ENG_SIX, 32, 5 },
+    { ENG_FOUR, 34, 6 }, { ENG_SPORT4, 29, 6 }, { ENG_BIG8, 30, 4 }, { ENG_FLAT4, 34, 4 }, { ENG_SPORT4, 32, 6 }, { ENG_FOUR, 31, 6 },
+    { ENG_V10, 32, 6 }, { ENG_SPORT4, 33, 5 }, { ENG_SPORT4, 34, 5 }, { ENG_TURBO6, 30, 5 }, { ENG_SPORT4, 30, 5 }, { ENG_SIX, 31, 4 },
+    { ENG_SPORT4, 31, 5 }, { ENG_FOUR, 34, 5 }, { ENG_V8, 33, 6 }, { ENG_DIESEL, 33, 5 }, { ENG_FOUR, 32, 6 }, { ENG_BIG8, 32, 4 },
+    { ENG_V8, 31, 5 }, { ENG_FOUR, 35, 5 }, { ENG_FLAT4, 33, 4 } };
+static const Motor *motor_of(int model);
+static Gearbox gears;
 /* police cars: two patrol sedans and, now and then, the retro patrol coupe (in the CAR_LIMO slot) */
 static u16 cop_model(void)
 {
@@ -902,6 +917,7 @@ static const Handling *handling_of(int model)
     int k = car_set_of(model);
     return &handling[k < 0 ? 8 : k];
 }
+static const Motor *motor_of(int model) { const int k = car_set_of(model); return &motors[k < 0 ? 8 : k]; }
 /* ------------------------------------------------------------ player car */
 static __attribute__((noinline)) void drive(Car *c, u16 keys, int dt)
 {
@@ -2405,6 +2421,7 @@ static void (player_hurt)(int dmg)
     }
 }
 
+static int toward(int v, int want, int step) { return v < want ? (v + step > want ? want : v + step) : (v - step < want ? want : v - step); }
 /* Turning on the spot leaves the view fixed. Give the first few steps
    room, then ease into a bounded orbit even on a full about-face. */
 static void follow_on_foot(int step, int dt)
@@ -2418,53 +2435,62 @@ static void follow_on_foot(int step, int dt)
         foot_travel = 0;
         return;
     }
-    if (step <= 0) { foot_travel = 0; return; }
-    const int delay = Q8(M(0.75)), ramp = Q8(M(1));
-    foot_travel += step;
-    if (foot_travel <= delay) return;
-    if (foot_travel > delay + ramp) foot_travel = delay + ramp;
-    int diff = angdiff(pl.head >> 8, cam_ang >> 8);
-    int speed = diff * 4;
-    if (speed > 1600) speed = 1600;
-    if (speed < -1600) speed = -1600;
-    speed = speed * (foot_travel - delay) / ramp;
-    int delta = speed * dt / (TICKS / 256);
+    static int swing;
+    if (step <= 0) { foot_travel = 0; swing = 0; return; }
+    /* v3.16: it comes round behind you while you run: gently in a wide turn, quicker the more you run across the picture, and right
+       round when you turn back. The first steps leave it alone, so a tap only turns you. */
+    foot_travel += step; if (foot_travel > Q8(M(1))) foot_travel = Q8(M(1));
+    const int diff = angdiff(pl.head >> 8, cam_ang >> 8), far = iabs(diff);
+    int want = foot_about >= 0 ? clampi(far * 6, 300, 4300) : far < 512 ? far * 3 / 2 : 768 + (clampi(far, 512, 1100) - 512) * 5 / 4;      /* 4096 = once round, a second */
+    if (foot_about < 0) want = want * (foot_travel >> 4) / (Q8(M(1)) >> 4);
+    swing = toward(swing, diff < 0 ? -want : want, 11000 * dt / TICKS + 1);
+    int delta = swing * dt / (TICKS / 256);
+    if (iabs(delta) > Q8(far)) delta = Q8(diff);
     cam_ang = (cam_ang + delta) & (Q8(4096) - 1);
 }
 
-/* v3.2: legs have weight. Speed builds up and dies away over a few steps, turning starts gently (a tap is a small
-   correction) and is quick when held, DOWN + B spins you round, and a car that hits you throws you aside */
-EWRAM_BSS static int foot_v, foot_w, spin_left, knock_x, knock_y;
-static void foot_stop(void) { foot_v = foot_w = spin_left = knock_x = knock_y = 0; }
-static int toward(int v, int want, int step) { return v < want ? (v + step > want ? want : v + step) : (v - step < want ? want : v - step); }
+/* v3.2: legs have weight, and a car that hits you throws you aside. v3.16: you run where the d-pad points, seen from the camera (it used
+   to be LEFT and RIGHT to turn on the spot and UP to go): left is left, DOWN turns you round and holding it runs on that way. */
+EWRAM_BSS static int foot_v, knock_x, knock_y;
+static void foot_stop(void) { foot_v = knock_x = knock_y = 0; foot_about = -1; }
+static int foot_dir(u16 keys)                            /* the heading the d-pad asks for, or -1 */
+{
+    static u8 round;
+    const int lr = (keys & KEY_LEFT) ? 1 : (keys & KEY_RIGHT) ? -1 : 0, cam = cam_ang >> 8;
+    if (!(keys & KEY_DOWN)) { foot_about = -1; round = 0; }
+    else {
+        if (foot_about < 0 && !round) foot_about = (cam + 2048) & 4095;
+        if (foot_about >= 0 && iabs(angdiff(foot_about, cam)) < 60) { foot_about = -1; round = 1; }      /* the camera is behind you again: straight on from here */
+        return foot_about >= 0 ? foot_about : (cam + lr * 512) & 4095;
+    }
+    if (keys & KEY_UP) return (cam + lr * 512) & 4095;
+    return lr ? (cam + lr * 1024) & 4095 : -1;
+}
 static void walk(u16 keys, int dt)
 {
-    static u16 was;
-    int turn = (keys & KEY_LEFT) ? 1 : (keys & KEY_RIGHT) ? -1 : 0;
-    int side = 0, fight = fighting() && !(keys & KEY_B);
-    if (fight) {                                         /* circle the person you are fighting (B: break away) */
+    int side = 0, sp = 0;
+    if (fighting() && !(keys & KEY_B)) {                 /* circle the person you are fighting (B: break away) */
         const Ped *q = &peds[lock_i];
-        pl.head = Q8(iatan2((q->y >> 8) - ply(), (q->x >> 8) - plx()));
-        side = turn * Q8(M(2.6)); turn = 0; foot_w = spin_left = 0;
+        pl.head = Q8(iatan2((q->y >> 8) - ply(), (q->x >> 8) - plx())); foot_about = -1;
+        side = ((keys & KEY_LEFT) ? 1 : (keys & KEY_RIGHT) ? -1 : 0) * Q8(M(3.2));
+        sp = (keys & KEY_UP) ? Q8(M(3.2)) : (keys & KEY_DOWN) ? -Q8(M(2.2)) : 0;
+    } else {
+        const int to = foot_dir(keys);
+        if (to >= 0) {
+            const int d = angdiff(to, pl.head >> 8), most = iabs(d) * 256, least = 4000 * dt / TICKS * 256;
+            int da = most / 64 * clampi(dt * 15 * 64 / TICKS, 1, 64);      /* quick, and easing out */
+            if (da < least) da = least;
+            if (da > most) da = most;
+            pl.head = (pl.head + (d < 0 ? -da : da)) & (Q8(4096) - 1);
+            sp = (keys & KEY_B) ? Q8(M(6)) : Q8(M(3.8));
+            if (iabs(d) > 700) sp /= 4;                  /* turning on your heel comes first */
+        }
     }
-    if ((keys & (KEY_DOWN | KEY_B)) == (KEY_DOWN | KEY_B) && (was & (KEY_DOWN | KEY_B)) != (KEY_DOWN | KEY_B) && !spin_left) spin_left = 2048;
-    was = keys;
-    {
-        int want = turn * (keys & KEY_UP ? (keys & KEY_B ? 1250 : 1100) : 1400);
-        foot_w = toward(foot_w, want, (want ? 7500 : 15000) * dt / TICKS + 1);
-        int da = foot_w * dt / (TICKS / 256);                                                  /* Q8 */
-        if (spin_left) { int s = 8200 * dt / TICKS + 1; if (s > spin_left) s = spin_left; spin_left -= s; da += Q8(s); }
-        pl.head = (pl.head + da) & (Q8(4096) - 1);
-    }
-    int sp = 0;
-    if (keys & KEY_UP) sp = (keys & KEY_B) ? Q8(M(5.5)) : Q8(M(1.9));
-    else if ((keys & (KEY_DOWN | KEY_B)) == KEY_DOWN) sp = -Q8(M(1.2));
-    if (spin_left) sp = 0;
-    foot_v = toward(foot_v, sp, Q8(M(1)) / 64 * (iabs(sp) > iabs(foot_v) ? 16 : 24) * (dt >> 2) / (TICKS / 256) + 1);
+    foot_v = toward(foot_v, sp, Q8(M(1)) / 64 * (iabs(sp) > iabs(foot_v) ? 24 : 34) * (dt >> 2) / (TICKS / 256) + 1);
     sp = foot_v;
-    if (side) sp = sp > 0 ? Q8(M(1.8)) : sp;
+    if (side) sp = sp > 0 ? Q8(M(2)) : sp;
     pl.moving = sp != 0 || side != 0;
-    pl.running = sp > Q8(M(3));
+    pl.running = sp > Q8(M(2.8));
     int dist = (sp / 64) * dt / (TICKS / 64);
     int a = pl.head >> 8;
     pl.x += (dist * icos(a)) >> 14;
@@ -2515,7 +2541,7 @@ static void walk(u16 keys, int dt)
     }
     if (over) { if (climb < TICKS / 4) climb = TICKS / 4; if ((foot_lift += dt >> 8) > M(1.1)) foot_lift = M(1.1); }      /* stay up until you are across */
     else if ((foot_lift -= dt >> 8) < 0) foot_lift = 0;
-    if (dist_approx(plx() - hx, ply() - hy) > M(1) || !(keys & (KEY_UP | KEY_DOWN))) { hx = plx(); hy = ply(); held = 0; }
+    if (dist_approx(plx() - hx, ply() - hy) > M(1) || !(keys & (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT))) { hx = plx(); hy = ply(); held = 0; }
     else if (touch && !over && (held += dt) > TICKS * 7 / 10) { held = 0; climb = TICKS; }
 }
 
@@ -5266,7 +5292,7 @@ static void controls_show(void)
     static const char *const l[] = {
         "IN A CAR", "  A  GAS         B  BRAKE, BACK", "  A + R          HANDBRAKE", "  L              NITRO", "  R              GET OUT",
         "  UP, DOWN       RADIO", "  SELECT         HORN",
-        "ON FOOT", "  UP, DOWN       WALK", "  B + UP         RUN", "  A              PUNCH, FIRE", "  L              NEXT WEAPON", "  R              GET IN A CAR",
+        "ON FOOT", "  D-PAD          WALK, TURN", "  B + D-PAD      RUN", "  A              PUNCH, FIRE", "  L              NEXT WEAPON", "  R              GET IN A CAR",
         "START            MENU, MAP, SAVE" };
     int n = 0;
     for (; n < (int)(sizeof l / sizeof l[0]); n++) g_hud.stats_line[n] = l[n];
@@ -6190,7 +6216,7 @@ void game_update(u16 keys, int dt)
         if (pl.dead_t <= 0) {
             int x = pl.x, y = pl.y;
             walk(keys, dt);
-            if (keys & KEY_UP) foot_step = dist_approx(pl.x - x, pl.y - y);
+            if (keys & (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT)) foot_step = dist_approx(pl.x - x, pl.y - y);
             player_fire(keys, pressed, dt);
         }
         else pl.moving = 0;
@@ -6263,20 +6289,11 @@ void game_update(u16 keys, int dt)
         int v = c->speed / 4096;
         int av = iabs(v);
         g_hud.speed_mph = av * 9 / 4; g_hud.in_car = 1;
-        static const int gear_lo[4] = { 0, 9, 17, 25 };
-        const Handling *hd = handling_of(c->model);
-        int gv = av * 62 / hd->top;                       /* gears spread over this car's top speed */
-        /* Tuning and nitro can push gv past 99. Fourth gear has no upper limit. */
-        int g = 0; while (g < 3 && gv >= gear_lo[g + 1]) g++;
-        int span = g == 3 ? 12 : gear_lo[g + 1] - gear_lo[g];
-        int rpm = 900 + (gv - gear_lo[g]) * 4800 / span;
-        if (rpm > 6500) rpm = 6500;
-        if ((keys & KEY_A) && av < 2) rpm = 2600;
-        {   /* the note glides to its new pitch (v3.13: gear changes used to jump), quicker up than down */
-            int to = rpm * hd->note >> 4, d = to - g_snd.engine_rpm;
-            g_snd.engine_rpm += d * clampi(dt * (d > 0 ? 8 : 6) / (TICKS / 32), 1, 32) / 32;
+        {
+            static u16 in; const Motor *m = motor_of(c->model);
+            if (in != c->model) { in = c->model; gears.gear = 0; gears.rev = gears.t = gears.wait = 0; }
+            gearbox(&gears, m, iabs(c->speed) >> 8, handling_of(c->model)->top, keys & KEY_A, drifting, dt);
         }
-        g_snd.engine_vol = (keys & KEY_A) ? 40 : 24; g_snd.engine_note = hd->note; { const int k = car_set_of(c->model); g_snd.engine_set = engine_kind[k < 0 ? 8 : k]; }
         g_snd.horn = (keys & KEY_SELECT) ? 1 : 0;
         if (pressed & KEY_UP) radio_step(1);
         if (pressed & KEY_DOWN) radio_step(-1);
@@ -6306,7 +6323,8 @@ void game_update(u16 keys, int dt)
             if (d < best) { best = d; bi = i; }
         }
         if (bi >= 0 && best < M(40)) {
-            g_snd.engine_rpm = 1400 + iabs(cars[bi].speed / 4096) * 120; g_snd.engine_note = 16; { const int k = car_set_of(cars[bi].model); g_snd.engine_set = engine_kind[k < 0 ? 8 : k]; }
+            const Motor *m = motor_of(cars[bi].model); const int lo = engine_idle(m->kind), v = iabs(cars[bi].speed / 4096);      /* a car going by: third gear or so */
+            g_snd.engine_rpm = lo + (engine_top(m->kind) - lo) * (v > 24 ? 24 : v) / 36; g_snd.engine_set = m->kind; g_snd.engine_note = m->tune; g_snd.engine_gas = !(cars[bi].brk & 127);
             g_snd.engine_vol = 24 - best * 24 / M(40);
         } else g_snd.engine_vol = 0;
         int st = pl.phase >> 8;
@@ -6939,51 +6957,46 @@ static __attribute__((noinline)) int cam_can_back(int tx, int ty, int c, int s, 
 }
 #endif
 
+/* A tail lamp's three shades: off, after dark, braking. The first three are only used for that (tools/borough.py). */
+const u8 lamp_off[3] = { 203, 156, 213 }, lamp_run[3] = { 130, 159, 252 }, lamp_brake[3] = { 159, 252, 116 };
+/* The lamps of near cars are lit in the pictures themselves (render.c car_lamps_set, v3.16). From far away a lamp is a
+   dot: here, where the picture has it. Seen through the camera the car's picture was taken with (tools/car_camera.py: the
+   picture is what shows on the upright plane through the car's middle), something dz nearer or farther than that moves
+   towards eye height by dz / its distance. */
+#define EYE M(2.25)
+static const u8 by_far[4] = { 178, 124, 79, 39 };    /* 2^14 / the camera's distance at each level, 1/16 m */
 SHARED __attribute__((noinline)) void car_lights(int i, int dd, int view, int lights)
 {
-    if (IS_WRECK(&cars[i])) return;
+    if (elev_level(dd) < 3) return;
     const int x = cars[i].x >> 8, y = cars[i].y >> 8, rel = ((cars[i].head >> 8) - view) & 4095, brk = cars[i].brk & ~CAR_AWAKE;
-    /* after dark: headlight dots when the car faces the camera, red tail lights when it faces away;
-       brake lights (bigger, any time of day) while the car brakes or waits in traffic */
-    /* the sprite only has 64 (near) or 32 (far) headings: snap the lamps to the heading it shows,
-       or they slide round the body between steps */
-    int sh = elev_level(dd) < 2 ? 6 : 7, relq = (((rel + (1 << (sh - 1))) >> sh) << sh) & 4095;
-    int cr = icos(relq);
-    if (iabs(cr) > 4096 && (lights || cr > 0)) {
-        int hl, hw; dims_of(cars[i].model, &hl, &hw);
-        int a = (view + relq) & 4095, fx = icos(a), fy = isin(a);
-        int back = cr > 0, fwd = back ? -(hl - M(0.2)) : hl - M(0.2);   /* on the lamp, not the bumper tip */
-        int set = car_set_of(cars[i].model);
-        const u8 *lp = car_lamps[set < 0 ? 0 : set];          /* each model's real lamp positions */
-        int lat = back ? lp[3] : lp[2];
-        int cx = x + ((fx * fwd) >> 14), cy = y + ((fy * fwd) >> 14);
-        int lx = (-fy * lat) >> 14, ly = (fx * lat) >> 14;
-        int f = SPR_LIGHT + (back ? (brk ? 3 : 1) : 0), hgt = back ? lp[1] : lp[0];
-        /* the car sprite is drawn at the depth of its centre, so put each dot at that depth too and
-           turn its depth offset into height, as the pre-rendered view (elevation e) does */
-        static const s16 sin_e[4] = { 4516, 3126, 1997, 1143 };
-        int se = sin_e[elev_level(dd)];
-        for (int k = 0; k < 2; k++, lx = -lx, ly = -ly) {
-            /* seen at an angle, the lamp on the far side is behind the car's own nose (or tail):
-               drawn, it floated beside the body */
-            if (iabs(cr) < 12500 && ((lx * cm->c + ly * cm->s) >> 14) > 0) continue;
-            int ox = cx + lx - x, oy = cy + ly - y;
-            int dz = ((ox * cm->c + oy * cm->s) >> 14) + 8;          /* in front of the car sprite (at +2 one dot of a pair could sort behind it) */
-            push_h(cx + lx - ((dz * cm->c) >> 14), cy + ly - ((dz * cm->s) >> 14), f, hgt + ((dz * se) >> 14));
-        }
+    const int relq = ((rel + 64) >> 7 << 7) & 4095;    /* the heading the picture shows (32) */
+    const int cr = icos(relq);
+    if (iabs(cr) <= 4096 || (!lights && cr <= 0)) return;
+    int hl, hw; dims_of(cars[i].model, &hl, &hw);
+    const int a = (view + relq) & 4095, fx = icos(a), fy = isin(a);
+    const int back = cr > 0, set = car_set_of(cars[i].model);
+    const int fwd = back ? -(hl - M(0.2)) : hl - M(0.2);   /* on the lamp, not the bumper tip */
+    const u8 *lp = car_lamps[set < 0 ? 0 : set];          /* each model's real lamp positions */
+    const int lat = back ? lp[3] : lp[2], h = back ? lp[1] : lp[0];
+    const int cx = (fx * fwd) >> 14, cy = (fy * fwd) >> 14;
+    int lx = (-fy * lat) >> 14, ly = (fx * lat) >> 14;
+    for (int k = 0; k < 2; k++, lx = -lx, ly = -ly) {
+        /* seen at an angle, the lamp on the far side is behind the car's own nose or tail */
+        if (iabs(cr) < 12500 && ((lx * cm->c + ly * cm->s) >> 14) > 0) continue;
+        const int dz = ((cx + lx) * cm->c + (cy + ly) * cm->s) >> 14, out = dz + 8;     /* drawn 1/2 m in front of the car's middle */
+        push_h(x + cx + lx - ((out * cm->c) >> 14), y + cy + ly - ((out * cm->s) >> 14), SPR_LIGHT + (back ? (brk ? 3 : 1) : 0),
+               h + ((dz * (EYE - h) * by_far[3]) >> 14));
     }
 }
 SHARED __attribute__((noinline)) void car_beacon(int i, int dd)
 {
     const int x = cars[i].x >> 8, y = cars[i].y >> 8;
     /* v2.27: a light bar: red on the left of the roof, then blue on the right (each at the car's own depth, as the lamps above) */
-    static const s16 sin_b[4] = { 4516, 3126, 1997, 1143 };
     int set = car_set_of(cars[i].model), blue = (frame_no >> 2) & 1, side = blue ? M(0.35) : -M(0.35);
     int ch = icos(cars[i].head >> 8), sh = isin(cars[i].head >> 8);
     int ox = (sh * side - ch * M(0.3)) >> 14, oy = (-ch * side - sh * M(0.3)) >> 14;     /* right of (c, s) is (s, -c); the painted bar is 0.3 m behind the middle */
-    int dz = ((ox * cm->c + oy * cm->s) >> 14) + 8;
-    push_h(x + ox - ((dz * cm->c) >> 14), y + oy - ((dz * cm->s) >> 14), SPR_LIGHT + 4 + blue,
-           car_lamps[set < 0 ? 0 : set][4] - 3 + ((dz * sin_b[elev_level(dd)]) >> 14));
+    const int dz = (ox * cm->c + oy * cm->s) >> 14, out = dz + 8, h = car_lamps[set < 0 ? 0 : set][4] - 3;
+    push_h(x + ox - ((out * cm->c) >> 14), y + oy - ((out * cm->s) >> 14), SPR_LIGHT + 4 + blue, h + ((dz * (EYE - h) * by_far[elev_level(dd)]) >> 14));
 }
 /* someone who is not on their feet: tumbling through the air, lying in their blood, or reeling from a hit */
 SHARED __attribute__((noinline)) void scene_fallen(int i, int dd, int view)
@@ -7027,13 +7040,14 @@ static int scene_cars(int chase, int a, int lights)
         const int mine = i == pl.in_car, subject = chase && mine;
         if (subject) { view = a; dd = cam_dist; }                         /* the camera follows it */
         int cf = car_frame(c->model, elev_level(dd), ((c->head >> 8) - view) & 4095);
-        if (!mine) cf = car_view(i, cf, c->mods);                         /* your own car always turns at once */
+        const int on = c->ai != AI_NONE || mine ? (lights ? SPR_LIT : 0) | (c->brk & ~CAR_AWAKE ? SPR_BRAKE : 0) : 0;
+        if (!mine) cf = car_view(i, cf, (c->mods & 255) | on);                         /* your own car always turns at once */
         if (i == crim_car && (frame_no & 8)) cf |= SPR_OUTLINE;           /* carjacker */
-        next_mods = c->mods & 255;
+        next_mods = (c->mods & 255) | on;
         if (subject) push_subject(cf, 0); else push(x, y, cf);
         next_mods = 0;
         if (dd >= M(90)) continue;
-        if ((lights || (c->brk & ~CAR_AWAKE)) && (c->ai != AI_NONE || mine)) car_lights(i, dd, view, lights);
+        if (on) car_lights(i, dd, view, lights);
         if (c->police && (wanted > 0 || i == crim_police)) car_beacon(i, dd);
     }
     return nsmoking;

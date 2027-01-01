@@ -7,12 +7,12 @@
 #include <string.h>
 #include "../src/sound.c"
 static u8 *load(const char *n) { FILE *f = fopen(n, "rb"); if (!f) { perror(n); exit(1); } fseek(f, 0, 2); long l = ftell(f); rewind(f); u8 *b = malloc(l + 64); fread(b, 1, l, f); fclose(f); return b; }
-const u8 *fx_p, *mus_p;
+const u8 *fx_p, *mus_p, *eng_p;
 static s8 tune[2 * FR] __attribute__((aligned(4))); static long done = 2;
 static void tick(int half, long k) { sfx_tick(); mix(buf + half * FR); if (done - k < 2) { music_tick(tune + (done & 1) * FR); done++; } }
 int main(int n, char **v)
 {
-    fx_p = load("art/sound/effects.bin"); mus_p = load("build/music.bin");
+    fx_p = load("art/sound/effects.bin"); eng_p = load("art/sound/engines.bin"); mus_p = load("build/music.bin");
     for (int i = 0; i < NSTATIONS; i++) mus_at[i] = (u8)((i * 7 + 2) % songs[i].n);
     g_snd.music_vol = 4; g_snd.sfx_vol = 2;
     if (!strcmp(v[1], "check")) {
@@ -33,6 +33,6 @@ int main(int n, char **v)
     for (int i = 0; i < 4; i++) { g_snd.step = 2; RUN(18) } g_snd.step = 1; RUN(20) g_snd.door = 1; RUN(50)
     for (int i = 0; i < NSFX; i++) { g_snd.sfx = 1 << i; RUN(70) }
     g_snd.horn = 1; RUN(40) g_snd.horn = 0; RUN(20) g_snd.siren = 40; RUN(150) g_snd.siren = 0; RUN(20) g_snd.skid = 48; RUN(70) g_snd.skid = 0; RUN(20) g_snd.nitro = 1; RUN(70) g_snd.nitro = 0; RUN(20) g_snd.rain = 3; RUN(100) g_snd.rain = 0; RUN(20)
-    for (int e = 0; e < 4; e++) { g_snd.engine_set = e; g_snd.engine_note = 16; for (int r = 900; r < 6500; r += 15) { g_snd.engine_rpm = r; g_snd.engine_vol = 40; RUN(1) } g_snd.engine_vol = 0; RUN(40) }
+    g_snd.engine_gas = 1; for (int e = 0; e < NENG; e++) { g_snd.engine_set = e; g_snd.engine_note = 32; for (int r = engine_idle(e); r < engine_top(e); r += 15) { g_snd.engine_rpm = r; g_snd.engine_vol = 40; RUN(1) } g_snd.engine_vol = 0; RUN(40) }
     fclose(o); return 0;
 }

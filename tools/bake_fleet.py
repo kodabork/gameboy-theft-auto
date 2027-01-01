@@ -11,6 +11,7 @@ import sys
 from math import sin, cos, pi, radians
 from pathlib import Path
 import numpy as np
+from scipy import ndimage
 import gltf_load
 import car_camera
 import fleet
@@ -480,16 +481,46 @@ TAILS = {4: (.66, .92, .42, .50, "red"), 5: (.76, 1.1, .24, .47, "red"), 9: (.74
          23: (.55, .90, .64, .77, "notred"), 26: (.40, .95, .43, .63, "deep"), 28: (.55, 1.1, .36, .48, "red"), 34: (.62, 1.1, .37, .60, "red"),
          35: (.60, .80, .34, .44, "notyellow"), 51: (.66, .86, .43, .585, "all"), 53: (.30, .90, .57, .76, "onblue"), 64: (.84, 1.1, .42, .555, "all"),
          68: (.58, 1.1, .48, .78, "deep"), 69: (.38, .75, .35, .48, "red")}
-HEADS = {4: (.67, .84, .205, .285, "all"), 5: (.50, .90, .25, .34, "pale"), 6: (.66, 1.0, .32, .39, "all"), 9: (.52, .86, .44, .57, "pale"),
-         11: (.72, .94, .41, .505, "pale"), 17: (.58, .88, .44, .53, "all"), 19: (.45, 1.0, .64, .765, "notred"), 24: (.45, 1.0, .45, .64, "glass"),
-         26: (.38, .80, .38, .50, "amber"), 28: (.60, 1.0, .49, .66, "pale"), 30: (.55, 1.1, .41, .63, "black"), 33: (.56, .98, .505, .585, "all"),
-         34: (.49, 1.0, .365, .46, "all"), 36: (.45, 1.1, .41, .55, "pale"), 49: (.58, 1.0, .46, .69, "pale"), 51: (.74, .95, .36, .46, "all"),
-         52: (.50, .84, .385, .55, "pale"), 53: (.25, .80, .43, .62, "lime"), 58: (.54, .92, .505, .57, "pale"), 64: (.55, .92, .495, .58, "pale"),
-         69: (.45, .80, .51, .66, "pale")}
+# Headlamps drawn by hand from straight views of the noses (across, height; both as above): an oval is (middle, height, half width,
+# half height), anything else a list of corners. They are mirrored, so both sides always match. PALE: the file leaves these lamps
+# black, body-coloured or see-through, so the lens is painted as well.
+HEADS = {4: [(.70, .243, .085, .034)], 5: [[(.755, .327), (.51, .30), (.43, .252), (.67, .252), (.75, .28)]], 6: [[(.46, .40), (.69, .40), (.69, .348), (.46, .348)]],
+         9: [(.643, .491, .112, .043)], 10: [(.893, .48, .068, .046), (.735, .482, .046, .032)], 11: [(.83, .457, .088, .040)],
+         12: [(.864, .469, .08, .055), (.675, .469, .078, .055)], 14: [(.73, .481, .085, .05), (.555, .48, .077, .046)],
+         17: [(.795, .489, .078, .043), (.625, .489, .078, .043)], 19: [[(.50, .557), (.64, .557), (.64, .492), (.50, .492)], [(.68, .557), (.82, .557), (.82, .492), (.68, .492)]],
+         24: [[(.86, .50), (.50, .468), (.55, .43), (.86, .445)]], 26: [[(.70, .61), (.47, .613), (.47, .555), (.69, .54)]], 28: [(.752, .535, .115, .068)],
+         29: [[(.83, .395), (.48, .395), (.46, .345), (.82, .345)]], 30: [[(.95, .505), (.82, .50), (.69, .475), (.62, .41), (.95, .425)]],
+         33: [[(.85, .472), (.62, .465), (.46, .44), (.47, .412), (.84, .425)]], 34: [[(.47, .405), (.80, .41), (.92, .375), (.90, .35), (.47, .34)]],
+         36: [[(.445, .48), (.84, .48), (.82, .41), (.445, .41)]], 37: [(.468, .571, .092, .052)], 38: [(.561, .4085, .068, .032)], 49: [(.74, .512, .13, .082)],
+         51: [(.777, .407, .095, .05)], 52: [(.612, .438, .104, .053)], 53: [[(0.25, .62), (.80, .62), (.80, .43), (.25, .43)]],
+         55: [(.79, .547, .048, .032), (.69, .545, .048, .034)], 58: [[(.672, .537), (.843, .537), (.843, .473), (.672, .473)], [(.462, .537), (.622, .537), (.622, .473), (.462, .473)]],
+         64: [[(.55, .58), (.92, .58), (.92, .495), (.55, .495)]], 66: [(.764, .588, .105, .058), (.764, .449, .105, .06)], 67: [(.748, .4335, .08, .05), (.548, .4335, .08, .05)],
+         69: [(.625, .585, .175, .075)]}
+PALE = {5, 6, 17, 19, 24, 26, 30, 33, 34, 37, 55}
+COLOURS = {53: "lime", 64: "pale", 69: "pale"}                    # only this colour inside the shape
+
+
+def head_shapes(num, P, W, H):
+    a, t = np.abs(P[:, 1]) / (W / 2), P[:, 2] / H
+    out = np.zeros(len(P), bool)
+    for s in HEADS[num]:
+        if isinstance(s, tuple):
+            out |= ((a - s[0]) / s[2]) ** 2 + ((t - s[1]) / s[3]) ** 2 < 1
+            continue
+        odd = np.zeros(len(P), bool)
+        for (x0, y0), (x1, y1) in zip(s, s[1:] + s[:1]):
+            if y0 != y1:
+                odd ^= ((y0 > t) != (y1 > t)) & (a < (x1 - x0) * (t - y0) / (y1 - y0) + x0)
+        out |= odd
+    return out
+
+
 # Where lamps found by their material may be (smallest distance from the middle, smallest height); the defaults leave out badges,
 # grilles and fog lamps.
 LIMIT = {1: (0, .2), 2: (.45, .42), 14: (.0, .46), 30: (.5, .3), 31: (.42, .42), 37: (.40, .3), 27: (.0, .42), 12: (0, .40), 10: (0, .30),
-         22: (.3, .3), 36: (0, .3), 46: (.3, .2), 69: (2, 2)}
+         22: (.3, .3), 36: (0, .3), 46: (.3, .2), 69: (2, 2), 40: (.2, .39), 41: (.2, .38), 43: (.2, .39), 54: (.2, .50), 59: (.2, .40),
+         60: (.2, .445), 62: (.2, .41)}
+OUTER = {3: .985, 16: .95, 31: .97, 32: .90}                       # beyond this it is a side marker
 
 
 def lamps_of(geo, P, N, kind, base, L, W, H):
@@ -501,13 +532,18 @@ def lamps_of(geo, P, N, kind, base, L, W, H):
     lit = (kind == 4) & (tall > low) & (tall < 0.85)
     red = (r > 0.30) & (r > 1.9 * g) & (r > 1.9 * b)
     out = np.where(lit & red & (P[:, 0] < -0.30 * L) & (across > near), 1, 0)
-    out = np.where(lit & ~red & (P[:, 0] > 0.25 * L) & (across > max(near, .42)) & (num != 69), 2, out)
-    for which, table, there in ((1, TAILS, (P[:, 0] < -0.36 * L) & (N[:, 0] < 0.3)), (2, HEADS, (P[:, 0] > 0.18 * L) & (N[:, 0] > -0.3))):
-        if num in table:
-            y0, y1, z0, z1, rule = table[num]
-            s = there & (across > y0) & (across < y1) & (tall > z0) & (tall < z1) & (RULE[rule](r, g, b) | (kind == 2) | (lit & red & (which == 1)))
-            out = np.where(out == which, 0, out)
-            out[s] = which
+    out = np.where(lit & ~red & (P[:, 0] > 0.25 * L) & (across > max(near, .42)) & (across < OUTER.get(num, 2)) & (num not in HEADS), 2, out)
+    if num in TAILS:
+        y0, y1, z0, z1, rule = TAILS[num]
+        s = (P[:, 0] < -0.36 * L) & (N[:, 0] < 0.3) & (across > y0) & (across < y1) & (tall > z0) & (tall < z1)
+        s &= RULE[rule](r, g, b) | ((kind == 2) & (rule in ("glass", "all"))) | (lit & red)
+        out = np.where(out == 1, 0, out)
+        out[s] = 1
+    if num in HEADS:
+        s = head_shapes(num, P, W, H) & (P[:, 0] > (0.18 if num in (19, 26, 28, 33) else 0.30) * L) & (N[:, 0] > (-0.3 if num in (11, 17, 26, 55) else 0.05))
+        if num in COLOURS:
+            s &= RULE[COLOURS[num]](r, g, b)
+        out[s] = 2
     return out
 
 
@@ -601,6 +637,14 @@ def render(model, geo, angle, level, step):
         lat, tall, a, b = TAIL[geo["num"]]
         s = (P[:, 0] < -0.42 * L) & (np.abs(np.abs(P[:, 1]) - lat) < a) & (np.abs(P[:, 2] - tall) < b) & (N[:, 2] < 0.8)
         kind[s], tag[s], base[s] = 4, 5, (0.93, 0.105, 0.06)
+    if geo["num"] in PALE:
+        front = (P[:, 0] > (0.18 if geo["num"] in (19, 26, 33) else 0.30) * L) & (N[:, 0] > (-0.3 if geo["num"] in (11, 17, 26, 55) else 0.05))
+        if geo["num"] == 17:                              # the doors over its lamps are open; one was missing, the other body-coloured
+            a, t = np.abs(P[:, 1]) / (W / 2), P[:, 2] / H
+            s = front & (a > .51) & (a < .90) & (t > .435) & (t < .545)
+            kind[s], tag[s], base[s] = 0, 0, (0.05, 0.05, 0.055)
+        s = head_shapes(geo["num"], P, W, H) & front
+        kind[s], tag[s], base[s] = 4, 5, (0.95, 0.925, 0.825)
     if geo["num"] == 25:
         part = coupe_panes(P, N) * (kind == 1)
         kind = np.where(part == 1, 2, np.where(part > 1, 4, kind))
@@ -671,7 +715,14 @@ def render(model, geo, angle, level, step):
     mask = solid.astype("u1") + 2 * (shadow & ~solid).astype("u1")
     yy, xx = np.nonzero(mask)
     i, j, t, b = xx.min(), xx.max() + 1, yy.min(), yy.max() + 1
-    pixels = np.dstack((np.clip(out, 0, 1) * 255 * solid[..., None], tags, mask, lamp_at[1::SS, 1::SS] * solid)).astype("u1")
+    lamps = lamp_at[1::SS, 1::SS] * solid
+    spot, n = ndimage.label(lamps == 2, np.ones((3, 3)))             # stray dots beside a headlamp
+    size = np.bincount(spot.ravel())
+    for k in range(1, n + 1):
+        if size[k] <= max(1, min(4, size[1:].max() // 8)):
+            lamps[spot == k] = 0
+    lamps[ndimage.binary_fill_holes(lamps == 2) & (lamps == 0) & solid] = 2
+    pixels = np.dstack((np.clip(out, 0, 1) * 255 * solid[..., None], tags, mask, lamps)).astype("u1")
     return pixels[t:b, i:j], (i + low[0], t + low[1], round(step * 4096))
 
 

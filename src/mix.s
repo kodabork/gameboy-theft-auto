@@ -28,20 +28,29 @@ snd_fill:
     pop     {r4-r10, lr}
     bx      lr
 
-    .macro  LAYER2 a, b                     @ r5 the sample before (scaled), r6 r7 free
+@ vol x the sample at r2 (16.16), between two of the recording's own, into \d; \t and r7 free
+    .macro  SAMPLE d, t
+    add     \d, r1, r2, lsr #16
+    ldrb    r7, [\d]
+    ldrb    \d, [\d, #1]
+    sub     \d, \d, r7
+    mov     \t, r2, lsl #16
+    mov     \t, \t, lsr #24
+    mul     \t, \d, \t
+    add     \t, \t, r7, lsl #8
+    mul     \d, \t, r4
+    mov     \d, \d, lsr #16
+    .endm
+    .macro  LAYER2 a, b                     @ r5 the sample before (scaled), r6 r7 r12 free
     add     r2, r2, r3
-    ldrb    r7, [r1, r2, lsr #16]
     add     \a, \a, r5
-    mul     r6, r7, r4
-    mov     r6, r6, lsr #8
+    SAMPLE  r6, r12
     add     r5, r5, r6
     mov     r5, r5, lsr #1
     add     \a, \a, r5, lsl #16
     add     r2, r2, r3
-    ldrb    r7, [r1, r2, lsr #16]
     add     \b, \b, r6
-    mul     r5, r7, r4
-    mov     r5, r5, lsr #8
+    SAMPLE  r5, r12
     add     r6, r6, r5
     mov     r6, r6, lsr #1
     add     \b, \b, r6, lsl #16
@@ -50,19 +59,16 @@ snd_fill:
     .global snd_layer
     .type snd_layer, %function
 snd_layer:
-    push    {r4-r10, lr}
-    ldr     r4, [sp, #32]
-    ldrb    r5, [r1, r2, lsr #16]
-    mul     r6, r5, r4
-    mov     r5, r6, lsr #8
-    mov     lr, #33
-1:  ldmia   r0, {r8, r9, r10, r12}
+    push    {r4-r9, lr}
+    ldr     r4, [sp, #28]
+    SAMPLE  r5, r12
+    mov     lr, #66
+1:  ldmia   r0, {r8, r9}
     LAYER2  r8, r9
-    LAYER2  r10, r12
-    stmia   r0!, {r8, r9, r10, r12}
+    stmia   r0!, {r8, r9}
     subs    lr, lr, #1
     bne     1b
-    pop     {r4-r10, lr}
+    pop     {r4-r9, lr}
     bx      lr
 
 @ void snd_voice(u32 *o, const u32 *src, u32 vol)    264 samples + 128 in the order 0 2 1 3
@@ -142,23 +148,18 @@ snd_pack:
     .global snd_first
     .type snd_first, %function
 snd_first:
-    push    {r4-r11, lr}
-    add     r4, sp, #36
-    ldmia   r4, {r4, r11}
-    ldrb    r5, [r1, r2, lsr #16]
-    mul     r6, r5, r4
-    mov     r5, r6, lsr #8
-    mov     lr, #33
-1:  mov     r8, r11
-    mov     r9, r11
-    mov     r10, r11
-    mov     r12, r11
+    push    {r4-r10, lr}
+    add     r4, sp, #32
+    ldmia   r4, {r4, r10}
+    SAMPLE  r5, r12
+    mov     lr, #66
+1:  mov     r8, r10
+    mov     r9, r10
     LAYER2  r8, r9
-    LAYER2  r10, r12
-    stmia   r0!, {r8, r9, r10, r12}
+    stmia   r0!, {r8, r9}
     subs    lr, lr, #1
     bne     1b
-    pop     {r4-r11, lr}
+    pop     {r4-r10, lr}
     bx      lr
     .pool
 
@@ -202,7 +203,7 @@ mus_frame:
     b       .Lbits2
     b       .Lbits3
     b       .Lbits4
-    .macro SAMPLE n, a, b, at               @ \a the last sample, \b the one before it and then the new one; byte \at of the word in r3
+    .macro UNPACK n, a, b, at               @ \a the last sample, \b the one before it and then the new one; byte \at of the word in r3
     .if \n < 4
     mov     r14, r8, asr #(31 - \n)         @ 2q + the next bit
     orr     r14, r14, #1
@@ -244,10 +245,10 @@ mus_frame:
     orr     r8, r8, r12
     .endif
 .Lfour\n:
-    SAMPLE  \n, r4, r5, 0
-    SAMPLE  \n, r5, r4, 1
-    SAMPLE  \n, r4, r5, 2
-    SAMPLE  \n, r5, r4, 3
+    UNPACK  \n, r4, r5, 0
+    UNPACK  \n, r5, r4, 1
+    UNPACK  \n, r4, r5, 2
+    UNPACK  \n, r5, r4, 3
     str     r3, [r1], #4
     sub     r2, r2, #1
     tst     r2, #1                          

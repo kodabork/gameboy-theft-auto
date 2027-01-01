@@ -1,7 +1,7 @@
 """The effects: recordings (all CC0, art/sound/CREDITS.md) cut, filtered for the small speaker and stored as raw 8 bit, 15768 Hz.
-   python3 -I tools/make_fx.py <folder of downloads> <folder with engines.bin and .json>     -> art/sound/effects.bin, src/fx_data.h
+   python3 -I tools/make_fx.py <folder of downloads>     -> art/sound/effects.bin, src/fx_data.h
 Samples are kept + 128 in the order 0 2 1 3, so that the mixer (mix.s, snd_voice) gets two from one masked word; whole frames of 264."""
-import json, os, subprocess, sys
+import os, subprocess, sys
 import numpy as np
 from scipy.signal import butter, sosfilt, sosfiltfilt
 T = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(T); FR = 264; RATE = 16777216 / 1064
@@ -62,7 +62,7 @@ def loop(x, lo, hi):
 
 
 def main():
-    d, eng = sys.argv[1:3]; blob = b''; names = []; rows = []; at = {}
+    d = sys.argv[1]; blob = b''; names = []; rows = []; at = {}
     for name, a in FX:
         f, s, n, vol, drive, wait, pitch = a + (0, 1.)[len(a) - 5:]
         y = tone(load(d, f, s, n * pitch), pitch); y = soften(y, SOFT[name]) if name in SOFT else y; y = y / np.abs(y).max(); y = np.tanh(y * drive) / np.tanh(drive); k = min(len(y) // 3, 1600); y[-k:] *= np.linspace(1, 0, k) ** 1.5; y[:12] *= np.linspace(0, 1, 12)
@@ -71,19 +71,10 @@ def main():
     for name, f, s, e, lo, hi, vol in LOOPS:
         y, c = loop(soften(tone(load(d, f, s, e - s)), SOFT.get(name, 1e5)), lo, hi); env = np.sqrt(np.convolve(np.pad(y ** 2, 1500, 'wrap'), np.ones(1500) / 1500, 'same'))[1500:-1500]; y = y / (env + .25 * env.mean()); y = np.tanh(y / np.sqrt((y ** 2).mean()) * .42) 
         b, fr = store(y); L.append('{%d,%d}' % (len(blob), fr)); blob += b; print('%-15s %5.2f s loop, match %.2f' % (name, fr * FR / RATE, c), f)
-    E = json.load(open(os.path.join(eng, 'engines.json'))); q = np.fromfile(os.path.join(eng, 'engines.bin'), 'i1').astype(int) + 128; eo = len(blob); rowsE = []
-    for n, j in E.items():                                                     # each loop plus a little of its start, so that the mixer looks for the end once a frame only
-        z = q[j['off']:j['off'] + j['len']] - 128.; n2 = round(len(z) / 2); Z = np.fft.rfft(z); f = np.fft.rfftfreq(len(z), .5 / RATE)      # from 31.5 to 15.8 kHz, with nothing left that half of that could not carry
-        z = np.fft.irfft((Z / np.sqrt(1 + (f / 2900) ** 10))[:n2 // 2 + 1], n2) * n2 / len(z); z = np.clip(np.round(z), -127, 127).astype(int) + 128; z = np.concatenate([z, z[:1100]]).astype('u1').tobytes(); z += bytes(-len(z) % 4); rowsE.append('{%d,%d,%d}' % (len(blob), n2, round(2 * 65536 * 256 * (n2 * 2 / j['len']) / (j['fire'] * 16)))); blob += z
-    SETS = [('four1 four2 four3 four4', 30, 225), ('v8a v8b v8c v8d v8e', 54, 425), ('spa spb four4 spc', 62, 530), ('dia dib dic', 27, 142)]; ix = {n: i for i, n in enumerate(E)}
     open(os.path.join(ROOT, 'art/sound/effects.bin'), 'wb').write(blob)
     o = '/* written by tools/make_fx.py */\nenum { ' + ', '.join('SN_%s = %d, NN_%s = %d' % (n, v[0], n, len(v)) for n, v in at.items()) + ' };\n'
     o += 'enum { ' + ', '.join('LP_' + l[0] for l in LOOPS) + ', NLOOP };\nstatic const Fx fx[] = { ' + ', '.join(rows) + ' };\nstatic const Loop loops[NLOOP] = { ' + ', '.join(L) + ' };\n'
-    def over(a):                                                               # where one loop hands over to the next: 16% wide round the middle (on a log scale)
-        f = [E[n]['fire'] * 16 for n in a]; c = [np.sqrt(x * y) for x, y in zip(f, f[1:])]
-        return ','.join('%d' % round(x * .917) for x in c), ','.join('%d' % round(64 * 256 / (x * .166)) for x in c)
-    o += '/* engines: place, samples, 2^25 / (firings a second x 16) */\nstatic const Eng engs[] = { ' + ', '.join(rowsE) + ' };\nstatic const EngSet eng_sets[] = { ' + ', '.join('{%d,{%s},%d,%d,{%s},{%s}}' % ((len(s.split()), ','.join(str(ix[n]) for n in s.split()), lo, hi) + over(s.split())) for s, lo, hi in SETS) + ' };\n'
-    open(os.path.join(ROOT, 'src/fx_data.h'), 'w').write(o); print(len(blob), 'bytes,', eo, 'without the engines')
+    open(os.path.join(ROOT, 'src/fx_data.h'), 'w').write(o); print(len(blob), 'bytes')
 
 
 main()
