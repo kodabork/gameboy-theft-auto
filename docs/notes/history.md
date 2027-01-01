@@ -18,6 +18,9 @@ here (`grep -n "^## " docs/notes/history.md`) for how a part works, what was tri
   interlock. Column outlines are tokens of 1 to 3 column bytes. 31.7 -> 27.4 million bytes. `car_open`, `car_columns`, `car_unpack_to` (wallcol.s; C in render.c).
   cover_blocks.py and the checks read the pack before this step.
 - Checked: all 14,189 pictures through the ROM's own ARM code in an emulator library (unicorn), whole and in random pieces, pixel by pixel.
+- **Check the pictures that are NOT packed too.** The first version took the see-through pixels right behind a stream for padding and garbled Niko's normal pictures;
+  the check of the packed ones, soaks and all tests passed. zip_pack.py now compares every picture of both kinds, and 3,344 frames of four drives are
+  identical to the unpacked build. Always look at pictures from the final ROM, on foot and in a car.
 - It takes about 21 cycles a pixel (was 12): 10k to 20k cycles a frame in the heaviest drives. `UNPACK_LINES` and `car_room` (gba_main.c) had to learn that:
   without it late frames in normal driving doubled. 18 drives, before -> after: normal 27 -> 29 late of 12,060, five-star 408 -> 437; busy 552.4k -> 551.6k, 567.4k -> 568.0k.
 - **Tried and dropped:** making the packer prefer fewer, longer steps (+0.5 MB, no faster); a short path for copies of 2 and 3 pixels (3% of the unpacking, 36 bytes of IWRAM).
