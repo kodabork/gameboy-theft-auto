@@ -2088,8 +2088,11 @@ CAR_ROM static int dent_steps(u32 a, u32 b)          /* how many headings apart 
     const int d = (p - q) & 63;
     return d > 32 ? 64 - d : d;
 }
-/* the tail lamps of the view just made: marked in it, near where they were */
-DENT_ARM static void dent_lamps(int id, const u32 *col, u8 *out, u32 *list, const u8 *to)
+/* what is left to do when the picture itself is done, some columns at a time: the lamps, then (from q = 0 on) the solid blocks */
+EWRAM_BSS static struct { int step, x, x1, t, e, q, x0, y0, y1; } dent_end;
+enum { DENT_DRAW, DENT_LAMP, DENT_BLOCK };
+/* the tail lamps of the view just made: marked in it, near where they were: the box they are all in */
+DENT_ARM static void dent_lamp_box(int id)
 {
     const u8 *tab = mod_data + *(const u32 *)(mod_data + CAR_NSETS * (CAR_SET_FRAMES * 4 + 120) + 11 * 256);
     const u8 *p = tab + ((const u32 *)tab)[id / CAR_SET_FRAMES] + ((const u16 *)(tab + CAR_NSETS * 4))[id];
@@ -2105,43 +2108,64 @@ DENT_ARM static void dent_lamps(int id, const u32 *col, u8 *out, u32 *list, cons
     x0 -= more; x1 += more; t -= more; e += more;
     if (x0 < 0) x0 = 0;
     if (x1 > w) x1 = w;
-    const u8 *row = out + x0 * h;
-    for (int x = x0; x < x1; x++, row += h) {
+    (void)h; dent_end.x = x0; dent_end.x1 = x1; dent_end.t = t; dent_end.e = e; dent_end.step = DENT_LAMP;
+}
+DENT_ARM static int dent_lamps(int id, int cols, const u32 *col, u8 *out, u32 *list, const u8 *to)
+{
+    const int h = spr_frames[id].h, t = dent_end.t, e = dent_end.e; int x = dent_end.x, x1 = dent_end.x1; u32 n = list[0];
+    if (x1 - x > cols) x1 = x + cols;
+    u8 *row = out + x * h;
+    for (; x < x1; x++, row += h) {
         int a = col[x] >> 16 & 255, b = col[x] >> 24;
         if (a < t) a = t;
         if (b > e) b = e;
         if (a >= b) continue;
         const u8 *const d = row + a, *const last = row + b;
         const u32 *q = (const u32 *)((unsigned long)d & ~3ul);
-        do {
-            const u32 v = *q++;                                                  /* a car's colours are from 103 on: nothing else in it? */
+        do {                                                                     /* a car's colours are from 103 on: nothing else in it? */
+            while ((const u8 *)(q + 3) < last) { const u32 v0 = q[0], v1 = q[1], v2 = q[2]; if ((~(v0 | v0 << 1) | ~(v1 | v1 << 1) | ~(v2 | v2 << 1)) & 0x80808080) break; q += 3; }
+            const u32 v = *q++;
             if (((v | v << 1) & 0x80808080) != 0x80808080)
                 for (u8 *f = (u8 *)q, *c = f - 4; c < f; c++) { const unsigned m = *c; if (m - 1 < 3 && c >= d && c < last) { *c = to[m - 1]; if (n < DENT_LAMPS) list[++n] = (u32)(c - out) | (m - 1) << 24; } }
         } while ((const u8 *)q < last);
     }
-    list[0] = n;
+    list[0] = n; dent_end.x = x;
+    if (x < dent_end.x1) return 1;
 #ifdef HOST
-    for (int x = 0; x < w; x++) for (int y = col[x] >> 16 & 255; y < (int)(col[x] >> 24); y++) if (out[x * h + y] - 1u < 3) { extern void abort(void); fprintf(stderr, "a lamp was missed: picture %d, %d %d, %d pixels round it\n", id, x, y, more); abort(); }
+    for (int x = 0; x < spr_frames[id].w; x++) for (int y = col[x] >> 16 & 255; y < (int)(col[x] >> 24); y++) if (out[x * h + y] - 1u < 3) { extern void abort(void); fprintf(stderr, "a lamp was missed: picture %d, %d %d\n", id, x, y); abort(); }
 #endif
+    dent_end.step = DENT_BLOCK; dent_end.q = 0; dent_end.x = -1;
+    return 0;
 }
 /* The solid blocks of a bent view (street_cover): those of the straight picture (tools/cover_blocks.py), cut down to what is still solid. 8 bytes behind the list. */
 #ifndef HOST
 extern const u8 cover_data[];
-DENT_ARM static void dent_solid(int id, const u8 *out, u8 *to)
+DENT_ARM static int dent_solid(int id, int cols, const u8 *out, u8 *to)
 {
-    const int h = spr_frames[id].h, set = id / CAR_SET_FRAMES; const u8 *b = cover_data + (set * 66 + id - set * CAR_SET_FRAMES) * 8;
-    for (int q = 0; q < 2; q++, b += 4, to += 4) {
-        int x0 = b[0], x1 = b[1], y0 = b[2], y1 = b[3]; const int mid = (y0 + y1) >> 1, most = (y1 - y0) >> 2;      /* a column that lost more than that at an end is cut off instead */
-        for (int x = x0; x < x1; x++) {
+    const int h = spr_frames[id].h, set = id / CAR_SET_FRAMES; const u8 *b = cover_data + (set * 66 + id - set * CAR_SET_FRAMES) * 8 + dent_end.q * 4;
+    to += dent_end.q * 4;
+    for (; dent_end.q < 2; dent_end.q++, b += 4, to += 4) {
+        if (dent_end.x < 0) { dent_end.x = dent_end.x0 = b[0]; dent_end.x1 = b[1]; dent_end.y0 = b[2]; dent_end.y1 = b[3]; }
+        int x = dent_end.x, x0 = dent_end.x0, x1 = dent_end.x1, y0 = dent_end.y0, y1 = dent_end.y1; const int mid = (b[2] + b[3]) >> 1, most = (b[3] - b[2]) >> 2;      /* a column that lost more than that at an end is cut off instead */
+        for (; x < x1 && cols; x++, cols--) {
             const u8 *const col = out + x * h; int t = mid, e = mid;
-            while (e < y1) { if (!((unsigned long)(col + e) & 3) && e + 4 <= y1) { const u32 v = *(const u32 *)(col + e); if (!((v - 0x01010101) & ~v & 0x80808080)) { e += 4; continue; } } if (!col[e]) break; e++; }
-            while (t > y0) { if (!((unsigned long)(col + t) & 3) && t - 4 >= y0) { const u32 v = *(const u32 *)(col + t - 4); if (!((v - 0x01010101) & ~v & 0x80808080)) { t -= 4; continue; } } if (!col[t - 1]) break; t--; }
+            {   /* mostly all of it is */
+                const u32 *p = (const u32 *)((unsigned long)(col + y0) & ~3ul), *const end = (const u32 *)((unsigned long)(col + y1 + 3) & ~3ul); u32 bad = 0;
+                while (p + 3 <= end) { const u32 v0 = p[0], v1 = p[1], v2 = p[2]; bad |= ~(v0 | v0 << 1) | ~(v1 | v1 << 1) | ~(v2 | v2 << 1); p += 3; }
+                while (p < end) { const u32 v = *p++; bad |= ~(v | v << 1); }
+                if (!(bad & 0x80808080)) continue;
+            }
+            while (e < y1 && col[e]) e++;
+            while (t > y0 && col[t - 1]) t--;
             if (t > b[2] + most || e < b[3] - most) { if (x - x0 > x1 - x - 1) x1 = x; else { x0 = x + 1; y0 = b[2]; y1 = b[3]; } continue; }
             y0 = t; y1 = e;
         }
+        if (x < x1) { dent_end.x = x; dent_end.x0 = x0; dent_end.x1 = x1; dent_end.y0 = y0; dent_end.y1 = y1; return 1; }
         if (x1 <= x0) x0 = x1 = y0 = y1 = 0;
         to[0] = (u8)x0; to[1] = (u8)x1; to[2] = (u8)y0; to[3] = (u8)y1;
+        dent_end.x = -1;
     }
+    return 0;
 }
 #endif
 CAR_ROM static u32 *dent_list(int id, int slot) { return (u32 *)(car_arena + car_slot[slot].at) + spr_frames[id].w + ((spr_frames[id].w * spr_frames[id].h + 31) >> 2); }
@@ -2181,14 +2205,19 @@ CAR_ROM int dent_work(int n)
         if (from < 0) { car_slot[s].key = 0; j->key = 0; return 0; }            /* no room for both (never seen) */
         j->slot = s; j->from = car_arena + car_slot[from].at;
         u32 *col = (u32 *)(car_arena + car_slot[s].at);
-        dent_begin(id, key >> 30 & 1, cent, pix, col, (u8 *)(col + w));
+        dent_begin(id, key >> 30 & 1, cent, pix, col, (u8 *)(col + w)); dent_end.step = DENT_DRAW;
         if (!whole) return 1;
     }
     car_slot[j->slot].used = car_tick;
-    if (dent_more(whole ? n : n / DENT_COL + 1)) return 1;
-    dent_lamps(id, j->col, j->out, dent_list(id, j->slot), lamp_cols(0, look & CAR_LIT));
+    if (dent_end.step == DENT_DRAW) {
+        if (dent_more(whole ? n : n / DENT_COL + 1)) return 1;
+        dent_lamp_box(id); dent_list(id, j->slot)[0] = 0;
+        if (!whole) return 1;
+    }
+    const int cols = whole ? n : n < 800 ? 40 : n >> 4;                              /* (quicker than drawing them) */
+    if (dent_end.step == DENT_LAMP && dent_lamps(id, cols, j->col, j->out, dent_list(id, j->slot), lamp_cols(0, look & CAR_LIT))) return 1;
 #ifndef HOST
-    dent_solid(id, j->out, (u8 *)(dent_list(id, j->slot) + DENT_LAMPS + 1));
+    if (dent_solid(id, cols, j->out, (u8 *)(dent_list(id, j->slot) + DENT_LAMPS + 1))) return 1;
 #endif
     car_slot[j->slot].key = key; car_slot[j->slot].brake = 0;
     j->key = 0; dent_made = key;
@@ -2460,7 +2489,7 @@ CAR_ROM void car_frame_begin(void)
 {
     car_tick++;
     car_used = 0;
-    dent_bend(2);
+    dent_bend(1);
     int n = car_step();
     if (n > car_room) n = car_room;
     if (n < 0) n = 0;

@@ -45,31 +45,53 @@ static inline __attribute__((always_inline)) int dent_add(int a, int d, int most
    The grid takes it a slice at a time (dent_bend, from the car's tail to its nose), in the frames after the crash. */
 EWRAM_BSS static struct { int deep, set, x, y, z, nx, ny, per; u32 seed; int i; } knock;      /* deep: 0 none; per: 2^16 / wide; i: the next slice */
 EWRAM_BSS static int dent_far;                      /* the farthest anything in the rear half has moved */
-DENT_CODE void dent_clear(void) { dent_far = 0; for (u32 *p = (u32 *)dent_grid, *e = (u32 *)(dent_grid + DENT_X); p < e; p++) *p = 0x808080; dent_look = 0; knock.deep = 0; }
+EWRAM_BSS static int dent_moved;                    /* and since the last new number */
+DENT_CODE void dent_clear(void) { dent_far = 0; for (u32 *p = (u32 *)dent_grid, *e = (u32 *)(dent_grid + DENT_X); p < e; p++) *p = 0x808080; dent_look = 0; dent_moved = 0; knock.deep = 0; }
+/* how far it bends at most, 1/128 m (near the knock; elsewhere), and how crooked: with more than this it looked melted beside the other cars, not hit */
+#ifndef DENT_LIM
+#define DENT_ROUGH 10
+#define DENT_LIM 54
+#define DENT_LIM_FAR 10
+#endif
+#ifndef DENT_SEEN
+#define DENT_SEEN 6                                 /* moved less than this since the last picture (1/128 m): no new one. In a chase there is a bump every second */
+#endif
 DENT_ARM static void dent_slice(void)
 {
     const int i = knock.i, per = knock.per, deep = knock.deep, nx = knock.nx, ny = knock.ny, ends = iabs(nx) > iabs(ny);
     int hl, hw, hh; dent_size(knock.set, &hl, &hw, &hh);
     u32 seed = knock.seed;
     const int dx = ((-hl + 2 * hl * i / (DENT_X - 1)) - knock.x) * per >> 12, far2 = 256 - dx * dx;      /* 16: `wide` away */
-    for (int j = 0; j < DENT_Y; j++) for (int k = 0; k < DENT_Z; k++) {
-        DentPoint *p = &dent_grid[i][j][k];
+    int dy2[DENT_Y], dz2[DENT_Z], most = 0, moved = dent_moved;
+    for (int j = 0; j < DENT_Y; j++) { const int d = ((-hw + (hw * j >> 1)) - knock.y) * per >> 12; dy2[j] = far2 - d * d; }
+    for (int k = 0; k < DENT_Z; k++) { const int d = (hh * k / (DENT_Z - 1) - knock.z) * (per - (per >> 2)) >> 12; dz2[k] = d * d; }
+    u32 *to = (u32 *)dent_grid[i];
+    const int lx = deep * nx, ly = deep * ny;                     /* (at most 110 * 1024) */
+    for (int j = 0; j < DENT_Y; j++) for (int k = 0; k < DENT_Z; k++, to++) {
+        const u32 was = *to;
+        const int x = (int)(was & 255) - 128, y = (int)(was >> 8 & 255) - 128, z = (int)(was >> 16 & 255) - 128;
         seed = seed * 1664525 + 1013904223;
-        const int dy = ((-hw + 2 * hw * j / (DENT_Y - 1)) - knock.y) * per >> 12, dz = (hh * k / (DENT_Z - 1) - knock.z) * (per - (per >> 2)) >> 12;
-        int g = far2 - dy * dy - dz * dz;                         /* 256 at the place, 0 from `wide` on */
+        int g = dy2[j] - dz2[k];                                  /* 256 at the place, 0 from `wide` on */
         if (g < 0) g = 0;
         int shake = g < 130 ? 130 : g;                            /* a hard knock rattles all of it a little: you mostly see your car from behind */
         if (!k) { g >>= 2; shake >>= 2; }                                          /* the floor and the wheels hardly move, the cabin is stiff */
         if (k == DENT_Z - 1) { g >>= 1; shake >>= 1; }
-        const int r1 = (int)(seed >> 24) - 128, r2 = (int)(seed >> 16 & 255) - 128, r3 = (int)(seed >> 8 & 255) - 128;
-        const int push = g * (deep + (deep * r1 >> 8)) >> 9, rough = shake * deep >> 9, far = g < 64;      /* (away from the knock the limits are lower) */
-        p->x = (u8)(128 + dent_add(p->x - 128, (push * nx >> 10) + (rough * r2 >> 8), far ? 24 : 90));
-        p->y = (u8)(128 + dent_add(p->y - 128, (push * ny >> 10) + (rough * r3 >> 8), far ? 18 : 50));
-        p->z = (u8)(128 + dent_add(p->z - 128, (ends && k == DENT_Z - 2 ? push / 3 : 0) + (k ? rough * r1 >> 8 : 0), far ? 14 : 30));      /* the bonnet folds up */
-        if (i <= DENT_X / 2) for (u32 v = *(const u32 *)p ^ 0x808080; v; v >>= 8) { const int d = iabs((s8)v); if (d > dent_far) dent_far = d; }
+        const int r1 = (int)seed >> 24, r2 = (int)(seed << 8) >> 24, r3 = (int)(seed << 16) >> 24, far = g < 64;      /* (away from the knock the limits are lower) */
+        const int rough = shake * deep >> DENT_ROUGH, hard = g * (256 + r1) >> 8;
+        int nx1 = rough * r2 >> 8, ny1 = rough * r3 >> 8, nz1 = k ? rough * r1 >> 8 : 0;
+        if (g) { nx1 += hard * (lx >> 10) >> 9; ny1 += hard * (ly >> 10) >> 9; if (ends && k == DENT_Z - 2) nz1 += (hard * deep >> 9) * 85 >> 8; }      /* the bonnet folds up */
+        nx1 = dent_add(x, nx1, far ? DENT_LIM_FAR * 3 / 2 : DENT_LIM); ny1 = dent_add(y, ny1, far ? DENT_LIM_FAR : DENT_LIM * 5 / 9); nz1 = dent_add(z, nz1, far ? DENT_LIM_FAR * 3 / 4 : DENT_LIM / 3);
+        *to = (u32)((nx1 + 128) | (ny1 + 128) << 8 | (nz1 + 128) << 16);
+        { const int m = iabs(nx1 - x) + iabs(ny1 - y) + iabs(nz1 - z); if (m > moved) moved = m; }
+        const int ax = iabs(nx1), ay = iabs(ny1), az = iabs(nz1);
+        if (ax > most) most = ax;
+        if (ay > most) most = ay;
+        if (az > most) most = az;
     }
+    dent_moved = moved;
+    if (i <= DENT_X / 2 && most > dent_far) dent_far = most;
     knock.seed = seed;
-    if (++knock.i == DENT_X) { knock.deep = 0; dent_look++; }
+    if (++knock.i == DENT_X) { knock.deep = 0; if (dent_moved >= DENT_SEEN) { dent_look++; dent_moved = 0; } }
 }
 /* how far the tail lamps may have moved, in pixels of the large pictures at most: where dent_lamps looks for them (the grid: 1/128 m, hl: 1/256 m) */
 static inline __attribute__((always_inline)) int dent_reach(int set)

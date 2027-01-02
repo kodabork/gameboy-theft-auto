@@ -17,6 +17,12 @@ here (`grep -n "^## " docs/notes/history.md`) for how a part works, what was tri
   `dent_far`, how far the rear really moved; a fixed 8 pixels left blue lamps after hard crashes. The PC build aborts if one is missed.
 - `street_test dents`: all cars, eight knocks each, 90 views each, night, paint, braking, repair.
 - Your own undamaged car goes through `car_view` now like the others (but for the starter car's ready-made pictures).
+- **Calmer (limits `DENT_LIM` 54, was 90; `DENT_ROUGH` 10):** with more, wrecks looked melted beside the other cars. Moves under `DENT_SEEN` make no new picture. Lamps and solid blocks are
+  found some columns at a time (`dent_end`): they were 100k cycles in one frame.
+- **Speed, 18 drives, starter car, v3.21 -> now:** normal 29.73 -> 29.68 fps, late 51 -> 77, rhythm breaks 114 -> 173; five-star 29.43 -> 29.09 fps, late 126 -> 206, breaks 634 -> 1084. **Not yet
+  as good as v3.21: not released.** About half of it is that the battered starter car loses its ready-made views (`chase_pose`).
+- **Tried and dropped: your car kept at screen size in `ol_buf` and copied** (any car; lists of painted words, recorded in waiting time). Same pictures, but only 1-2k cycles a frame for most
+  cars (8k for the biggest trucks) for 200 lines: changes of the camera's distance and heading leave it about half the frames, and recording costs four copies.
 - **Tried:** `DENT_LATE` 4 and `DENT_MOST` 1800: no gain. Ready-made scaled pictures for every car: about 5k cycles a frame, not worth it.
 - **Measured:** always battered, same drives: starter car 29.5 to 29.7 fps normal, 29.1 five-star; cars 12 and 42 (the largest that bend) 29.4 and 29.6 normal (undamaged v3.21 29.6 and 29.7). Large vehicles at five
   stars were at 27 to 28 fps in v3.21 already: `spr_draw` +30k and `car_unpack_to` +12k cycles a frame.
