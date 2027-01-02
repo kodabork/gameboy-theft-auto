@@ -743,7 +743,7 @@ static void garage_car(int frame)
 static void garage_draw(void)
 {
     const GameHud *h = &g_hud;
-    int bay = h->bay, set = (h->bays[bay] >> 10) - 1;
+    int bay = h->bay, set = (int)(h->bays[bay] >> 10 & 127) - 1;
     int preview = set < 0 ? h->current_set : set;
     char label[] = "BAY 01 / 06";
     label[5] += bay;

@@ -1259,17 +1259,20 @@ __attribute__((noinline, section(".romcode"))) static void car_dent(const Car *c
     int deep = (v - 3) * 7; if (deep > 110) deep = 110;
     dent_hit(set, (dx * ca + dy * sa) >> 10, (dy * ca - dx * sa) >> 10, h * 7, (nx * ca + ny * sa) >> 14, (ny * ca - nx * sa) >> 14, deep, wide + v * 8, (u32)(x * 31 + y * 17 + v));
 }
-/* a car that was saved or parked in the garage with its damage: dents to match */
-__attribute__((noinline, section(".romcode"))) static void car_dents_again(Car *c)
+/* a car that was saved or parked in the garage with its damage: the dents it had, by side (owner: nothing at the back from a crash at the front) */
+static int car_hurt(const Car *c) { return dent_car == c - cars + 1 && dent_set == car_set_of(c->model) && c->dmg ? dent_where() : 0; }
+__attribute__((noinline, section(".romcode"))) static void car_dents_again(Car *c, int hurt)
 {
     dent_clear(); dent_car = 0;
     int hl, hw; dims_of(c->model, &hl, &hw);
     const int a = c->head >> 8, ca = icos(a), sa = isin(a);
-    for (int k = 0; k * 220 + 100 < c->dmg; k++) {          /* front, rear, left, right */
-        const int f = k == 0 ? hl : k == 1 ? -hl : 0, l = k == 0 ? hw / 2 : k == 1 ? -hw / 3 : k == 2 ? hw : -hw, nf = k == 0 ? -1024 : k == 1 ? 1024 : 0, nl = k < 2 ? 0 : k == 2 ? -1024 : 1024;
-        car_dent(c, (c->x >> 8) + ((f * ca - l * sa) >> 14), (c->y >> 8) + ((f * sa + l * ca) >> 14), (nf * ca - nl * sa) >> 14, (nf * sa + nl * ca) >> 14, 15, 240);
+    for (int k = 0; k < 4; k++) {                           /* rear, front, left, right */
+        const int hard = hurt >> k * 2 & 3; if (!hard) continue;
+        const int f = k == 0 ? -hl : k == 1 ? hl : 0, l = k == 0 ? (hurt >> 8 & 3) == 2 ? -hw / 2 : hw / 2 : k == 1 ? hurt & 1024 ? -hw / 2 : hw / 2 : k == 2 ? hw : -hw, nf = k == 0 ? 1024 : k == 1 ? -1024 : 0, nl = k < 2 ? 0 : k == 2 ? -1024 : 1024;
+        car_dent(c, (c->x >> 8) + ((f * ca - l * sa) >> 14), (c->y >> 8) + ((f * sa + l * ca) >> 14), (nf * ca - nl * sa) >> 14, (nf * sa + nl * ca) >> 14, hard == 1 ? 6 : hard == 2 ? 10 : 15, 240);
         dent_bend(99);
     }
+    if (dent_car) dent_lamps_out(hurt >> 8 & 3);
 }
 
 /* where you can stand beside a car: at the left door, the right one, behind it or in front of it (v3.2.2: with a wall
@@ -5199,6 +5202,7 @@ typedef struct {
     s16 hp; u16 car, mods, dmg;                  /* the car you were in: set + 1, 0 on foot; its parts and damage */
     u16 head, ammo[6];
     u8 owned, weapon, map, flags, paid, station, views, pad;
+    u16 hurt, pad2;                              /* where it is dented (car_hurt) */
     u8 prog[NCHAINS];
     __typeof__(life) life;
     Garage garage; Setups setups;
@@ -5268,7 +5272,7 @@ static void save_write(void)
     if (pl.in_car >= 0 && !IS_WRECK(&cars[pl.in_car])) {
         const Car *c = &cars[pl.in_car];
         d->car = (u16)(car_set_of(c->model) + 1); d->mods = c->mods; d->head = (u16)(c->head >> 8);
-        d->dmg = c->dmg < CAR_FIRE ? c->dmg : CAR_FIRE - 1;
+        d->dmg = c->dmg < CAR_FIRE ? c->dmg : CAR_FIRE - 1; d->hurt = (u16)car_hurt(c);
     }
     d->flags = (u8)story_flags; d->paid = (u8)paid_job;
     d->station = g_snd.station | (g_snd.radio_on ? 128 : 0);
@@ -5384,7 +5388,7 @@ static void load_game(void)                        /* the record in disk (save_r
     if (d->views < VIEW_COUNT * VIEW_COUNT) { drive_view = d->views % VIEW_COUNT; foot_view = d->views / VIEW_COUNT; }
     if ((d->station & 127) < NSTATIONS) { g_snd.station = d->station & 127; g_snd.radio_on = d->station >> 7; }
     for (int i = 0; i < GARAGE_BAYS; i++) {
-        int set = d->garage.bay[i] >> 10;
+        int set = d->garage.bay[i] >> 10 & 127;
         if (!set || set > CAR_NSETS || (d->garage.bay[i] & 1023) >= CAR_FIRE) continue;
         garage.bay[i] = d->garage.bay[i];
         setups.bay[i] = valid_setup(d->setups.bay[i]) ? d->setups.bay[i] : 0;
@@ -5401,7 +5405,7 @@ static void load_game(void)                        /* the record in disk (save_r
         c->x = pl.x; c->y = pl.y; if (d->map == SAVE_MAP) c->head = Q8(d->head);
         cam_ang = c->head;
         pl.in_car = 0; pl.head = c->head;
-        car_dents_again(c);
+        car_dents_again(c, d->hurt);
     } else { pl.in_car = -1; cars[0].active = 0; }
 }
 
@@ -5504,7 +5508,7 @@ static const char *garage_exchange(int bay)
     int slot = pl.in_car;
     u16 outgoing_mods = slot < 0 ? 0 : cars[slot].mods;
     u32 incoming = garage.bay[bay], outgoing = 0;
-    if (slot >= 0) outgoing = ((car_set_of(cars[slot].model)+1) << 10) | cars[slot].dmg;
+    if (slot >= 0) outgoing = (u32)car_hurt(&cars[slot]) << 17 | ((car_set_of(cars[slot].model)+1) << 10) | cars[slot].dmg;      /* where it is dented, which car, how damaged */
     if (!incoming) {
         if (!outgoing) return "DRIVE A CAR TO STORE IT";
         toggle_car();
@@ -5516,7 +5520,7 @@ static const char *garage_exchange(int bay)
             for (slot = SLOT_PARKED0; slot < SLOT_PARKED_END && cars[slot].active; slot++) {}
             if (slot == SLOT_PARKED_END) return "NO PARKING SPACE AVAILABLE";
         }
-        int x, y, a, model = CAR_COUPE_BLUE + ((incoming >> 10)-1)*CAR_SET_FRAMES;
+        int x, y, a, model = CAR_COUPE_BLUE + ((incoming >> 10 & 127)-1)*CAR_SET_FRAMES;
         if (!garage_space(model, &x, &y, &a)) return "MOVE NEAR A CLEAR STREET";
         if (was >= 0) cars[was].active = 0;
         Car *c = &cars[slot];
@@ -5526,7 +5530,7 @@ static const char *garage_exchange(int bay)
         pl.x = c->x = Q8(x); pl.y = c->y = Q8(y);
         cam_ang = pl.head = c->head = Q8(a);
         pl.in_car = slot; pl.moving = 0; g_snd.sfx |= SFX_START;
-        car_dents_again(c);
+        car_dents_again(c, incoming >> 17);
     }
     setups.bay[bay] = outgoing_mods;
     garage.bay[bay] = outgoing;
@@ -5579,7 +5583,7 @@ static void garage_menu(u16 keys, u16 pressed, int dt)
     }
     for (int i = 0; i < GARAGE_BAYS; i++) h->bays[i] = garage.bay[i];
     h->current_set = pl.in_car < 0 ? -1 : car_set_of(cars[pl.in_car].model);
-    int set = garage.bay[h->bay] >> 10;
+    int set = garage.bay[h->bay] >> 10 & 127;
     int preview = set ? set-1 : h->current_set;
     h->condition = set ? 100 - (garage.bay[h->bay] & 1023)/10 : pl.in_car < 0 ? 0 : 100 - cars[pl.in_car].dmg/10;
     h->preview = preview < 0 ? -1 : garage_frame(preview, h->angle);
@@ -7536,7 +7540,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     car_frame_begin();
     if (getin.on && door_on > 0 && chase) push_subject(SPR_OUTLINE | PED_PLAYER | (getin.side ? 0x8000 : 0), 0);      /* the open door and who is at it: render.c blit_outline */
 #ifdef DEBUG_DENT                                          /* test builds: whatever you drive is battered, always */
-    if (pl.in_car >= 0 && car_set_of(cars[pl.in_car].model) >= 0 && dent_car != pl.in_car + 1) { Car *c = &cars[pl.in_car]; if (c->dmg < 600) c->dmg = 600; car_dents_again(c); c->dmg = 1; }
+    if (pl.in_car >= 0 && car_set_of(cars[pl.in_car].model) >= 0 && dent_car != pl.in_car + 1) { Car *c = &cars[pl.in_car]; if (c->dmg < 600) c->dmg = 600; car_dents_again(c, 0x1aa); c->dmg = 1; }
 #endif
     if (dent_look) {                                           /* repaired, gone or another car by now? */
         const Car *c = &cars[dent_car - 1];

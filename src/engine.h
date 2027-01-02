@@ -96,6 +96,8 @@ void draw_body(u16 *fb, int frame, unsigned mods, int x, int y, int z);
 extern int dent_look;
 int dent_view_now(int frame, u16 *mods), dent_work(int n), dent_bend(int n);
 void dent_clear(void);
+int dent_where(void);                                /* where it was hit, for a save: dent_hurts in dent.inc */
+void dent_lamps_out(int lamps);
 void dent_hit(int set, int x, int y, int z, int nx, int ny, int deep, int wide, u32 seed);
 #define SPR_LIGHT 0x7FF0   /* frame codes for lamp dots: +0 headlight, +1 tail light (drawn, not blitted) */
 #define SPR_DECAL (-32768)   /* game side: push_h(..., SPR_DECAL) = flat on the ground */

@@ -453,6 +453,16 @@ int main(int argc, char **argv)
                 int got = 0; for (int i = 0; i < n; i++) got += !!(sprites[i].mods & SPR_DENT); assert(got <= 1 && (can || !got)); drawn += got; lost += can && k > 20 && !got;
             }
             c->dmg = 0; game_build_scene(&cam, sprites, &n); assert(!dent_look && !dent_at);
+            /* hit at one end, nothing shows at the other (owner); saved and loaded, or out of the garage, it is dented in the same places */
+            for (int k = 0; can && k < 24; k++) {
+                const int end = k & 1 ? 1 : -1, v = 6 + k; int x, y, x1, y1; c->dmg = 300; c->head = Q8(k * 170); dent_clear(); dent_car = 0;
+                const int a = c->head >> 8; car_point(c, end * hl, (k % 3 - 1) * hw * 2 / 3, &x, &y); x1 = -end * icos(a) >> 4; y1 = -end * isin(a) >> 4;
+                car_dent(c, x, y, x1, y1, v, 240); dent_bend(99);
+                assert(dent_only_at(end));
+                const int was = car_hurt(c); assert(was && !(was & (end > 0 ? 0x3f3 : 0x4fc)));
+                car_dents_again(c, was); assert(car_hurt(c) == was);
+            }
+            c->dmg = 0; game_build_scene(&cam, sprites, &n); assert(!dent_look);
             for (int i = 0; i < n; i++) assert(!(sprites[i].mods & SPR_DENT));
         }
         if (!(straight == 3 && bent == CAR_NSETS - 3 && drawn > bent * 40)) fprintf(stderr, "bent %d straight %d drawn %d lost %d\n", bent, straight, drawn, lost);

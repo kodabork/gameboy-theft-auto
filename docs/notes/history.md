@@ -20,6 +20,9 @@ here (`grep -n "^## " docs/notes/history.md`) for how a part works, what was tri
 - **Crash detail** (`dent_leave` decides, `dent_mark` paints, once per view, before the lamps): up to six scuffed patches with a scratch or two (paint colours only), a cracked rear window
   (glass colours only; 60 cars have one the tool finds), a tail lamp that stays dark. Kept as places on the car, so they turn with it. `pack_dents.py` has what each colour is, the metal under the
   paint and the rear windows. About 15k cycles a view, no difference in the drives. The first try, parallel scratches alone, looked like claw marks. The roof hardly moves now: it only showed odd patches.
+- **Damage only where it was hit** (owner: "why is the rear damaged from front end collisions?"). The first version shook the whole car in a hard crash and let any hard crash crack the rear
+  window, to have something to see from behind: never again. Saves and the garage now keep where it was hit (`dent_where`: how hard per side, which lamps); before, `car_dents_again` made dents up
+  from the amount of damage. `street_test dents` checks both for every car; 369 simulated crashes into walls, nose first: rear hit 0 times.
 - **Calmer (limits `DENT_LIM` 54, was 90; `DENT_ROUGH` 10):** with more, wrecks looked melted beside the other cars. Moves under `DENT_SEEN` make no new picture. Lamps and solid blocks are
   found some columns at a time (`dent_end`): they were 100k cycles in one frame.
 - **Speed, 18 drives, starter car, v3.21 -> now:** normal 29.73 -> 29.68 fps, late 51 -> 77, rhythm breaks 114 -> 173; five-star 29.43 -> 29.09 fps, late 126 -> 206, breaks 634 -> 1084. **Not yet

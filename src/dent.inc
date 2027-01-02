@@ -53,8 +53,11 @@ EWRAM_BSS static int dent_far;                      /* the farthest anything in 
 typedef struct { s8 x, y; u8 z, side, deep, seed, pad[2]; } DentMark;
 EWRAM_BSS static DentMark dent_marks[DENT_MARKS];
 EWRAM_BSS static struct { u8 n, window, lamps, seed; } dent_broke;      /* marks; the rear window: 1 cracked, 2 worse; lamps: bit 0 left, bit 1 right */
+EWRAM_BSS static int dent_hurts;                    /* where it was hit, to be saved: 2 bits how hard for the rear, front, left, right; 8, 9 the broken lamps; 10 the front hit was on the right */
 EWRAM_BSS static int dent_moved;                    /* and since the last new number */
-DENT_CODE void dent_clear(void) { dent_far = 0; for (u32 *p = (u32 *)dent_grid, *e = (u32 *)(dent_grid + DENT_X); p < e; p++) *p = 0x808080; dent_look = 0; dent_moved = 0; knock.deep = 0; *(u32 *)&dent_broke = 0; }
+DENT_CODE void dent_clear(void) { dent_far = 0; for (u32 *p = (u32 *)dent_grid, *e = (u32 *)(dent_grid + DENT_X); p < e; p++) *p = 0x808080; dent_look = 0; dent_moved = 0; knock.deep = 0; *(u32 *)&dent_broke = 0; dent_hurts = 0; }
+DENT_CODE int dent_where(void) { return dent_hurts | dent_broke.lamps << 8; }
+DENT_CODE void dent_lamps_out(int lamps) { dent_broke.lamps = (u8)lamps; }
 /* how far it bends at most, 1/128 m (near the knock; elsewhere), and how crooked: with more than this it looked melted beside the other cars, not hit */
 #ifndef DENT_LIM
 #define DENT_ROUGH 10
@@ -81,7 +84,7 @@ DENT_ARM static void dent_slice(void)
         seed = seed * 1664525 + 1013904223;
         int g = dy2[j] - dz2[k];                                  /* 256 at the place, 0 from `wide` on */
         if (g < 0) g = 0;
-        int shake = g < 130 ? 130 : g;                            /* a hard knock rattles all of it a little: you mostly see your car from behind */
+        int shake = g;                                            /* only where it was hit (owner: a crash at the front must not show at the back) */
         if (!k) { g >>= 2; shake >>= 2; }                                          /* the floor and the wheels hardly move, the cabin is stiff */
         if (k == DENT_Z - 1) { g >>= 3; shake >>= 4; }                              /* (a crooked roof only shows as odd patches) */
         const int r1 = (int)seed >> 24, r2 = (int)(seed << 8) >> 24, r3 = (int)(seed << 16) >> 24, far = g < 64;      /* (away from the knock the limits are lower) */
@@ -112,7 +115,10 @@ DENT_CODE int dent_bend(int n) { if (!knock.deep) return 0; while (n-- && knock.
 DENT_CODE static void dent_leave(int set, int x, int y, int nx, int ny, int deep, u32 seed)
 {
     int hl, hw, hh; dent_size(set, &hl, &hw, &hh);
-    const int side = iabs(nx) > iabs(ny) ? nx < 0 : ny < 0 ? 2 : 3;
+    int side = iabs(nx) > iabs(ny) ? nx < 0 : ny < 0 ? 2 : 3;
+    if (side < 2 && (side ? x < 0 : x > 0)) side = y > 0 ? 2 : 3;            /* (pushed forward by something at the front half, a corner: not a knock from behind) */
+    { const int hard = deep < 30 ? 1 : deep < 70 ? 2 : 3, was = dent_hurts >> side * 2 & 3;
+      if (hard > was) { dent_hurts += (hard - was) << side * 2; if (side == 1) dent_hurts = (dent_hurts & ~1024) | (y < 0 ? 1024 : 0); } }
     if (side && deep < 25) return;                                          /* (behind, where you look, every knock counts) */
     if (!side && deep < 30) deep = 30;
     seed = (seed ^ seed >> 15) * 1664525 + 1013904223; seed ^= seed >> 13;
@@ -129,10 +135,9 @@ DENT_CODE static void dent_leave(int set, int x, int y, int nx, int ny, int deep
         dent_marks[at] = (DentMark){ (s8)mx, (s8)my, (u8)((hh * (90 + (int)(seed >> 24 & 63)) >> 8) >> 4), (u8)side, (u8)deep, (u8)(seed >> 16), { 0, 0 } };
         news = 1;
     }
-    if (deep >= 60 && dent_broke.window < 2 && *(const u32 *)(dent_data + DENT_WINDOWS + set * 8)) { dent_broke.window++; dent_broke.seed = (u8)(seed >> 8); news = 1; }
+    if (!side && deep >= 45 && dent_broke.window < 2 && *(const u32 *)(dent_data + DENT_WINDOWS + set * 8)) { dent_broke.window++; dent_broke.seed = (u8)(seed >> 8); news = 1; }
     int lamp = 0;
     if (!side) lamp = y > hw / 5 ? 1 : y < -hw / 5 ? 2 : deep >= 50 ? 1 + (int)(seed >> 7 & 1) : 0;
-    else if (deep >= 80 && dent_broke.window > 1 && !dent_broke.lamps) lamp = 1 + (int)(seed >> 7 & 1);      /* shaken loose by one hard crash too many */
     if (side > 1 && deep >= 35 && x < -hl * 5 / 8) lamp = side == 2 ? 1 : 2;
     if (lamp & ~dent_broke.lamps) { dent_broke.lamps |= (u8)lamp; news = 1; }
     if (news) dent_moved = DENT_SEEN;                                       /* a new picture, however little it bent */
@@ -144,6 +149,17 @@ DENT_CODE void dent_hit(int set, int x, int y, int z, int nx, int ny, int deep, 
     dent_leave(set, x, y, nx, ny, deep, seed);
     knock.deep = deep; knock.set = set; knock.x = x; knock.y = y; knock.z = z; knock.nx = nx; knock.ny = ny; knock.per = 65536 / wide; knock.seed = seed; knock.i = 0;
 }
+#ifdef HOST
+/* for tools/street_test.c: is the car hurt at this end (1 front, -1 rear) and nowhere near the other? */
+int dent_only_at(int end)
+{
+    int moved[DENT_X] = { 0 };
+    for (int i = 0; i < DENT_X; i++) for (int n = 0; n < DENT_Y * DENT_Z; n++) moved[i] |= (((const u32 *)dent_grid[i])[n] & 0xffffff) != 0x808080;
+    for (int n = 0; n < dent_broke.n; n++) if (dent_marks[n].side != (end > 0)) return 0;
+    if (end > 0 && (dent_broke.window || dent_broke.lamps)) return 0;
+    return moved[end > 0 ? DENT_X - 1 : 0] && !moved[end > 0 ? 0 : DENT_X - 1] && !moved[end > 0 ? 1 : DENT_X - 2];
+}
+#endif
 
 /* the view of picture id (level 0 or 1) as it is stored; mirror: it will be shown mirrored */
 DENT_CODE static void dent_view(int id, int mirror)
