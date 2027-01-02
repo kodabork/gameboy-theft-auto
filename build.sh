@@ -75,7 +75,7 @@ if [ ! -f build/doors.bin ] || [ build/borough.stamp -nt build/doors.bin ] || [ 
 fi
 # the shape under the cars' close pictures, for dents (seconds)
 if [ ! -f build/dents.bin ] || [ src/assets.c -nt build/dents.bin ] || [ tools/pack_dents.py -nt build/dents.bin ] || [ -n "$(find art/depth -newer build/dents.bin -print -quit)" ]; then
-    python3 tools/pack_dents.py src/assets.c build/dents.bin
+    python3 tools/pack_dents.py src/assets.c build/sprpack_pairs.bin build/dents.bin
 fi
 # the last squeeze for all that is unpacked before it is drawn (20 seconds)
 if [ ! -f build/zip.stamp ] || [ build/pairs.stamp -nt build/zip.stamp ] || [ tools/zip_pack.py -nt build/zip.stamp ] || [ tools/zip_pack.c -nt build/zip.stamp ]; then

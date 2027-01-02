@@ -131,7 +131,7 @@ see `art/sound/CREDITS.md`.
 - **It works on 66 of the 69 vehicles**, with paint, body kits, lit tail lamps and brake lights. The three biggest trucks are too large for
   the console's memory and stay straight.
 - **A repair makes it straight again.** Saved and parked cars keep their damage.
-- **Same speed as before:** a battered car runs as smoothly as an undamaged one.
+- **Crashes leave marks:** scraped paint, a cracked rear window and broken tail lights, where the car was hit.
 
 ## What's new in v3.21
 

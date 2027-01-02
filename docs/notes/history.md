@@ -17,6 +17,9 @@ here (`grep -n "^## " docs/notes/history.md`) for how a part works, what was tri
   `dent_far`, how far the rear really moved; a fixed 8 pixels left blue lamps after hard crashes. The PC build aborts if one is missed.
 - `street_test dents`: all cars, eight knocks each, 90 views each, night, paint, braking, repair.
 - Your own undamaged car goes through `car_view` now like the others (but for the starter car's ready-made pictures).
+- **Crash detail** (`dent_leave` decides, `dent_mark` paints, once per view, before the lamps): up to six scuffed patches with a scratch or two (paint colours only), a cracked rear window
+  (glass colours only; 60 cars have one the tool finds), a tail lamp that stays dark. Kept as places on the car, so they turn with it. `pack_dents.py` has what each colour is, the metal under the
+  paint and the rear windows. About 15k cycles a view, no difference in the drives. The first try, parallel scratches alone, looked like claw marks. The roof hardly moves now: it only showed odd patches.
 - **Calmer (limits `DENT_LIM` 54, was 90; `DENT_ROUGH` 10):** with more, wrecks looked melted beside the other cars. Moves under `DENT_SEEN` make no new picture. Lamps and solid blocks are
   found some columns at a time (`dent_end`): they were 100k cycles in one frame.
 - **Speed, 18 drives, starter car, v3.21 -> now:** normal 29.73 -> 29.68 fps, late 51 -> 77, rhythm breaks 114 -> 173; five-star 29.43 -> 29.09 fps, late 126 -> 206, breaks 634 -> 1084. **Not yet

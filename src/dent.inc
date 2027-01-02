@@ -32,6 +32,8 @@ EWRAM_BSS static DentJob dent_job;
 #ifndef HOST
 _Static_assert(__builtin_offsetof(DentJob, row) == 52 && __builtin_offsetof(DentJob, recip) == 44 && __builtin_offsetof(DentJob, cent) == 20 && sizeof(DentRow) == 16 && DENT_ROWS == 18, "warp.s DentJob");
 #endif
+#define DENT_KINDS (69 * 4 + 6 * 256 + 2048)            /* in dent_data (tools/pack_dents.py): what each colour is; 256 on: the metal under it; then the rear windows */
+#define DENT_WINDOWS (DENT_KINDS + 512)
 #ifdef HOST
 u8 dent_data[1 << 20] __attribute__((aligned(4)));
 #else
@@ -45,8 +47,14 @@ static inline __attribute__((always_inline)) int dent_add(int a, int d, int most
    The grid takes it a slice at a time (dent_bend, from the car's tail to its nose), in the frames after the crash. */
 EWRAM_BSS static struct { int deep, set, x, y, z, nx, ny, per; u32 seed; int i; } knock;      /* deep: 0 none; per: 2^16 / wide; i: the next slice */
 EWRAM_BSS static int dent_far;                      /* the farthest anything in the rear half has moved */
+/* What a crash leaves besides the bent metal: paint scraped off where it hit, a cracked rear window, broken tail lamps. Painted into the bent picture
+   when it is made (dent_mark), on places of the car, so they stay where they are when it turns. x, y, z: 1/16 m; side: 0 rear, 1 front, 2 left, 3 right */
+#define DENT_MARKS 6
+typedef struct { s8 x, y; u8 z, side, deep, seed, pad[2]; } DentMark;
+EWRAM_BSS static DentMark dent_marks[DENT_MARKS];
+EWRAM_BSS static struct { u8 n, window, lamps, seed; } dent_broke;      /* marks; the rear window: 1 cracked, 2 worse; lamps: bit 0 left, bit 1 right */
 EWRAM_BSS static int dent_moved;                    /* and since the last new number */
-DENT_CODE void dent_clear(void) { dent_far = 0; for (u32 *p = (u32 *)dent_grid, *e = (u32 *)(dent_grid + DENT_X); p < e; p++) *p = 0x808080; dent_look = 0; dent_moved = 0; knock.deep = 0; }
+DENT_CODE void dent_clear(void) { dent_far = 0; for (u32 *p = (u32 *)dent_grid, *e = (u32 *)(dent_grid + DENT_X); p < e; p++) *p = 0x808080; dent_look = 0; dent_moved = 0; knock.deep = 0; *(u32 *)&dent_broke = 0; }
 /* how far it bends at most, 1/128 m (near the knock; elsewhere), and how crooked: with more than this it looked melted beside the other cars, not hit */
 #ifndef DENT_LIM
 #define DENT_ROUGH 10
@@ -75,7 +83,7 @@ DENT_ARM static void dent_slice(void)
         if (g < 0) g = 0;
         int shake = g < 130 ? 130 : g;                            /* a hard knock rattles all of it a little: you mostly see your car from behind */
         if (!k) { g >>= 2; shake >>= 2; }                                          /* the floor and the wheels hardly move, the cabin is stiff */
-        if (k == DENT_Z - 1) { g >>= 1; shake >>= 1; }
+        if (k == DENT_Z - 1) { g >>= 3; shake >>= 4; }                              /* (a crooked roof only shows as odd patches) */
         const int r1 = (int)seed >> 24, r2 = (int)(seed << 8) >> 24, r3 = (int)(seed << 16) >> 24, far = g < 64;      /* (away from the knock the limits are lower) */
         const int rough = shake * deep >> DENT_ROUGH, hard = g * (256 + r1) >> 8;
         int nx1 = rough * r2 >> 8, ny1 = rough * r3 >> 8, nz1 = k ? rough * r1 >> 8 : 0;
@@ -100,10 +108,38 @@ static inline __attribute__((always_inline)) int dent_reach(int set)
     return 3 + dent_far * spr_frames[set * CAR_SET_FRAMES + 16].w * 3 / (hl * 2);      /* (half as much again: the near end is drawn larger, and up and across add up) */
 }
 DENT_CODE int dent_bend(int n) { if (!knock.deep) return 0; while (n-- && knock.deep) dent_slice(); return 1; }
+/* which marks this knock leaves. Few and big ones: a car that has been hit all over keeps the hardest */
+DENT_CODE static void dent_leave(int set, int x, int y, int nx, int ny, int deep, u32 seed)
+{
+    if (deep < 25) return;
+    int hl, hw, hh; dent_size(set, &hl, &hw, &hh);
+    const int side = iabs(nx) > iabs(ny) ? nx < 0 : ny < 0 ? 2 : 3;
+    seed = (seed ^ seed >> 15) * 1664525 + 1013904223; seed ^= seed >> 13;
+    x = dent_clamp(x, -hl, hl); y = dent_clamp(y, -hw, hw);
+    const int mx = x >> 4, my = y >> 4;
+    int at = -1, news = 0;
+    for (int k = 0; k < dent_broke.n && at < 0; k++) if (dent_marks[k].side == side && iabs(dent_marks[k].x - mx) + iabs(dent_marks[k].y - my) < 10) at = k;      /* (0.6 m) */
+    if (at < 0) {
+        if (dent_broke.n < DENT_MARKS) at = dent_broke.n++;
+        else { at = 0; for (int k = 1; k < DENT_MARKS; k++) if (dent_marks[k].deep < dent_marks[at].deep) at = k; }
+        if (at == dent_broke.n - 1) dent_marks[at].deep = 0;
+    }
+    if (deep > dent_marks[at].deep + 8) {
+        dent_marks[at] = (DentMark){ (s8)mx, (s8)my, (u8)((hh * (90 + (int)(seed >> 24 & 63)) >> 8) >> 4), (u8)side, (u8)deep, (u8)(seed >> 16), { 0, 0 } };
+        news = 1;
+    }
+    if (deep >= 60 && dent_broke.window < 2 && *(const u32 *)(dent_data + DENT_WINDOWS + set * 8)) { dent_broke.window++; dent_broke.seed = (u8)(seed >> 8); news = 1; }
+    int lamp = 0;
+    if (!side && deep >= 35) lamp = y > hw / 4 ? 1 : y < -hw / 4 ? 2 : deep >= 70 ? 1 + (int)(seed >> 7 & 1) : 0;
+    if (side > 1 && deep >= 35 && x < -hl * 5 / 8) lamp = side == 2 ? 1 : 2;
+    if (lamp & ~dent_broke.lamps) { dent_broke.lamps |= (u8)lamp; news = 1; }
+    if (news) dent_moved = DENT_SEEN;                                       /* a new picture, however little it bent */
+}
 DENT_CODE void dent_hit(int set, int x, int y, int z, int nx, int ny, int deep, int wide, u32 seed)
 {
     if (knock.deep && deep <= knock.deep) return;                       /* (several in one crash: the hardest counts) */
     dent_bend(knock.i ? DENT_X : 0);
+    dent_leave(set, x, y, nx, ny, deep, seed);
     knock.deep = deep; knock.set = set; knock.x = x; knock.y = y; knock.z = z; knock.nx = nx; knock.ny = ny; knock.per = 65536 / wide; knock.seed = seed; knock.i = 0;
 }
 
@@ -299,6 +335,92 @@ DENT_CODE static int dent_more(int n)
         col[x] = t < e ? (u32)(x * j->h + t) | (u32)t << 16 | (u32)e << 24 : 255 << 16;
         t0 = t1; e0 = e1;
     }
+    return 0;
+}
+/* where a place on the car (1/256 m) is in the bent picture, 1/16 pixel: across | down << 16 */
+typedef struct { int px, py; } DentSpot;
+DENT_ARM static DentSpot dent_spot(int x, int y, int z)
+{
+    const DentJob *j = &dent_job; const DentView *k = &j->view;
+    const int id = j->id, set = id / CAR_SET_FRAMES, level = id % CAR_SET_FRAMES >= 33; const SprFrame *f0 = &spr_frames[level ? id - 33 : id];
+    if (k->sny != k->sn) y = -y;                                                 /* it will be shown mirrored */
+    (void)set;
+    const int t = (x * k->cs + y * k->sn) >> 10, r = (x * k->sn - y * k->cs) >> 10, near = (1 << 20) / (1024 + (t * k->kf >> 10));      /* 1/1024 */
+    int px = ((r * near >> 10) * 256 / 139 - f0->ox * 16) * (level ? j->w : 1) / (level ? f0->w : 1);
+    int py = (((576 - z) * near >> 10) - 576) * 256 / 139 - f0->oy * 16;
+    if (level) py = py * j->h / f0->h;
+    px = dent_clamp(px, 0, j->w * 16 - 1); py = dent_clamp(py, 0, j->h * 16 - 1);
+    const int a = px >> 7, b = py >> (7 + j->tall), fx = px & 127, fy = (py & ((128 << j->tall) - 1)) >> j->tall;
+    const u32 *n = j->net + a * DENT_ROWS + b; const u32 p = n[0], q = n[DENT_ROWS], p1 = n[1], q1 = n[DENT_ROWS + 1];
+    #define DENT_IN(s, m) ((((int)(p >> s & 0xfff) * (128 - fx) + (int)(q >> s & 0xfff) * fx) * (128 - fy) + ((int)(p1 >> s & 0xfff) * (128 - fx) + (int)(q1 >> s & 0xfff) * fx) * fy) >> 14)
+    return (DentSpot){ DENT_IN(0, 0), DENT_IN(12, 0) };
+}
+/* a line on it, over colours of one kind only: 1 paint, scraped down to the metal, with the shade of its edge under it; 2 glass, cracked; 3 paint, without the shade. gaps: bits left out */
+DENT_ARM static void dent_stroke(DentSpot p, DentSpot q, int kind, u32 gaps)
+{
+    const DentJob *j = &dent_job; const u8 *kinds = dent_data + DENT_KINDS, *bare = kinds + 256, *dark = j->shades + 256; const int on = kind == 3 ? 1 : kind;
+    const int w = j->w, h = j->h, dx = q.px - p.px, dy = q.py - p.py, flat = iabs(dx) >= iabs(dy), n = (flat ? iabs(dx) : iabs(dy)) / 16 + 1;
+    const int sx = dx * 4096 / n, sy = dy * 4096 / n, wide = j->tall ? 2 : 1;
+    int x = p.px << 12, y = p.py << 12;
+    for (int i = 0; i <= n; i++, x += sx, y += sy) {
+        if (gaps >> (i >> 2 & 31) & 1) continue;
+        const int cx = x >> 16, cy = y >> 16;
+        for (int k = 0; k <= wide; k++) {
+            if (kind > 1 && k == wide) break;
+            const int u = cx + (flat ? 0 : k), v = cy + (flat ? k : 0);
+            if ((unsigned)u >= (unsigned)w || (unsigned)v >= (unsigned)h) continue;
+            u8 *o = j->out + u * h + v;
+            if (kinds[*o] != on) continue;
+            *o = kind == 2 ? k ? 132 : 210 : k < wide ? bare[*o] : dark[*o];
+        }
+    }
+}
+/* the next of them: n from 0 on; 0: that was all */
+DENT_CODE static int dent_mark(int n)
+{
+    const DentJob *j = &dent_job; const DentView *k = &j->view;
+    int hl, hw, hh; dent_size(j->id / CAR_SET_FRAMES, &hl, &hw, &hh);
+    const int across = k->sny;                                                   /* of the car's left, away from the camera */
+    if (n < dent_broke.n) {
+        const DentMark *m = &dent_marks[n]; u32 r = m->seed * 1664525u + 1013904223u;
+        const int see = m->side == 0 ? k->cs : m->side == 1 ? -k->cs : m->side == 2 ? -across : across;
+        if (see < 220) return 1;                                                /* on the far side */
+        /* a scuffed patch, its rows close together and of uneven length, then a scratch or two through it */
+        const int rows = 4 + m->deep / 22, lines = 1 + (m->deep > 70); int shift = 0;
+        for (int i = 0; i < rows + lines; i++) {
+            r = r * 1664525 + 1013904223;
+            const int line = i >= rows, c = 2 * i - rows + 1, round = 256 - c * c * 200 / (rows * rows);
+            const int half = line ? 50 + m->deep / 3 + (int)(r >> 27) : (20 + m->deep / 4) * round * (160 + (int)(r >> 26)) >> 16;
+            const int off = line ? (int)(r >> 20 & 63) - 32 : shift, z = m->z * 16 - (line ? 30 * (i - rows) - 12 : c * 4), slant = line ? (int)(r >> 12 & 31) - 12 : 2;
+            shift += (int)(r >> 18 & 15) - 7;
+            DentSpot p[3];
+            for (int e = 0; e < 3; e++) {
+                const int along = (e - 1) * half + off, up = z + (e - 1) * slant;
+                p[e] = m->side < 2 ? dent_spot(m->side ? hl : -hl, dent_clamp(m->y * 16 + along, -hw, hw), up) : dent_spot(dent_clamp(m->x * 16 + along * 2, -hl, hl), m->side == 2 ? hw : -hw, up);
+            }
+            const int kind = line ? 1 : i == rows - 1 ? 1 : 3;
+            dent_stroke(p[0], p[1], kind, line ? r & r << 7 : 0); dent_stroke(p[1], p[2], kind, line ? r >> 3 & r << 9 : 0);
+        }
+        return 1;
+    }
+    if (n > dent_broke.n || !dent_broke.window || k->cs < 300) return 0;
+    const u8 *g = dent_data + DENT_WINDOWS + j->id / CAR_SET_FRAMES * 8;
+    const int x0 = (s8)g[0] * 16, x1 = (s8)g[1] * 16, z0 = g[2] * 8, z1 = g[3] * 8, half = g[4] * 8, mid = (s8)g[5] * 8, rays = dent_broke.window > 1 ? 7 : 4;
+    u32 r = dent_broke.seed * 1664525u + 1013904223u;
+    #define PANE(across, down) dent_spot(x0 + ((x1 - x0) * (down) >> 8), mid + (across), z0 + ((z1 - z0) * (down) >> 8))      /* 1/256 m from the middle; 0 to 256 from top to foot */
+    const int cy = ((int)(r >> 24) - 128) * half >> 8, cz = 90 + (int)(r >> 16 & 63), tall = iabs(z0 - z1) + iabs(x0 - x1) + 1; DentSpot c = PANE(cy, cz), last = c, first = c;
+    for (int i = 0; i < rays; i++) {
+        r = r * 1664525 + 1013904223;
+        const int a = (i * 4096 + (int)(r >> 21)) / rays, far = half * (int)(150 + (r >> 15 & 127)) >> 8, kink = ((int)(r >> 8 & 127) - 64) * far >> 9;
+        const int ca = icos(a) >> 4, sa = isin(a) >> 4, near = far * 5 >> 4;
+        #define RAY(d, off) PANE(cy + ((ca * (d) - sa * (off)) >> 10), dent_clamp(cz + (((sa * (d) + ca * (off)) >> 10) * 256) / tall, 0, 256))
+        const DentSpot p = RAY(near, kink), q = RAY(far, 0);
+        dent_stroke(c, p, 2, 0); dent_stroke(p, q, 2, 0);
+        if (i && rays > 4) dent_stroke(last, p, 2, 0);
+        if (!i) first = p;
+        last = p;
+    }
+    if (rays > 4) dent_stroke(last, first, 2, 0);
     return 0;
 }
 #ifdef HOST

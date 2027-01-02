@@ -2090,7 +2090,7 @@ CAR_ROM static int dent_steps(u32 a, u32 b)          /* how many headings apart 
 }
 /* what is left to do when the picture itself is done, some columns at a time: the lamps, then (from q = 0 on) the solid blocks */
 EWRAM_BSS static struct { int step, x, x1, t, e, q, x0, y0, y1; } dent_end;
-enum { DENT_DRAW, DENT_LAMP, DENT_BLOCK };
+enum { DENT_DRAW, DENT_MARK, DENT_LAMP, DENT_BLOCK };
 /* the tail lamps of the view just made: marked in it, near where they were: the box they are all in */
 DENT_ARM static void dent_lamp_box(int id)
 {
@@ -2115,7 +2115,14 @@ DENT_ARM static int dent_lamps(int id, int cols, const u32 *col, u8 *out, u32 *l
     const int h = spr_frames[id].h, t = dent_end.t, e = dent_end.e; int x = dent_end.x, x1 = dent_end.x1; u32 n = list[0];
     if (x1 - x > cols) x1 = x + cols;
     u8 *row = out + x * h;
+    int gone = 0, mid = 0;                                                       /* broken lamps: bit 0 those left of the middle, bit 1 right */
+    if (dent_broke.lamps) {
+        int hl, hw, hh; dent_size(id / CAR_SET_FRAMES, &hl, &hw, &hh);
+        mid = dent_spot(-hl, 0, hh / 2).px >> 4; gone = dent_broke.lamps;
+        if (dent_spot(-hl, hw, hh / 2).px >> 4 > mid) gone = (gone >> 1 | gone << 1) & 3;
+    }
     for (; x < x1; x++, row += h) {
+        const int off = gone >> (x > mid) & 1;
         int a = col[x] >> 16 & 255, b = col[x] >> 24;
         if (a < t) a = t;
         if (b > e) b = e;
@@ -2126,7 +2133,7 @@ DENT_ARM static int dent_lamps(int id, int cols, const u32 *col, u8 *out, u32 *l
             while ((const u8 *)(q + 3) < last) { const u32 v0 = q[0], v1 = q[1], v2 = q[2]; if ((~(v0 | v0 << 1) | ~(v1 | v1 << 1) | ~(v2 | v2 << 1)) & 0x80808080) break; q += 3; }
             const u32 v = *q++;
             if (((v | v << 1) & 0x80808080) != 0x80808080)
-                for (u8 *f = (u8 *)q, *c = f - 4; c < f; c++) { const unsigned m = *c; if (m - 1 < 3 && c >= d && c < last) { *c = to[m - 1]; if (n < DENT_LAMPS) list[++n] = (u32)(c - out) | (m - 1) << 24; } }
+                for (u8 *f = (u8 *)q, *c = f - 4; c < f; c++) { const unsigned m = *c; if (m - 1 < 3 && c >= d && c < last) { if (off) { *c = ((x >> 1) + ((c - row) >> 1) * 3) % 7 ? 119 : lamp_off[m - 1]; continue; } *c = to[m - 1]; if (n < DENT_LAMPS) list[++n] = (u32)(c - out) | (m - 1) << 24; } }
         } while ((const u8 *)q < last);
     }
     list[0] = n; dent_end.x = x;
@@ -2211,6 +2218,11 @@ CAR_ROM int dent_work(int n)
     car_slot[j->slot].used = car_tick;
     if (dent_end.step == DENT_DRAW) {
         if (dent_more(whole ? n : n / DENT_COL + 1)) return 1;
+        dent_end.step = DENT_MARK; dent_end.q = 0;
+        if (!whole) return 1;
+    }
+    if (dent_end.step == DENT_MARK) {
+        while (dent_mark(dent_end.q++)) if (!whole) return 1;
         dent_lamp_box(id); dent_list(id, j->slot)[0] = 0;
         if (!whole) return 1;
     }
