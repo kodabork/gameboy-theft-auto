@@ -971,11 +971,9 @@ void hud_draw(u16 *fb)
     if (g_hud.shop) {                            /* shop interior: room, clerk, counter, then the menu */
         int t = g_hud.shop - 1, pose = g_hud.shop_pose;
         if (g_hud.club_booth) {                  /* the show camera, or the club's private booth: the dancer up close */
-            static const char *const act[3] = { "ROSA  -  SALSA", "STELLA  -  DISCO", "JADE  -  JAZZ" };
             const int d = g_hud.club_dancer, f = g_hud.club_fr;
             blit_img(g_hud.club_booth == 2 ? &show_img : &booth_img, 0, 0);
             blit_img(near_img[d][f], near_pos[d][f][0], near_pos[d][f][1]);
-            text_f(120 - text_width(act[d], 1) / 2, 4, act[d], COL_YELLOW, 1);
             if (g_hud.shop_line) text_f(120 - text_width(g_hud.shop_line, 1) / 2, 151, g_hud.shop_line, COL_WHITE, 1);
             return;
         }

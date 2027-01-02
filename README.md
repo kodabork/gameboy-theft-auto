@@ -127,6 +127,7 @@ see `art/sound/CREDITS.md`.
 
 - **New dances in the clubs:** three choreographed routines, a salsa, a disco number and a jazz routine with a full spin. Real steps, hips on the
   beat, arm lines that flow, and twice as smooth as before (25 pictures a second).
+- **New club music:** a live funk band instead of the house track, and much quieter.
 - **New look for the dancers:** toned builds with an hourglass shape, softer faces, longer hair and sports swimsuits in red, yellow and blue with black edging and crossed straps.
 
 ## What's new in v3.20

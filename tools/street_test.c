@@ -378,7 +378,7 @@ int main(int argc, char **argv)
             g_snd.music_vol = 4; PRESS(KEY_B); assert(!g_hud.club_booth && gstate == GS_SHOP);
             for (int f = 0; f < 60; f++) { music_phase = (music_phase + 20000) & 0x7ffff; STEP(0); }        /* the room, on the beat */
             PRESS(KEY_DOWN); PRESS(KEY_A); assert(g_hud.floor_mode == 1); PRESS(KEY_B); assert(!g_hud.floor_mode && gstate == GS_SHOP);
-            PRESS(KEY_B); assert(gstate == (title ? GS_TITLE : GS_PLAY) && !title_mini && !g_hud.shop && pl.money == money && g_snd.station == station && g_snd.radio_on == radio);
+            PRESS(KEY_B); assert(gstate == (title ? GS_TITLE : GS_PLAY) && !title_mini && !g_hud.shop && pl.money == money && g_snd.station == station && g_snd.radio_on == radio && g_snd.music_vol == opt.music);
             if (title) { assert(title_sub == 1 && menu_sel == 3); gstate = GS_PLAY; g_hud.title = 0; title_sub = 0; }
         }
         puts("The club passed: from the title and from the street, all dances, show camera, dance floor");
@@ -773,12 +773,12 @@ int main(int argc, char **argv)
         g_snd.station = 6; g_snd.radio_on = 0;
         pl.x = Q8(shops[33].x); pl.y = Q8(shops[33].y); shop_away = 1;
         game_update(0, TICKS/20);
-        assert(shop_cur == 33 && g_snd.station == 1);
+        assert(shop_cur == 33 && g_snd.station == 8);
         menu_sel = 1;                                 /* below the show camera */
         shop_update(0, KEY_A, 0);
         assert(g_hud.floor_mode == 1);
         shop_update(0, KEY_RIGHT, 0);
-        assert(g_snd.station == 2);
+        assert(g_snd.station == 9);
         pl.hp = 50; music_phase = 0;
         shop_update(0, KEY_A, 0);
         const u16 pad[] = {KEY_LEFT, KEY_UP, KEY_RIGHT, KEY_DOWN};

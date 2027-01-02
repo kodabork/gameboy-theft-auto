@@ -3531,7 +3531,8 @@ static int shop_menu(const ShopItem **out)       /* this shop's menu, plus the h
 }
 static void club_enter(void)
 {
-    club_radio_on = g_snd.radio_on; club_station = g_snd.station; g_snd.radio_on = 1; g_snd.station = 1;
+    club_radio_on = g_snd.radio_on; club_station = g_snd.station; g_snd.radio_on = 1; g_snd.station = 8;      /* the funk band, well below the radio's level (owner) */
+    if (opt.music > 2) g_snd.music_vol = 2;
     club_booth = 0; club_t = 0; g_hud.floor_mode = 0;
 }
 static void shop_say(const char *t) { shop_note = t; shop_note_t = 2 * TICKS; }
@@ -3552,7 +3553,7 @@ static void shop_leave(void)
         big(buf, 1, 3);
         g_snd.sfx |= SFX_CASH;
     }
-    if (h->type == SHOP_CLUB) { g_snd.radio_on = (u8)club_radio_on; g_snd.station = (u8)club_station; club_booth = 0; g_hud.club_booth = 0; g_hud.floor_mode = 0; }
+    if (h->type == SHOP_CLUB) { g_snd.radio_on = (u8)club_radio_on; g_snd.station = (u8)club_station; g_snd.music_vol = opt.music; club_booth = 0; g_hud.club_booth = 0; g_hud.floor_mode = 0; }
     if (title_mini) { g_hud.shop = 0; shop_cur = -1; title_back(); menu_sel = 3; return; }
     if (pl.in_car < 0) { pl.x = Q8(h->x + h->ex); pl.y = Q8(h->y + h->ey); pl.head = Q8(iatan2(h->ey, h->ex)); }
     pl.moving = 0; shop_dress = 0; g_hud.shop_fit = 0;
