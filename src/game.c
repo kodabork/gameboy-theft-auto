@@ -1243,6 +1243,9 @@ static void car_damage(Car *c, int d, int by_player)
     }
 }
 
+#ifndef CAR_START
+#define CAR_START CAR_COUPE_BLUE                     /* the car a new game starts with (test builds: another) */
+#endif
 /* The dents in your car (v3.22): where it was hit and how hard. One car at a time has them, the last one you crashed; a repair (dmg 0) takes them out. */
 EWRAM_BSS static int dent_car, dent_set;                   /* 1 + the car, and its kind */
 EWRAM_BSS SHARED const Car *dent_at;                       /* the car to draw with dents (scene.s) */
@@ -1250,6 +1253,7 @@ __attribute__((noinline, section(".romcode"))) static void car_dent(const Car *c
 {
     const int set = car_set_of(c->model);
     if (set < 0 || v < 5) return;
+    { const SprFrame *f = &spr_frames[set * CAR_SET_FRAMES + 16]; if (f->w * f->h > 17000) return; }      /* the three biggest trucks: picture and bent picture do not fit into car_arena together */
     if (dent_car != c - cars + 1 || dent_set != set) { dent_clear(); dent_car = c - cars + 1; dent_set = set; }
     const int a = c->head >> 8, ca = icos(a), sa = isin(a), dx = x - (c->x >> 8), dy = y - (c->y >> 8), h = car_lamps[set][4];
     int deep = (v - 3) * 7; if (deep > 110) deep = 110;
@@ -5053,7 +5057,7 @@ void game_init(void)
     pl.x = Q8(NM_START_X); pl.y = Q8(NM_START_Y);
 #endif
     Car *p = &cars[0];
-    p->mods = 0; p->model = CAR_COUPE_BLUE; p->ai = AI_NONE; p->brk |= CAR_AWAKE; p->speed = 0; p->vx = p->vy = 0; p->active = 1;
+    p->mods = 0; p->model = CAR_START; p->ai = AI_NONE; p->brk |= CAR_AWAKE; p->speed = 0; p->vx = p->vy = 0; p->active = 1;
     p->x = pl.x; p->y = pl.y; p->head = 0;
 #ifdef NEWMAP
     p->head = Q8(NM_START_HEAD);
@@ -5338,7 +5342,7 @@ static void new_game_state(void)
     for (int i = 0; i < 6; i++) pl.ammo[i] = 0;
     for (int i = 0; i < MAX_ROCKETS; i++) rockets[i].active = 0;
     Car *p = &cars[0];
-    p->mods = 0; p->model = CAR_COUPE_BLUE; p->ai = AI_NONE; p->brk |= CAR_AWAKE; p->speed = 0; p->vx = p->vy = 0; p->active = 1; p->kx = p->ky = p->spin = 0; p->dmg = 0; p->burn = 0;   /* starter car: the retro liftback */
+    p->mods = 0; p->model = CAR_START; p->ai = AI_NONE; p->brk |= CAR_AWAKE; p->speed = 0; p->vx = p->vy = 0; p->active = 1; p->kx = p->ky = p->spin = 0; p->dmg = 0; p->burn = 0;   /* starter car: the retro liftback */
 #ifdef DEBUG_RX                                /* test builds: start the car on road DEBUG_RY at cross street DEBUG_RX */
     p->x = Q8(ROAD_C(DEBUG_RX) + M(18)); p->y = Q8(ROAD_C(DEBUG_RY) - LANE_OFS); p->head = 0;
 #else

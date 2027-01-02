@@ -1832,14 +1832,16 @@ CAR_ROM static int car_find(u32 key)
 CAR_ROM static int car_alloc(u32 key, unsigned need)
 {
     unsigned at;
+    /* (your battered car's picture stays in any case: making it anew takes a whole frame) */
     /* v3.3: no room beside the views of the last 3 frames? Then beside those of 2, of 1: a truck close by used to push
        out the very view it was showing, and unpacked it again every frame */
-    for (unsigned recent = 3; recent; recent--) {
+    for (int recent = 3; recent >= 0; recent--) {                    /* (0: anything but your battered car's picture) */
         int wrapped = 0;
         at = car_head;
         for (int i = 0; i < CAR_SLOTS; i++) {
             if (at + need > CAR_ARENA) { if (wrapped++) break; at = 0; i = 0; }
-            if (car_slot[i].key && car_tick - car_slot[i].used < recent && car_slot[i].at < at + need && car_slot[i].end > at) { at = car_slot[i].end; i = -1; }
+            const u32 ago = car_tick - car_slot[i].used;
+            if (car_slot[i].key && (ago < (u32)recent || (car_slot[i].key == dent_shown && ago < 8)) && car_slot[i].at < at + need && car_slot[i].end > at) { at = car_slot[i].end; i = -1; }
         }
         if (at + need <= CAR_ARENA) break;
     }
@@ -2182,6 +2184,7 @@ CAR_ROM int dent_view_now(int frame, u16 *mods)
         if (CAR_LAG < 0 || (same && late > 10) || (!same && dent_shown)) {       /* another camera: at once */
             one_off += spr_frames[id].w * DENT_COL + 5000;
             if (j->key != want) { if (j->slot >= 0 && car_slot[j->slot].key == (j->key | CAR_JOB)) car_slot[j->slot].key = 0; j->key = want; j->slot = -1; }
+            dent_shown = 0;                                                     /* (its place is free) */
             while (dent_work(1 << 30)) { }
             dent_shown = car_find(want) >= 0 ? want : 0;
         } else {
@@ -2795,7 +2798,7 @@ __attribute__((noinline, section(".romcode"), THUMB_FN)) void blit_outline(const
         }
     }
 #ifdef HOST
-    blit(mods & 63 ? f : sized(f, z), sx8, sb8, z, flip, mods);
+    blit(mods & (63 | SPR_DENT) ? f : sized(f, z), sx8, sb8, z, flip, mods);
 #else
     spr_blit(f - spr_frames, sx8, sb8, z, flip, mods);
 #endif
@@ -2958,7 +2961,7 @@ static void draw_sprites(const Sprite *spr)
         if (s->frame & SPR_OUTLINE) { blit_outline(&spr_frames[s->frame & 0x3FFF], sx8, sb8, z, s->frame >> 15, s->mods); continue; }
         {
             const SprFrame *f = &spr_frames[s->frame & 0x7FFF];
-            if (!(s->mods & 63)) {                     /* sized(), written out */
+            if (!(s->mods & (63 | SPR_DENT))) {        /* sized(), written out */
                 const u32 k = (u32)z * 256;
                 for (u32 to; (to = f->off); f = spr_frames + SPR_NFRAMES - 1 + to) {
                     const u32 u = f->upx;
