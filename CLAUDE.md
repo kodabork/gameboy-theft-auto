@@ -91,7 +91,7 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
 | `tools/car_doors.py`, `mh_getin.py`, `pack_doors.py` | Open doors and people getting in: `art/doors` -> `build/doors.bin`. |
 | `tools/mh_*.py`, `near_sprites.py` | People (MakeHuman); Niko's run (`mh_run.py`), aim (`mh_aim.py`), stepping legs (`mh_legs.py`). |
 | `tools/make_pack.py` .. `split_rows.py`, `pixel_pairs.py`, `zip_pack.py` | The sprite pack, in that order; the heads of the files describe the formats. |
-| `tools/mocap_dance.py`, `mh_dance.py`, `make_club.py` | The club's dancers (v3.20) -> `src/club_art.c`. |
+| `tools/dance_steps.py`, `mh_dance.py`, `make_club.py` | The club's dancers: choreography, bodies, pictures -> `src/club_art.c`. |
 | `tools/make_photo_textures.py`, `make_facades.py`, `signs.py` | Wall textures. |
 | `tools/make_music.py`, `make_fx.py`, `make_engines.py` | Sound. |
 

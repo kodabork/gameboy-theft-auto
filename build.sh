@@ -102,7 +102,7 @@ python3 tools/textfont.py src/assets.c src/textfont.h
 python3 tools/make_logo.py src/assets.c src/logo.c build/logo_preview.png > /dev/null
 python3 tools/make_portraits.py src/assets.c src/portraits.c > /dev/null
 [ src/interiors.c -nt tools/golf_sprite.py ] && [ src/interiors.c -nt tools/make_interiors.py ] && [ src/interiors.c -nt build/base/assets.c ] || python3 tools/make_interiors.py src/assets.c src/interiors.c build/interiors_preview.png > /dev/null
-[ src/club_art.c -nt tools/make_club.py ] && [ src/club_art.c -nt tools/mh_dance.py ] && [ src/club_art.c -nt tools/dance_mocap.json ] || python3 tools/make_club.py src/assets.c src/club_art.c build/club_preview.png > /dev/null
+[ src/club_art.c -nt tools/make_club.py ] && [ src/club_art.c -nt tools/mh_dance.py ] && [ src/club_art.c -nt tools/dance_loops.json ] || python3 tools/make_club.py src/assets.c src/club_art.c build/club_preview.png > /dev/null
 [ src/outfits.c -nt tools/make_outfits.py ] && [ src/outfits.c -nt build/base/assets.c ] || python3 tools/make_outfits.py src/assets.c src/outfits.c
 python3 tools/make_story.py src/story_gen.h
 python3 tools/make_credits.py src/credits.h > /dev/null

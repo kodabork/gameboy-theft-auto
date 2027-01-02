@@ -5,9 +5,11 @@ date, and later versions replace much of what older sections say. CLAUDE.md has 
 here (`grep -n "^## " docs/notes/history.md`) for how a part works, what was tried and dropped, and measurements.
 
 ## Club dancers, second set of dances (v3.21)
-- **Dances:** CMU 55_02 (lambada; a second cut is the base of the samba) and 15_04 (the twist), 8 beats each. First tries (salsa 60_08, Indian dance 94_13 and 94_06) were rejected: "like a seizure", too much arm
-  movement. In the plain recordings the feet swung 30 cm and the hips 4 cm. `lead()` makes the steps smaller and adds a sway on the beat (14 cm, figure of eight, knees solved again); `smooth()` keeps the slow waves.
-- **Arms:** frozen in one pose they were "stiff, mannequins". `arms()` gives the quiet pose, `flow()` lets elbow and hand follow the hips later and later, a hand on the hip goes with the hip; fingers open (`mh_pose.CURL` x .35).
+- **Dances:** choreographed eight-counts, `tools/dance_steps.py` -> `tools/dance_loops.json` (salsa, disco, jazz with a spin). Keys on the beat for feet, weight, turn and arms; hips, knees, heels, ribs, shoulders and
+  head follow from the weight, each a little later. Curves settle on the key without overshoot, so the beat is seen. The elbows come from where they should point (`ARM`).
+- **Motion capture was dropped here** after five tries (salsa 60_08, Indian dance 94_*, lambada 55_02, twist 15_04): fast takes looked "like a seizure", calmed and smoothed ones like "zombies shuffling" or
+  "mannequins": slumped, flat feet, no clear moves. What made the difference: upright posture, heels up on the free leg (`skeleton()` keeps the slope of the foot), steps that travel, one arm line at a time, open fingers
+  (`mh_pose.CURL` x .35).
 - Declined: twerking and lap dances (sexual).
 - Twelve pictures a beat (96 a dance) in the show camera; the stage view uses every second one. `g_hud.club_fr` 0..95.
 - **Look (owner):** no skirt, no sequins ("traditional attire"): two-pieces after a picture from the owner (scooped neck, black edging, double crossed straps), the bottoms with a regular sporty cut. Plus-size (`W8` 1.8) was "too much belly"; now toned, between athletic and soft (`W8` .55, `TONE` -1), with an hourglass shape (end of `figure()`: waist x .84, hips x 1.11). Faces stay those of grown women.

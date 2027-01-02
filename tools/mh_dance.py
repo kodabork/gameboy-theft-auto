@@ -1,5 +1,4 @@
-# The club's dancers (v3.20): recordings of real dancers (tools/dance_mocap.json, cut by mocap_dance.py) on MakeHuman bodies.
-# Everything moves as recorded: weight over the standing leg, knees, hips against shoulders, arms, head. Skirt and hair are
+# The club's dancers: choreographed eight-counts (tools/dance_loops.json, from dance_steps.py) on MakeHuman bodies. Hair is
 # simulated as cloth, so they come after the body, swing out in a turn and settle again.
 # Costumes (owner: swimsuits): plain sports two-pieces with straps and high-waisted bottoms: red, yellow, blue.
 #   python3 tools/mh_dance.py out.png        contact sheet
@@ -17,7 +16,7 @@ import mh_pose
 from mh_pose import joints, BONES, axis_rot
 from humanmesh import Loft
 
-D = json.load(open(os.path.join(HERE, 'dance_mocap.json'))); JN = {n: i for i, n in enumerate(D['joints'])}
+D = json.load(open(os.path.join(HERE, 'dance_loops.json'))); JN = {n: i for i, n in enumerate(D['joints'])}
 CLIPS = [dict(beats=c['beats'], yaw=np.array(c['yaw']), at=np.array(c['at']), X=np.array(c['frames'])) for c in D['clips']]
 FPS = 126 / 60 * 12
 WHO = ('dance_a', 'dance_b', 'dance_c')
@@ -36,7 +35,7 @@ V = lambda x, y, z: np.array((x, y, z), float)
 
 
 def skeleton(H, X):
-    """joints of a sprites_people.Human from one moment of a recording (hips to the front)"""
+    """joints of a sprites_people.Human from one moment of a routine (hips to the front)"""
     at = lambda n: X[JN[n]]
     P = at('Hips'); hips = at('LeftUpLeg') - at('RightUpLeg'); mid = (at('LeftUpLeg') + at('RightUpLeg')) / 2
     low = unit(.5 * unit(P - mid) + unit(at('Spine1') - P)); high = unit(at('Neck') - at('Spine'))
@@ -47,8 +46,8 @@ def skeleton(H, X):
     for sg, s in ((1, 'Left'), (-1, 'Right')):
         hip = P + sg * .09 * unit(hips) - low * .045
         knee = hip + unit(at(s + 'Leg') - at(s + 'UpLeg')) * .43; ankle = knee + unit(at(s + 'Foot') - at(s + 'Leg')) * .415
-        f = at(s + 'ToeBase') - at(s + 'Foot'); f[2] = 0; f = unit(f)
-        H.legs.append([hip, knee, ankle, ankle - f * .05 - V(0, 0, .045), ankle + f * .17 - V(0, 0, .05)])
+        f = unit(at(s + 'ToeBase') - at(s + 'Foot')) * .176; b = np.array((f[0], f[1], 0.)); b /= max(np.linalg.norm(b), 1e-6)      # heels come up, toes point
+        H.legs.append([hip, knee, ankle, ankle - b * .05 - V(0, 0, .045), ankle + f])
         a = J['neck0'] - high * .07 + sg * .18 * sh; el = a + unit(at(s + 'ForeArm') - at(s + 'Arm')) * .28
         fore = unit(at(s + 'Hand') - at(s + 'ForeArm')); wr = el + fore * .25; H.arms.append((a, el, wr, wr + fore * .05))
     H.hz = P[2]; H.twist = 0.
