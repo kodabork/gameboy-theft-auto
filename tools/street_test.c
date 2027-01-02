@@ -232,7 +232,17 @@ int main(int argc, char **argv)
             game_update(KEY_A | KEY_L, TICKS / 30);
             assert(g_snd.engine_rpm <= top);
         }
-        assert(g_snd.engine_rpm > top - 8);
+        printf("Nitro: %d of %d revs\n", g_snd.engine_rpm, top);
+        assert(g_snd.engine_rpm > top * 3 / 4 && g_snd.engine_rpm < top);      /* v3.21 (owner): high, but not sitting at the limiter */
+        nitro = 0;                                          /* flat out without nitro: settled well below it, and steady */
+        const int cruise = (handling_of(c->model)->top + 9) * 94 / 100; int lo = 99999, hi = 0;
+        for (int i = 0; i < 150; i++) {
+            c->x = x; c->y = y; c->head = 0; c->vx = Q8(M(cruise)); c->vy = 0; c->spin = 0;
+            game_update(KEY_A, TICKS / 30);
+            if (i >= 90) { if (g_snd.engine_rpm < lo) lo = g_snd.engine_rpm; if (g_snd.engine_rpm > hi) hi = g_snd.engine_rpm; }
+        }
+        printf("Flat out: %d to %d of %d revs\n", lo, hi, top);
+        assert(lo > top / 2 && hi < top * 8 / 10 && hi - lo < top / 20);
         return 0;
     }
     if (argc > 1 && !strcmp(argv[1], "extras")) {
