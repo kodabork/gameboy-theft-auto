@@ -58,7 +58,8 @@ def main(assets, dst, header, folder="art/doors"):
     pal = np.array(list(map(int, re.findall(r"\d+", src.split("spr_palette")[1].split("};")[0].split("{")[1]))))
     pal = (pal[:, None] >> np.array([0, 5, 10])) & 31
     lut = borough.lookup(pal[:-1])
-    near = lambda rgb: lut[tuple(np.minimum(rgb * 64, 63).astype(int).transpose(2, 0, 1))].astype(int) - 103
+    paints = borough.lookup(pal[:-1], borough.CAR_RICH)
+    near = lambda rgb, lut=lut: lut[tuple(np.minimum(rgb * 64, 63).astype(int).transpose(2, 0, 1))].astype(int) - 103
     cars, people, folder = 69, [], Path(folder)
     extent = [0, 0, 0, 0]
     wide = lambda box, at: [min(extent[0], box[0] + at[0]), min(extent[1], box[1] + at[1]), max(extent[2], box[0] + box[2] + at[0]), max(extent[3], box[1] + box[3] + at[1])]
@@ -83,8 +84,9 @@ def main(assets, dst, header, folder="art/doors"):
                 p = z[name]
                 tag, solid = p[:, :, 3], p[:, :, 4] == 1
                 if c < 40: tag = np.array([0, 1, 0, 0, 5] + [0] * 251, np.uint8)[tag]
+                tag = borough.two_tone(tag, p, c)
                 paint = solid & ((tag >= 1) & (tag <= 3))                # borough.py TAGS
-                idx = near(borough.sharpen(p[:, :, :3] / 255.0, solid)) + 103
+                idx = near(borough.sharpen(p[:, :, :3] / 255.0, solid), paints) + 103
                 idx = np.where(solid, borough.calm(idx, paint) - 103, 0)
                 blob, box = picture(idx, paint, z[name + "_pivot"])
                 blobs.append(blob); extent = wide(box, (0, 0))

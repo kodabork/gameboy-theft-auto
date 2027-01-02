@@ -46,10 +46,14 @@ def lab(c):
     return np.stack([116 * f[..., 1] - 16, 500 * (f[..., 0] - f[..., 1]), 200 * (f[..., 1] - f[..., 2])], -1)
 
 
-def lookup(pal):
+CAR_RICH = 0.8                                        # lookup's rich for cars, here and in pack_doors.py
+
+
+def lookup(pal, more=0.0):
     """nearest palette entry for every colour, 6 bits a channel. A wrong hue costs three times as much as a
     wrong brightness and a wrong saturation less, so a panel that gets darker stays in its own ramp.
-    Greys only ever become greys."""
+    Greys only ever become greys. more: what losing saturation costs a strong colour on top (cars, v3.21: the shaded
+    side of the blue bus came out slate grey, that of the orange van brown)."""
     P = lab(pal / 31.0)
     chroma = np.hypot(P[:, 1], P[:, 2])
     grid = np.stack(np.meshgrid(*[np.arange(64)] * 3, indexing="ij"), -1).reshape(-1, 3)
@@ -58,9 +62,11 @@ def lookup(pal):
         q = lab((grid[k : k + 16384] + 0.5) / 64)
         c = np.hypot(q[:, 1], q[:, 2])
         light = (q[:, None, 0] - P[None, :, 0]) ** 2
-        rich = (c[:, None] - chroma[None]) ** 2
+        loss = c[:, None] - chroma[None]
+        rich = loss ** 2
         hue = np.maximum(((q[:, None, 1:] - P[None, :, 1:]) ** 2).sum(-1) - rich, 0)
-        d = light + 0.6 * rich + 3 * hue + 400.0 * ((c < 5)[:, None] & (chroma > 7.5)[None])
+        keep = 0.6 + more * np.clip((c - 12) / 12, 0, 1)[:, None] * (loss > 0)
+        d = light + keep * rich + 3 * hue + 400.0 * ((c < 5)[:, None] & (chroma > 7.5)[None])
         out[k : k + 16384] = 104 + d.argmin(1)
     return out.reshape(64, 64, 64)
 
@@ -162,6 +168,14 @@ def dots(lamp, solid, ox, oy, upx):
 far_dots = []
 
 
+def two_tone(tag, pixels, num):
+    """the bus keeps its white top and bumpers whatever the garage paints it"""
+    if num != 7:
+        return tag
+    c = pixels[:, :, :3].astype(int)
+    return np.where((tag == 1) & (c.max(2) - c.min(2) < 24), 0, tag).astype(np.uint8)
+
+
 def view(views, level, i, num, length, tall):
     key = f"v{level}_{i}"
     pixels = views[key]
@@ -169,6 +183,7 @@ def view(views, level, i, num, length, tall):
     ox, oy, upx = map(int, views[key + "_pivot"])
     if num < 40:                       # part numbers to the garage's tags: 1 paint, 4 hub, 5 rim
         tag = np.array([0, 1, 0, 0, 5] + [0] * 251, np.uint8)[tag]
+    tag = two_tone(tag, pixels, num)
     solid = mask == 1
     rgb = sharpen(pixels[:, :, :3] / 255.0, solid)
     idx = lut[tuple(np.minimum(rgb * 64, 63).astype(int).transpose(2, 0, 1))]
@@ -291,7 +306,7 @@ if __name__ == "__main__":
 
     pal = np.array(list(map(int, re.findall(r"\d+", src.split("spr_palette")[1].split("};")[0].split("{")[1]))))
     pal = (pal[:, None] >> np.array([0, 5, 10])) & 31
-    lut = lookup(pal[:-1])
+    lut = lookup(pal[:-1], CAR_RICH)
     PLATE = [int(lut[tuple(np.array(c) >> 2)]) for c in ((42, 43, 48), (211, 198, 153))]
 
     # A table for all frames; the base build's sprites after its own 3900 car frames; then every car.

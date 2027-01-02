@@ -129,6 +129,8 @@ see `art/sound/CREDITS.md`.
   beat, arm lines that flow, and twice as smooth as before (25 pictures a second).
 - **New club music:** a live funk band instead of the house track, and much quieter.
 - **New look for the dancers:** toned builds with an hourglass shape, softer faces, longer hair and sports swimsuits in red, yellow and blue with black edging and crossed straps.
+- **Car colours are right again.** The shaded side of the blue and white bus came out slate grey, that of the orange van brown, and the blue pickups
+  were patchy. All 69 cars now keep their own colour in the shade. A garage respray on the bus leaves its white top white.
 
 ## What's new in v3.20
 

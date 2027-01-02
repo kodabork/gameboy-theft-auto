@@ -11,6 +11,10 @@ here (`grep -n "^## " docs/notes/history.md`) for how a part works, what was tri
   "mannequins": slumped, flat feet, no clear moves. What made the difference: upright posture, heels up on the free leg (`skeleton()` keeps the slope of the foot), steps that travel, one arm line at a time, open fingers
   (`mh_pose.CURL` x .35).
 - **Music (owner):** station 8 (El Fuego, 109 a minute) instead of 1, `music_vol` at most 2 inside (7/16); `shop_leave` puts the option back. No names over the show camera.
+- **Car colours** (owner: "car colors like the microbus"; the gap was there since v2.34): `borough.lookup(pal, more)`: for cars (`CAR_RICH` 0.8) losing saturation
+  costs a strong colour more, so dim blue no longer turns grey or dim orange brown. Tried 1.3 and 2.5, and hue cost 2: speckles on the orange hatchback (68) and
+  the van. The palette and people are unchanged. `two_tone`: the bus's white parts are not garage paint. ROM 30,676,060 bytes.
+- **Measured (S15):** ROM 30,709,884 bytes; club room 37 fps (47 before), show camera 60. 18 drives as v3.20: normal late 57 of 12,060, breaks 109; five-star late 372, breaks 683. 4 x 20 minutes clean. Not run on hardware.
 - Declined: twerking and lap dances (sexual).
 - Twelve pictures a beat (96 a dance) in the show camera; the stage view uses every second one. `g_hud.club_fr` 0..95.
 - **Look (owner):** no skirt, no sequins ("traditional attire"): two-pieces after a picture from the owner (scooped neck, black edging, double crossed straps), the bottoms with a regular sporty cut. Plus-size (`W8` 1.8) was "too much belly"; now toned, between athletic and soft (`W8` .55, `TONE` -1), with an hourglass shape (end of `figure()`: waist x .84, hips x 1.11). Faces stay those of grown women.
