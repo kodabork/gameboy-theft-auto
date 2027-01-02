@@ -322,8 +322,15 @@ int main(int argc, char **argv)
         for (int f = 0; f < 200; f++) { cars[SLOT_MISSION].active = 1; TURN(0); }
         HEARD(VOICE_JACK, "a driver you pull out");
         /* chased in the car, caught on foot */
-        QUIET(); for (int f = 0; f < 30 * 90; f++) { wanted = 2; wanted_cool = lost_t = 0; if (pl.in_car >= 0) cars[pl.in_car].dmg = 0; pl.arrest_t = 0; TURN(pl.in_car < 0 ? KEY_R * !(f & 31) : f / 90 % 3 ? KEY_A : KEY_A | KEY_LEFT); }
-        HEARD(VOICE_COPCAR, "the police car behind you");
+        if (pl.in_car < 0) { AT(&cars[SLOT_MISSION], 0); pl.x = Q8(px); pl.y = Q8(py - M(2.5)); toggle_car(); for (int f = 0; f < 200 && pl.in_car < 0; f++) TURN(0); }
+        assert(pl.in_car >= 0);
+#define COPCAR_BESIDE() do { Car *q = &cars[pl.in_car]; q->dmg = 0; q->x = Q8(px); q->y = Q8(py); CLEAR(); Car *c = AT(&cars[SLOT_POLICE0], 0); c->x = Q8(px + M(6)); c->police = 1; c->crew = 2; wanted = 2; wanted_cool = lost_t = 0; pl.arrest_t = 0; } while (0)
+        QUIET(); for (int f = 0; f < 30 * 40; f++) { COPCAR_BESIDE(); cars[pl.in_car].vx = cars[pl.in_car].vy = cars[pl.in_car].speed = 0; frame_no++; speak_update(546); }
+        assert(!dbg_said[VOICE_COPCAR] && !dbg_said[VOICE_SLOW]);            /* a car that stands: nothing to call */
+        for (int f = 0; f < 30 * 60; f++) { COPCAR_BESIDE(); cars[pl.in_car].speed = Q8(M(6)); frame_no++; speak_update(546); }
+        assert(!dbg_said[VOICE_SLOW]); HEARD(VOICE_COPCAR, "the police car beside a moving car");
+        for (int f = 0; f < 30 * 200; f++) { COPCAR_BESIDE(); cars[pl.in_car].speed = Q8(M(20)); frame_no++; speak_update(546); }
+        HEARD(VOICE_SLOW, "the police car beside a fast one");
         if (pl.in_car >= 0) { cars[pl.in_car].vx = cars[pl.in_car].vy = cars[pl.in_car].speed = 0; toggle_car(); }
         CLEAR(); pl.x = Q8(px); pl.y = Q8(py);
         for (int armed = 1; armed >= 0; armed--) {          /* nobody tells a man on foot to stop his car, or one without a gun to drop it */

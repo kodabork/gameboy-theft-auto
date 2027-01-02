@@ -1,7 +1,7 @@
 # What people say (tools/make_voices.py; credits in CREDITS.md): kind, man or woman, recording, from, to (seconds), words
 # p001.. are the speakers of EARS, fs/ freesound.org. No effects voices, no loudspeaker or radio filter (owner: "robot voices, get rid of those")
 # RAGE you ran into them, BLOCK you stand in their way, SCARE shots and explosions, HURT struck, CRY shot, JACK their car is taken, WOW saw you crash, ROB the till,
-# HELLO walking past, BUST arrested, COP on foot to you on foot, GUN the same when you hold a gun, COPCAR to you in a car. Every line must fit every time its kind is used.
+# HELLO walking past, BUST arrested, COP on foot to you on foot, GUN the same when you hold a gun, COPCAR to you in a moving car, SLOW in a fast one. Every line must fit every time its kind is used.
 RAGE   M p004_emo_anger_freeform 5.96 6.72 Are you kidding me?
 RAGE   M p004_emo_anger_freeform 7.42 8.84 Dude, you need to watch where you're going.
 RAGE   M p022_emo_anger_freeform 0.46 1.96 What is so hard about driving?
@@ -244,5 +244,12 @@ COPCAR M fs/412868 4.86 6.08 Dammit, I said stop!
 COPCAR M fs/412868 9.20 10.06 Man, stop.
 COPCAR M fs/364952 0.00 1.28 Stop right there!
 COPCAR M fs/351875 0.00 0.80 Get back here!
-COPCAR M p086_emo_anger_freeform 8.86 10.24 Hey, slow down, man.
-COPCAR W p093_emo_anger_freeform 7.56 8.22 Slow down!
+SLOW   M p086_emo_anger_freeform 8.86 10.24 Hey, slow down, man.
+SLOW   W p093_emo_anger_freeform 7.56 8.22 Slow down!
+COPCAR M fs/144702 4.16 6.02 You are going to be placed under arrest.
+COPCAR M fs/144702 22.35 24.48 You are going to be placed under arrest.
+COPCAR M fs/364952 4.10 5.76 Stop right there.
+COPCAR M fs/412868 11.26 12.55 Stop, stop, stop.
+COPCAR M p049_emo_anger_freeform 0.38 1.32 What do you think you're doing?
+COPCAR M p087_emo_anger_freeform 0.00 1.64 What do you think you're doing?
+COPCAR M p095_emo_anger_freeform 0.96 2.70 What are you doing, man?

@@ -7,7 +7,7 @@ import glob, os, re, subprocess, sys, tempfile, wave
 import numpy as np
 from scipy.signal import butter, sosfilt
 T = os.path.dirname(os.path.abspath(__file__)); ROOT = os.path.dirname(T); FR = 264; RATE = 16777216 / 1064; SR = 48000
-KINDS = ['RAGE', 'BLOCK', 'SCARE', 'HURT', 'CRY', 'JACK', 'WOW', 'ROB', 'HELLO', 'BUST', 'COP', 'GUN', 'COPCAR']      # the last: loud, heard from further away
+KINDS = ['RAGE', 'BLOCK', 'SCARE', 'HURT', 'CRY', 'JACK', 'WOW', 'ROB', 'HELLO', 'BUST', 'COP', 'GUN', 'COPCAR', 'SLOW']      # the last two: loud, heard from further away
 NOISE = .5
 
 

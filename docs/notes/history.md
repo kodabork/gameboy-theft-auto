@@ -5,17 +5,17 @@ date, and later versions replace much of what older sections say. CLAUDE.md has 
 here (`grep -n "^## " docs/notes/history.md`) for how a part works, what was tried and dropped, and measurements.
 
 ## Voices, passengers (v3.19)
-- **Lines:** `art/sound/voices.txt` (244: kind, man or woman, recording, from, to, words) -> `tools/make_voices.py <raw recordings> <folder for listening>` ->
+- **Lines:** `art/sound/voices.txt` (251: kind, man or woman, recording, from, to, words) -> `tools/make_voices.py <raw recordings> <folder for listening>` ->
   `voices.bin`, `voice_data.h`, `voice_kinds.h` (committed; the recordings are not). Sources and licences in `art/sound/CREDITS.md`, names in the end credits.
   Packed with the music's codec (1.19 MB).
 - **The first set was rejected (owner): "robot voices", and lines that did not fit.** Out: a sci-fi trooper pack and a tactical pack (both with radio effects), dispatcher and police radio,
-  the loudspeaker filter and the half rate. One kind for two situations does not work ("learn to drive" at a man on foot, "pull over" likewise), so: RAGE / BLOCK, HURT / CRY, COP / GUN / COPCAR,
+  the loudspeaker filter and the half rate. One kind for two situations does not work ("learn to drive" at a man on foot, "pull over" likewise), so: RAGE / BLOCK, HURT / CRY, COP / GUN / COPCAR / SLOW,
   and HELLO is only greetings. Read a recording's description before using it (one "officer" was a woman doing a request for something else). Check the finished lines with a speech
   recogniser (faster-whisper small.en): it found words cut off and the next sentence bleeding in.
 - **Playing:** sound.c: one person at a time, 16 places unpacked ahead from idle_work (`voice_ahead`), by the interrupt only when there was no time. A line waits up
   to 8 refreshes until 6 places are ready. Engine and siren at 5/8 and so while `g_snd.saying`: in a chase they were 5 dB above the words.
-- **When:** `speak.inc`. Police pause 4-9 s. `said` keeps every line of a kind from coming back before all were heard.
-- 18 drives, v3.18 -> v3.19: normal late 54 -> 57 of 12,060, breaks 109 -> 113, busy 553.7k -> 554.3k; five-star late 330 -> 417, breaks 592 -> 766, busy 565.6k -> 568.0k. What is left
+- **When:** `speak.inc`. Police pause 4-9 s, and say nothing to a car that stands. `said` keeps every line of a kind from coming back before all were heard.
+- 18 drives, v3.18 -> v3.19: normal late 54 -> 57 of 12,060, breaks 109 -> 109, busy 553.7k -> 554.3k; five-star late 330 -> 372, breaks 592 -> 683, busy 565.6k -> 567.0k. What is left
   is unpacking (`mus_frame`, 2.4k a frame), `say_make` and one more voice to mix.
 - **First speed test looked awful (five-star late 873) because `speak()` used `rnd()` and so changed the drives.** Own dice: then it is the true cost.
 - Tests: `street_test voices` (everything that should make somebody speak does; no repeats), `build/sound_render say out.raw` (every line through the real mixer).

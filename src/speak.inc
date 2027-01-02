@@ -16,7 +16,7 @@ static int is_woman(int model) { return model == PED_WOMAN_A || model == PED_WOM
 
 __attribute__((noinline)) static int speak(int kind, int woman, int x, int y, int prio)
 {
-    const int far = kind == VOICE_COPCAR ? M(70) : M(34), d = dist_approx(x - plx(), y - ply());
+    const int far = kind >= VOICE_COPCAR ? M(70) : M(34), d = dist_approx(x - plx(), y - ply());
     if (d >= far || g_snd.sfx_vol == 0) return 0;
     if (say_t > 0 ? prio <= say_prio : say_pause > 0 && prio < SAY_URGENT) return 0;
     if (!voice_lines[kind][woman].n) woman ^= 1;
@@ -74,9 +74,11 @@ static __attribute__((noinline)) void speak_update(int dt)
         /* to somebody in a car they call to stop; to somebody on foot to give up, and to drop the gun only if there is one */
         int ok = 0;
         if (pl.in_car >= 0) {
-            const int w = say_rnd() % 6 == 0;
-            if (car >= 0) ok = speak(VOICE_COPCAR, w, cars[SLOT_POLICE0 + car].x >> 8, cars[SLOT_POLICE0 + car].y >> 8, SAY_NORMAL);
-            else if (foot >= 0) ok = speak(VOICE_COPCAR, 0, peds[foot].x >> 8, peds[foot].y >> 8, SAY_NORMAL);
+            /* nobody tells a car that stands to stop, or one that crawls to slow down */
+            const int v = iabs(cars[pl.in_car].speed), kind = v > Q8(M(11)) && !(say_rnd() & 3) ? VOICE_SLOW : VOICE_COPCAR;
+            if (v < Q8(M(3))) return;
+            if (car >= 0) ok = speak(kind, say_rnd() & 1, cars[SLOT_POLICE0 + car].x >> 8, cars[SLOT_POLICE0 + car].y >> 8, SAY_NORMAL);
+            else if (foot >= 0) ok = speak(kind, 0, peds[foot].x >> 8, peds[foot].y >> 8, SAY_NORMAL);
         } else if (foot >= 0) ok = speak(pl.weapon > 0 && (say_rnd() & 3) ? VOICE_GUN : VOICE_COP, 0, peds[foot].x >> 8, peds[foot].y >> 8, SAY_NORMAL);
         if (ok) cop_say_t = (4 * TICKS + (int)(say_rnd() % (5 * TICKS)));
         return;

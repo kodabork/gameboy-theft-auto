@@ -38,7 +38,7 @@ All of it is recorded from the game itself. The artists' names are at the end of
   eight safehouses. Shops can be robbed, and businesses can be bought
 - **Bowling, pool and nine holes of golf**, open from the very start, also from the title screen
 - Police with five wanted levels, street crime, day and night, rain, ten radio stations with real recorded songs, and 50 lost letters to find
-- **People who talk:** 244 recorded lines from passers-by, drivers and police
+- **People who talk:** 251 recorded lines from passers-by, drivers and police
 - Three saved games
 
 ## The story
@@ -126,7 +126,7 @@ see `art/sound/CREDITS.md`.
 ## What's new in v3.19
 
 - **People talk.** Passers-by say hello as you walk past, cry out when they are hit, and shout at gunfire and crashes. Drivers
-  curse when you run into them, stand in their way or take their car. There are 244 recorded lines by real people, men and women, and
+  curse when you run into them, stand in their way or take their car. There are 251 recorded lines by real people, men and women, and
   nobody repeats a line before all the others of its kind have been heard.
 - **The police have lines of their own,** for the moment you are in: stop the car, hands on your head, drop the weapon (only if you hold one),
   and your rights when they arrest you.
