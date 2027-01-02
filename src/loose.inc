@@ -153,10 +153,11 @@ DENT_ARM static void loose_part(LooseView *k, int part, int a, int out)
         const u8 *tex = LOOSE->tex + loose_tex[2]; const int m = part == LP_LEFT ? 1 : -1, len = at[0] - at[1], c = icos(a), s = isin(a);
         k->by = loose_bent(k->set, (P3){ at[0], m * at[4], (at[2] + at[3]) / 2 });
         const int x = at[0] - (len * c >> 14), y = at[4] + (len * s >> 14), sag = shut ? 0 : 14;
-        const P3 p[4] = { { at[0], m * at[4], at[2] }, { x, m * y, at[2] - sag }, { x, m * y, at[3] - sag }, { at[0], m * at[4], at[3] } };
         const int left = m * k->flip > 0;                                        /* as it is in the picture */
         /* an open door is outside the car's side: in front of the body if the camera looks at that side, else the body hides it (the camera is 2^20 / kf away) */
-        loose_quad(k, p, 0, 32, 0, 32, tex + (left ? 0 : 1024), tex + (left ? 1024 : 0), 5, ((left ? -sn : sn) << 10) < at[4] * k->kf);
+        const int behind = ((left ? -sn : sn) << 10) < at[4] * k->kf, in = behind ? 100 : 0;      /* and then it goes on behind the body: no gap between the two */
+        const P3 p[4] = { { at[0], m * (at[4] - in), at[2] }, { x, m * y, at[2] - sag }, { x, m * y, at[3] - sag }, { at[0], m * (at[4] - in), at[3] } };
+        loose_quad(k, p, 0, 32, 0, 32, tex + (left ? 0 : 1024), tex + (left ? 1024 : 0), 5, behind);
     } else {
         const int front = part == LP_FRONT, sg = front ? 1 : -1, f = loose_on >> (8 + front) & 1 ? 1 : -1, half = at[4], wide = at[1];      /* f: the end that is down */
         k->by = loose_bent(k->set, (P3){ at[0], -f * half * 3 / 4, at[2] });
@@ -209,6 +210,10 @@ DENT_ARM static void loose_flat(const LooseQuad *q, const u8 *tex, const u32 *co
         if (r0 >= r1 || len < 9) continue;
         int dv = (len > 1020 ? recip[len >> 1 > 1020 ? 1020 : len >> 1] >> 1 : recip[len]) << (tall + 1); dv -= dv >> 9;
         const int v = ((r0 * 4096 + 2048 - y1) >> 4) * (dv >> 8), uu = u < 0 ? 0 : u > most ? most : u;
+        if (q->behind && tall == 5) {                                            /* its window slopes at the front: glass there too, else you see through between door and roof */
+            u8 *o = to + (k & 0xffff) + (r0 - top), *const e = o + (r1 - r0); const int glass = tex[24 << 5 | 7];
+            *o++ = tex[31 << 5 | 4]; while (o < e) *o++ = (u8)glass;
+        }
         loose_col(to + (k & 0xffff) + (r0 - top), r1 - r0, tex + (uu >> 16 << tall), (u32)(v < 0 ? 0 : v), dv);
     }
 }
@@ -283,7 +288,7 @@ DENT_ARM static int loose_hole(int part)
     while (part < LP_N && !(loose_on >> part & 1)) part++;
     if (part >= LP_N) return 0;
     dent_end.q = 64 + part + 1;
-    const SprFrame *f = &spr_frames[id], *f0 = id % CAR_SET_FRAMES >= 33 ? f - 33 : f;
+    const SprFrame *f = &spr_frames[id];
     v->cs = j->view.cs; v->sn = j->view.sn; v->flip = j->view.sny != j->view.sn ? -1 : 1; v->kf = j->view.kf; v->set = set; v->n = 0;
     const s16 *at = loose_at(set) + (part > LP_RIGHT ? part - 1 : part == LP_RIGHT ? LP_LEFT : part) * 5;
     P3 p[4];
@@ -300,7 +305,7 @@ DENT_ARM static int loose_hole(int part)
         if ((part == LP_FRONT ? -v->cs : v->cs) < 150) return 1;
         p[0] = (P3){ at[0], at[4] - 16, at[2] + 14 }; p[1] = (P3){ at[0], 16 - at[4], at[2] + 14 }; p[2] = (P3){ at[0], 16 - at[4], at[3] }; p[3] = (P3){ at[0], at[4] - 16, at[3] }; HOLE();
     }
-    const int ax = f == f0 ? 256 : (f0->w << 8) / f->w, ay = f == f0 ? 256 : (f->h << 8) / f0->h;
+    const int ax = (f->upx << 12) / 139, ay = (139 << 8) / f->upx;      /* their pixels are 139/4096 m */
     const u8 *const dark = j->shades;
     for (int n = 0; n < v->n; n++) {
         struct { int x0, x1, y, step; } e[4]; int most = -999, least = 999;
@@ -311,10 +316,10 @@ DENT_ARM static int loose_hole(int part)
             if (e[i].x1 > most) most = e[i].x1;
         }
         for (int x = 0; x < j->w; x++) {
-            const int u = (x * ax >> 8) + f0->ox; int a = 999, b = -999;
+            const int u = (2 * (x + f->ox) + 1) * ax >> 13; int a = 999, b = -999;
             if (u < least || u >= most) continue;
             for (int i = 0; i < 4; i++) if (u >= e[i].x0 && u < e[i].x1) { const int y = (e[i].y + u * e[i].step + 2047) >> 12; if (y < a) a = y; if (y > b) b = y; }
-            a = (a - f0->oy) * ay >> 8; b = (b - f0->oy) * ay >> 8;
+            a = (a * ay + 128 >> 8) - f->oy; b = (b * ay + 128 >> 8) - f->oy;
             if (a < 0) a = 0;
             if (b > j->h) b = j->h;
             u8 *o = j->out + x * j->h + a; const int tall = b - a, beam = u > least + 4 && u < most - 4 ? j->tall ? 4 : 3 : 0;
@@ -377,15 +382,20 @@ DENT_ARM static int loose_step(void)
         const int id = DENT_ID(loose_job.key), slot = car_find(loose_job.key); int x = loose_job.x, to = x + 16; if (to > loose_job.x1) to = loose_job.x1;
         if (!cut || slot < 0) { if (cut) for (; x < loose_job.x1; x++) roof[x] = 0; to = loose_job.x1; }
         else {
-            const SprFrame *f = &spr_frames[id], *f0 = id % CAR_SET_FRAMES >= 33 ? f - 33 : f; const u32 *c = (const u32 *)(car_arena + car_slot[slot].at); const u8 *pix = (const u8 *)(c + f->w);
-            const int ax = f == f0 ? 256 : (f->w << 8) / f0->w, ay = f == f0 ? 256 : (f0->h << 8) / f->h;
+            const SprFrame *f = &spr_frames[id]; const u32 *c = (const u32 *)(car_arena + car_slot[slot].at); const u8 *pix = (const u8 *)(c + f->w);
+            const int ax = (139 << 12) / f->upx, ay = (f->upx << 8) / 139;                 /* their pixels are 139/4096 m */
             for (; x < to; x++) {
                 roof[x] = 255;
-                const int u = x - LOOSE_X - f0->ox, w = u * ax >> 8;
-                if (u < 0 || w >= f->w || top[x] >= end[x]) continue;
+                const int w = (((2 * (x - LOOSE_X) + 1) * ax) >> 13) - f->ox;
+                if (w < 0 || w >= f->w || top[x] >= end[x]) continue;
                 const u32 m = c[w]; int y = m >> 16 & 255; const int e = m >> 24; const u8 *p = pix + (m & 0xffff);
-                while (y < e && (!*p || *p == 223)) y++, p++;
-                if (y < e) roof[x] = (u8)dent_clamp((y * ay >> 8) + f0->oy + LOOSE_Y, 0, 255);
+                for (int n, yy = y;;) {                                          /* (a mirror that sticks out is not the body: an open door goes in front of it) */
+                    while (yy < e && (!*p || *p == 223)) yy++, p++;
+                    y = yy; n = 0;
+                    while (yy < e && *p && *p != 223) yy++, p++, n++;
+                    if (yy >= e || n * 5 > f->h) { if (n * 5 <= f->h && y * 2 < f->h) y = e; break; }
+                }
+                if (y < e) roof[x] = (u8)dent_clamp(((y + f->oy) * ay + 128 >> 8) + LOOSE_Y, 0, 255);
             }
         }
         loose_job.x = (s16)to; if (to >= loose_job.x1) { loose_job.step = LS_COLS; loose_job.n = 0; }
