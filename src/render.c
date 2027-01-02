@@ -1378,6 +1378,9 @@ static void nm_ground(const NmGround *g)
 #define COVERS 10
 struct NmCover { u32 n; struct { u32 y0, y1, m[4]; } b[COVERS]; };      /* rows y0 to y1 - 1, columns as bits */
 EWRAM_BSS struct NmCover nm_cover;
+#ifndef HOST
+EWRAM_BSS static const u8 *dent_cover;               /* the blocks of your battered car's picture (dent_solid) */
+#endif
 extern const u8 cover_data[];
 extern u32 upx_m[512]; extern u32 div_recip[];
 EWRAM_BSS static const Sprite *cover_spr;
@@ -1406,7 +1409,7 @@ FAST_CODE(3) __attribute__((noinline, THUMB_FN)) static void street_cover(void)
         const int left = 2 * (0x3C00 + ((iz * s->across) >> 9)) + ((size * (mirror ? -(f->ox + f->w) : f->ox)) >> 10);
         const int top = 0x5000 + ((iz * (eye - s->h)) >> 8) + ((size * f->oy) >> 10);
         const u32 front = ((u32)(iz + 1) << 9) - 1;
-        const u8 *b = cover_data + (set * 66 + pose) * 8;
+        const u8 *b = s->mods & SPR_DENT ? dent_cover : cover_data + (set * 66 + pose) * 8;
         for (int q = 0; q < 2 && n < COVERS; q++, b += 4) {
             int y0 = (top + ((size * b[2]) >> 10) + 170) >> 8, y1 = (top + ((size * b[3]) >> 10) + 84) >> 8;
             if (y0 < ytop) y0 = ytop;
@@ -2121,6 +2124,26 @@ DENT_ARM static void dent_lamps(int id, const u32 *col, u8 *out, u32 *list, cons
     for (int x = 0; x < w; x++) for (int y = col[x] >> 16 & 255; y < (int)(col[x] >> 24); y++) if (out[x * h + y] - 1u < 3) { extern void abort(void); fprintf(stderr, "a lamp was missed: picture %d, %d %d, %d pixels round it\n", id, x, y, more); abort(); }
 #endif
 }
+/* The solid blocks of a bent view (street_cover): those of the straight picture (tools/cover_blocks.py), cut down to what is still solid. 8 bytes behind the list. */
+#ifndef HOST
+extern const u8 cover_data[];
+DENT_ARM static void dent_solid(int id, const u8 *out, u8 *to)
+{
+    const int h = spr_frames[id].h, set = id / CAR_SET_FRAMES; const u8 *b = cover_data + (set * 66 + id - set * CAR_SET_FRAMES) * 8;
+    for (int q = 0; q < 2; q++, b += 4, to += 4) {
+        int x0 = b[0], x1 = b[1], y0 = b[2], y1 = b[3]; const int mid = (y0 + y1) >> 1, most = (y1 - y0) >> 2;      /* a column that lost more than that at an end is cut off instead */
+        for (int x = x0; x < x1; x++) {
+            const u8 *const col = out + x * h; int t = mid, e = mid;
+            while (e < y1) { if (!((unsigned long)(col + e) & 3) && e + 4 <= y1) { const u32 v = *(const u32 *)(col + e); if (!((v - 0x01010101) & ~v & 0x80808080)) { e += 4; continue; } } if (!col[e]) break; e++; }
+            while (t > y0) { if (!((unsigned long)(col + t) & 3) && t - 4 >= y0) { const u32 v = *(const u32 *)(col + t - 4); if (!((v - 0x01010101) & ~v & 0x80808080)) { t -= 4; continue; } } if (!col[t - 1]) break; t--; }
+            if (t > b[2] + most || e < b[3] - most) { if (x - x0 > x1 - x - 1) x1 = x; else { x0 = x + 1; y0 = b[2]; y1 = b[3]; } continue; }
+            y0 = t; y1 = e;
+        }
+        if (x1 <= x0) x0 = x1 = y0 = y1 = 0;
+        to[0] = (u8)x0; to[1] = (u8)x1; to[2] = (u8)y0; to[3] = (u8)y1;
+    }
+}
+#endif
 CAR_ROM static u32 *dent_list(int id, int slot) { return (u32 *)(car_arena + car_slot[slot].at) + spr_frames[id].w + ((spr_frames[id].w * spr_frames[id].h + 31) >> 2); }
 CAR_ROM static const u8 *lamp_cols(int state, int lit) { return state == 2 ? lamp_mark : state ? lamp_brake : lit ? lamp_run : lamp_off; }
 CAR_ROM static void car_start(int id, unsigned mods, int like);
@@ -2153,7 +2176,7 @@ CAR_ROM int dent_work(int n)
             return 1;
         }
         const u8 *pix; const u32 *cent = car_pixels(id, (unsigned)(look & 63) | (look & CAR_LIT ? SPR_LIT : 0) | SPR_MARK, &pix, 255);
-        const int s = car_alloc(key | CAR_JOB, 4 * w + ((w * h + 31) & ~3) + 4 * (DENT_LAMPS + 1));
+        const int s = car_alloc(key | CAR_JOB, 4 * w + ((w * h + 31) & ~3) + 4 * (DENT_LAMPS + 3));
         from = car_find((u32)(id + 1) << 8 | look);                              /* (every car's pictures of these two sizes are packed) */
         if (from < 0) { car_slot[s].key = 0; j->key = 0; return 0; }            /* no room for both (never seen) */
         j->slot = s; j->from = car_arena + car_slot[from].at;
@@ -2164,6 +2187,9 @@ CAR_ROM int dent_work(int n)
     car_slot[j->slot].used = car_tick;
     if (dent_more(whole ? n : n / DENT_COL + 1)) return 1;
     dent_lamps(id, j->col, j->out, dent_list(id, j->slot), lamp_cols(0, look & CAR_LIT));
+#ifndef HOST
+    dent_solid(id, j->out, (u8 *)(dent_list(id, j->slot) + DENT_LAMPS + 1));
+#endif
     car_slot[j->slot].key = key; car_slot[j->slot].brake = 0;
     j->key = 0; dent_made = key;
     return 1;
@@ -2207,6 +2233,11 @@ CAR_ROM int dent_view_now(int frame, u16 *mods)
         }
     }
     if (!dent_shown) return frame;                                              /* the first knock: as it was, until the bent one is ready */
+    { const int slot = car_find(dent_shown); if (slot < 0) return frame;
+#ifndef HOST
+        dent_cover = (const u8 *)(dent_list(DENT_ID(dent_shown), slot) + DENT_LAMPS + 1);
+#endif
+    }
     *mods |= SPR_DENT;
     return DENT_ID(dent_shown) | (int)(dent_shown >> 30 & 1) << 15 | (frame & 0x4000);
 }
