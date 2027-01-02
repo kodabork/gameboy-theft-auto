@@ -63,7 +63,8 @@ DENT_ARM static int hull_open(void)
     const HullView *w = &hull_job.want; const s16 *h = HULL_AT(w->set);
     const int c = icos(w->roll), s = isin(w->roll), ch = icos(w->rel), sh = isin(w->rel), sill = h[HULL_SILL], tail = h[HULL_TAIL], len = h[HULL_NOSE] - tail, tall = h[HULL_HIGH], wide = h[HULL_WIDE];
     int shape[4]; hull_shape(w->set, shape); const int zc = shape[3] * 27 >> 6;
-    const int far = w->far, high = 144, upx = far < 620 ? 139 : far < 1100 ? 176 : 278, K = far * 1024 / upx;
+    const int far = w->far, high = 144, big = tall * len > 60000, upx = far < 620 && !big ? 139 : far < 1100 ? big ? 250 : 176 : 278,      /* (two pictures of an ambulance have to fit into car_arena) */
+        K = far * 1024 / upx;
     EWRAM_BSS static struct { s16 x, y, z, away; } q[100];
     int n = 0, lo_y = 999, hi_y = -999;
     #define PT(X, Y, Z) (q[n].x = (s16)(X), q[n].y = (s16)(Y), q[n].z = (s16)(Z), n++)

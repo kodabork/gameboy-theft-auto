@@ -1843,13 +1843,13 @@ CAR_ROM static int car_alloc(u32 key, unsigned need)
     /* (your battered car's picture stays in any case: making it anew takes a whole frame) */
     /* v3.3: no room beside the views of the last 3 frames? Then beside those of 2, of 1: a truck close by used to push
        out the very view it was showing, and unpacked it again every frame */
-    for (int recent = 3; recent >= 0; recent--) {                    /* (0: anything but your battered car's picture) */
+    for (int recent = 3; recent >= 0; recent--) {                    /* (0: anything but your battered car's picture, and those of cars that are falling over) */
         int wrapped = 0;
         at = car_head;
         for (int i = 0; i < CAR_SLOTS; i++) {
             if (at + need > CAR_ARENA) { if (wrapped++) break; at = 0; i = 0; }
             const u32 ago = car_tick - car_slot[i].used;
-            if (car_slot[i].key && (ago < (u32)recent || (car_slot[i].key == dent_shown && ago < 8)) && car_slot[i].at < at + need && car_slot[i].end > at) { at = car_slot[i].end; i = -1; }
+            if (car_slot[i].key && (ago < (u32)recent || ((car_slot[i].key == dent_shown || car_slot[i].key <= 8) && ago < 8)) && car_slot[i].at < at + need && car_slot[i].end > at) { at = car_slot[i].end; i = -1; }
         }
         if (at + need <= CAR_ARENA) break;
     }
