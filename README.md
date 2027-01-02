@@ -125,8 +125,8 @@ see `art/sound/CREDITS.md`.
 
 ## What's new in v3.21
 
-- **New dances in the clubs:** two lambadas and the twist, from recordings of real dancers. The hips lead, the arms stay quiet, and the movement
-  is twice as smooth (25 pictures a second).
+- **New dances in the clubs:** a lambada, the twist and a samba, built on recordings of real dancers. The hips lead, the arms follow softly, and
+  the movement is twice as smooth (25 pictures a second).
 - **New look for the dancers:** toned builds with an hourglass shape, softer faces, longer hair and sports swimsuits in red, yellow and blue with black edging and crossed straps.
 
 ## What's new in v3.20

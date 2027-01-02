@@ -93,9 +93,9 @@ class Dancer(StreetMH):
 
     def body(self):
         """the dressed body alone, and what carries cloth and hair"""
-        mh_pose.to_game = lambda V: figure(_to_game(V))
+        mh_pose.to_game, curl, mh_pose.CURL = lambda V: figure(_to_game(V)), mh_pose.CURL, mh_pose.CURL * .35      # open, soft hands
         try: StreetMH.build(self)
-        finally: mh_pose.to_game = _to_game
+        finally: mh_pose.to_game, mh_pose.CURL = _to_game, curl
         h = self.height; n = len(self.rest); z = self.rest.mean(1)[:, 2]; R = self.rest.reshape(-1, 3); Q = self.tris[:n].reshape(-1, 3)
         pick = lambda a, b: np.repeat((z > a * h) & (z < b * h), 3)
         m = pick(.53, .60) & (np.abs(R[:, 1]) < .2); self.hips = rigid(R[m], Q[m]); m = pick(.90, 1.01); self.head = rigid(R[m], Q[m])
