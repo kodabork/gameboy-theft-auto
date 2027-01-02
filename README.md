@@ -12,7 +12,7 @@ An original open-city game for the Game Boy Advance, written from scratch in C a
 and talk your way through a pseudo-3D New York. The story and the look are a nod to GTA IV, but there is no
 Rockstar code and there are no Rockstar assets in it.
 
-Current version: **v3.19**. The newest changes are under [What's new](#whats-new-in-v319).
+Current version: **v3.20**. The newest changes are under [What's new](#whats-new-in-v320).
 
 ## See and hear it
 
@@ -36,7 +36,7 @@ All of it is recorded from the game itself. The artists' names are at the end of
   the Cliffside and Gull Island
 - **75 doors to walk through**: gun shops, corner stores, pawn shops, car dealers, clothes shops, workshops, clubs and
   eight safehouses. Shops can be robbed, and businesses can be bought
-- **Bowling, pool and nine holes of golf**, open from the very start, also from the title screen
+- **Bowling, pool, nine holes of golf and the club's dance floor**, open from the very start, also from the title screen
 - Police with five wanted levels, street crime, day and night, rain, ten radio stations with real recorded songs, and 50 lost letters to find
 - **People who talk:** 251 recorded lines from passers-by, drivers and police
 - Three saved games
@@ -122,6 +122,15 @@ copyright holder (kodabork).
 The vehicle sprites are made from CC BY 4.0 models; their creators are credited in `art/fleet/CREDITS.md` and `art/borough/CREDITS.md`.
 The songs belong to their artists and are used under Creative Commons licences, some of them for non-commercial use only:
 see `art/sound/CREDITS.md`.
+
+## What's new in v3.20
+
+- **New dancers in the clubs, moving like real ones.** Three of them now: Rosa (salsa), Stella (the twist) and Jade (mambo). Their dances are
+  motion capture recordings of real dancers, so the whole body carries the weight: hips, shoulders, knees and balance. Skirts and hair are
+  simulated as cloth and swing after the movement. They dance on the beat of the music that is playing.
+- **Proper stage costumes:** a red salsa dress, a silver tunic with bell-bottoms and a green and gold suit.
+- **Show camera:** pick it from the club's menu to see a dancer up close. Left and right go from one to the next.
+- **The club is in MINIGAMES** on the title screen, with the show camera and the dance floor.
 
 ## What's new in v3.19
 

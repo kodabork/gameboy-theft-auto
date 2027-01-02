@@ -179,6 +179,8 @@ imgs = [
     ('img_pool_s', headfont.word('POOL', Y)),
     ('img_golf', headfont.word('GOLF', W)),
     ('img_golf_s', headfont.word('GOLF', Y)),
+    ('img_club', headfont.word('CLUB', W)),
+    ('img_club_s', headfont.word('CLUB', Y)),
     ('img_back', headfont.word('BACK', W)),
     ('img_back_s', headfont.word('BACK', Y)),
     ('img_mtitle', headfont.big('Minigames', 22, RD)),

@@ -870,6 +870,9 @@ static int foot_row(int y)
 #endif
     return y;
 }
+/* each dance is a loop of its own length; club_fr runs through 24 beats, where all of them start again */
+static int dance_fr(int d) { int f = g_hud.club_fr; while (f >= club_n[d]) f -= club_n[d]; return f; }
+
 void hud_draw(u16 *fb)
 {
     FBH = fb;
@@ -883,15 +886,15 @@ void hud_draw(u16 *fb)
     char buf[32], *p;
     if (g_hud.garage_open) { garage_draw(); return; }
     if (g_hud.title) {                           /* title screen: pre-drawn artwork */
-        static const Img *const lab[7][2] = { { &img_new, &img_new_s }, { &img_cont, &img_cont_s }, { &img_mini, &img_mini_s },
-            { &img_bowl, &img_bowl_s }, { &img_pool, &img_pool_s }, { &img_golf, &img_golf_s }, { &img_back, &img_back_s } };
+        static const Img *const lab[8][2] = { { &img_new, &img_new_s }, { &img_cont, &img_cont_s }, { &img_mini, &img_mini_s },
+            { &img_bowl, &img_bowl_s }, { &img_pool, &img_pool_s }, { &img_golf, &img_golf_s }, { &img_back, &img_back_s }, { &img_club, &img_club_s } };
         if (g_hud.title == 3) { city_pause(); return; }      /* the three saved games */
         if (g_hud.title == 2) {                  /* the minigames list: a heading instead of the logo */
             shade_band(14, 150);
             blit_img(&img_mtitle, (240 - img_mtitle.w) / 2, 22);
             for (int i = 0; i < g_hud.menu_n; i++) {
                 const Img *im = lab[g_hud.title_id[i]][i == g_hud.menu_sel];
-                blit_img(im, (240 - im->w) / 2, 58 + i * 22);
+                blit_img(im, (240 - im->w) / 2, 53 + i * 19);
             }
             return;
         }
@@ -970,11 +973,12 @@ void hud_draw(u16 *fb)
     }
     if (g_hud.shop) {                            /* shop interior: room, clerk, counter, then the menu */
         int t = g_hud.shop - 1, pose = g_hud.shop_pose;
-        if (g_hud.club_booth) {                  /* the club's private booth: the dancer up close */
-            int d = g_hud.club_dancer, f = g_hud.club_fr;
-            blit_img(&booth_img, 0, 0);
-            blit_img(priv_img[d][f], priv_pos[d][f][0], priv_pos[d][f][1]);
-            text_f(120 - text_width("PRIVATE DANCE", 1) / 2, 4, "PRIVATE DANCE", COL_YELLOW, 1);
+        if (g_hud.club_booth) {                  /* the show camera, or the club's private booth: the dancer up close */
+            static const char *const act[3] = { "ROSA  -  SALSA", "STELLA  -  THE TWIST", "JADE  -  MAMBO" };
+            const int d = g_hud.club_dancer, f = dance_fr(d);
+            blit_img(g_hud.club_booth == 2 ? &show_img : &booth_img, 0, 0);
+            blit_img(near_img[d][f], near_pos[d][f][0], near_pos[d][f][1]);
+            text_f(120 - text_width(act[d], 1) / 2, 4, act[d], COL_YELLOW, 1);
             if (g_hud.shop_line) text_f(120 - text_width(g_hud.shop_line, 1) / 2, 151, g_hud.shop_line, COL_WHITE, 1);
             return;
         }
@@ -982,15 +986,12 @@ void hud_draw(u16 *fb)
            whole-screen buffer (free on the 2D screens) whenever the shop, pose or dance frame changes, then
            copied in one DMA each frame. The clerk and counter layers used to be pasted pixel by pixel every
            frame, which held the shops at 20 fps. */
-        int key = t | pose << 4 | (t == 6 ? g_hud.club_fr : 0) << 8 | g_hud.shop_fit << 12;
+        int key = t | pose << 4 | (t == 6 ? g_hud.club_fr : 0) << 8 | g_hud.shop_fit << 16;
         if (key != shop_key) {
             u16 *keep = FBH; FBH = ol_buf;
             blit_img(room_img[t], 0, 0);
-            if (t == 6) {                        /* the club: dancers on the stage (out of step) and the bouncer */
-                int f = g_hud.club_fr;
-                blit_img(stage_img[0][f], stage_pos[0][f][0], stage_pos[0][f][1]);
-                int g = (f + 3) & (NCLUB_FR - 1);
-                blit_img(stage_img[1][g], stage_pos[1][g][0], stage_pos[1][g][1]);
+            if (t == 6) {                        /* the club: three dancers on the stage and the bouncer */
+                for (int d = 0; d < 3; d++) { const int f = dance_fr(d); blit_img(stage_img[d][f], stage_pos[d][f][0], stage_pos[d][f][1]); }
                 blit_img(&bouncer_img, bouncer_pos[0], bouncer_pos[1]);
             }
             blit_img(clerk_img[t][pose], clerk_pos[t][pose][0], clerk_pos[t][pose][1]);

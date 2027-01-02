@@ -1,0 +1,230 @@
+# The club's dancers (v3.20): recordings of real dancers (tools/dance_mocap.json, cut by mocap_dance.py) on MakeHuman bodies.
+# Everything moves as recorded: weight over the standing leg, knees, hips against shoulders, arms, head. Skirt and hair are
+# simulated as cloth, so they come after the body, swing out in a turn and settle again.
+# Stage costumes: a red salsa dress over dark tights, a silver top with bell-bottoms, a green jumpsuit. They stay dressed.
+#   python3 tools/mh_dance.py out.png        contact sheet
+import json
+import os
+import sys
+import numpy as np
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import sprites_people
+from sprites_people import OUTFITS
+import mh_street
+from mh_street import StreetMH, CAST
+from mh_pose import joints, BONES, axis_rot
+from humanmesh import Loft
+
+D = json.load(open(os.path.join(HERE, 'dance_mocap.json'))); JN = {n: i for i, n in enumerate(D['joints'])}
+CLIPS = [dict(beats=c['beats'], yaw=np.array(c['yaw']), at=np.array(c['at']), X=np.array(c['frames'])) for c in D['clips']]
+FPS = 126 / 60 * 6
+WHO = ('dance_a', 'dance_b', 'dance_c')
+for n, like, top, legs, shoes, hair in (('dance_a', 'woman_a', (.72, .05, .09), (.13, .08, .09), (.66, .05, .09), (.17, .09, .05)),
+                                        ('dance_b', 'woman_b', (.66, .68, .78), (.84, .84, .88), (.80, .80, .84), (.07, .05, .05)),
+                                        ('dance_c', 'marta', (.05, .46, .36), (.05, .46, .36), (.80, .62, .25), (.10, .06, .05))):
+    OUTFITS[n] = dict(OUTFITS[like], top=top, legs=legs, shoes=shoes, hair=hair, skirt=False)
+CAST['dance_a'] = (CAST['woman_a'][0], 'short', 'bob', 1.68)
+CAST['dance_b'] = (CAST['woman_b'][0], 'long', 'short', 1.70)
+CAST['dance_c'] = (CAST['marta'][0], 'long', 'short', 1.66)
+unit = lambda v: v / np.linalg.norm(v)
+V = lambda x, y, z: np.array((x, y, z), float)
+
+
+def skeleton(H, X):
+    """joints of a sprites_people.Human from one moment of a recording (hips to the front)"""
+    at = lambda n: X[JN[n]]
+    P = at('Hips'); hips = at('LeftUpLeg') - at('RightUpLeg'); mid = (at('LeftUpLeg') + at('RightUpLeg')) / 2
+    low = unit(.5 * unit(P - mid) + unit(at('Spine1') - P)); high = unit(at('Neck') - at('Spine'))
+    J = H.J; J['pelvis'] = P.copy(); J['waist'] = P + low * .18; J['chest'] = J['waist'] + unit(low + high) * .175
+    J['neck0'] = J['chest'] + high * .175; J['neck1'] = J['neck0'] + high * .07
+    nod = unit(at('Head') - at('Neck')); J['head'] = J['neck0'] + unit(nod + .4 * high) * .17 + V(.035, 0, 0)
+    H.legs, H.arms = [], []; sh = unit(at('LeftArm') - at('RightArm'))
+    for sg, s in ((1, 'Left'), (-1, 'Right')):
+        hip = P + sg * .09 * unit(hips) - low * .045
+        knee = hip + unit(at(s + 'Leg') - at(s + 'UpLeg')) * .43; ankle = knee + unit(at(s + 'Foot') - at(s + 'Leg')) * .415
+        f = at(s + 'ToeBase') - at(s + 'Foot'); f[2] = 0; f = unit(f)
+        H.legs.append([hip, knee, ankle, ankle - f * .05 - V(0, 0, .045), ankle + f * .17 - V(0, 0, .05)])
+        a = J['neck0'] - high * .07 + sg * .18 * sh; el = a + unit(at(s + 'ForeArm') - at(s + 'Arm')) * .28
+        fore = unit(at(s + 'Hand') - at(s + 'ForeArm')); wr = el + fore * .25; H.arms.append((a, el, wr, wr + fore * .05))
+    H.hz = P[2]; H.twist = 0.
+
+
+def rigid(A, B):
+    """the turn and shift that takes the points A to B"""
+    a, b = A.mean(0), B.mean(0); U, _, W = np.linalg.svd((A - a).T @ (B - b)); R = W.T @ np.diag((1, 1, np.linalg.det(W.T @ U.T))) @ U.T
+    return R, b - R @ a
+
+
+class Dancer(StreetMH):
+    def __init__(self, who, k):
+        StreetMH.__init__(self, WHO[who], 0.0, mode='idle')
+        self.who, self.k = who, k; skeleton(self.H, CLIPS[who]['X'][k]); self.key = 'dance%d_%d' % (who, k)
+
+    def body(self):
+        """the dressed body alone, and what carries cloth and hair"""
+        StreetMH.build(self); h = self.height; n = len(self.rest); z = self.rest.mean(1)[:, 2]; R = self.rest.reshape(-1, 3); Q = self.tris[:n].reshape(-1, 3)
+        pick = lambda a, b: np.repeat((z > a * h) & (z < b * h), 3)
+        m = pick(.53, .60) & (np.abs(R[:, 1]) < .2); self.hips = rigid(R[m], Q[m]); m = pick(.90, 1.01); self.head = rigid(R[m], Q[m])
+        m = pick(.66, .78) & (np.abs(R[:, 1]) < .15); self.chest = rigid(R[m], Q[m]); self.bones = J = joints(self.Q)
+        at = lambda b: J[BONES[b]['head']]
+        self.limbs = [(at('upperleg01.' + s), at('lowerleg01.' + s), at('foot.' + s)) for s in 'LR']
+        cut = np.isin(self.tags[:n], ('top',)); self.tris[:n][cut] -= self.vn[:n][cut] * np.where(self.rest[cut][..., 2] > .6 * h, .006 if self.who == 0 else .015, .008)[..., None]      # made to measure, not a street jacket
+        if self.who == 0:                                         # slim legs under the skirt
+            T = self.tris[:n].astype(float); u = self.rest[..., 2] / h; w = np.clip((u - .28) / .1, 0, 1) * (self.tags[:n] == 'legs')[:, None]
+            for i, (hp, kn, _) in enumerate(self.limbs):
+                m = (self.tags[:n] == 'legs') & (np.sign(self.rest.mean(1)[:, 1]) == (1 if i == 0 else -1)); q = T[m]; ax = unit(kn - hp); c = hp + ((q - hp) @ ax)[..., None] * ax
+                T[m] = c + (q - c) * (1 - .22 * w[m])[..., None]
+            self.tris[:n] = T
+        if self.who == 1:                                         # bell-bottoms: wider and wider from the knee down
+            leg = (self.tags[:n] == 'legs'); T = self.tris[:n].astype(float)
+            for i, (_, kn, an) in enumerate(self.limbs):
+                m = leg & (np.sign(self.rest.mean(1)[:, 1]) == (1 if i == 0 else -1)); q = T[m]; ax = unit(an - kn)
+                c = kn + ((q - kn) @ ax)[..., None] * ax; w = np.clip((.27 * h - self.rest[m][..., 2]) / (.22 * h), 0, 1) ** 1.3
+                T[m] = c + (q - c) * (1 + .95 * w)[..., None]
+            self.tris[:n] = T
+        return self
+
+    def build(self):
+        loop(self.who)[self.k].give(self)
+
+    def give(self, to):
+        for a in ('tris', 'tags', 'vn', 'fn', 'rest'): setattr(to, a, getattr(self, a))
+
+    def shade(self, p, n, view, tag, ao):
+        rgb = np.zeros((len(p), 3)); x, y, z = self.cloth_xyz.T; z = z * (1.78 / self.height); o = self.o; side = np.abs(y)
+        rgb[:] = o['skin']; sk, hem = (tag == 'skirt') | (tag == 'hem'), tag == 'hem'; cloth = (tag == 'top') | (tag == 'legs'); top = cloth & (z > .96)
+        rgb[cloth] = o['legs']; rgb[top] = o['top']; rgb[tag == 'shoes'] = o['shoes']; rgb[tag == 'hair'] = o['hair']
+        face = (tag == 'face') & (x > .055); rgb[face & (np.abs(z - 1.647) < .010) & (np.abs(side - .032) < .014)] *= .4
+        rgb[face & (np.abs(z - 1.575) < .008) & (side < .022)] = (.62, .16, .17)
+        rgb[sk] = o['top'] * 1.05
+        if self.who == 0:
+            rgb[hem] = (.94, .62, .24); rgb[top & (np.abs(z - 1.0) < .03)] = (.94, .62, .24)
+        if self.who == 2:
+            rgb[hem | cloth & (np.abs(z - 1.02) < .035)] = (.86, .66, .25); rgb[cloth & (side > .12) & (np.abs(x + .01) < .022) & (z < 1.0)] = (.86, .66, .25)
+            rgb[top & (x > .03) & (side < .018) & (z > 1.05)] = (.86, .66, .25)
+        rgb = self.street_light(rgb, n, view, ao)
+        sequins = top | (sk & (self.who > 0))                   # sequins: each catches the light at its own angle
+        cell = np.floor(np.where(sk[:, None], p, np.stack([x, y, z], 1)) * 75); q = np.sin(cell @ np.array((12.9898, 78.233, 37.719))) * 43758.5453; q -= np.floor(q)
+        gl = np.clip(np.sin(q * 6.28 + n @ np.array((9., 11., 7.))) - .82, 0, 1) * 2.4
+        return np.clip(rgb + (gl * sequins)[:, None] * np.array((1, .95, .85)), 0, 1)
+
+
+# ---------------------------------------------------------------- cloth
+def spin(a):
+    c, s = np.cos(a), np.sin(a); return np.array(((c, -s, 0), (s, c, 0), (0, 0, 1)))
+
+
+def sheet(G, closed):
+    """grid (rows, columns, 3) -> triangles and smooth normals"""
+    du = np.roll(G, -1, 1) - np.roll(G, 1, 1) if closed else np.gradient(G, axis=1); dv = np.gradient(G, axis=0)
+    N = np.cross(du, dv); N /= np.maximum(np.linalg.norm(N, axis=-1, keepdims=True), 1e-9); m, n = G.shape[:2]; T, W, I = [], [], []
+    for i in range(m - 1):
+        for j in range(n if closed else n - 1):
+            k = (j + 1) % n
+            for t in (((i, j), (i + 1, j), (i + 1, k)), ((i, j), (i + 1, k), (i, k))):
+                T.append([G[a] for a in t]); W.append([N[a] for a in t]); I.append(i / (m - 1))
+    return np.array(T), np.array(W), np.array(I)
+
+
+class Cloth:
+    """a grid of points hanging from its first row"""
+    def __init__(self, rest, closed, wide, drag=1.6):
+        self.x = rest.copy(); self.v = np.zeros_like(rest); self.closed = closed; self.drag = drag
+        self.long = np.linalg.norm(np.diff(rest, axis=0), axis=-1); d = (np.roll(rest, -1, 1) - rest)[:, :None if closed else -1]
+        self.far = np.linalg.norm(d, axis=-1) * np.linspace(1, wide, len(rest))[:, None]; self.near = np.linalg.norm(d, axis=-1) * .55
+
+    def step(self, top, hit, dt):
+        x0 = self.x.copy(); self.v[..., 2] -= 9.8 * dt; self.v *= np.exp(-self.drag * dt); x = self.x + self.v * dt; x[0] = top
+        for _ in range(14):
+            d = x[1:] - x[:-1]; l = np.linalg.norm(d, axis=-1); e = ((l - self.long) / np.maximum(l, 1e-6))[..., None] * d
+            w = np.full(len(d), .5); w[0] = 0.; x[:-1] += e * w[:, None, None]; w = 1 - w; x[1:] -= e * w[:, None, None]
+            y = np.roll(x, -1, 1) if self.closed else x[:, 1:]; a = x if self.closed else x[:, :-1]; d = y - a; l = np.linalg.norm(d, axis=-1)
+            e = ((l - np.clip(l, self.near, self.far)) / np.maximum(l, 1e-6))[..., None] * d * .5; e[0] = 0
+            if self.closed: x = x + e - np.roll(e, 1, 1)
+            else: x[:, :-1] += e; x[:, 1:] -= e
+            x[1:] = hit(x[1:])
+        x[0] = top; self.v = np.clip((x - x0) / dt, -7, 7); self.x = x
+
+
+def capsule(x, a, b, r):
+    ax = b - a; t = np.clip(((x - a) @ ax) / (ax @ ax), 0, 1); c = a + t[..., None] * ax; d = x - c; l = np.linalg.norm(d, axis=-1)
+    return np.where((l < r)[..., None], c + d / np.maximum(l, 1e-6)[..., None] * r, x)
+
+
+_loops = {}
+def loop(who):
+    """all pictures of one dancer with skirt and hair; the cloth runs through the loop until it repeats itself"""
+    if who in _loops: return _loops[who]
+    C = CLIPS[who]; n = len(C['X']); F = [Dancer(who, k).body() for k in range(n)]; h = F[0].height
+    # everything that carries cloth, in the room (the body frames have the hips turned to the front)
+    W = [spin(a) for a in C['yaw']]; S = [np.append(p, 0) for p in C['at']]; room = lambda k, x: x @ W[k].T + S[k]
+    lead = {}
+    r = F[0].rest.reshape(-1, 3)
+    if True:                                                      # the skirt, from the waist to the knee; the tunic's and the jacket's hem
+        m = 28; down, flare = ((.47, .17), (.25, .05), (.15, .05))[who]; an = np.arange(m) * 2 * np.pi / m; z = .575 * h; ring = r[(np.abs(r[:, 2] - z) < .025) & (np.abs(r[:, 1]) < .2)]; a = np.arctan2(ring[:, 1], ring[:, 0])
+        d = np.array([np.hypot(*ring[np.abs((a - q + np.pi) % (2 * np.pi) - np.pi) < .25].T[:2]).max() for q in an]) + .018; rows = np.linspace(0, 1, 10)
+        G = np.stack([np.stack([(d + flare * t) * np.cos(an), (d + flare * t) * np.sin(an), np.full(m, z - down * t)], 1) for t in rows])
+        lead['skirt'] = (Cloth(G, True, 1.5 if who == 0 else 1.12), 'hips', G[0])
+    top = r[:, 2].max(); mid = r[r[:, 2] > top - .2].mean(0)
+    if who == 0:                                             # loose hair down the back (the cut round the head moves with it)
+        an = np.linspace(-1, 1, 11) * (1.3 if who == 0 else .9) + np.pi; l = .30 if who == 0 else .17
+        G = np.stack([np.stack([mid[0] - .01 + .085 * np.cos(an), .083 * np.sin(an), np.full(11, top - .17 - l * t)], 1) for t in np.linspace(0, 1, 7)])
+        lead['hair'] = (Cloth(G, False, 1.15, 3.), 'head', G[0])
+    elif who == 2:                                                # a ponytail
+        b = np.array((mid[0] - .10, 0, top - .07)); G = np.stack([np.stack([b + V(-.02 - .02 * t, y, -.34 * t) for y in (-.012, .012)]) for t in np.linspace(0, 1, 9)])
+        lead['hair'] = (Cloth(G, False, 1.1, 2.5), 'head', G[0])
+    sub = 10; dt = 1 / FPS / sub
+    limbs = [[[room(k, p) for p in l] for l in F[k].limbs] for k in range(n)]
+    spot = lambda k, part, x: room(k, x @ getattr(F[k], part)[0].T + getattr(F[k], part)[1])
+    back = [(spot(k, 'chest', V(-.02, 0, .60 * h)), spot(k, 'chest', V(-.035, 0, .80 * h)), spot(k, 'chest', V(-.03, .15, .80 * h)), spot(k, 'chest', V(-.03, -.15, .80 * h)), spot(k, 'head', mid), spot(k, 'hips', V(-.055, .07, .50 * h)), spot(k, 'hips', V(-.055, -.07, .50 * h))) for k in range(n)]
+    face = [(W[k] @ F[k].head[0], W[k] @ F[k].head[1] + S[k]) for k in range(n)]
+    for turn in range(3):
+        for k in range(n):
+            q = (k + 1) % n
+            for s in range(1, sub + 1):
+                u = s / sub; mix = lambda a, b: a + (b - a) * u
+                for what, (c, part, G0) in lead.items():
+                    L = [[mix(np.array(p), np.array(o)) for p, o in zip(a, b)] for a, b in zip(limbs[k], limbs[q])]; B = [mix(a, b) for a, b in zip(back[k], back[q])]
+                    def hit(x):
+                        if what == 'skirt':
+                            x = capsule(x, L[0][0] + V(0, 0, .03), L[1][0] + V(0, 0, .03), .118); x = capsule(x, B[5], B[6], .108)
+                            for a, b, e in L: x = capsule(x, a, a + (b - a) * .45, .110); x = capsule(x, a, b, .100); x = capsule(x, b, e, .075)
+                        else:
+                            x = capsule(x, B[0], B[1], .135); x = capsule(x, B[2], B[3], .075); x = capsule(x, B[1], B[4], .07); x = capsule(x, B[4], B[4] + V(0, 0, .001), .088)
+                            R_, s_ = [mix(a, b) for a, b in zip(face[k], face[q])]; l = (x - s_) @ R_; e = np.maximum(l[..., 0] - (mid[0] - .045), 0); x = x - e[..., None] * R_[:, 0]      # never round to the face
+                        return x
+                    if turn == 0 and k == 0 and s == 1:            # start where the body is
+                        G = spot(0, part, c.x.reshape(-1, 3)).reshape(c.x.shape); c.x = G
+                    c.step(mix(spot(k, part, G0), spot(q, part, G0)), hit, dt)
+            if turn == 2:
+                f = F[q]; f.extra = {w: (c.x - S[q]) @ W[q] for w, (c, _, _) in lead.items()}
+    for f in F:
+        T, N, G = [f.tris], [f.vn], [f.tags]
+        if who == 1:                                              # a round afro
+            t, tg = [], []; c = V(mid[0] - .035, 0, top - .075); Loft(t, tg).add([c - V(0, 0, .13), c + V(0, 0, .135)], [(.5 - .5 * np.cos(a), .142 * np.sin(a) + .002, .135 * np.sin(a) + .002) for a in np.linspace(0, np.pi, 11)], 'hair', e=2., n=20)
+            t = np.array(t); lim = mid[0] + np.interp(t[..., 2], (top - .16, top - .085, top - .06, top), (-.01, .0, .07, .09)); t[..., 0] = np.minimum(t[..., 0], lim)
+            nn = t - c; nn /= np.linalg.norm(nn, axis=-1, keepdims=True); R_, s_ = f.head; T.append(t @ R_.T + s_); N.append(nn @ R_.T); G.append(np.array(['hair'] * len(t)))
+        for w, g in f.extra.items():
+            if w == 'hair' and who == 2:
+                t, tg = [], []; Loft(t, tg).add(g.mean(1), [(0, .022, .020), (.3, .036, .030), (.75, .030, .024), (1, .006, .006)], 'hair', n=10); t = np.array(t)
+                nn = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]); nn /= np.maximum(np.linalg.norm(nn, axis=1, keepdims=True), 1e-9); nn = np.repeat(nn[:, None], 3, 1)
+            else: t, nn, d = sheet(g, w == 'skirt')
+            T.append(t); N.append(nn); G.append(np.where(d > .84, 'hem', w) if w == 'skirt' else np.array([w] * len(t)))
+        f.tris = np.concatenate(T).astype(np.float32); f.vn = np.concatenate(N).astype(np.float32); f.tags = np.concatenate(G)
+        f.fn = np.concatenate([f.fn, np.zeros((len(f.tris) - len(f.fn), 3))]).astype(np.float32)
+    _loops[who] = F
+    return F
+
+
+if __name__ == '__main__':
+    from PIL import Image
+    from frame_render import render_frame
+    big = len(sys.argv) > 2; P = 230 if big else 150; N = 8 if big else 12; cw, ch = P * 2 // 3, P * 6 // 5
+    S = Image.new('RGB', (N * cw, 3 * ch), (52, 30, 50))
+    for who in range(3):
+        n = len(CLIPS[who]['X'])
+        for i in range(N):
+            k = i * n // N; rgb, a, _, ox, oy, _ = render_frame(Dancer(who, k), np.pi + CLIPS[who]['yaw'][k], np.radians(5), 1.75 / P, P, P * 7 // 6, 10, shadow=False, ss=3)
+            im = Image.fromarray((np.clip(rgb, 0, 1) * 255).astype(np.uint8)); S.paste(im, (i * cw + cw // 2 + ox, who * ch + ch - 12 + oy), Image.fromarray((a * 255).astype(np.uint8)))
+    S.save(sys.argv[1])

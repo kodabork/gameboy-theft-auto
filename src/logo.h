@@ -17,6 +17,8 @@ extern const Img img_pool;
 extern const Img img_pool_s;
 extern const Img img_golf;
 extern const Img img_golf_s;
+extern const Img img_club;
+extern const Img img_club_s;
 extern const Img img_back;
 extern const Img img_back_s;
 extern const Img img_mtitle;

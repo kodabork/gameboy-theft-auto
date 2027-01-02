@@ -355,6 +355,35 @@ int main(int argc, char **argv)
         for (int k = 0; k < VOICE_KINDS; k++) printf("%d%s", dbg_said[k], k + 1 < VOICE_KINDS ? " " : " times said\n");
         return 0;
     }
+    if (argc > 1 && !strcmp(argv[1], "club")) {
+        /* v3.20: the club from the title and from the street: only free things from the title, every picture of every dancer, and back where you came from */
+        static u16 fb[SCR_W * SCR_H + 2];
+        #define STEP(keys) (game_update(keys, TICKS / 30), hud_draw(fb))
+        #define PRESS(keys) (STEP(keys), STEP(0))
+        while (gstate == GS_DIALOG) PRESS(KEY_A);
+        for (int title = 1; title >= 0; title--) {
+            const int money = pl.money, station = g_snd.station, radio = g_snd.radio_on;
+            if (title) { gstate = GS_TITLE; title_sub = 1; menu_sel = 3; STEP(0); PRESS(KEY_A); }
+            else { for (shop_cur = 0; shops[shop_cur].type != SHOP_CLUB; shop_cur++) ; gstate = GS_SHOP; menu_sel = 0; club_enter(); STEP(0); }
+            assert(gstate == GS_SHOP && shops[shop_cur].type == SHOP_CLUB && g_hud.menu_n == (title ? 2 : g_hud.menu_n) && g_hud.menu_n >= 2);
+            for (int d = 0; d < 3; d++) {                                /* with the music off the clock has to run by itself */
+                static u8 seen[144]; memset(seen, 0, sizeof seen); g_snd.music_vol = 0;
+                if (!d) PRESS(KEY_A); else PRESS(KEY_RIGHT);
+                assert(g_hud.club_booth == 2);
+                int was = g_hud.club_fr, n = 0;
+                for (int f = 0; f < 30 * 13; f++) { STEP(0); assert((unsigned)g_hud.club_fr < 144); seen[g_hud.club_fr] = 1; const int go = (g_hud.club_fr - was + 144) % 144; assert(go <= 1); was = g_hud.club_fr; }
+                for (int k = 0; k < 144; k++) n += seen[k];
+                assert(n == 144);
+            }
+            g_snd.music_vol = 4; PRESS(KEY_B); assert(!g_hud.club_booth && gstate == GS_SHOP);
+            for (int f = 0; f < 60; f++) { music_phase = (music_phase + 20000) & 0x7ffff; STEP(0); }        /* the room, on the beat */
+            PRESS(KEY_DOWN); PRESS(KEY_A); assert(g_hud.floor_mode == 1); PRESS(KEY_B); assert(!g_hud.floor_mode && gstate == GS_SHOP);
+            PRESS(KEY_B); assert(gstate == (title ? GS_TITLE : GS_PLAY) && !title_mini && !g_hud.shop && pl.money == money && g_snd.station == station && g_snd.radio_on == radio);
+            if (title) { assert(title_sub == 1 && menu_sel == 3); gstate = GS_PLAY; g_hud.title = 0; title_sub = 0; }
+        }
+        puts("The club passed: from the title and from the street, all dances, show camera, dance floor");
+        return 0;
+    }
     if (argc > 1 && !strcmp(argv[1], "cardoors")) {
         /* v3.18: in and out of every car, at both doors, with somebody in it and without (the driver always on the left), from in front, behind and beside */
         FILE *f = fopen("../build/doors.bin", "rb"); assert(f && fread(door_data, 1, 1 << 18, f) > 100000); fclose(f);
