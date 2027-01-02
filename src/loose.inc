@@ -94,11 +94,12 @@ CAR_ROM void loose_move(int v, int ahead, int left)
 CAR_ROM static void loose_unpack(int set, int k, int paint)
 {
     const u8 *p = (const u8 *)loose_at(set) + ((const u16 *)loose_at(set))[25 + k], *ramp = mod_data + CAR_NSETS * CAR_SET_FRAMES * 4 + (paint - 1) * 256;
+    const int soot = paint == 15; if (soot) paint = 0;
     u8 *d = LOOSE->tex + loose_tex[k], *const end = d + (k == 2 ? 2048 : k > 2 ? 640 : 1024);
     #define LOOSE_COLOUR(b) ((b) ? paint && (b) & 128 ? ramp[((b) & 127) + 103] : ((b) & 127) + 103 : 0)
     while (d < end) {
         int n = *p++;
-        if (n < 128) do { const int b = *p++; *d++ = (u8)LOOSE_COLOUR(b); } while (n--);
+        if (n < 128) do { const int b = *p++, c = LOOSE_COLOUR(b); *d++ = soot ? HULL_BURNT[c] : (u8)c; } while (n--);
         else { const u8 *s = d - *p++ - 1; n -= 125; do *d++ = *s++; while (--n); }
     }
 }

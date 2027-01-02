@@ -40,3 +40,4 @@ cd ../build
 ./street_test longrun
 ./street_test fleet
 ./street_test dents
+./street_test flips

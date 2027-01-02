@@ -5,6 +5,14 @@
 const unsigned char spr_pixels[1 << 25];
 unsigned char tex_pixels[1 << 24];
 unsigned char terrain_m[TMAP_W * TMAP_W], terrain_r[TMAP_W * TMAP_W], radar_map[RADAR_MAP_W * RADAR_MAP_W];
+static void load_packs(void)
+{
+        { extern unsigned char dent_data[]; FILE *f = fopen("../build/dents.bin", "rb"); assert(f && fread(dent_data, 1, 1 << 20, f) > 100000); fclose(f); }
+        { extern unsigned char hull_data[]; FILE *hf = fopen("../build/hulls.bin", "rb"); assert(hf && fread(hull_data, 1, 1 << 20, hf) > 100000); fclose(hf); }
+        { extern unsigned char parts_data[]; FILE *f = fopen("../build/parts.bin", "rb"); assert(f && fread(parts_data, 1, 1 << 20, f) > 50000); fclose(f); }
+        { extern unsigned char mod_data[], spr_pack[]; FILE *f = fopen("../build/mods.bin", "rb"); assert(f && fread(mod_data, 1, 4 << 20, f) > 1000); fclose(f);
+          f = fopen("../build/sprpack.bin", "rb"); assert(f && fread(spr_pack, 1, 1 << 25, f) > 1000); fclose(f); f = fopen("../build/textures.bin", "rb"); assert(f && fread(tex_pixels, 1, sizeof tex_pixels, f) > 1000); fclose(f); }
+}
 int main(int argc, char **argv)
 {
     FILE *tf = fopen("../build/terrain.bin", "rb"); fread(terrain_m, 1, sizeof terrain_m, tf); fread(terrain_r, 1, sizeof terrain_r, tf); fread(radar_map, 1, sizeof radar_map, tf); fclose(tf);
@@ -430,10 +438,7 @@ int main(int argc, char **argv)
     }
     if (argc > 1 && !strcmp(argv[1], "dents")) {
         /* v3.22: every car is knocked about and drawn from all round, near and far, braking, at night, in paint; repaired, it is straight again */
-        { extern unsigned char dent_data[]; FILE *f = fopen("../build/dents.bin", "rb"); assert(f && fread(dent_data, 1, 1 << 20, f) > 100000); fclose(f); }
-        { extern unsigned char parts_data[]; FILE *f = fopen("../build/parts.bin", "rb"); assert(f && fread(parts_data, 1, 1 << 20, f) > 50000); fclose(f); }
-        { extern unsigned char mod_data[], spr_pack[]; FILE *f = fopen("../build/mods.bin", "rb"); assert(f && fread(mod_data, 1, 4 << 20, f) > 1000); fclose(f);
-          f = fopen("../build/sprpack.bin", "rb"); assert(f && fread(spr_pack, 1, 1 << 25, f) > 1000); fclose(f); f = fopen("../build/textures.bin", "rb"); assert(f && fread(tex_pixels, 1, sizeof tex_pixels, f) > 1000); fclose(f); }
+        load_packs();
         static Sprite sprites[MAX_SPRITES]; static u16 fb[SCR_W * SCR_H + 64]; Camera cam; int n, bent = 0, straight = 0, drawn = 0, lost = 0, hung = 0;
         static u16 pal2[256]; palette_build(pal2); render_init();
         while (gstate == GS_DIALOG) { game_update(KEY_A, TICKS / 30); game_update(0, TICKS / 30); }
@@ -479,7 +484,48 @@ int main(int argc, char **argv)
         printf("Dents passed: %d cars bend, %d big trucks do not, %d bent pictures drawn, %d times not at hand\n", bent, straight, drawn, lost);
         return 0;
     }
+    if (argc > 1 && !strcmp(argv[1], "flips")) {
+        /* v3.22: every car is struck from the side, falls, comes to rest and is drawn on the way from near and far, burnt ones too; you steer yours back onto its wheels */
+        load_packs();
+        static Sprite sprites[MAX_SPRITES]; static u16 fb[SCR_W * SCR_H + 64]; Camera cam; int n, tipped = 0, feet = 0, side = 0, roof = 0, drawn = 0, back = 0, longest = 0, never = 0;
+        static u16 pal2[256]; palette_build(pal2); render_init();
+        while (gstate == GS_DIALOG) { game_update(KEY_A, TICKS / 30); game_update(0, TICKS / 30); }
+        mstate = 0; if (pl.in_car < 0) pl.in_car = 0;
+        const int me = pl.in_car, px = M(2680), py = M(1425);
+        for (int run = 0; run < CAR_NSETS * 2; run++) {
+            const int set = run % CAR_NSETS, mine = run >= CAR_NSETS;
+            for (int k = 0; k < NTIP; k++) if (tip[k].car) tip_end(k);
+            for (int i = 0; i < MAX_CARS; i++) cars[i].active = i == me;
+            Car *c = &cars[me]; c->model = (u16)(set * CAR_SET_FRAMES); c->x = Q8(px); c->y = Q8(py); c->vx = c->vy = c->speed = 0; c->mods = 0; c->dmg = 0; c->burn = 0; c->lean = 0; pl.in_car = me; gstate = GS_PLAY;
+            wanted = 0; heat = 0; pl.hp = 100; if (!mine) c->x = Q8(px - M(9) - M(run % 5));
+            if (!mine) { c = &cars[me + 1 + run % 3]; *c = (Car){ 0 }; c->active = 1; c->model = (u16)(set * CAR_SET_FRAMES); c->x = Q8(px); c->y = Q8(py); c->ai = run & 1 ? AI_TRAFFIC : AI_NONE; }
+            c->head = Q8(run * 777 & 4095); const int a = c->head >> 8, sd = run & 2 ? 1 : -1;
+            if (run % 7 == 3 && !mine) { burning = 1; car_explode(c); pl.hp = 100; } else { const int dv = Q8(M(13 + run % 9)); car_add_vel(c, (dv >> 10) * (-isin(a) * sd >> 4), (dv >> 10) * (icos(a) * sd >> 4)); tip_hit(c, -isin(a) * sd >> 4, icos(a) * sd >> 4, dv); }
+            if (!IS_TIPPED(c)) { assert(!hull_can(set) || run % 7 != 3 || mine); never++; continue; }
+            tipped++; int t = 0;
+            for (; t < 30 * 12; t++) {
+                const int k = tip_of(c); if (k < 0 || tip[k].still >= 24) break;
+                for (int i = 0; i < MAX_CARS; i++) if (&cars[i] != c && i != me) cars[i].active = 0;
+                pl.hp = 100; gstate = GS_PLAY; if (!IS_WRECK(c) && c->dmg > 500) c->dmg = 500;
+                game_update(0, TICKS / 30); assert(tip[k].y > -2000 && tip[k].y < 8000 && iabs(tip[k].w) < 20000);
+                game_build_scene(&cam, sprites, &n); render_prep(&cam, sprites, n); render_frame(fb, &cam, sprites, n); for (int i = 0; i < n; i++) drawn += (sprites[i].mods & SPR_LEANS) == 0x8000;
+            }
+            assert(t < 30 * 12); if (t > longest) longest = t;
+            const int k = tip_of(c), r = k < 0 ? 0 : tip[k].roll >> 8 & 4095;
+            if (r < 300 || r > 3796) feet++; else if (r > 1500 && r < 2596) roof++; else side++;
+            if (k >= 0 && mine && !IS_WRECK(c)) {                                 /* rock it */
+                for (t = 0; t < 30 * 25 && IS_TIPPED(c); t++) { c->dmg = 0; c->burn = 0; pl.hp = 100; gstate = GS_PLAY; pl.in_car = me; for (int i = 0; i < MAX_CARS; i++) if (i != me) cars[i].active = 0; game_update(r > 2048 ? KEY_RIGHT : KEY_LEFT, TICKS / 30); }
+                back += !IS_TIPPED(c); if (getenv("V")) printf("set %d r %d -> %d\n", set, r, IS_TIPPED(c) ? tip[k].roll >> 8 & 4095 : 0);
+                if (IS_TIPPED(c)) { const int was = pl.in_car; door_use(); assert(pl.in_car < 0); pl.in_car = was; c->lean = 0; }
+            }
+            if (c->lean == TIPPED) { c->active = 0; game_update(0, TICKS / 30); c->lean = 0; }
+        }
+        printf("Flips passed: %d knocked over, %d never; %d on their wheels again, %d on a side, %d on the roof, %d rolled back; at most %d turns, drawn %d times\n", tipped, never, feet, side, roof, back, longest, drawn); fflush(stdout);
+        assert(tipped > 100 && side > 10 && roof > 10 && back > 40 && drawn > tipped * 20);
+        return 0;
+    }
     if (argc > 1 && !strcmp(argv[1], "longrun")) {
+        load_packs();
         static Sprite sprites[MAX_SPRITES];
         static u32 radar[64 * 8], beam[SCR_H];
         static u16 levels[SCR_H];

@@ -62,7 +62,7 @@ static int near_car(void)                            /* the car you would get in
 {
     int best = -1, bd = M(3.5) * M(3.5);
     for (int i = 0; i < ncars; i++) {
-        if (!cars[i].active || IS_WRECK(&cars[i])) continue;
+        if (!cars[i].active || IS_WRECK(&cars[i]) || cars[i].lean == 0x80) continue;
         int dx = (cars[i].x - pl.x) >> 8, dy = (cars[i].y - pl.y) >> 8;
         if (iabs(dx) >= M(3.5) || iabs(dy) >= M(3.5)) continue;   /* box first: a car 2.9 km away overflowed the square */
         int d2 = dx * dx + dy * dy;
@@ -92,7 +92,7 @@ static void door_use(void)
     if (getin.on) return;
     if (pl.in_car >= 0) {
         const Car *c = &cars[pl.in_car];
-        if (iabs(c->speed) > Q8(M(3)) || c->dmg >= CAR_FIRE || car_set_of(c->model) < 0 || !door_free(c, 0)) { toggle_car(); return; }
+        if (IS_TIPPED(c) || iabs(c->speed) > Q8(M(3)) || c->dmg >= CAR_FIRE || car_set_of(c->model) < 0 || !door_free(c, 0)) { toggle_car(); return; }
         getin_begin(GET_OUT, pl.in_car);
         return;
     }

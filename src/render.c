@@ -1309,12 +1309,13 @@ __attribute__((section(".romcode"))) static void check_city(void)
     EWRAM_BSS static Camera last;
     static int bottom, seen;
     extern int door_on;
+    void hull_lost(void);
     int same = seen && !door_on && !(loose_on & 63) && C->x == last.x && C->y == last.y && C->c == last.c &&
                C->s == last.s && C->h == last.h && C->gh == last.gh &&
                bottom == ground_bottom;
     reuse_city = same && backdrop_valid >= 4;
     save_city = same && backdrop_valid < 4;
-    if (save_city) loose_lost();                                                 /* (loose.inc: the same buffer) */
+    if (save_city) { loose_lost(); hull_lost(); }                                                 /* (loose.inc: the same buffer) */
     if (!same) {
         backdrop_valid = 0;
         seen = 1; last = *C; bottom = ground_bottom;
@@ -1873,6 +1874,12 @@ CAR_ROM static int car_alloc(u32 key, unsigned need)
 #define CAR_DENT 128
 #define CAR_LOOK(mods) (((mods) & 63) | ((mods) >> 5 & CAR_LIT))      /* Sprite.mods -> paint, wheels, lit */
 _Static_assert(SPR_LIT >> 5 == CAR_LIT, "CAR_LOOK");
+#ifdef HOST
+u8 hull_data[1 << 20] __attribute__((aligned(4)));
+#else
+extern const u8 hull_data[];
+#endif
+#define HULL_BURNT (hull_data + 4 * CAR_NSETS)
 extern const u8 lamp_off[3], lamp_run[3], lamp_brake[3];       /* game.c (a table here would take IWRAM) */
 CAR_ROM static void car_lamps_set(const u32 *cols0, u8 *pixels, int id, const u8 *from, const u8 *to, int head)
 {
@@ -1901,6 +1908,7 @@ CAR_ROM static void car_tune(u8 *pixels, const u8 *src, int id, unsigned mods)
     const u8 *code = (const u8 *)(view + 1), *end = code + view[0];
     const int paint = mods & 15, wheels = (mods >> 4) & 3;
     const u8 *lut[4] = {0, paint ? ramps + (paint-1)*256 : 0, wheels ? ramps + 4*256 : 0, wheels ? ramps + (7+wheels)*256 : 0};
+    if (paint == 15) for (int m = 0; m < 4; m++) lut[m] = HULL_BURNT;            /* a wreck: all of it */
     /* [material above << 8 | colour]: the pixel to write | its material << 8. Kept while the car and its paint stay. */
     EWRAM_BSS static u16 step[1024], step_key;
     const u16 key = (u16)((id / CAR_SET_FRAMES + 1) << 6 | (mods & 63));
@@ -2312,6 +2320,7 @@ CAR_ROM static const u32 *dent_pixels(int id, unsigned mods, const u8 **pix)
 }
 #include "lean.inc"
 #include "loose.inc"
+#include "tumble.inc"
 /* A sprite frame's columns, and its pixels in *pix, up to column last at least. Packed and tuned cars come from the arena. */
 CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix, int last)
 {
@@ -2394,6 +2403,7 @@ CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix, int last)
 CAR_ROM unsigned long long spr_columns(int id, unsigned mods, const u8 **pix, int last)
 {
     if (!lean_on) return (u32)car_pixels(id, mods, pix, last);
+    if (lean_on == 2) return (u32)hull_pixels(pix);
     const int more = lean_fill(car_pixels(lean_pic.id, lean_pic.mods, pix, 511));
     return (u32)lean_cols | (unsigned long long)(u32)more << 32;
 }
@@ -2696,12 +2706,13 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned 
     const u32 *cent = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[lean_on ? SPR_PARTS : f - spr_frames]);
     const u8 *pix;
     int more = 0;                                      /* further bands of rows (tools/split_rows.py: air left out) */
-    if (lean_on) { more = lean_fill(car_pixels(lean_pic.id, lean_pic.mods, &pix, 511)); cent = lean_cols; }
+    if (lean_on == 2) cent = hull_pixels(&pix);
+    else if (lean_on) { more = lean_fill(car_pixels(lean_pic.id, lean_pic.mods, &pix, 511)); cent = lean_cols; }
     else if ((mods & ~192u) | (cent[0] >> 31)) cent = car_pixels(f - spr_frames, mods, &pix, 511);
     else { more = cent[0] >> 28; pix = spr_pack + (cent[0] & 0x07FFFFFF); cent++; }   /* bit 27: also there in pairs (tools/pixel_pairs.py) */
     /* source columns of the pair: ((((px << 8) + 128 - xl) * i4) >> 4) >> 16, stepped by an exact add */
     u32 xhalf = 256u * i4;
-    int pad = (f - spr_frames < CAR_NSETS * CAR_SET_FRAMES) ? 2 : SPR_PAD_R;
+    int pad = (lean_on || f - spr_frames < CAR_NSETS * CAR_SET_FRAMES) ? 2 : SPR_PAD_R;
     u32 xa = ((cs << 9) + 128 - xl) * (u32)i4;
     if (flip) { xa = ((u32)w << 20) - 1 - xa; xhalf = -xhalf; }
 
@@ -3038,7 +3049,12 @@ SPR_ROM void spr_kit(const Sprite *s, int sx8, int sb8, int z)
 {
     const int id = s->frame & 0x7FFF, car = id < CAR_NSETS * CAR_SET_FRAMES, flip = s->frame >> 15; unsigned mods = s->mods & ~192u;
     body_lean = 0;
-    if (car) {
+    if (car && (s->mods & SPR_LEANS) == 0x8000) {
+        hull_k = s->mods & 7;
+        if (hull_pic[hull_k].good && car_find(HULL_KEY(hull_k, hull_pic[hull_k].serial)) >= 0) { lean_on = 2; spr_lean(&hull_pic[hull_k].f, sx8, sb8, z, 0, 1); lean_on = 0; return; }
+        mods = 0;                                                                /* (its place went to another car this very frame) */
+    }      /* tipped over (flip.inc): another picture altogether */
+    if (car && mods) {
         const SprFrame *f = &spr_frames[id]; const int lean = LEAN_STEPS(mods) * 10; mods &= ~SPR_LEANS;
         if (lean && lean_open(id, mods, 0, f->w, flip ? -lean : lean, f->h)) { body_lean = lean; lean_show(sx8, sb8, z, flip); }
     }

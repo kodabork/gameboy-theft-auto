@@ -12,7 +12,7 @@ ROCK_ROM static void rock_spring(int *a, int *v, int to, int ms)      /* 1.6 tim
 ROCK_ROM static void rock_add(int i)
 {
     const Car *c = &cars[i]; int k = 0, f = -1;
-    if (!c->active || (c->ai == AI_NONE && i != pl.in_car && !(c->speed | c->kx | c->ky)) || IS_WRECK(c)) return;
+    if (!c->active || c->lean == 0x80 || (c->ai == AI_NONE && i != pl.in_car && !(c->speed | c->kx | c->ky)) || IS_WRECK(c)) return;
     while (k < NROCK && rock[k].car != i + 1) { if (!rock[k].car) f = k; k++; }
     if (k < NROCK || f < 0 || dist_approx((c->x >> 8) - plx(), (c->y >> 8) - ply()) > M(22)) return;
     const int set = car_set_of(c->model); if (set < 0) return;

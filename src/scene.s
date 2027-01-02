@@ -532,7 +532,10 @@ scene_cars:
     ldrlt   lr, [sp, #K_BURNING]
     cmplt   lr, #1
     bge     .Lsmoke
-1:  ldr     lr, [sp, #K_CHASE]
+1:  ldrb    lr, [sp, #K_FLAGS + 3]
+    cmp     lr, #0x80                   @ it has tipped over: void tip_scene(int slot, int distance)
+    ldreq   pc, =.Ltipped
+    ldr     lr, [sp, #K_CHASE]
     cmp     r10, lr
     beq     .Lfollowed
 2:  str     r0, [sp, #K_VIEW]
@@ -644,9 +647,9 @@ scene_cars:
     sub     lr, lr, #10
     cmp     lr, #640                    @ CAR_SMOKE is 650
     bge     5f
-    ldrh    lr, [r10, #CAR_MODEL]
-    ldr     r1, =CAR_WRECK
-    cmp     lr, r1
+    ldrb    lr, [r10, #CAR_MODEL + 2]
+    and     lr, lr, #63
+    cmp     lr, #15                     @ WRECK_PAINT
     bne     1b
     ldr     lr, [r10, #CAR_BURN]
     cmp     lr, #0
@@ -1017,3 +1020,16 @@ props_pick:
     orr     r9, r9, r8, lsr #8
     b       .Lkeep
     .pool
+
+@ a car that has tipped over (scene_cars)
+    .section .romcode, "ax", %progbits
+    .arm
+    .align 2
+.Ltipped:
+    scene_save
+    car_slot r0, r1
+    ldr     r1, [sp, #K_AWAY]
+    c_call  tip_scene
+    scene_load
+    ldr     pc, =.Lcarnext
+    .ltorg

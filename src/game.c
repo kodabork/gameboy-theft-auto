@@ -92,7 +92,8 @@ typedef struct {
 #define CAR_AWAKE 0x80
 #define CAR_SMOKE 650
 #define CAR_FIRE 880
-#define IS_WRECK(c) ((c)->model == CAR_WRECK)
+#define WRECK_PAINT 15                              /* burnt out (v3.22): the car keeps its own shape, in soot (render.c car_tune) */
+#define IS_WRECK(c) (((c)->mods & 63) == WRECK_PAINT)
 SHARED u8 burning = 1;                       /* a car may be on fire, or a wreck smouldering: update_damage has to look */
 
 typedef struct {
@@ -639,6 +640,10 @@ static __attribute__((noinline)) void update_traffic(int i, int dt, int nearp)
 
 /* ------------------------------------------------------------ police */
 static void crew_exit(Car *c);
+#define TIPPED 0x80                                 /* Car.lean of such a car */
+#define IS_TIPPED(c) ((c)->lean == TIPPED)
+static void tip_hit(Car *c, int nx, int ny, int dv);
+static void tip_blast(Car *c, int x, int y, int d, int own);
 
 static void crim_target(int *tx, int *ty, int *spd);
 #ifdef NEWMAP
@@ -1314,6 +1319,7 @@ static void explode_at(int x, int y, Car *src)
             car_damage(c, 700 - dd * 700 / M(9), 0);
             int dx = (c->x >> 8) - x, dy = (c->y >> 8) - y;
             car_add_vel(c, dx * 40, dy * 40);
+            tip_blast(c, x, y, dd, 0);
         }
     }
     for (int i = 0; i < MAX_PEDS; i++) {
@@ -1328,7 +1334,8 @@ static void explode_at(int x, int y, Car *src)
 __attribute__((noinline)) static void car_explode(Car *c)
 {
     int was_player = is_player_car(c);
-    c->mods = 0; c->model = CAR_WRECK; c->ai = AI_NONE; c->brk |= CAR_AWAKE; c->police = 0; c->speed = 0; c->burn = 20 * TICKS;
+    tip_blast(c, 0, 0, 0, 1);
+    c->mods = WRECK_PAINT; c->ai = AI_NONE; c->brk |= CAR_AWAKE; c->police = 0; c->speed = 0; c->burn = 20 * TICKS;
     c->vx = c->vx / 3; c->vy = c->vy / 3; c->kx = c->ky = 0;
     explode_at(c->x >> 8, c->y >> 8, c);
     if (was_player) {                         /* still inside when it blows: that's fatal */
@@ -1423,6 +1430,8 @@ __attribute__((noinline)) SHARED void collide_pair(Car *A, Car *B, u32 delta)
     int j = (-vn * 5 / 4) >> 1, ja = (j >> 8) * wa, jb = (j >> 8) * wb;
     car_add_vel(A, -((ja >> 2) * nx10 >> 8), -((ja >> 2) * ny10 >> 8));
     car_add_vel(B, (jb >> 2) * nx10 >> 8, (jb >> 2) * ny10 >> 8);
+    if (ja > Q8(M(4))) tip_hit(A, -nx10, -ny10, ja);
+    if (jb > Q8(M(4))) tip_hit(B, nx10, ny10, jb);
     add_spin(A, cx - ax, cy - ay, -nx10, -ny10, ja);
     add_spin(B, cx - bx, cy - by, nx10, ny10, jb);
     int pa_ = is_player_car(A), pb_ = is_player_car(B);
@@ -5715,6 +5724,7 @@ static void options_menu(u16 pressed)
 
 #include "getin.inc"
 #include "rock.inc"
+#include "flip.inc"
 /* one car at a time is drawn with its dents: the one you drive, else the nearest that has any. And what hangs from it swings */
 __attribute__((noinline, section(".romcode"))) static void dents_turn(void)
 {
@@ -6009,6 +6019,7 @@ static u16 think_keys;
 __attribute__((noinline, section(".romcode"))) SHARED void car_think(int i, int dt, u32 e)
 {
     Car *c = &cars[i];
+    if (c->lean == 0x80 && (i == pl.in_car || c->ai != AI_NONE || (c->speed | c->kx | c->ky))) return;      /* tipped over: flip.inc moves it */
     if (i == pl.in_car) drive(c, think_keys, dt);
     else if (c->ai == AI_TRAFFIC) {
         int close = (e & LIVE_CLOSE) != 0;
@@ -6382,7 +6393,7 @@ void game_update(u16 keys, int dt)
         const Car *c = &cars[pl.in_car];
         const int v = iabs(c->speed);
         if (near < 0) kerb_away = 1;
-        if (near < 0 || !kerb_away || nd > M(7) || v > Q8(M(1.5))) stopped = 0;
+        if (near < 0 || !kerb_away || IS_TIPPED(c) || nd > M(7) || v > Q8(M(1.5))) stopped = 0;
         else if (mk_col >= 0 && dist_approx(mk_x - plx(), mk_y - ply()) < M(5)) stopped = 0;   /* a job wants you here */
         else if ((stopped += dt) > TICKS / 4) {
             stopped = 0; kerb_away = 0;
@@ -6405,6 +6416,7 @@ void game_update(u16 keys, int dt)
         think_keys = keys;
         cars_go(live, car_fresh(live, cars_look(live)), dt);
     }
+    tip_keys = keys; tip_turn(dt);
     rock_turn(dt);
     crowd_dt = dt;                                /* people and cats: game_crowd */
     update_damage(dt);
@@ -6973,7 +6985,7 @@ __attribute__((section(".romcode"))) int game_beam(u32 *tab, u16 *lv, const Came
     int dl = tod_daylight(game_tod());
     if (dl >= 200) return 0;
     Car *c = &cars[pl.in_car];
-    if (c->model == CAR_WRECK) return 0;
+    if (IS_WRECK(c)) return 0;
     int hl, hw; dims_of(c->model, &hl, &hw);
     int a = c->head >> 8, fx = icos(a), fy = isin(a);
     int gx = c->x >> 8, gy = c->y >> 8, eye = cm->h - ground_h(gx, gy);
@@ -7229,6 +7241,8 @@ SHARED __attribute__((noinline)) void scene_fallen(int i, int dd, int view)
         push(x, y, base + PED_DOWN + dir);
     } else push_h(x, y, ped_tumble_frame(base, rel, p->rang) | (i == lock_i && !pl.weapon ? SPR_OUTLINE : 0), -M(0.29));
 }
+#define FLIP_SCENE
+#include "flip.inc"
 /* The cars and people in view, for game_build_scene. Cars that smoke are listed in smoking[]: they come later, over everything else. */
 EWRAM_BSS SHARED u8 smoking[MAX_CARS];
 #ifdef SCENE_ASM
@@ -7246,6 +7260,7 @@ static int scene_cars(int chase, int a, int lights)
         int view, dd;
         if (!c->active || (dd = view_dist(x, y, &view)) < 0) continue;
         if (dd <= M(50) && (c->dmg >= CAR_SMOKE || (IS_WRECK(c) && c->burn > 0))) smoking[nsmoking++] = i;
+        if (c->lean == TIPPED) { tip_scene(i, dd); continue; }
         const int mine = i == pl.in_car, subject = chase && mine;
         if (subject) { view = a; dd = cam_dist; }                         /* the camera follows it */
         int cf = car_frame(c->model, elev_level(dd), ((c->head >> 8) - view) & 4095);
@@ -7579,6 +7594,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     dent_at = dent_look ? &cars[dent_car - 1] : 0;
     Sprite *const first = SCENE_END;
     rock_scene(cam, chase, a);
+    tip_chase = chase;
     const int nsmoking = scene_cars(chase, a, lights);
     if (dent_at) for (Sprite *s = first; s < SCENE_END; s++) if (s->mods & SPR_DENT) { if (dist_approx((dent_at->x >> 8) - plx(), (dent_at->y >> 8) - ply()) > M(32)) s->mods &= (u16)~SPR_DENT; else s->frame = (u16)dent_view_now(s->frame, &s->mods); break; }
     scene_peds();

@@ -31,6 +31,10 @@ dent_data:
     .global parts_data
 parts_data:
     .incbin "build/parts.bin"
+    .balign 4
+    .global hull_data
+hull_data:
+    .incbin "build/hulls.bin"
 
     .align 2
     .global vehicle_credits

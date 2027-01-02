@@ -38,6 +38,7 @@ int main(int argc, char **argv)
       if (mf) { fread(mod_data, 1, 4 << 20, mf); fclose(mf); } }
     { extern unsigned char dent_data[]; FILE *mf = fopen("../build/dents.bin", "rb");
       if (mf) { fread(dent_data, 1, 1 << 20, mf); fclose(mf); } }
+    { extern unsigned char hull_data[]; FILE *hf = fopen("../build/hulls.bin", "rb"); if (hf) { fread(hull_data, 1, 1 << 20, hf); fclose(hf); } }
     { extern unsigned char spr_pack[]; FILE *sf = fopen("../build/sprpack.bin", "rb"); fread(spr_pack, 1, 1 << 25, sf); fclose(sf); }
     { FILE *xf = fopen("../build/textures.bin", "rb"); fread(tex_pixels, 1, sizeof tex_pixels, xf); fclose(xf); }
     FILE *tf = fopen("../build/terrain.bin", "rb"); fread(terrain_m, 1, sizeof terrain_m, tf); fread(terrain_r, 1, sizeof terrain_r, tf); fread(radar_map, 1, sizeof radar_map, tf); fclose(tf);

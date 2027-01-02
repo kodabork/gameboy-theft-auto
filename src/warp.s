@@ -791,3 +791,70 @@ lean_band:
     b       7b
 5:  pop     {r4-r11, lr}
     bx      lr
+
+@ void hull_columns(HullTri *p): src/tumble.inc has the same in C. It is copied to the stack and runs there: nothing in it may depend on where it is
+    .equ HT_UV, 8
+    .equ HT_UX, 12
+    .equ HT_DTOP, 24
+    .equ HT_DEND, 32
+    .equ HT_TALL, 44
+    .equ HT_LO, 48
+    .section .romcode, "ax", %progbits
+    .arm
+    .align 2
+    .global hull_columns, hull_columns_end
+hull_columns:
+    push    {r4-r11, lr}
+    ldmia   r0, {r1, r2}                @ the wrapping, the shade
+    ldr     r5, [r0, #16]
+    ldr     r6, [r0, #20]
+    ldr     r8, [r0, #28]
+    ldr     r10, [r0, #36]
+    ldr     r11, [r0, #40]
+1:  add     r7, r6, #0x8000
+    mov     r7, r7, asr #16             @ its first row
+    add     r9, r8, #0x8000
+    rsb     r9, r7, r9, asr #16         @ rows
+    cmp     r9, #0
+    ldr     r3, [r0, #HT_UV]
+    ble     3f
+    ldr     r4, [r0, #HT_LO]
+    ldrb    r12, [r4]
+    add     lr, r7, r9
+    cmp     r7, r12
+    strblo  r7, [r4]
+    ldrb    r12, [r4, #256]
+    cmp     lr, r12
+    strbhi  lr, [r4, #256]
+    mla     r4, r5, r7, r3
+    add     r7, r11, r7
+    mov     r12, #0xf80
+2:  and     r3, r12, r4, lsr #4
+    add     lr, r1, r4, lsr #25
+    ldrb    lr, [lr, r3]
+    add     r4, r4, r5
+    cmp     lr, #0
+    ldrbne  lr, [r2, lr]
+    strbne  lr, [r7]
+    add     r7, r7, #1
+    subs    r9, r9, #1
+    bne     2b
+    ldr     r3, [r0, #HT_UV]
+3:  ldr     r4, [r0, #HT_UX]
+    add     r3, r3, r4
+    str     r3, [r0, #HT_UV]
+    ldr     r4, [r0, #HT_DTOP]
+    add     r6, r6, r4
+    ldr     r4, [r0, #HT_DEND]
+    add     r8, r8, r4
+    ldr     r4, [r0, #HT_TALL]
+    add     r11, r11, r4
+    ldr     r4, [r0, #HT_LO]
+    add     r4, r4, #1
+    str     r4, [r0, #HT_LO]
+    subs    r10, r10, #1
+    bgt     1b
+    str     r11, [r0, #40]              @ (the second half of a triangle goes on from here)
+    pop     {r4-r11, lr}
+    bx      lr
+hull_columns_end:

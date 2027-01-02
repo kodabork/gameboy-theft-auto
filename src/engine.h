@@ -103,6 +103,10 @@ void dent_lamps_out(int lamps);
 extern int loose_on, loose_hide;                     /* what hangs from it (loose.inc) */
 void loose_set(int set, int hurt), loose_move(int v, int ahead, int left), loose_draw(int frame, unsigned mods, int sx8, int sb8, int z), loose_lost(void);
 int loose_work(void);
+/* render.c tumble.inc: cars that have tipped over */
+typedef struct { short set, look, rel, roll, mid, far, crush; } HullView;      /* look: paint, 15 burnt out; rel: heading as seen, roll to its right (4096 = once round); mid: how high the middle is, far: how far away, 1/64 m */
+int hull_can(int set), hull_show(int k, const HullView *v, int share), hull_work(int n);
+void hull_shape(int set, int *s), hull_drop(int k), hull_lost(void);
 void dent_hit(int set, int x, int y, int z, int nx, int ny, int deep, int wide, u32 seed);
 #define SPR_LIGHT 0x7FF0   /* frame codes for lamp dots: +0 headlight, +1 tail light (drawn, not blitted) */
 #define SPR_DECAL (-32768)   /* game side: push_h(..., SPR_DECAL) = flat on the ground */

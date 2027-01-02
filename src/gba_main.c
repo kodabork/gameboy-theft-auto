@@ -98,7 +98,7 @@ static int idle_work(void)
     if (vbl_n - flip_vbl + 1 >= flip_min) { int v = REG_VCOUNT; if (v < 160 && v > 148) return 0; }   /* the flip is near */
     if (g_snd.saying && voice_ahead()) return 1;
     if (music_low()) return music_ahead();
-    if (rad_next >= 7) return car_unpack(400) || dent_work(400) || loose_work() || fine_ahead() || music_ahead();     /* a close car's next view, a walker's next step */
+    if (rad_next >= 7) return car_unpack(400) || dent_work(400) || loose_work() || hull_work(400) || fine_ahead() || music_ahead();     /* a close car's next view, a walker's next step */
     radar_build(radar_buf, rad_next++);
     return 1;
 }
@@ -632,7 +632,7 @@ int main(void)
         Camera cam; int nobj;
         int city = !g_hud.shop && !g_hud.mini && !g_hud.map && !g_hud.garage_open;
 #ifdef NEWMAP
-        if (!city) { backdrop_valid = 0; loose_lost(); }   /* golf shares the backing store */
+        if (!city) { backdrop_valid = 0; loose_lost(); hull_lost(); }   /* golf shares the backing store */
         ground_bottom = g_hud.dlg_l1 && g_hud.cutscene ? 107 : SCR_H;
 #endif
         if (city) game_build_scene(&cam, sprs, &nobj); else nobj = 0;
