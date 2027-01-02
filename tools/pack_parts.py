@@ -3,7 +3,7 @@
 u32[69]      where each car is
 a car        s16[25]: bonnet, boot lid, door, rear bumper, front bumper, five numbers each (car_parts.py NAME_at), 1/256 m; all 0: it has none
              u16[5]: where their pictures are, from the car's start; then 2 bytes free
-pictures     both of a part one after the other, rows of colours (colour - 103, + 128 on paint; 0 clear), packed: n < 128: n + 1 bytes as they
+pictures     both of a part one after the other, columns of colours (colour - 103, + 128 on paint; 0 clear), packed: n < 128: n + 1 bytes as they
              are; else (n & 127) + 3 bytes again from d + 1 back, d the next byte"""
 import os, sys
 from pathlib import Path
@@ -55,7 +55,7 @@ def main(assets, dst, folder="art/parts"):
                     rgb = borough.sharpen(p[:, :, :3] / 255.0, solid)
                     idx = paints[tuple(np.minimum(rgb * 64, 63).astype(int).transpose(2, 0, 1))].astype(int)
                     v = np.where(solid, borough.calm(idx, paint) - 103, 0)
-                    raw += (v + 128 * (paint & (v > 0) & (v < 120))).astype(np.uint8).tobytes()
+                    raw += (v + 128 * (paint & (v > 0) & (v < 120))).astype(np.uint8).T.tobytes()
                 blobs += squeeze(raw)
         out += np.array(nums, "<i2").tobytes() + np.array(at, "<u2").tobytes() + bytes(2) + blobs
     out += bytes(-len(out) % 4)

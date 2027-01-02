@@ -7577,7 +7577,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     dent_at = dent_look ? &cars[dent_car - 1] : 0;
     Sprite *const first = SCENE_END;
     const int nsmoking = scene_cars(chase, a, lights);
-    if (dent_at) for (Sprite *s = first; s < SCENE_END; s++) if (s->mods & SPR_DENT) { s->frame = (u16)dent_view_now(s->frame, &s->mods); break; }
+    if (dent_at) for (Sprite *s = first; s < SCENE_END; s++) if (s->mods & SPR_DENT) { if (dist_approx((dent_at->x >> 8) - plx(), (dent_at->y >> 8) - ply()) > M(32)) s->mods &= (u16)~SPR_DENT; else s->frame = (u16)dent_view_now(s->frame, &s->mods); break; }
     scene_peds();
     SCENE_LIMIT(M(40));
     for (int i = 0; i < MAX_CATS; i++) {                        /* cats: 8 directions x (sit, walk 0..3) */

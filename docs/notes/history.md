@@ -25,7 +25,15 @@ here (`grep -n "^## " docs/notes/history.md`) for how a part works, what was tri
   from the amount of damage. `street_test dents` checks both for every car; 369 simulated crashes into walls, nose first: rear hit 0 times.
 - `dent_count` never starts again: `dent_look` did after a repair, so the next dents could show the cached pictures of the old ones. The points near a picture's left and right edge move little
   (`dent_line`): the edge itself stays, and the strip beside it stretched into spikes (the starter car's nose).
-- Speed with all of this, 18 drives (v3.21 in brackets): normal 29.68 fps (29.73), late 76 (51), breaks 176 (114); five stars 29.11 (29.43), late 192 (126), breaks 1086 (634). Not yet good enough to release.
+- **Loose parts (`src/loose.inc`):** bonnet, boot, left and right front door, both bumpers, as flat textured pieces. `loose_knock` tears them (depth of the
+  knock in grid units: rear bumper 32, boot 70, front bumper 45, bonnet 70, door 32 within 200/256 m of it), `loose_move` swings them, `loose_hole`
+  paints the opening dark in the bent picture. The pieces are composed into one overlay picture (record `SPR_PARTS`) in small steps, mostly in the
+  time the game waits for the screen (`loose_work`), and drawn right after the bent car. A new view of the car waits at most 3 frames for it.
+- Every car on the map remembers where it was hit (`hurts`); **one** car at a time is drawn bent: yours, or the nearest damaged one (`dents_turn`), to
+  32 m away. Far views use the bent medium picture. The shape after a save or a change of car is rebuilt from the places hit, so it is alike, not identical.
+- Trap: `loose_hole` had 988 bytes on the stack (lowest stack 0x7588, **below** `__bss_end` 0x75C4). Now in EWRAM; soaks are back at 0x7850.
+- Speed with loose parts, 18 drives: normal 29.58 fps, late 118, breaks 299; five stars 28.68, late 314, breaks 1629. **Not good enough for `main`.**
+- Before the loose parts, 18 drives (v3.21 in brackets): normal 29.68 fps (29.73), late 76 (51), breaks 176 (114); five stars 29.11 (29.43), late 192 (126), breaks 1086 (634). Not yet good enough to release.
 - **Calmer (limits `DENT_LIM` 54, was 90; `DENT_ROUGH` 10):** with more, wrecks looked melted beside the other cars. Moves under `DENT_SEEN` make no new picture. Lamps and solid blocks are
   found some columns at a time (`dent_end`): they were 100k cycles in one frame.
 - **Speed, 18 drives, starter car, v3.21 -> now:** normal 29.73 -> 29.68 fps, late 51 -> 77, rhythm breaks 114 -> 173; five-star 29.43 -> 29.09 fps, late 126 -> 206, breaks 634 -> 1084. **Not yet

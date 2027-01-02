@@ -1813,6 +1813,7 @@ EWRAM_BSS static u32 car_tick;                      /* frames, for car_slot.used
 /* One view at a time is unpacked ahead, a piece a frame and in spare time (car_view, car_unpack) */
 EWRAM_BSS static struct { u32 key; int slot, id; unsigned mods; CarStream s; u8 *pixels, *end, *full; } car_job;
 #include "dent.inc"
+CAR_ROM static int loose_ready(u32 key, int now);
 DENT_ARM static int loose_hole(int part);
 EWRAM_BSS static u32 dent_shown;                    /* the key of the bent picture on the screen (0: undamaged) */
 CAR_ROM void car_cache_clear(void)
@@ -2250,10 +2251,14 @@ CAR_ROM static void dent_take(u32 want)
 CAR_ROM int dent_view_now(int frame, u16 *mods)
 {
     DentJob *j = &dent_job;
+    if (dent_look && (frame & 0x3fff) < CAR_NSETS * CAR_SET_FRAMES) {             /* farther away the medium pictures are bent too: a wreck you walk away from stays one */
+        const int far = (frame & 0x3fff) % CAR_SET_FRAMES - 66;
+        if (far >= 0 && far < 34) frame += far % 17 * 2 + 33 - (far + 66);             /* (half as many headings there) */
+    }
     const int id = frame & 0x3fff, look = CAR_LOOK(*mods);
     *mods &= (u16)~SPR_DENT;
     if (!dent_look || id >= CAR_NSETS * CAR_SET_FRAMES || id % CAR_SET_FRAMES >= 66) { dent_shown = 0; return frame; }      /* (too far away to see) */
-    const u32 want = DENT_KEY(id, look, frame >> 15 & 1);
+    const u32 want = DENT_KEY(id, look, frame >> 15 & 1), was = dent_shown; EWRAM_BSS static int held;
     dent_take(want);
     const int same = dent_shown && DENT_ID(dent_shown) / CAR_SET_FRAMES == id / CAR_SET_FRAMES && car_find(dent_shown) >= 0;
     if (car_find(want) >= 0) dent_shown = want;
@@ -2276,6 +2281,9 @@ CAR_ROM int dent_view_now(int frame, u16 *mods)
             dent_work(n); dent_take(want);
         }
     }
+    /* what hangs from it turns with it: the next view waits for theirs, 3 frames at most */
+    if ((loose_on & 63) && dent_shown && CAR_LAG >= 0 && !loose_ready(dent_shown, 0) && was && dent_shown != was && !((was ^ dent_shown) & (255u << 22 | 127)) && DENT_SIZE(was) == DENT_SIZE(dent_shown) && car_find(was) >= 0 && ++held < 4) dent_shown = was;
+    else held = 0;
     if (!dent_shown) return frame;                                              /* the first knock: as it was, until the bent one is ready */
     { const int slot = car_find(dent_shown); if (slot < 0) return frame;
 #ifndef HOST
@@ -2308,7 +2316,7 @@ CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix, int last)
        clothes for it: blue and white blobs, v3.16 to v3.16.1) */
     _Static_assert(!((SPR_LIT | SPR_BRAKE) & 7 << 8), "outfit bits");
     if (id == SPR_KIT) { const Kit *k = &KITS[door_on == 2]; *pix = k->pix[0]; return k->col; }
-    if (id == SPR_PARTS) { *pix = LOOSE->pix; return LOOSE->col; }
+    if (id == SPR_PARTS) { const LooseBuf *b = &LOOSE->buf[loose_job.now]; *pix = b->pix; return b->col; }
     if (id >= CAR_NSETS * CAR_SET_FRAMES && (mods >> 8 & 7)) return wear_pixels(id, mods >> 8 & 7, pix);
     const u32 *cent = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[id]);
     const u32 offset = *cent++;

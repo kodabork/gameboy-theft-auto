@@ -80,6 +80,7 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
 |---|---|
 | `src/game.c` | All game logic: player, cars, traffic, police, people, weapons, jobs, shops, save, menus, what the camera sees. |
 | `src/dent.inc`, `warp.s` | Your car bends in crashes: a hidden 3D grid, the picture redrawn over it (v3.22). `tools/car_depth.py` -> `art/depth` -> `pack_dents.py` -> `build/dents.bin`. |
+| `src/loose.inc` | Bumpers, doors and lids that hang after crashes: flat pieces cut from each car's own model, drawn over the bent picture (v3.22). `tools/car_parts.py` -> `art/parts` -> `pack_parts.py` -> `build/parts.bin`. |
 | `src/getin.inc` | Car doors: walking there, the camera, the order of pictures (v3.18). |
 | `src/speak.inc` | Who says something and when (v3.19). The lines: `art/sound/voices.txt` -> `tools/make_voices.py` (needs the recordings; its output is committed). |
 | `src/render.c` | Renderer, mode 4, 120x160 logical (sprites and wall textures at 240). Its C routines are the **reference for the assembly** and draw the PC build. |

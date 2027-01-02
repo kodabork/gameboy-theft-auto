@@ -622,7 +622,7 @@ dent_points:
     bx      lr
     .pool
 
-@ void loose_run(u8 *d, int n, const u8 *tex, u32 u, u32 v, int du, int dv, int wide): a column of a hanging part (src/loose.inc), n >= 1
+@ void loose_run(u8 *d, int n, const u8 *tex, u32 u, u32 v, int du, int dv, int tall): a column of a hanging lid (src/loose.inc), n >= 1
     .section .fast0, "ax", %progbits
     .arm
     .align 2
@@ -630,16 +630,64 @@ dent_points:
 loose_run:
     push    {r4-r8, lr}
     add     r12, sp, #24
-    ldmia   r12, {r4-r7}                @ v, du, dv, wide
-1:  mov     r12, r4, lsr #16
+    ldmia   r12, {r4-r7}                @ v, du, dv, tall
+    tst     r0, #1
+    beq     2f
+    mov     r8, #1                      @ to an even address first
+    b       4f
+1:  mov     r12, r3, lsr #16            @ two rows of a colour
     add     r12, r2, r12, lsl r7
-    ldrb    r12, [r12, r3, lsr #16]
+    ldrb    r12, [r12, r4, lsr #16]
+    add     r3, r3, r5, lsl #1
+    add     r4, r4, r6, lsl #1
+    cmp     r12, #0
+    orrne   r12, r12, r12, lsl #8
+    strhne  r12, [r0]
+    add     r0, r0, #2
+2:  subs    r1, r1, #2
+    bpl     1b
+    adds    r1, r1, #2
+    beq     5f
+    mov     r8, #0
+4:  mov     r12, r3, lsr #16            @ one
+    add     r12, r2, r12, lsl r7
+    ldrb    r12, [r12, r4, lsr #16]
     add     r3, r3, r5
     add     r4, r4, r6
     cmp     r12, #0
     strbne  r12, [r0]
     add     r0, r0, #1
-    subs    r1, r1, #1
-    bne     1b
+    sub     r1, r1, #1
+    cmp     r8, #0
+    bne     2b
+5:
     pop     {r4-r8, lr}
+    bx      lr
+@ void loose_col(u8 *d, int n, const u8 *src, u32 v, int dv): a column of a door or bumper, n >= 1
+    .global loose_col
+loose_col:
+    str     r4, [sp, #-4]!
+    ldr     r4, [sp, #4]
+    tst     r1, #1
+    add     r0, r0, r1                  @ counted up to 0
+    rsb     r1, r1, #0
+    beq     2f
+    ldrb    r12, [r2, r3, lsr #16]
+    add     r3, r3, r4
+    cmp     r12, #0
+    strbne  r12, [r0, r1]
+    adds    r1, r1, #1
+    beq     3f
+2:  ldrb    r12, [r2, r3, lsr #16]
+    add     r3, r3, r4
+    cmp     r12, #0
+    strbne  r12, [r0, r1]
+    add     r1, r1, #1
+    ldrb    r12, [r2, r3, lsr #16]
+    add     r3, r3, r4
+    cmp     r12, #0
+    strbne  r12, [r0, r1]
+    adds    r1, r1, #1
+    bne     2b
+3:  ldr     r4, [sp], #4
     bx      lr

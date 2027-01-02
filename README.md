@@ -132,6 +132,8 @@ see `art/sound/CREDITS.md`.
   the console's memory and stay straight.
 - **A repair makes it straight again.** Saved and parked cars keep their damage.
 - **Crashes leave marks:** scraped paint, a cracked rear window and broken tail lights, where the car was hit.
+- **Parts tear loose:** after hard crashes bumpers hang and drag, doors are smashed open and dangle, the bonnet and the boot flap as you drive. Only
+  where the car was hit, and until it is repaired. Get out and it stays a wreck.
 
 ## What's new in v3.21
 
