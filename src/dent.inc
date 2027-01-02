@@ -111,9 +111,10 @@ DENT_CODE int dent_bend(int n) { if (!knock.deep) return 0; while (n-- && knock.
 /* which marks this knock leaves. Few and big ones: a car that has been hit all over keeps the hardest */
 DENT_CODE static void dent_leave(int set, int x, int y, int nx, int ny, int deep, u32 seed)
 {
-    if (deep < 25) return;
     int hl, hw, hh; dent_size(set, &hl, &hw, &hh);
     const int side = iabs(nx) > iabs(ny) ? nx < 0 : ny < 0 ? 2 : 3;
+    if (side && deep < 25) return;                                          /* (behind, where you look, every knock counts) */
+    if (!side && deep < 30) deep = 30;
     seed = (seed ^ seed >> 15) * 1664525 + 1013904223; seed ^= seed >> 13;
     x = dent_clamp(x, -hl, hl); y = dent_clamp(y, -hw, hw);
     const int mx = x >> 4, my = y >> 4;
@@ -130,7 +131,8 @@ DENT_CODE static void dent_leave(int set, int x, int y, int nx, int ny, int deep
     }
     if (deep >= 60 && dent_broke.window < 2 && *(const u32 *)(dent_data + DENT_WINDOWS + set * 8)) { dent_broke.window++; dent_broke.seed = (u8)(seed >> 8); news = 1; }
     int lamp = 0;
-    if (!side && deep >= 35) lamp = y > hw / 4 ? 1 : y < -hw / 4 ? 2 : deep >= 70 ? 1 + (int)(seed >> 7 & 1) : 0;
+    if (!side) lamp = y > hw / 5 ? 1 : y < -hw / 5 ? 2 : deep >= 50 ? 1 + (int)(seed >> 7 & 1) : 0;
+    else if (deep >= 80 && dent_broke.window > 1 && !dent_broke.lamps) lamp = 1 + (int)(seed >> 7 & 1);      /* shaken loose by one hard crash too many */
     if (side > 1 && deep >= 35 && x < -hl * 5 / 8) lamp = side == 2 ? 1 : 2;
     if (lamp & ~dent_broke.lamps) { dent_broke.lamps |= (u8)lamp; news = 1; }
     if (news) dent_moved = DENT_SEEN;                                       /* a new picture, however little it bent */
