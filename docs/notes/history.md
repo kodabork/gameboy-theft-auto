@@ -23,6 +23,9 @@ here (`grep -n "^## " docs/notes/history.md`) for how a part works, what was tri
 - **Damage only where it was hit** (owner: "why is the rear damaged from front end collisions?"). The first version shook the whole car in a hard crash and let any hard crash crack the rear
   window, to have something to see from behind: never again. Saves and the garage now keep where it was hit (`dent_where`: how hard per side, which lamps); before, `car_dents_again` made dents up
   from the amount of damage. `street_test dents` checks both for every car; 369 simulated crashes into walls, nose first: rear hit 0 times.
+- `dent_count` never starts again: `dent_look` did after a repair, so the next dents could show the cached pictures of the old ones. The points near a picture's left and right edge move little
+  (`dent_line`): the edge itself stays, and the strip beside it stretched into spikes (the starter car's nose).
+- Speed with all of this, 18 drives (v3.21 in brackets): normal 29.68 fps (29.73), late 76 (51), breaks 176 (114); five stars 29.11 (29.43), late 192 (126), breaks 1086 (634). Not yet good enough to release.
 - **Calmer (limits `DENT_LIM` 54, was 90; `DENT_ROUGH` 10):** with more, wrecks looked melted beside the other cars. Moves under `DENT_SEEN` make no new picture. Lamps and solid blocks are
   found some columns at a time (`dent_end`): they were 100k cycles in one frame.
 - **Speed, 18 drives, starter car, v3.21 -> now:** normal 29.73 -> 29.68 fps, late 51 -> 77, rhythm breaks 114 -> 173; five-star 29.43 -> 29.09 fps, late 126 -> 206, breaks 634 -> 1084. **Not yet

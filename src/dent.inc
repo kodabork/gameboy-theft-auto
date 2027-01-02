@@ -54,6 +54,7 @@ typedef struct { s8 x, y; u8 z, side, deep, seed, pad[2]; } DentMark;
 EWRAM_BSS static DentMark dent_marks[DENT_MARKS];
 EWRAM_BSS static struct { u8 n, window, lamps, seed; } dent_broke;      /* marks; the rear window: 1 cracked, 2 worse; lamps: bit 0 left, bit 1 right */
 EWRAM_BSS static int dent_hurts;                    /* where it was hit, to be saved: 2 bits how hard for the rear, front, left, right; 8, 9 the broken lamps; 10 the front hit was on the right */
+EWRAM_BSS static int dent_count;                    /* the last number given out: never starts again, or a repaired car's next dents would find the pictures of the old ones (DENT_KEY) */
 EWRAM_BSS static int dent_moved;                    /* and since the last new number */
 DENT_CODE void dent_clear(void) { dent_far = 0; for (u32 *p = (u32 *)dent_grid, *e = (u32 *)(dent_grid + DENT_X); p < e; p++) *p = 0x808080; dent_look = 0; dent_moved = 0; knock.deep = 0; *(u32 *)&dent_broke = 0; dent_hurts = 0; }
 DENT_CODE int dent_where(void) { return dent_hurts | dent_broke.lamps << 8; }
@@ -102,7 +103,7 @@ DENT_ARM static void dent_slice(void)
     dent_moved = moved;
     if (i <= DENT_X / 2 && most > dent_far) dent_far = most;
     knock.seed = seed;
-    if (++knock.i == DENT_X) { knock.deep = 0; if (dent_moved >= DENT_SEEN) { dent_look++; dent_moved = 0; } }
+    if (++knock.i == DENT_X) { knock.deep = 0; if (dent_moved >= DENT_SEEN) { if (++dent_count > 255) dent_count = 1; dent_look = dent_count; dent_moved = 0; } }
 }
 /* how far the tail lamps may have moved, in pixels of the large pictures at most: where dent_lamps looks for them (the grid: 1/128 m, hl: 1/256 m) */
 static inline __attribute__((always_inline)) int dent_reach(int set)
@@ -239,6 +240,11 @@ DENT_CODE static void dent_line(int a)
     const int u0 = a * 8 * j->across >> 8, nx = j->nx;                            /* in the picture of level 0 */
     int na = (u0 + 4) >> 3; if (na > j->most) na = j->most;
     dent_points(&j->view, dent_net + a * DENT_ROWS, j->nets + na * (j->view.most + 1), (u0 + j->ox) * 139 >> 4, a * 128, !a ? 0 : nx * 128 - (nx - a) * 16, j->ny);
+    /* the outermost pixels stay where they are, so what lies beside them may only move a little: stretched, a bumper's end became a row of spikes */
+    if (a && a < nx && (a < 5 || nx - a < 5)) {
+        const int most = a * 168, least = nx * 128 - (nx - a) * 168; u32 *p = dent_net + a * DENT_ROWS;
+        for (int b = 0; b <= j->ny; b++, p++) { const int px = (int)(*p & 0xfff); if (px > most) *p += (u32)(most - px); else if (px < least) *p += (u32)(least - px); }
+    }
     if (a == nx) for (int b = 0; b <= j->ny; b++) { u32 *p = &dent_net[a * DENT_ROWS + b]; *p = (*p & ~0xfffu) | (u32)nx * 128; }      /* the edges stay */
 }
 #if defined(HOST) || defined(DENT_C)                 /* -DDENT_C: this one in the game too, to compare pictures */
