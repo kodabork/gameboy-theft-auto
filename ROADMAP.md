@@ -10,7 +10,7 @@ every side job.
 
 | | Now | Limit |
 |---|---|---|
-| Frame rate | 30 fps; the latest full measurements (v3.21, emulated) had 0.5% late frames in normal driving, 3.5% in five-star chases | 30 fps, with an even rhythm |
+| Frame rate | 30 fps; the latest full measurements (v3.21, emulated) had 0.5% late frames in normal driving, 3.0% in five-star chases | 30 fps, with an even rhythm |
 | ROM | 29.9 million bytes | 32 million bytes |
 | Fast memory (IWRAM) | nearly full | 1,056 bytes between the data and the deepest stack seen |
 | Main memory (EWRAM) | 237 KB | 256 KB |
