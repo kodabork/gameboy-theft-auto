@@ -16,6 +16,7 @@ here (`grep -n "^## " docs/notes/history.md`) for how a part works, what was tri
   About 0.35 MB more ROM. The dither is fixed to the screen, not to the sprite, else the clothes crawl.
 - **Game:** `club_t` counts beats from `music_phase` (`1 << 18` a beat), so the dancers follow the DJ's tempo; `g_hud.club_fr` 0..143 = 24 beats, after which all three loops start together. `club_booth` 2 = show camera.
   From the title (`title_mini`) the club offers only its two free entries.
+- **Measured (S13):** ROM 30,224,280 bytes; club room 47 fps, show camera 60. 18 drives as v3.19: normal late 57 of 12,060, breaks 109; five-star late 372, breaks 682. 4 x 20 minutes clean. Not run on hardware.
 
 ## Voices, passengers (v3.19)
 - **Lines:** `art/sound/voices.txt` (251: kind, man or woman, recording, from, to, words) -> `tools/make_voices.py <raw recordings> <folder for listening>` ->
