@@ -8,7 +8,9 @@ here (`grep -n "^## " docs/notes/history.md`) for how a part works, what was tri
 - **Motion:** `tools/mocap_dance.py <bvh folder>` cuts loops of a whole number of beats (8, 6, 6) out of CMU takes 60_08, 15_04 and 60_01 -> `tools/dance_mocap.json`, six pictures a beat. Found by
   comparing pose and speed at start and end over all takes; what is left of the difference (also in heading) is spread over the loop. The poser sorts left and right by y, so bodies are posed
   with the hips to the front and turned when rendered.
-- **Cloth:** `tools/mh_dance.py`: skirt, tunic and jacket hems and the hair are grids of points (Verlet, 10 steps a picture) pushed out of capsules for thighs, shins, hips, neck and shoulders. Three rounds
+- **Look (owner):** first set in full stage costumes, then swimsuits, then two-pieces, prettier and fuller-bodied. Done as sporty two-pieces, a solid build all over (maxweight target .12-.16; not exaggerated), painted
+  brows, eyes, smile and hairline in `shade()` (the mesh alone gives a saw-tooth hairline). Street clothes' thickness is taken off per shared point; per triangle it tears seams open.
+- **Cloth:** `tools/mh_dance.py`: the wrap skirt and the hair are grids of points (Verlet, 10 steps a picture) pushed out of capsules for thighs, shins, hips, neck and shoulders. Three rounds
   through the loop until it repeats. Legs under the skirt are 22% slimmer, else they poke through in a fast step. Hair is kept behind the face's plane. No separate effect for any part of the body.
 - **Pictures:** `tools/make_club.py` (own step in build.sh, 40 s) -> `src/club_art.c`: 120 pictures small (stage, back enough that the counter menu leaves the feet free) and 120 large (show camera and booth).
   About 0.35 MB more ROM. The dither is fixed to the screen, not to the sprite, else the clothes crawl.

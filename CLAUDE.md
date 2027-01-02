@@ -22,7 +22,7 @@ grep its name there.** New findings go there; only what every session must know 
   on top of `README.md`, `ROADMAP.md`, notes in `docs/notes/history.md`.
 - **Licences:** art, music and sound are CC0, CC BY or CC BY-NC only. Every `CREDITS.md`, the font licence in
   `art/fonts`, and the artists', musicians', recordists' and motion capture names in the end credits must stay.
-- No sexual content: the clubs are normal dancing in stage costumes, covered; nothing more explicit, leave them out of
+- No sexual content: the clubs are normal dancing in sporty two-piece swimsuits (owner, v3.20); nothing more explicit, leave them out of
   videos and screenshots.
 
 ## What the owner decided

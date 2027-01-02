@@ -1,7 +1,7 @@
 # The club's dancers (v3.20): recordings of real dancers (tools/dance_mocap.json, cut by mocap_dance.py) on MakeHuman bodies.
 # Everything moves as recorded: weight over the standing leg, knees, hips against shoulders, arms, head. Skirt and hair are
 # simulated as cloth, so they come after the body, swing out in a turn and settle again.
-# Stage costumes: a red salsa dress over dark tights, a silver top with bell-bottoms, a green jumpsuit. They stay dressed.
+# Costumes (owner: swimsuits): sporty two-pieces, a broad swim top and high-waisted bottoms: red with a wrap skirt, silver, green and gold.
 #   python3 tools/mh_dance.py out.png        contact sheet
 import json
 import os
@@ -24,9 +24,11 @@ for n, like, top, legs, shoes, hair in (('dance_a', 'woman_a', (.72, .05, .09), 
                                         ('dance_b', 'woman_b', (.66, .68, .78), (.84, .84, .88), (.80, .80, .84), (.07, .05, .05)),
                                         ('dance_c', 'marta', (.05, .46, .36), (.05, .46, .36), (.80, .62, .25), (.10, .06, .05))):
     OUTFITS[n] = dict(OUTFITS[like], top=top, legs=legs, shoes=shoes, hair=hair, skirt=False)
-CAST['dance_a'] = (CAST['woman_a'][0], 'short', 'bob', 1.68)
-CAST['dance_b'] = (CAST['woman_b'][0], 'long', 'short', 1.70)
-CAST['dance_c'] = (CAST['marta'][0], 'long', 'short', 1.66)
+OUTFITS['dance_b']['skin'] = (.50, .31, .21)
+W8 = 'universal-female-young-averagemuscle-maxweight'      # a healthy, solid build all over instead of the thin one
+CAST['dance_a'] = (CAST['woman_a'][0] + [(W8, .16)], 'short', 'bob', 1.68)
+CAST['dance_b'] = ([('african-female-young', 1.0), (W8, .12)], 'short', 'short', 1.70)
+CAST['dance_c'] = (CAST['marta'][0] + [(W8, .16)], 'short', 'short', 1.66)
 unit = lambda v: v / np.linalg.norm(v)
 V = lambda x, y, z: np.array((x, y, z), float)
 
@@ -69,19 +71,16 @@ class Dancer(StreetMH):
         m = pick(.66, .78) & (np.abs(R[:, 1]) < .15); self.chest = rigid(R[m], Q[m]); self.bones = J = joints(self.Q)
         at = lambda b: J[BONES[b]['head']]
         self.limbs = [(at('upperleg01.' + s), at('lowerleg01.' + s), at('foot.' + s)) for s in 'LR']
-        cut = np.isin(self.tags[:n], ('top',)); self.tris[:n][cut] -= self.vn[:n][cut] * np.where(self.rest[cut][..., 2] > .6 * h, .006 if self.who == 0 else .015, .008)[..., None]      # made to measure, not a street jacket
+        # street clothes are thick, a swimsuit is not: by shared point, so that the surface stays closed
+        from scipy.spatial import cKDTree
+        i = cKDTree(self.Q).query(self.tris[:n].reshape(-1, 3))[1]; v = self.vtags[i]
+        d = np.select([v == 'top', v == 'legs', v == 'shoes'], [.0115, .0165, .006], 0.)
+        self.tris[:n] -= self.vn[:n].reshape(-1, 3, 3) * d.reshape(-1, 3, 1)
         if self.who == 0:                                         # slim legs under the skirt
             T = self.tris[:n].astype(float); u = self.rest[..., 2] / h; w = np.clip((u - .28) / .1, 0, 1) * (self.tags[:n] == 'legs')[:, None]
             for i, (hp, kn, _) in enumerate(self.limbs):
                 m = (self.tags[:n] == 'legs') & (np.sign(self.rest.mean(1)[:, 1]) == (1 if i == 0 else -1)); q = T[m]; ax = unit(kn - hp); c = hp + ((q - hp) @ ax)[..., None] * ax
                 T[m] = c + (q - c) * (1 - .22 * w[m])[..., None]
-            self.tris[:n] = T
-        if self.who == 1:                                         # bell-bottoms: wider and wider from the knee down
-            leg = (self.tags[:n] == 'legs'); T = self.tris[:n].astype(float)
-            for i, (_, kn, an) in enumerate(self.limbs):
-                m = leg & (np.sign(self.rest.mean(1)[:, 1]) == (1 if i == 0 else -1)); q = T[m]; ax = unit(an - kn)
-                c = kn + ((q - kn) @ ax)[..., None] * ax; w = np.clip((.27 * h - self.rest[m][..., 2]) / (.22 * h), 0, 1) ** 1.3
-                T[m] = c + (q - c) * (1 + .95 * w)[..., None]
             self.tris[:n] = T
         return self
 
@@ -93,18 +92,28 @@ class Dancer(StreetMH):
 
     def shade(self, p, n, view, tag, ao):
         rgb = np.zeros((len(p), 3)); x, y, z = self.cloth_xyz.T; z = z * (1.78 / self.height); o = self.o; side = np.abs(y)
-        rgb[:] = o['skin']; sk, hem = (tag == 'skirt') | (tag == 'hem'), tag == 'hem'; cloth = (tag == 'top') | (tag == 'legs'); top = cloth & (z > .96)
-        rgb[cloth] = o['legs']; rgb[top] = o['top']; rgb[tag == 'shoes'] = o['shoes']; rgb[tag == 'hair'] = o['hair']
-        face = (tag == 'face') & (x > .055); rgb[face & (np.abs(z - 1.647) < .010) & (np.abs(side - .032) < .014)] *= .4
-        rgb[face & (np.abs(z - 1.575) < .008) & (side < .022)] = (.62, .16, .17)
-        rgb[sk] = o['top'] * 1.05
-        if self.who == 0:
-            rgb[hem] = (.94, .62, .24); rgb[top & (np.abs(z - 1.0) < .03)] = (.94, .62, .24)
-        if self.who == 2:
-            rgb[hem | cloth & (np.abs(z - 1.02) < .035)] = (.86, .66, .25); rgb[cloth & (side > .12) & (np.abs(x + .01) < .022) & (z < 1.0)] = (.86, .66, .25)
-            rgb[top & (x > .03) & (side < .018) & (z > 1.05)] = (.86, .66, .25)
-        rgb = self.street_light(rgb, n, view, ao)
-        sequins = top | (sk & (self.who > 0))                   # sequins: each catches the light at its own angle
+        rgb[:] = o['skin']; sk, hem = (tag == 'skirt') | (tag == 'hem'), tag == 'hem'; cloth = (tag == 'top') | (tag == 'legs')
+        top = cloth & (z > .80) & (z < 1.44) & (side < np.interp(z, (1.18, 1.34, 1.44), (.5, .150, .115)))      # short legs, high neck, no sleeves
+        top &= (z < 1.03) | (z > 1.185)                                          # two pieces
+        edge = top & ((z < .822) | (z > 1.415) | ((z > 1.008) & (z < 1.207))); trim = ((.94, .62, .24), (.35, .40, .62), (.90, .70, .26))[self.who]
+        rgb[top] = o['top']; rgb[tag == 'shoes'] = o['shoes']; rgb[tag == 'hair'] = o['hair']
+        # make-up that still reads at the size of a few pixels: brows, lashes, bright eyes, lips, a little colour on the cheeks
+        face = (tag == 'face') & (x > .035); u, v = side - .033, z - 1.645; spot = lambda m, c, k: rgb.__setitem__(face & m, rgb[face & m] * (1 - k) + np.array(c) * k)
+        bl = face * np.exp(-((side - .045) / .018) ** 2 - ((z - 1.607) / .016) ** 2) * .30; rgb[:] = rgb * (1 - bl[:, None]) + np.array((.86, .34, .34)) * bl[:, None]
+        spot((np.abs(v - .0255 + u * u * 22) < .0030) & (np.abs(u) < .019), o['hair'] * .9, .75)
+        spot((u / .0165) ** 2 + (v / .0088) ** 2 < 1, (.05, .03, .04), .9)
+        spot((u / .0135) ** 2 + ((v + .0015) / .0060) ** 2 < 1, (.92, .90, .88), 1)
+        spot((np.abs(u) < .0062) & (np.abs(v) < .0072), ((.22, .12, .05), (.16, .08, .04), (.10, .28, .20))[self.who], 1)
+        smile = z - 1.5715 - (side / .026) ** 2 * .0085
+        spot((side < .027) & (np.abs(smile) < .0092 * np.sqrt(np.clip(1 - (side / .027) ** 2, 0, 1))), ((.74, .10, .15), (.70, .14, .26), (.78, .22, .26))[self.who], .85)
+        spot((side < .017) & (np.abs(smile) < .0026), (.95, .92, .88), 1)
+        line = (np.isin(tag, ('face', 'skin')) & (z > 1.60) & (z > np.interp(side, (0, .035, .062, .075), (1.706, 1.700, 1.672, 1.625)) + np.clip(x - .05, -.05, 0) * .6)) & (side < .078)
+        if self.who != 1: rgb[line] = o['hair']                                  # an even hairline; the mesh alone gives a saw
+        rgb[sk] = o['top'] * 1.05; rgb[hem | edge] = trim
+        if self.who > 0: rgb[top & (side > .125) & (z < 1.3)] = trim             # a stripe down the sides
+        raw = rgb.copy(); rgb = self.street_light(rgb, n, view, ao)
+        f = (tag == 'face') * .45; rgb = rgb * (1 - f[:, None]) + raw * 1.02 * f[:, None]        # the stage light softens the shadows in the face
+        sequins = top & ~edge                   # sequins: each catches the light at its own angle
         cell = np.floor(np.where(sk[:, None], p, np.stack([x, y, z], 1)) * 75); q = np.sin(cell @ np.array((12.9898, 78.233, 37.719))) * 43758.5453; q -= np.floor(q)
         gl = np.clip(np.sin(q * 6.28 + n @ np.array((9., 11., 7.))) - .82, 0, 1) * 2.4
         return np.clip(rgb + (gl * sequins)[:, None] * np.array((1, .95, .85)), 0, 1)
@@ -161,11 +170,11 @@ def loop(who):
     W = [spin(a) for a in C['yaw']]; S = [np.append(p, 0) for p in C['at']]; room = lambda k, x: x @ W[k].T + S[k]
     lead = {}
     r = F[0].rest.reshape(-1, 3)
-    if True:                                                      # the skirt, from the waist to the knee; the tunic's and the jacket's hem
-        m = 28; down, flare = ((.47, .17), (.25, .05), (.15, .05))[who]; an = np.arange(m) * 2 * np.pi / m; z = .575 * h; ring = r[(np.abs(r[:, 2] - z) < .025) & (np.abs(r[:, 1]) < .2)]; a = np.arctan2(ring[:, 1], ring[:, 0])
+    if who == 0:                                                  # the wrap skirt
+        m = 28; down, flare = (.27, .12); an = np.arange(m) * 2 * np.pi / m; z = .575 * h; ring = r[(np.abs(r[:, 2] - z) < .025) & (np.abs(r[:, 1]) < .2)]; a = np.arctan2(ring[:, 1], ring[:, 0])
         d = np.array([np.hypot(*ring[np.abs((a - q + np.pi) % (2 * np.pi) - np.pi) < .25].T[:2]).max() for q in an]) + .018; rows = np.linspace(0, 1, 10)
         G = np.stack([np.stack([(d + flare * t) * np.cos(an), (d + flare * t) * np.sin(an), np.full(m, z - down * t)], 1) for t in rows])
-        lead['skirt'] = (Cloth(G, True, 1.5 if who == 0 else 1.12), 'hips', G[0])
+        lead['skirt'] = (Cloth(G, True, 1.5), 'hips', G[0])
     top = r[:, 2].max(); mid = r[r[:, 2] > top - .2].mean(0)
     if who == 0:                                             # loose hair down the back (the cut round the head moves with it)
         an = np.linspace(-1, 1, 11) * (1.3 if who == 0 else .9) + np.pi; l = .30 if who == 0 else .17

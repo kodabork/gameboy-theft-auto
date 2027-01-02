@@ -126,9 +126,9 @@ see `art/sound/CREDITS.md`.
 ## What's new in v3.20
 
 - **New dancers in the clubs, moving like real ones.** Three of them now: Rosa (salsa), Stella (the twist) and Jade (mambo). Their dances are
-  motion capture recordings of real dancers, so the whole body carries the weight: hips, shoulders, knees and balance. Skirts and hair are
+  motion capture recordings of real dancers, so the whole body carries the weight: hips, shoulders, knees and balance. The skirt and hair are
   simulated as cloth and swing after the movement. They dance on the beat of the music that is playing.
-- **Proper stage costumes:** a red salsa dress, a silver tunic with bell-bottoms and a green and gold suit.
+- **New outfits and faces:** sporty two-piece swimsuits in red (with a wrap skirt), silver, and green and gold, and faces with a smile.
 - **Show camera:** pick it from the club's menu to see a dancer up close. Left and right go from one to the next.
 - **The club is in MINIGAMES** on the title screen, with the show camera and the dance floor.
 

@@ -774,6 +774,7 @@ int main(int argc, char **argv)
         pl.x = Q8(shops[33].x); pl.y = Q8(shops[33].y); shop_away = 1;
         game_update(0, TICKS/20);
         assert(shop_cur == 33 && g_snd.station == 1);
+        menu_sel = 1;                                 /* below the show camera */
         shop_update(0, KEY_A, 0);
         assert(g_hud.floor_mode == 1);
         shop_update(0, KEY_RIGHT, 0);
