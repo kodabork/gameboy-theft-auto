@@ -1,0 +1,276 @@
+/* Your car is a body that bends (v3.22). Its picture is stretched over the shape it was photographed from: tools/car_depth.py knows how far
+   away every 8th pixel of it is, so each of those points is a place on the car. A knock moves a grid of points inside the car (dent_hit), the
+   places on the car move with them, and the picture is drawn again between where they are now (dent_warp). Undamaged, nothing of this runs.
+   Lengths in 1/256 m; the car's own directions: x forward, y left, z up. */
+#define DENT_X 11
+#define DENT_Y 5
+#define DENT_Z 4
+#define DENT_COLS 30                                /* points across a picture, at most (226 pixels) */
+#define DENT_ROWS 18
+#ifdef HOST
+#define DENT_ARM
+#else
+#define DENT_ARM __attribute__((noinline, section(".romcode"), target("arm")))      /* (sums: quicker so, even from ROM) */
+#endif
+#define DENT_CODE __attribute__((noinline, section(".romcode")))
+static inline __attribute__((always_inline)) int dent_clamp(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
+#define iabs(v) ((v) < 0 ? -(v) : (v))
+typedef struct { u8 x, y, z, pad; } DentPoint;      /* 1/128 m, + 128 */
+EWRAM_BSS DentPoint dent_grid[DENT_X][DENT_Y][DENT_Z];
+EWRAM_BSS int dent_look;                            /* 0: no dents; else another number for every shape */
+/* where the net's points are now: x and y in 1/16 pixel, 12 bits each, and the top byte how far it was pushed away from the camera, 1/64 m (one more: the last is read with the one below it) */
+EWRAM_BSS static u32 dent_net[DENT_COLS * DENT_ROWS + 1];
+/* The picture being made, some columns at a time (dent_more). row: the net's lines, followed from left to right: height << 16 | the picture's column there, in
+   1/256 pixel, and its step to the next column; the light << 16 | its step; columns left in this field of the net << 16 | which field. warp.s has the offsets. */
+typedef struct { u32 yu, dyu, light; int left; } DentRow;
+/* the view, for dent_points: the camera's distance and 2^20 / that; the picture's first row below the camera and the step to the net's next line, in 1/4096 m;
+   the same step in lines of the net of level 0; from there (away from the camera, right, up) to the grid, 1/1024; cs, sn and my, the turned car's axes;
+   ku: 1/4096 m to 1/16 pixel */
+typedef struct { int far, kf, v0, dv, line, ax, bx, cx, ay, by, cy, kz, cz, cs, sn, sny, csy, ku, most, tall; } DentView;
+typedef struct { int x, w, h, nx, ny; const u32 *cent; const u8 *pix; u32 *col; u8 *out; const u32 *net; const u8 *shades; const u16 *recip; int tall; DentRow row[DENT_ROWS]; DentView view; const s8 *nets; int across, most, ox; const u8 *from; u32 key; int id, slot; } DentJob;
+EWRAM_BSS static DentJob dent_job;
+#ifndef HOST
+_Static_assert(__builtin_offsetof(DentJob, row) == 52 && __builtin_offsetof(DentJob, recip) == 44 && __builtin_offsetof(DentJob, cent) == 20 && sizeof(DentRow) == 16 && DENT_ROWS == 18, "warp.s DentJob");
+#endif
+#ifdef HOST
+u8 dent_data[1 << 20] __attribute__((aligned(4)));
+#else
+extern const u8 dent_data[];
+#endif
+
+/* how big the car is: half length, half width, height */
+static inline __attribute__((always_inline)) void dent_size(int set, int *hl, int *hw, int *h) { *hl = car_dims[set][0] * 16; *hw = car_dims[set][1] * 16; *h = car_lamps[set][4] * 16; }
+static inline __attribute__((always_inline)) int dent_add(int a, int d, int most) { const int b = a + d; return b > most ? a > most ? a : most : b < -most ? a < -most ? a : -most : b; }      /* (never back because the limit is lower here) */
+/* A knock at (x, y, z) on car set `set`, pushing toward (nx, ny) (1/1024), `deep` into the body, `wide` round the place; seed: how it crumples.
+   The grid takes it a slice at a time (dent_bend, from the car's tail to its nose), in the frames after the crash. */
+EWRAM_BSS static struct { int deep, set, x, y, z, nx, ny, per; u32 seed; int i; } knock;      /* deep: 0 none; per: 2^16 / wide; i: the next slice */
+DENT_CODE void dent_clear(void) { for (u32 *p = (u32 *)dent_grid, *e = (u32 *)(dent_grid + DENT_X); p < e; p++) *p = 0x808080; dent_look = 0; knock.deep = 0; }
+DENT_ARM static void dent_slice(void)
+{
+    const int i = knock.i, per = knock.per, deep = knock.deep, nx = knock.nx, ny = knock.ny, ends = iabs(nx) > iabs(ny);
+    int hl, hw, hh; dent_size(knock.set, &hl, &hw, &hh);
+    u32 seed = knock.seed;
+    const int dx = ((-hl + 2 * hl * i / (DENT_X - 1)) - knock.x) * per >> 12, far2 = 256 - dx * dx;      /* 16: `wide` away */
+    for (int j = 0; j < DENT_Y; j++) for (int k = 0; k < DENT_Z; k++) {
+        DentPoint *p = &dent_grid[i][j][k];
+        seed = seed * 1664525 + 1013904223;
+        const int dy = ((-hw + 2 * hw * j / (DENT_Y - 1)) - knock.y) * per >> 12, dz = (hh * k / (DENT_Z - 1) - knock.z) * (per - (per >> 2)) >> 12;
+        int g = far2 - dy * dy - dz * dz;                         /* 256 at the place, 0 from `wide` on */
+        if (g < 0) g = 0;
+        int shake = g < 130 ? 130 : g;                            /* a hard knock rattles all of it a little: you mostly see your car from behind */
+        if (!k) { g >>= 2; shake >>= 2; }                                          /* the floor and the wheels hardly move, the cabin is stiff */
+        if (k == DENT_Z - 1) { g >>= 1; shake >>= 1; }
+        const int r1 = (int)(seed >> 24) - 128, r2 = (int)(seed >> 16 & 255) - 128, r3 = (int)(seed >> 8 & 255) - 128;
+        const int push = g * (deep + (deep * r1 >> 8)) >> 9, rough = shake * deep >> 9, far = g < 64;      /* (away from the knock the limits are lower) */
+        p->x = (u8)(128 + dent_add(p->x - 128, (push * nx >> 10) + (rough * r2 >> 8), far ? 24 : 90));
+        p->y = (u8)(128 + dent_add(p->y - 128, (push * ny >> 10) + (rough * r3 >> 8), far ? 18 : 50));
+        p->z = (u8)(128 + dent_add(p->z - 128, (ends && k == DENT_Z - 2 ? push / 3 : 0) + (k ? rough * r1 >> 8 : 0), far ? 14 : 30));      /* the bonnet folds up */
+    }
+    knock.seed = seed;
+    if (++knock.i == DENT_X) { knock.deep = 0; dent_look++; }
+}
+DENT_CODE int dent_bend(int n) { if (!knock.deep) return 0; while (n-- && knock.deep) dent_slice(); return 1; }
+DENT_CODE void dent_hit(int set, int x, int y, int z, int nx, int ny, int deep, int wide, u32 seed)
+{
+    if (knock.deep && deep <= knock.deep) return;                       /* (several in one crash: the hardest counts) */
+    dent_bend(knock.i ? DENT_X : 0);
+    knock.deep = deep; knock.set = set; knock.x = x; knock.y = y; knock.z = z; knock.nx = nx; knock.ny = ny; knock.per = 65536 / wide; knock.seed = seed; knock.i = 0;
+}
+
+/* the view of picture id (level 0 or 1) as it is stored; mirror: it will be shown mirrored */
+DENT_CODE static void dent_view(int id, int mirror)
+{
+    DentJob *j = &dent_job; DentView *k = &j->view;
+    const int set = id / CAR_SET_FRAMES; int i = id - set * CAR_SET_FRAMES; const int level = i >= 33; if (level) i -= 33;
+    const SprFrame *f = &spr_frames[id], *f0 = level ? f - 33 : f;
+    const u8 *car = dent_data + ((const u32 *)dent_data)[set];
+    const int w0 = (f0->w + 7) >> 3, h0 = (f0->h + 7) >> 3, cs = icos(i * 64) >> 4, sn = -isin(i * 64) >> 4, flip = mirror ? -1 : 1;
+    int hl, hw, hh; dent_size(set, &hl, &hw, &hh);
+    const int kx = ((DENT_X - 1) << 17) / hl, ky = flip * (((DENT_Y - 1) << 17) / hw), kz = ((DENT_Z - 1) << 18) / hh;
+    k->far = *(const u16 *)car; k->kf = (1 << 20) / k->far; k->ku = 65536 / f->upx;
+    k->tall = !level;                                                   /* the large pictures: lines 16 pixels apart, not 8 */
+    k->line = level ? (f0->h << 8) / f->h : 512; k->most = h0;
+    k->v0 = f0->oy * 139 + (576 << 4); k->dv = k->line * 139 >> 5;                /* the camera is 576 up (tools/car_camera.py) */
+    k->ax = cs * kx >> 10; k->bx = sn * kx >> 10; k->cx = hl * kx;
+    k->ay = sn * ky >> 10; k->by = -cs * ky >> 10; k->cy = hw * (ky * flip);
+    k->kz = kz; k->cz = 576 * kz;
+    k->cs = cs; k->sn = sn; k->sny = sn * flip; k->csy = -cs * flip;
+    j->nets = (const s8 *)car + 2 + 33 * 2 + ((const u16 *)car)[1 + i];
+    j->across = level ? (f0->w << 8) / f->w : 256; j->most = w0; j->ox = f0->ox;
+}
+#ifndef HOST
+void dent_points(const DentView *k, u32 *to, const s8 *net, int u, int x, int right, int ny);
+_Static_assert(sizeof(DentView) == 80 && __builtin_offsetof(DentView, ax) == 20 && __builtin_offsetof(DentView, cs) == 52 && __builtin_offsetof(DentView, most) == 72 && DENT_Z * 4 == 16 && DENT_Y == 5, "warp.s DentView");
+#ifdef DENT_C
+#define dent_points dent_points_c
+#endif
+#endif
+#define DENT_MIX(a, b, f) (((a) << 8) + ((b) - (a)) * (f))
+/* One column of the net: ny + 1 points. to: where they go, the column before lies in front of them (left: there is one); net: their depths;
+   u: 1/256 m right of the camera; x: where the column is undamaged, 1/16 pixel; right: the farthest it may go. The game uses warp.s.
+   x and z of a grid point are mixed together, in the halves of a word. */
+#if defined(HOST) || defined(DENT_C)
+DENT_CODE void dent_points(const DentView *k, u32 *to, const s8 *net, int u, int x, int right, int ny)
+{
+    int above = 0, v16 = k->v0, line = 128;
+    for (int b = 0; b <= ny; b++, v16 += k->dv, line += k->line) {
+        const int nb = line >> 8, t = net[nb > k->most ? k->most : nb] * 16, v = v16 >> 4, grow = (k->far + t) * k->kf >> 10;      /* farther away is smaller: 1/1024 */
+        const int r = u * grow >> 10;
+        const int gx = dent_clamp((t * k->ax + r * k->bx + k->cx) >> 10, 0, (DENT_X - 1) * 256 - 1);      /* its place in the grid, 24.8 */
+        const int gy = dent_clamp((t * k->ay + r * k->by + k->cy) >> 10, 0, (DENT_Y - 1) * 256 - 1);
+        const int gz = dent_clamp((k->cz - (v * grow >> 10) * k->kz) >> 10, 0, (DENT_Z - 1) * 256 - 1);
+        const u32 *p = (const u32 *)&dent_grid[gx >> 8][gy >> 8][gz >> 8], M = 0x00FF00FFu;
+        const int fx = gx & 255, fy = gy & 255, fz = gz & 255;
+        u32 e[2]; int g[2];                                                      /* x and z; y */
+        for (int i = 0; i < 2; i++, p += DENT_Y * DENT_Z) {
+            const u32 s0 = DENT_MIX(p[0] & M, p[1] & M, fz) >> 8 & M, s1 = DENT_MIX(p[DENT_Z] & M, p[DENT_Z + 1] & M, fz) >> 8 & M;
+            const int q0 = p[0] & 0xff00, q1 = p[1] & 0xff00, q2 = p[DENT_Z] & 0xff00, q3 = p[DENT_Z + 1] & 0xff00;
+            const int t0 = q0 + ((q1 - q0) * fz >> 8), t1 = q2 + ((q3 - q2) * fz >> 8);
+            e[i] = DENT_MIX(s0, s1, fy) >> 8 & M; g[i] = t0 + ((t1 - t0) * fy >> 8);
+        }
+        const u32 xz = DENT_MIX(e[0], e[1], fx);
+        const int dx = (int)(xz & 0xffff) - 32768, dz = (int)(xz >> 16) - 32768, dy = g[0] + ((g[1] - g[0]) * fx >> 8) - 32768;      /* 1/32768 m */
+        const int dt = (dx * k->cs + dy * k->sny) >> 13, dr = (dx * k->sn + dy * k->csy) >> 13, back = dt * k->kf >> 10;      /* 1/4096 m; 1 / far */
+        /* across and down the screen; 2048 - grow: very nearly 1 / grow */
+        const int near = 2048 - grow, du = (dr * near - u * back) >> 10, dv = ((-dz >> 3) * near - v * back) >> 10;
+        /* never folded over: every point stays right of the one before it and below the one above it */
+        const int left = x ? (int)(to[-DENT_ROWS] & 0xfff) + 16 : 0;
+        const int down = b * 128 << k->tall, bottom = ny * 128 << k->tall;
+        int px = x + (du * k->ku >> 12), py = down + (dv * k->ku >> 12);
+        if (px > right) px = right;
+        if (px < left) px = left;
+        const int low = bottom - (ny - b) * 16;
+        if (py > low) py = low;
+        if (py < above) py = above;
+        if (b == ny) py = bottom;                                              /* (the top one: see below) */
+        if (!b) py = 0;
+        above = py + 16;
+        *to++ = (u32)dent_clamp(dt >> 6, -127, 127) << 24 | (u32)py << 12 | (u32)px;
+    }
+}
+#endif
+DENT_CODE static void dent_line(int a)
+{
+    DentJob *j = &dent_job;
+    const int u0 = a * 8 * j->across >> 8, nx = j->nx;                            /* in the picture of level 0 */
+    int na = (u0 + 4) >> 3; if (na > j->most) na = j->most;
+    dent_points(&j->view, dent_net + a * DENT_ROWS, j->nets + na * (j->view.most + 1), (u0 + j->ox) * 139 >> 4, a * 128, !a ? 0 : nx * 128 - (nx - a) * 16, j->ny);
+    if (a == nx) for (int b = 0; b <= j->ny; b++) { u32 *p = &dent_net[a * DENT_ROWS + b]; *p = (*p & ~0xfffu) | (u32)nx * 128; }      /* the edges stay */
+}
+#if defined(HOST) || defined(DENT_C)                 /* -DDENT_C: this one in the game too, to compare pictures */
+#define NET_X(p) ((int)((p) & 0xfff))
+#define NET_Y(p) ((int)((p) >> 12 & 0xfff))
+#define NET_IN(p) ((int)(p) >> 24)
+/* the next n columns of the bent picture, all on the picture's own pixels; col: first row | end << 8, for now. The game uses warp.s */
+#ifdef DENT_C
+#define dent_columns dent_columns_c
+#endif
+DENT_CODE void dent_columns(DentJob *j, int n)
+{
+    const int h = j->h, ny = j->ny;
+    for (; n; n--, j->x++) {
+        const int x = j->x, mid = x * 16 + 8;
+        u8 *out = j->out + x * h;
+        int top = 255, end = 0, r0 = 0; u32 yu0 = 0; int light = 0;
+        for (int b = 0; b <= ny; b++) {
+            DentRow *q = &j->row[b];
+            q->left -= 1 << 16;
+            if (q->left < 0) {                                                   /* the next field of the net */
+                int a = q->left & 0xffff;
+                const u32 *p = j->net + a * DENT_ROWS + b;
+                while (a < j->nx - 1 && NET_X(p[DENT_ROWS]) <= mid) a++, p += DENT_ROWS;
+                const int x0 = NET_X(p[0]), wide = NET_X(p[DENT_ROWS]) - x0, in = mid - x0, per = j->recip[wide > 1020 ? 1020 : wide];      /* 4096: as wide as it was */
+                const int du = per >> 4, dy = (NET_Y(p[DENT_ROWS]) - NET_Y(p[0])) * per >> 11;
+                q->yu = ((u32)(NET_Y(p[0]) * 16 + (dy * in >> 4)) << 16) + (u32)(a * 2048 + (du * in >> 4));
+                q->dyu = ((u32)dy << 16) + (u32)du;
+                /* dents tilt the sheet metal: what now looks up is lighter, what looks down darker */
+                const int i0 = NET_IN(p[0]), i1 = NET_IN(p[DENT_ROWS]), j0 = NET_IN(p[1]), j1 = NET_IN(p[DENT_ROWS + 1]);
+                const int side = (i0 + j0 - i1 - j1) * 4 + 1152, s0 = i0 + j0, s1 = i1 + j1;
+                int l0 = (i0 - j0) * (16 >> j->tall) + side - (s0 > 0 ? s0 * 2 : 0), l1 = (i1 - j1) * (16 >> j->tall) + side - (s1 > 0 ? s1 * 2 : 0);
+                l0 = dent_clamp(l0, 256, 1791); l1 = dent_clamp(l1, 256, 1791);          /* shades 1 to 6, in 1/256 */
+                const int dl = (l1 - l0) * du >> 9;
+                q->light = (u32)(l0 * 4 + (dl * in >> 4)) << 16 | (dl & 0xffff);
+                q->left = (((wide - in + 15) >> 4) - 1) << 16 | a;
+            } else { q->yu += q->dyu; q->light += q->light << 16; }
+            int r1 = (int)((q->yu + (127u << 16)) >> 24); if (r1 > h) r1 = h;
+            const u32 yu1 = q->yu;
+            if (b && r1 > r0) {
+                const int len = (int)((yu1 >> 16) - (yu0 >> 16)) >> 4, dv = j->recip[len < 9 ? 9 : len > 1020 ? 1020 : len] << j->tall;      /* 20.12 */
+                int v = ((b - 1) << (15 + j->tall)) + (dv * ((r0 << 8) + 128 - (int)(yu0 >> 16)) >> 8), at = r0, left = r1 - r0, du = (int)(yu1 & 0xffff) - (int)(yu0 & 0xffff), step = left;
+                int u = (int)((yu0 & 0xffff) * 2 + du) << 7;
+                const int shade = light >> 26;
+                const u8 *lut = shade == 4 ? 0 : j->shades + (shade - 1) * 256;
+                if (du > 256 || du < -256) {                                      /* slanted: its column every 4 or 8 rows, in the middle of them */
+                    step = 4 << j->tall; du = du * dv >> (7 + j->tall); u = ((int)(yu0 & 0xffff) << 8) + du * (step / 2);
+                } else du = 0;                                                   /* else the one in the middle, all the way */
+                for (; left > 0; left -= step, at += step, v += dv * step, u += du * step) {
+                    int m = left < step ? left : step, w = v, y = at, su = u >> 16;
+                    if (su > j->w - 1) su = j->w - 1;
+                    if (su < 0) su = 0;
+                    const u32 c = j->cent[su];
+                    const int t = (int)(c >> 16 & 255), e = (int)(c >> 24) << 12;
+                    if (w >= e) continue;
+                    while (w < t << 12) { w += dv; y++; if (!--m) break; }
+                    if (!m) continue;
+                    const u8 *s = j->pix + (int)(c & 0xffff) - t;
+                    if (w >= e) continue;
+                    if (y < top) top = y;
+                    do { const int px = s[w >> 12]; out[y++] = (u8)(lut ? lut[px] : px); w += dv; } while (--m && w < e);
+                    end = y;
+                }
+            }
+            r0 = r1; yu0 = yu1; light = (int)q->light;
+        }
+        j->col[x] = (u32)(top | end << 8);
+    }
+}
+#undef dent_columns
+#endif
+#ifdef HOST
+static void dent_zero(u32 *p, u32 *end) { for (; p < end; p += 8) for (int k = 0; k < 8; k++) p[k] = 0; }
+#else
+void dent_columns(DentJob *j, int n), dent_zero(u32 *p, u32 *end);      /* warp.s */
+#ifdef DENT_C
+#define dent_columns dent_columns_c
+#endif
+#endif
+/* The bent picture: from cent and pix (whole, unpacked) to col and out, columns of h rows each. */
+DENT_CODE static void dent_begin(int id, int mirror, const u32 *cent, const u8 *pix, u32 *col, u8 *out)
+{
+    DentJob *j = &dent_job;
+    j->id = id; j->cent = cent; j->pix = pix; j->col = col; j->out = out;
+    j->w = spr_frames[id].w; j->h = spr_frames[id].h; j->nx = (j->w + 7) >> 3; j->tall = id % CAR_SET_FRAMES < 33; j->ny = (j->h + (8 << j->tall) - 1) >> (3 + j->tall);
+    j->x = -j->nx - 1; j->net = dent_net; j->shades = dent_data + CAR_NSETS * 4; j->recip = (const u16 *)(j->shades + 6 * 256);
+    for (int b = 0; b < DENT_ROWS; b++) j->row[b].left = 0;
+    dent_view(id, mirror);
+}
+/* goes on with it, about n columns (one of the net counts as DENT_POINT of them); 0: done */
+#define DENT_POINT 3
+DENT_CODE static int dent_more(int n)
+{
+    DentJob *j = &dent_job;
+    while (j->x < 0) {
+        if (n <= 0) return 1;
+        dent_line(j->x + j->nx + 1); n -= DENT_POINT;
+        if (!++j->x) dent_zero((u32 *)j->out, (u32 *)j->out + ((j->w * j->h + 3) >> 2));      /* (up to 28 bytes more) */
+    }
+    if (j->x < j->w) {
+        if (n > j->w - j->x) n = j->w - j->x;
+        if (n > 0) dent_columns(j, n);
+        return 1;
+    }
+    /* a column's rows cover both neighbours', as tools/make_pack.py */
+    u32 *col = j->col; int t0 = 255, e0 = 0;
+    for (int x = 0; x < j->w; x++) {
+        const int t1 = col[x] & 255, e1 = col[x] >> 8, t2 = x + 1 < j->w ? (int)(col[x + 1] & 255) : 255, e2 = x + 1 < j->w ? (int)(col[x + 1] >> 8) : 0;
+        int t = t0 < t1 ? t0 : t1, e = e0 > e1 ? e0 : e1;
+        if (t2 < t) t = t2;
+        if (e2 > e) e = e2;
+        col[x] = t < e ? (u32)(x * j->h + t) | (u32)t << 16 | (u32)e << 24 : 255 << 16;
+        t0 = t1; e0 = e1;
+    }
+    return 0;
+}
+#ifdef HOST
+void dent_warp(int id, int mirror, const u32 *cent, const u8 *pix, u32 *col, u8 *out) { dent_begin(id, mirror, cent, pix, col, out); while (dent_more(1000)) { } }      /* (tests) */
+#endif

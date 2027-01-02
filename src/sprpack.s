@@ -23,6 +23,10 @@ cover_data:
     .global door_data
 door_data:
     .incbin "build/doors.bin"
+    .balign 4
+    .global dent_data
+dent_data:
+    .incbin "build/dents.bin"
 
     .align 2
     .global vehicle_credits

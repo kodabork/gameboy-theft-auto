@@ -91,6 +91,12 @@ void draw_body(u16 *fb, int frame, unsigned mods, int x, int y, int z);
 #define SPR_OUTLINE 0x4000   /* frame flag: draw a red outline round the sprite (street criminals) */
 #define SPR_LIT 0x800      /* Sprite.mods of a car: head and tail lamps on */
 #define SPR_BRAKE 0x1000   /* and its brake lights */
+#define SPR_DENT 0x2000    /* your car, and it has dents (dent.inc); */
+#define SPR_MARK 0x4000    /* (car_pixels: its tail lamps in marked colours) */
+extern int dent_look;
+int dent_view_now(int frame, u16 *mods), dent_work(int n), dent_bend(int n);
+void dent_clear(void);
+void dent_hit(int set, int x, int y, int z, int nx, int ny, int deep, int wide, u32 seed);
 #define SPR_LIGHT 0x7FF0   /* frame codes for lamp dots: +0 headlight, +1 tail light (drawn, not blitted) */
 #define SPR_DECAL (-32768)   /* game side: push_h(..., SPR_DECAL) = flat on the ground */
 

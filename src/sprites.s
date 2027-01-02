@@ -1145,6 +1145,7 @@ spr_draw:
     mov     r12, r12, lsr #16
 1:  beq     .Lsized
     tst     r6, #0x3f0000               @ garage paint goes by picture number: that size only
+    tsteq   r6, #0x20000000             @ and so do dents
     bne     .Lsized
     ldr     r10, =SPR_NFRAMES - 1
     add     r10, r10, r12

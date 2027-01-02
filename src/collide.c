@@ -109,7 +109,7 @@ ROM_THUMB __attribute__((noinline)) static int nm_water_push(int x, int y, int *
 }
 /* signed distance from (x, y) to quad b (units; negative inside) and the outward normal (Q14) of the
    nearest face; outside, the distance is to the nearest point of the nearest face's edge */
-FAST_CODE(3) THUMB_COLL static int quad_dist(const NmBld *b, int x, int y, int *nx, int *ny)   /* only on contact; .fast3 (v3.8) */
+ROM_THUMB static int quad_dist(const NmBld *b, int x, int y, int *nx, int *ny)   /* only on contact (ROM again since v3.22: room for warp.s) */
 {
     int best = -0x7fffffff, k = 0;
     for (int e = 0; e < 4; e++) {
@@ -181,7 +181,7 @@ EWRAM_BSS int push_x, push_y;
 typedef struct { int x, y, r, n; const NmBld *b[24]; } NearSet;
 #define NEAR_SETS 16                                          /* (8 until v3.8: a chase has more cars than that) */
 EWRAM_BSS static NearSet near_sets[NEAR_SETS];                /* r = 0: empty */
-FAST_CODE(3) THUMB_COLL static const NearSet *near_scan(int x, int y, int r)
+ROM_THUMB static const NearSet *near_scan(int x, int y, int r)
 {
     EWRAM_BSS static u8 turn;
     if (++turn >= NEAR_SETS) turn = 0;

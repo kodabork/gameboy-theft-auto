@@ -572,8 +572,18 @@ scene_cars:
     add     r0, r0, r1                  @ picture | mods << 16
     ldr     r1, [sp, #K_MINE]
     cmp     r10, r1
-    beq     .Lshown                     @ your own car always turns at once
-    car_slot r11, r1
+    bne     5f
+    mov     r1, r0, lsl #17             @ yours: ready-made (render.c chase_pose), or bent (dent_view_now)
+    mov     r1, r1, lsr #17
+    sub     r1, r1, #33
+    cmp     r1, #3
+    blo     .Lshown
+    ldr     r1, =dent_at
+    ldr     r1, [r1]
+    add     r1, r1, #CAR_SIZE
+    cmp     r1, r10
+    beq     .Lshown
+5:  car_slot r11, r1
     ldr     r1, =car_shown
     add     r1, r1, r11, lsl #1
     ldrh    r1, [r1]
@@ -589,6 +599,13 @@ scene_cars:
     orreq   r0, r0, #0x4000             @ the carjacker's
     bl      .Lon
     str     r1, [sp, #K_ON]
+    ldr     r2, =dent_at
+    ldr     r2, [r2]
+    add     r2, r2, #CAR_SIZE           @ (r10 is at the next one already)
+    cmp     r2, r10
+    bne     .Lnodents
+    orr     r1, r1, #0x2000             @ SPR_DENT: this one has dents,
+.Lnodents:
     far     .Lshow
     ldr     r1, [sp, #K_ON]
     cmp     r1, #0x800

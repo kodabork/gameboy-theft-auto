@@ -1060,6 +1060,7 @@ static int car_frame(int model, int level, int rel)
 
 static int is_player_car(const Car *c) { return pl.in_car >= 0 && c == &cars[pl.in_car]; }
 static void car_damage(Car *c, int d, int by_player);
+static void car_dent(const Car *c, int x, int y, int nx, int ny, int v, int wide);
 
 static void car_vel(const Car *c, int *vx, int *vy)
 {
@@ -1151,7 +1152,7 @@ FAST_CODE(1) SHARED void car_walls(Car *c, int dt)
             car_add_vel(c, ((j >> 2) * nx >> 8) - tvx / 6, ((j >> 2) * ny >> 8) - tvy / 6);
         }
         add_spin(c, qx - x, qy - y, nx, ny, -vn * 13 / 20);
-        { int v = -vn / 4096; if (v > 5) car_damage(c, (v - 5) * 7, player); }
+        { int v = -vn / 4096; if (player) car_dent(c, qx, qy, nx, ny, v, 260); if (v > 5) car_damage(c, (v - 5) * 7, player); }
     }
 }
 /* the player's own car, one substep */
@@ -1239,6 +1240,31 @@ static void car_damage(Car *c, int d, int by_player)
         else if (c->ai == AI_TRAFFIC) { c->ai = AI_NONE; c->brk |= CAR_AWAKE; c->speed = 0; eject_driver(c, 0, 0, 0); }
         else if (c->ai == AI_POLICE || c->ai == AI_RIVAL) { c->ai = AI_NONE; c->brk |= CAR_AWAKE; }
         if (by_player && c->police) crime(2);
+    }
+}
+
+/* The dents in your car (v3.22): where it was hit and how hard. One car at a time has them, the last one you crashed; a repair (dmg 0) takes them out. */
+EWRAM_BSS static int dent_car, dent_set;                   /* 1 + the car, and its kind */
+EWRAM_BSS SHARED const Car *dent_at;                       /* the car to draw with dents (scene.s) */
+__attribute__((noinline, section(".romcode"))) static void car_dent(const Car *c, int x, int y, int nx, int ny, int v, int wide)      /* hit at (x, y), pushed toward (nx, ny) / 1024 at v m/s */
+{
+    const int set = car_set_of(c->model);
+    if (set < 0 || v < 5) return;
+    if (dent_car != c - cars + 1 || dent_set != set) { dent_clear(); dent_car = c - cars + 1; dent_set = set; }
+    const int a = c->head >> 8, ca = icos(a), sa = isin(a), dx = x - (c->x >> 8), dy = y - (c->y >> 8), h = car_lamps[set][4];
+    int deep = (v - 3) * 7; if (deep > 110) deep = 110;
+    dent_hit(set, (dx * ca + dy * sa) >> 10, (dy * ca - dx * sa) >> 10, h * 7, (nx * ca + ny * sa) >> 14, (ny * ca - nx * sa) >> 14, deep, wide + v * 8, (u32)(x * 31 + y * 17 + v));
+}
+/* a car that was saved or parked in the garage with its damage: dents to match */
+__attribute__((noinline, section(".romcode"))) static void car_dents_again(Car *c)
+{
+    dent_clear(); dent_car = 0;
+    int hl, hw; dims_of(c->model, &hl, &hw);
+    const int a = c->head >> 8, ca = icos(a), sa = isin(a);
+    for (int k = 0; k * 220 + 100 < c->dmg; k++) {          /* front, rear, left, right */
+        const int f = k == 0 ? hl : k == 1 ? -hl : 0, l = k == 0 ? hw / 2 : k == 1 ? -hw / 3 : k == 2 ? hw : -hw, nf = k == 0 ? -1024 : k == 1 ? 1024 : 0, nl = k < 2 ? 0 : k == 2 ? -1024 : 1024;
+        car_dent(c, (c->x >> 8) + ((f * ca - l * sa) >> 14), (c->y >> 8) + ((f * sa + l * ca) >> 14), (nf * ca - nl * sa) >> 14, (nf * sa + nl * ca) >> 14, 15, 240);
+        dent_bend(99);
     }
 }
 
@@ -1389,6 +1415,7 @@ __attribute__((noinline)) SHARED void collide_pair(Car *A, Car *B, u32 delta)
     { int v = -vn / 4096; if (v > 4) { car_damage(A, (v - 4) * 6 * wa >> 8, pa_ || pb_); car_damage(B, (v - 4) * 6 * wb >> 8, pa_ || pb_); } }
     if (pa_ || pb_) {
         int v = -vn / 4096; if (v > impact) impact = v;
+        if (pa_) car_dent(A, cx, cy, -nx10, -ny10, v * wa >> 8, 240); else car_dent(B, cx, cy, nx10, ny10, v * wb >> 8, 240);
         Car *o = pa_ ? B : A;
         if (v > 3 && o->ai == AI_TRAFFIC && !o->police) speak(VOICE_RAGE, (int)(o - cars) & 1, o->x >> 8, o->y >> 8, SAY_NORMAL);
         if (o->police && wanted == 0 && -vn / 4096 > 9) { wanted = 1; wanted_cool = 0; heat = 5; }   /* a real ram, not a scrape */
@@ -4128,6 +4155,7 @@ static void park_car(int slot, int model, int x, int y, int head, int police)
     if (pl.in_car == slot) {                 /* v3.2: you still sit in the last job's car: it moves to a street slot (it used to be taken away, with you in it) */
         int best = free_slot();
         cars[best] = *c; pl.in_car = best;
+        if (dent_car == slot + 1) dent_car = best + 1;
     }
     c->active = 1; c->mods = 0; c->model = (u16)model; c->ai = AI_NONE; c->brk |= CAR_AWAKE; c->speed = 0; c->vx = c->vy = 0; c->kx = c->ky = c->spin = 0;
     c->police = (u8)police; c->dmg = 0; c->burn = 0; c->x = Q8(x); c->y = Q8(y); c->head = Q8(head);
@@ -5369,6 +5397,7 @@ static void load_game(void)                        /* the record in disk (save_r
         c->x = pl.x; c->y = pl.y; if (d->map == SAVE_MAP) c->head = Q8(d->head);
         cam_ang = c->head;
         pl.in_car = 0; pl.head = c->head;
+        car_dents_again(c);
     } else { pl.in_car = -1; cars[0].active = 0; }
 }
 
@@ -5493,6 +5522,7 @@ static const char *garage_exchange(int bay)
         pl.x = c->x = Q8(x); pl.y = c->y = Q8(y);
         cam_ang = pl.head = c->head = Q8(a);
         pl.in_car = slot; pl.moving = 0; g_snd.sfx |= SFX_START;
+        car_dents_again(c);
     }
     setups.bay[bay] = outgoing_mods;
     garage.bay[bay] = outgoing;
@@ -5940,7 +5970,7 @@ enum { LIVE_TWICE = 1 << 8,                  /* half rate: every second frame, t
        LIVE_REST = 1 << 11,                  /* parked, at rest: only moves if another car hits it in this frame */
        LIVE_LOST = 1 << 12 };                /* traffic more than 150 m away: comes back as another car near the player */
 static u16 think_keys;
-FAST_CODE(3) SHARED void car_think(int i, int dt, u32 e)
+__attribute__((noinline, section(".romcode"))) SHARED void car_think(int i, int dt, u32 e)
 {
     Car *c = &cars[i];
     if (i == pl.in_car) drive(c, think_keys, dt);
@@ -7104,7 +7134,7 @@ static __attribute__((noinline)) int cam_can_back(int tx, int ty, int c, int s, 
 #endif
 
 /* A tail lamp's three shades: off, after dark, braking. The first three are only used for that (tools/borough.py). */
-const u8 lamp_off[3] = { 203, 156, 213 }, lamp_run[3] = { 130, 159, 252 }, lamp_brake[3] = { 159, 252, 116 };
+const u8 lamp_off[3] = { 203, 156, 213 }, lamp_run[3] = { 130, 159, 252 }, lamp_brake[3] = { 159, 252, 116 }, lamp_mark[3] = { 1, 2, 3 };
 /* The lamps of near cars are lit in the pictures themselves (render.c car_lamps_set, v3.16). From far away a lamp is a
    dot: here, where the picture has it. Seen through the camera the car's picture was taken with (tools/car_camera.py: the
    picture is what shows on the upright plane through the car's middle), something dz nearer or farther than that moves
@@ -7181,9 +7211,9 @@ static int scene_cars(int chase, int a, int lights)
         if (subject) { view = a; dd = cam_dist; }                         /* the camera follows it */
         int cf = car_frame(c->model, elev_level(dd), ((c->head >> 8) - view) & 4095);
         const int on = c->ai != AI_NONE || mine ? (lights ? SPR_LIT : 0) | (c->brk & ~CAR_AWAKE ? SPR_BRAKE : 0) : 0;
-        if (!mine) cf = car_view(i, cf, (c->mods & 255) | on);                         /* your own car always turns at once */
+        if (!(mine && ((unsigned)(cf & 0x7fff) - 33 < 3 || c == dent_at))) cf = car_view(i, cf, (c->mods & 255) | on);      /* yours: ready-made (render.c chase_pose), or bent (dent_view_now) */
         if (i == crim_car && (frame_no & 8)) cf |= SPR_OUTLINE;           /* carjacker */
-        next_mods = (c->mods & 255) | on;
+        next_mods = (c->mods & 255) | on | (c == dent_at ? SPR_DENT : 0);
         if (subject) push_subject(cf, 0); else push(x, y, cf);
         next_mods = 0;
         if (dd >= M(90)) continue;
@@ -7499,7 +7529,17 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     nglow = 0; glow_night = lights ? 200 - tod_daylight(game_tod()) : 0;
     car_frame_begin();
     if (getin.on && door_on > 0 && chase) push_subject(SPR_OUTLINE | PED_PLAYER | (getin.side ? 0x8000 : 0), 0);      /* the open door and who is at it: render.c blit_outline */
+#ifdef DEBUG_DENT                                          /* test builds: whatever you drive is battered, always */
+    if (pl.in_car >= 0 && car_set_of(cars[pl.in_car].model) >= 0 && dent_car != pl.in_car + 1) { Car *c = &cars[pl.in_car]; if (c->dmg < 600) c->dmg = 600; car_dents_again(c); c->dmg = 1; }
+#endif
+    if (dent_look) {                                           /* repaired, gone or another car by now? */
+        const Car *c = &cars[dent_car - 1];
+        if (!dent_car || !c->active || !c->dmg || car_set_of(c->model) != dent_set) { dent_clear(); dent_car = 0; }
+    }
+    dent_at = dent_look ? &cars[dent_car - 1] : 0;
+    Sprite *const first = scn.next;
     const int nsmoking = scene_cars(chase, a, lights);
+    if (dent_at) for (Sprite *s = first; s < scn.next; s++) if (s->mods & SPR_DENT) { s->frame = (u16)dent_view_now(s->frame, &s->mods); break; }
     scene_peds();
     SCENE_LIMIT(M(40));
     for (int i = 0; i < MAX_CATS; i++) {                        /* cats: 8 directions x (sit, walk 0..3) */
