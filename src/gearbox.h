@@ -2,14 +2,15 @@
    with a quarter of a second off the gas for every change. Only the sound knows about it; game.c and tools/engine_preview.c use it. */
 typedef struct { int rev, t, wait, ease; u8 gear; } Gearbox;       /* t: of the change under way; wait: before the next one; ease: time off the gas */
 typedef struct { u8 kind, tune, gears; } Motor;                    /* ENG_*, pitch (32 = as recorded), gears */
-static const u8 gear_reach[3][6] = { { 76, 122, 182, 255 }, { 66, 100, 144, 195, 255 }, { 56, 85, 119, 157, 203, 255 } };      /* how fast each goes, 255 = the top speed */
+static const u16 gear_reach[3][6] = { { 76, 122, 182, 350 }, { 66, 100, 144, 195, 350 }, { 56, 85, 119, 157, 203, 350 } };     /* how fast each goes, 255 = the top speed;
+   the last one is long: flat out the engine pulls at two thirds of its revs instead of droning at the limiter (v3.21), and nitro has revs left */
 #define SHIFT (TICKS * 24 / 100)
 
 static __attribute__((noinline)) void gearbox(Gearbox *b, const Motor *m, int v, int top, int gas, int slip, int dt)      /* v: 1/16 m/s, top: m/s */
 {
-    const int idle = engine_idle(m->kind), red = engine_top(m->kind), last = m->gears - 1; const u8 *reach = gear_reach[m->gears - 4];
-    int at = v * 255 / (top * 17);                                 /* a little above the top speed there is the limiter */
-    if (at > 255) at = 255;
+    const int idle = engine_idle(m->kind), red = engine_top(m->kind), last = m->gears - 1; const u16 *reach = gear_reach[m->gears - 4];
+    int at = v * 255 / (top * 17);
+    if (at > 400) at = 400;
     if (b->gear > last) b->gear = (u8)last;
     b->ease = gas ? 0 : b->ease < TICKS * 4 ? b->ease + dt : b->ease;
     if (b->wait > 0) b->wait -= dt;

@@ -6423,7 +6423,8 @@ void game_update(u16 keys, int dt)
         {
             static u16 in; const Motor *m = motor_of(c->model);
             if (in != c->model) { in = c->model; gears.gear = 0; gears.rev = gears.t = gears.wait = 0; }
-            gearbox(&gears, m, iabs(c->speed) >> 8, handling_of(c->model)->top, keys & KEY_A, drifting, dt);
+            gearbox(&gears, m, iabs(c->speed) >> 8, handling_of(c->model)->top + ((c->mods >> 8) & 3) * 3, keys & KEY_A, drifting, dt);
+            if (g_snd.radio_on && g_snd.music_vol) g_snd.engine_vol = g_snd.engine_vol * 9 / 16;      /* v3.21: on the gas the engine was 6 dB over the song */
         }
         g_snd.horn = (keys & KEY_SELECT) ? 1 : 0;
         if (pressed & KEY_UP) radio_step(1);

@@ -131,6 +131,9 @@ see `art/sound/CREDITS.md`.
 - **New look for the dancers:** toned builds with an hourglass shape, softer faces, longer hair and sports swimsuits in red, yellow and blue with black edging and crossed straps.
 - **Car colours are right again.** The shaded side of the blue and white bus came out slate grey, that of the orange van brown, and the blue pickups
   were patchy. All 69 cars now keep their own colour in the shade. A garage respray on the bus leaves its white top white.
+- **Engines no longer drone at top speed.** The last gear is longer, so flat out the engine settles instead of sitting at its limiter, and nitro still has
+  revs to climb.
+- **You can hear the radio while driving.** At full throttle the engine was twice as strong as the song; with the radio on it is now about as loud.
 
 ## What's new in v3.20
 

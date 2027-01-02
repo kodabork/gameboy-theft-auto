@@ -14,6 +14,9 @@ here (`grep -n "^## " docs/notes/history.md`) for how a part works, what was tri
 - **Car colours** (owner: "car colors like the microbus"; the gap was there since v2.34): `borough.lookup(pal, more)`: for cars (`CAR_RICH` 0.8) losing saturation
   costs a strong colour more, so dim blue no longer turns grey or dim orange brown. Tried 1.3 and 2.5, and hue cost 2: speckles on the orange hatchback (68) and
   the van. The palette and people are unchanged. `two_tone`: the bus's white parts are not garage paint. ROM 30,676,060 bytes.
+- **Engine** (owner: "drones bouncing off an artificial limiter", "can't hear the radio stations", both about a video): the bouncing was the film's autopilot tapping the gas; in the game the
+  last gear sat at 94% of the top revs. `gear_reach` last entry 350 (u16 now: the pointer in `gearbox()` must match), top speed with the engine upgrade is passed in. With the radio on
+  `engine_vol` is 9/16: engine -11.5 dB against -17 for the song before, about equal now.
 - **Measured (S15):** ROM 30,709,884 bytes; club room 37 fps (47 before), show camera 60. 18 drives as v3.20: normal late 57 of 12,060, breaks 109; five-star late 372, breaks 683. 4 x 20 minutes clean. Not run on hardware.
 - Declined: twerking and lap dances (sexual).
 - Twelve pictures a beat (96 a dance) in the show camera; the stage view uses every second one. `g_hud.club_fr` 0..95.
