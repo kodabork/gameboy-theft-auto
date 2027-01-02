@@ -24,7 +24,7 @@
     .equ MAX_CARS,  60
     .equ CAR_SIZE,  80
     .equ CAR_HEAD,  24 - CAR_SIZE       @ (the loops have stepped on already)
-    .equ CAR_FLAGS, 28 - CAR_SIZE       @ in use | who drives << 8 | brake lights << 16
+    .equ CAR_FLAGS, 28 - CAR_SIZE       @ in use | who drives << 8 | brake lights << 16 | how it leans << 24
     .equ CAR_MODEL, 36 - CAR_SIZE       @ model | mods << 16
     .equ CAR_BLUE,  59 - CAR_SIZE       @ police
     .equ CAR_DMG,   70 - CAR_SIZE
@@ -606,6 +606,8 @@ scene_cars:
     bne     .Lnodents
     orr     r1, r1, #0x2000             @ SPR_DENT: this one has dents,
 .Lnodents:
+    ldrb    r2, [sp, #K_FLAGS + 3]      @ and how far it leans (rock.inc)
+    orr     r1, r1, r2, lsl #8
     far     .Lshow
     ldr     r1, [sp, #K_ON]
     cmp     r1, #0x800

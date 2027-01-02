@@ -9,9 +9,11 @@ typedef struct {
 #define KIT_CODE __attribute__((section(".romcode"), THUMB_FN))
 static KIT_CODE KitPoint kit_point(const KitView *v, int side, int forward, int up)
 {
+    const int lean = body_lean, lx = lean*(up-6)*16, ly = lean ? ((side*v->cs - forward*v->sn) >> 6)*lean >> 4 : 0;
     int x = side*v->cs - forward*v->sn;
     int z = (forward*v->cs + side*v->sn) >> 8;
-    int y = up*v->ce + ((z*v->se) >> 6);
+    int y = up*v->ce + ((z*v->se) >> 6) - ly;
+    x += lx;
     return (KitPoint){v->x + (((x >> 6)*v->scale + 32768) >> 16),
                       v->y - (((y >> 6)*v->scale + 32768) >> 16)};
 }
@@ -55,10 +57,10 @@ static KIT_CODE void kit_strip(const KitView *v, KitPoint a, KitPoint b, int thi
 KIT_CODE void draw_body(u16 *fb, int frame, unsigned mods, int x, int y, int z)
 {
     int id = frame & 0x7fff, kit = (mods >> 6) & 3;
-    if (!kit || id >= CAR_NSETS*CAR_SET_FRAMES) return;
+    if (!(kit & 1) || id >= CAR_NSETS*CAR_SET_FRAMES) return;
     int set = id / CAR_SET_FRAMES, pose = id % CAR_SET_FRAMES;
     int level = pose < 33 ? 0 : pose < 66 ? 1 : pose < 83 ? 2 : 3;
-    static const int first[] = {0,33,66,83}, elev[] = {182,125,80,46};
+    static const u8 first[] __attribute__((section(".romconst"))) = {0,33,66,83}, elev[] __attribute__((section(".romconst"))) = {182,125,80,46};
     int yaw = (pose-first[level]) << (level < 2 ? 6 : 7);
     if (frame & 0x8000) yaw = -yaw;
     int scale = z ? FY*256/z : 65536/spr_frames[id].upx;
@@ -68,7 +70,7 @@ KIT_CODE void draw_body(u16 *fb, int frame, unsigned mods, int x, int y, int z)
     int t = 1 + ((scale*2) >> 8);
     if (t > 6) t = 6;
 #define P(s,f,u) kit_point(&v,s,f,u)
-    if (kit & 1) {
+    {
         /* Splitter, sill between the wheel arches, rear diffuser with fins. */
         int end = v.cs > 0 ? -l : l;
         int lip = h > 32 ? 8 : 6;
@@ -88,23 +90,6 @@ KIT_CODE void draw_body(u16 *fb, int frame, unsigned mods, int x, int y, int z)
                     kit_strip(&v,P(u-1,end,lip-1),P(u+1,end,lip-1),t,255);
                 }
             }
-        }
-    }
-    if ((kit & 2) && v.cs > -6500) {
-        /* A cab roof, light bar or taxi sign is above the actual trunk.
-           Mount these on the bed rails or deck instead of the roof. */
-        int rear = -l*17/20, deck = h > 26 ? h-4 : h*2/3;
-        if (set == 10 || set == 13 || set == 37 || set == 38) deck = 14;
-        if (set == 16) deck = 16;
-        int top = deck + (deck >= 23 ? 7 : 12);
-        for (int s = -1; s <= 1; s += 2) {
-            int post = s*w*3/5;
-            kit_strip(&v,P(post,rear+2,deck-3),P(post,rear,top),1+t/2,189);
-        }
-        kit_strip(&v,P(-w-1,rear,top),P(w+1,rear,top),t+1,104);
-        for (int s = -1; s <= 1; s += 2) {
-            int tip = s*(w+1);
-            kit_strip(&v,P(tip,rear-2,top+1),P(tip,rear+3,top+1),t+2,130);
         }
     }
 #undef P

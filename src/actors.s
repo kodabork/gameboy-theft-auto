@@ -10,7 +10,7 @@
     .equ CAR_Y,     4
     .equ CAR_SPEED, 8                   @ kx 12, ky 16, spin 20
     .equ CAR_HEAD,  24
-    .equ CAR_FLAGS, 28                  @ active, ai, brk, 0
+    .equ CAR_FLAGS, 28                  @ active, ai, brk, lean
     .equ CAR_WAS,   32
     .equ CAR_MODEL, 36
     .equ CAR_VX,    40

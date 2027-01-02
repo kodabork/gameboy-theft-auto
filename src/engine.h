@@ -93,6 +93,8 @@ void draw_body(u16 *fb, int frame, unsigned mods, int x, int y, int z);
 #define SPR_BRAKE 0x1000   /* and its brake lights */
 #define SPR_DENT 0x2000    /* your car, and it has dents (dent.inc); */
 #define SPR_MARK 0x4000    /* (car_pixels: its tail lamps in marked colours) */
+#define SPR_LEANS 0xC700   /* how far the body leans (rock.inc, lean.inc): five bits, cars only */
+#define LEAN_STEPS(mods) ((int)((u32)(((mods) >> 8 & 7) | ((mods) >> 11 & 24)) << 27) >> 27)      /* rock.inc LEAN_BITS */
 extern int dent_look;
 int dent_view_now(int frame, u16 *mods), dent_work(int n), dent_bend(int n);
 void dent_clear(void);

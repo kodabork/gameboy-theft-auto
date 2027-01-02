@@ -20,7 +20,7 @@ typedef struct { LoosePt p[4]; const u8 *tex, *other; int away; u8 tall, behind,
 typedef struct { int x, y, z; } P3;                  /* on the car, 1/256 m: forward, left, up */
 typedef struct { int cs, sn, flip, kf, set; P3 by; int n; LooseQuad q[16]; } LooseView;      /* how the car stands in the picture, and the panels in it */
 #define LOOSE_PIX 6500
-typedef struct { u32 key, angles, col[LOOSE_W]; u8 pix[LOOSE_PIX]; } LooseBuf;      /* a finished picture: of which view of the car (DENT_KEY), and how far all was open */
+typedef struct { u32 key, angles; s16 x0, x1; u32 col[LOOSE_W]; u8 pix[LOOSE_PIX]; } LooseBuf;      /* a finished picture: of which view of the car (DENT_KEY), and how far all was open */
 typedef struct { LooseBuf buf[2]; u8 top[LOOSE_W], end[LOOSE_W], roof[LOOSE_W], tex[LOOSE_TEX]; LooseView view; } Loose;
 #define LOOSE ((Loose *)((u8 *)ol_buf + 2 * 8272 + 256))
 _Static_assert(sizeof(Kit) == 8272 && 2 * 8272 + 256 + sizeof(Loose) <= 38400 + (sizeof(void *) == 4 ? 0 : 4096), "loose.inc: ol_buf");
@@ -403,6 +403,7 @@ DENT_ARM static int loose_step(void)
     case LS_COLS: {                                                              /* a column's rows cover both neighbours' (tools/make_pack.py) */
         u32 *col = b->col, at = (u32)loose_job.far; int x0 = loose_job.x0 - 1, x1 = loose_job.x1 + 1; if (x0 < 0) x0 = 0; if (x1 > LOOSE_W) x1 = LOOSE_W;
         int x = loose_job.n;
+        b->x0 = (s16)x0; b->x1 = (s16)x1;
         if (!x) { for (; x < x0; x++) col[x] = 255 << 16; for (int i = x1; i < LOOSE_W; i++) col[i] = 255 << 16; at = 0; }
         const int to = x + 32 < x1 ? x + 32 : x1;
         int pa = x ? top[x - 1] : 255, pb = x ? end[x - 1] : 0, a = top[x], c = end[x];
@@ -464,6 +465,7 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned 
 #else
 void spr_blit(int picture, int sx8, int sb8, int z, int mirrored, unsigned mods);
 #endif
+static void lean_show(int sx8, int sb8, int z, int flip);
 #ifndef LOOSE_LATE
 #define LOOSE_LATE 4                                /* frames without time to spare, then a little is made anyway */
 #endif
@@ -473,9 +475,14 @@ CAR_ROM void loose_draw(int frame, unsigned mods, int sx8, int sb8, int z)
     if (!(loose_on & 63) || !dent_shown || !loose_ready(dent_shown, 1)) return;
     if (CAR_LAG < 0) while (loose_step()) { }
     else if (++loose_job.age > LOOSE_LATE) for (int i = 0; i < 2; i++) loose_step();     /* no time to spare lately */
+    const LooseBuf *b = &LOOSE->buf[loose_job.now]; const int flip = b->key >> 30 & 1;
+    if (body_lean && b->x0 < b->x1) {                                            /* it leans with the car, on the same ground */
+        const SprFrame *f = &spr_frames[DENT_ID(b->key)];
+        if (lean_open(SPR_PARTS, 1, b->x0, b->x1, flip ? -body_lean : body_lean, LOOSE_Y + (f->oy + f->h) * f->upx / 139)) { lean_show(sx8, sb8, z, flip); return; }
+    }
 #ifdef HOST
-    blit(&spr_frames[SPR_PARTS], sx8, sb8, z, LOOSE->buf[loose_job.now].key >> 30 & 1, 1);
+    blit(&spr_frames[SPR_PARTS], sx8, sb8, z, flip, 1);
 #else
-    spr_blit(SPR_PARTS, sx8, sb8, z, LOOSE->buf[loose_job.now].key >> 30 & 1, 1);
+    spr_blit(SPR_PARTS, sx8, sb8, z, flip, 1);
 #endif
 }

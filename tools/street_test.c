@@ -189,7 +189,7 @@ int main(int argc, char **argv)
             Car *car = &cars[pl.in_car];
             car->model = set * CAR_SET_FRAMES;
             car->mods = 0; pl.money = 100000;
-            for (int kit = 0; kit < 4; kit++) {
+            for (int kit = 0; kit < 2; kit++) {
                 garage_menu(0, KEY_SELECT, 0);
                 assert(g_hud.tuning);
                 garage_menu(0, KEY_DOWN, 0);
@@ -204,7 +204,7 @@ int main(int argc, char **argv)
             }
             for (int road = 0; road <= 1; road++) {
                 int frame = road ? scene[camera.focus].frame : garage_frame(set, 384);
-                for (int kit = 0; kit < 4; kit++) {
+                for (int kit = 0; kit < 2; kit++) {
                     memset(views[kit], 0, sizeof views[kit]);
                     draw_body(views[kit], frame, kit << 6, 120, road ? 132 : 70, road ? 128 : 0);
                     for (int prev = 0; prev < kit; prev++)
@@ -759,9 +759,9 @@ int main(int argc, char **argv)
             assert(!garage_exchange(0));
             assert(car_set_of(cars[pl.in_car].model) == i);
         }
-        cars[pl.in_car].mods = 0x2bf3;
+        cars[pl.in_car].mods = 0x2b73;
         save_write(); assert(save_read()); load_game();
-        assert(pl.in_car == 0 && cars[0].mods == 0x2bf3 && setups.bay[1] == 1);
+        assert(pl.in_car == 0 && cars[0].mods == 0x2b73 && setups.bay[1] == 1);
         assert(car_set_of(cars[0].model) == CAR_NSETS - 1);
         /* two copies take turns: a save cut short leaves the one before it */
         pl.money = 1000; save_write(); pl.money = 2000; save_write();

@@ -1411,13 +1411,14 @@ FAST_CODE(3) __attribute__((noinline, THUMB_FN)) static void street_cover(void)
         const int top = 0x5000 + ((iz * (eye - s->h)) >> 8) + ((size * f->oy) >> 10);
         const u32 front = ((u32)(iz + 1) << 9) - 1;
         const u8 *b = s->mods & SPR_DENT ? dent_cover : cover_data + (set * 66 + pose) * 8;
+        const int lean = s->mods & SPR_LEANS ? size * 8 : 0;       /* a leaning one: less at the edges, by as much as they may move */
         for (int q = 0; q < 2 && n < COVERS; q++, b += 4) {
-            int y0 = (top + ((size * b[2]) >> 10) + 170) >> 8, y1 = (top + ((size * b[3]) >> 10) + 84) >> 8;
+            int y0 = (top + ((size * b[2] + lean) >> 10) + 170) >> 8, y1 = (top + ((size * b[3] - lean) >> 10) + 84) >> 8;
             if (y0 < ytop) y0 = ytop;
             if (y1 > SCR_H) y1 = SCR_H;
             if (y1 - y0 < 6) continue;
             const int x0 = mirror ? f->w - b[1] : b[0], x1 = mirror ? f->w - b[0] : b[1];
-            int c = (left + ((size * x0) >> 10) + 170 + 256) >> 9, e = (left + ((size * x1) >> 10) + 84) >> 9;
+            int c = (left + ((size * x0 + lean) >> 10) + 170 + 256) >> 9, e = (left + ((size * x1 - lean) >> 10) + 84) >> 9;
             if (c < 0) c = 0;
             if (e > SCR_W) e = SCR_W;
             if ((e - c) * (y1 - y0) < COVER_MIN) continue;
@@ -2309,6 +2310,7 @@ CAR_ROM static const u32 *dent_pixels(int id, unsigned mods, const u8 **pix)
     *pix = out;
     return col;
 }
+#include "lean.inc"
 #include "loose.inc"
 /* A sprite frame's columns, and its pixels in *pix, up to column last at least. Packed and tuned cars come from the arena. */
 CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix, int last)
@@ -2387,6 +2389,15 @@ CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix, int last)
     }
     return cent;
 }
+#ifndef HOST
+/* for sprites.s: the directory, and in the upper half the number of further bands. A leaning car comes as SPR_PARTS, which has a record of its own too */
+CAR_ROM unsigned long long spr_columns(int id, unsigned mods, const u8 **pix, int last)
+{
+    if (!lean_on) return (u32)car_pixels(id, mods, pix, last);
+    const int more = lean_fill(car_pixels(lean_pic.id, lean_pic.mods, pix, 511));
+    return (u32)lean_cols | (unsigned long long)(u32)more << 32;
+}
+#endif
 /* start unpacking a view a piece at a time (car_unpack) */
 CAR_ROM static void car_start(int id, unsigned mods, int like)      /* like: the slot of the view it follows, or -1: how much of it shows */
 {
@@ -2682,10 +2693,11 @@ static void blit(const SprFrame *f, int sx8, int sb8, int z, int flip, unsigned 
     if (re > spr_ylim) { re = spr_ylim; if (rs >= re) return; }
 #endif
     /* packed pixels (tools/make_pack.py): column x holds rows top..end-1 at pix + rel */
-    const u32 *cent = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[f - spr_frames]);
+    const u32 *cent = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[lean_on ? SPR_PARTS : f - spr_frames]);
     const u8 *pix;
     int more = 0;                                      /* further bands of rows (tools/split_rows.py: air left out) */
-    if ((mods & ~192u) | (cent[0] >> 31)) cent = car_pixels(f - spr_frames, mods, &pix, 511);
+    if (lean_on) { more = lean_fill(car_pixels(lean_pic.id, lean_pic.mods, &pix, 511)); cent = lean_cols; }
+    else if ((mods & ~192u) | (cent[0] >> 31)) cent = car_pixels(f - spr_frames, mods, &pix, 511);
     else { more = cent[0] >> 28; pix = spr_pack + (cent[0] & 0x07FFFFFF); cent++; }   /* bit 27: also there in pairs (tools/pixel_pairs.py) */
     /* source columns of the pair: ((((px << 8) + 128 - xl) * i4) >> 4) >> 16, stepped by an exact add */
     u32 xhalf = 256u * i4;
@@ -2994,7 +3006,7 @@ SPR_ROM int spr_focus(const Sprite *s, int sx8, int sb8, int z, int height)
 #ifdef NO_CHASE_CACHE
     return 0;
 #else
-    if (s->mods & SPR_DENT) return 0;                  /* bent: nothing ready-made */
+    if (s->mods & (SPR_DENT | SPR_LEANS)) return 0;    /* bent, or leaning: nothing ready-made */
     const u8 *pose = chase_pose(s->frame, z, height);
     if (!pose) return 0;
     chase_copy(FB, pose);
@@ -3013,13 +3025,32 @@ SPR_ROM int spr_focus(const Sprite *s, int sx8, int sb8, int z, int height)
     return 1;
 #endif
 }
-/* a car with extra body parts */
+#endif
+#ifdef HOST
+#define SPR_ROM
+#define spr_lean(f, x, y, z, m, mods) blit(f, x, y, z, m, mods)
+#else
+void spr_lean(const SprFrame *f, int sx8, int sb8, int z, int mirrored, unsigned mods);      /* sprites.s */
+#endif
+SPR_ROM static void lean_show(int sx8, int sb8, int z, int flip) { lean_on = 1; spr_lean(&lean_pic.f, sx8, sb8, z, flip, 1); lean_on = 0; }
+/* a car with extra body parts, with dents, or leaning */
 SPR_ROM void spr_kit(const Sprite *s, int sx8, int sb8, int z)
 {
-    spr_blit(s->frame & 0x7FFF, sx8, sb8, z, s->frame >> 15, s->mods & ~192u);
+    const int id = s->frame & 0x7FFF, car = id < CAR_NSETS * CAR_SET_FRAMES, flip = s->frame >> 15; unsigned mods = s->mods & ~192u;
+    body_lean = 0;
+    if (car) {
+        const SprFrame *f = &spr_frames[id]; const int lean = LEAN_STEPS(mods) * 10; mods &= ~SPR_LEANS;
+        if (lean && lean_open(id, mods, 0, f->w, flip ? -lean : lean, f->h)) { body_lean = lean; lean_show(sx8, sb8, z, flip); }
+    }
+#ifdef HOST
+    if (!body_lean) blit(&spr_frames[id], sx8, sb8, z, flip, mods);
+#else
+    if (!body_lean) spr_blit(id, sx8, sb8, z, flip, mods);
+#endif
     if (s->mods & 192) draw_body(FB, s->frame, s->mods, (sx8+64)>>7, (sb8+128)>>8, z);
     if (s->mods & SPR_DENT) loose_draw(s->frame, s->mods, sx8, sb8, z);
 }
+#ifndef HOST
 u32 spr_page;                                      /* the page's address, less what sprites.s adds to it (S_PAGE) */
 struct SprList { const u32 *key; const Sprite *spr; int eye, focus, camh; const NmBld *blds; u32 page; };
 extern void spr_draw(const struct SprList *l);
@@ -3061,6 +3092,7 @@ static void draw_sprites(const Sprite *spr)
 #endif
         int sb8 = (HORIZON << 8) + (int)(((s64)height * recip_z[z]) >> 8);
         if ((s->frame & 0x7FFF) >= SPR_LIGHT) { lamp_dot(sx8, sb8, z, (s->frame & 0x7FFF) - SPR_LIGHT); continue; }
+        if ((s->frame & 0x7FFF) < CAR_NSETS * CAR_SET_FRAMES && s->mods & SPR_LEANS) { spr_kit(s, sx8, sb8, z); continue; }
         if (s->frame & SPR_OUTLINE) { blit_outline(&spr_frames[s->frame & 0x3FFF], sx8, sb8, z, s->frame >> 15, s->mods); continue; }
         {
             const SprFrame *f = &spr_frames[s->frame & 0x7FFF];

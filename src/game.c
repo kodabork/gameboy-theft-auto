@@ -71,7 +71,7 @@ typedef struct {
     int head;        /* q8 angle */
     u8 active, ai;
     u8 brk;          /* bits 0-6: brake lights on for this many turns; bit 7 (CAR_AWAKE): it may be moving */
-    u8 zero;         /* always 0: a parked car at rest is exactly the word 1 */
+    u8 lean;         /* how far it leans as the camera sees it, SPR_LEANS >> 8 (rock.inc). 0 once it is still: a parked car at rest is exactly the word 1 */
     int was;         /* its speed at its last turn (brake lights) */
     u16 model;
     u16 mods;        /* paint 0..3, wheels 4..5, body 6..7, engine 8..9, suspension 10..11, brakes 12..13 */
@@ -704,7 +704,7 @@ static int drive_clear(int x, int y, int bx, int by)
     return 1;
 }
 #endif
-static int seen_x, seen_y;                               /* where the police last saw you */
+EWRAM_BSS static int seen_x, seen_y;                               /* where the police last saw you */
 static __attribute__((noinline)) void update_police(int i, int dt)
 {
     Car *c = &cars[i];
@@ -3264,7 +3264,7 @@ EWRAM_BSS static u16 pk_start[(PKG * PKG) + 1];
 static int npk_out;
 static void pk_index(void)
 {
-    EWRAM_BSS static u16 cnt[(PKG * PKG) + 1];
+    extern u8 car_arena[]; u16 *const cnt = (u16 *)(void *)(car_arena + 16384);      /* (no car's picture is in there yet) */
     for (int b = 0; b <= (PKG * PKG); b++) cnt[b] = 0;
     npk_out = 0;
     for (int i = 0; i < MAX_PICKUPS; i++) {
@@ -3335,7 +3335,7 @@ static __attribute__((noinline)) void update_pickups(int dt)
 /* The story itself is in story/main.txt and story/side.txt; tools/make_story.py turns it into story_gen.h.
    cond: 0, or a choice's bit in story_flags: the page is only shown if it was made (with 128: was not). */
 typedef struct { const char *who, *l1, *l2; u8 cond; } Page;
-static const Page *dlg; static int dlg_n, dlg_i, dlg_t, dlg_full, dlg_then;      /* dlg_then: 1 = start mission */
+EWRAM_BSS static const Page *dlg; EWRAM_BSS static int dlg_n, dlg_i, dlg_t, dlg_full, dlg_then;      /* dlg_then: 1 = start mission */
 #define NPAGES(a) ((int)(sizeof(a) / sizeof((a)[0])))
 
 static int gstate = 0;                        /* GS_* */
@@ -3361,7 +3361,7 @@ static void save_write(void);
 static void garage_visit(void);
 static void job_start(int id);
 static int kerb_away;                            /* 0: drive off before the kerb of a safehouse or workshop opens again */
-static int menu_sel, menu_note, title_t, has_save, title_sub, title_mini;   /* title_mini: a minigame started from the title */
+EWRAM_BSS static int menu_sel, menu_note, title_t, has_save, title_sub, title_mini;   /* title_mini: a minigame started from the title */
 static void title_back(void);
 enum { GS_TITLE, GS_PLAY, GS_PAUSE, GS_DIALOG, GS_SHOP, GS_MINI };
 
@@ -3386,12 +3386,12 @@ EWRAM_BSS static struct {
 _Static_assert(MAX_SHOPS <= 256, "shop index");
 
 static int shop_cooling;
-static int nshops, shop_cur = -1, shop_away = 1, shop_rob, shop_take, shop_goal, shop_loose;
-static const char *shop_note; static int shop_note_t;
-static const char *shop_big; static int shop_big_t;          /* a big "+$200" after a win */
+static int nshops, shop_cur = -1, shop_away = 1; EWRAM_BSS static int shop_rob, shop_take, shop_goal, shop_loose;
+EWRAM_BSS static const char *shop_note; EWRAM_BSS static int shop_note_t;
+EWRAM_BSS static const char *shop_big; EWRAM_BSS static int shop_big_t;          /* a big "+$200" after a win */
 static char *num_str(char *q, int v) { char t[10]; int n = 0; do { t[n++] = (char)('0' + v % 10); v /= 10; } while (v); while (n) *q++ = t[--n]; *q = 0; return q; }
 static const char *const shop_names[NSHOP_TYPES] = { "NY GUNS", "CORNER MART", "PAWN & LOAN", "MOTOR SALES", "HARBOR LANES", "EIGHT BALL CLUB", "THE VELVET ROOM", "GULL ISLAND GOLF", "SAFEHOUSE", "WORKSHOP", "THREADS" };
-static int mini_bet, mini_paused, mini_sel;
+EWRAM_BSS static int mini_bet, mini_paused, mini_sel;
 enum { K_GUN, K_HEAL, K_SELL, K_CAR, K_ROB, K_PLAY, K_WATCH, K_SHOW, K_TIP, K_DANCE, K_TROUBLE,
        K_HOME, K_GARAGE, K_SLEEP, K_DRESS, K_WEAR, K_FIX, K_SELLCAR, K_JOB, K_OWN };
 typedef struct { const char *label; s32 price; u8 kind, arg; u16 amt; } ShopItem;
@@ -3439,11 +3439,11 @@ static const char *const home_name[8] = { "HILLSIDE FLAT", "DOWNTOWN PENTHOUSE",
 static int biz_owned(int i) { return life.biz[i >> 3] >> (i & 7) & 1; }
 static int home_owned(int i) { return i >= SAFE0 && i < SAFE0 + 8 && (life.homes >> (i - SAFE0) & 1); }
 static int biz_income(void) { int sum = 0; for (int i = 0; i < nshops; i++) if (biz_owned(i)) sum += biz_price[shops[i].type] / BIZ_PART; return sum; }
-static int shop_dress;                             /* the wardrobe is open */
+EWRAM_BSS static int shop_dress;                             /* the wardrobe is open */
 /* the club: a private dance in progress (time left), which dancer, the stage animation clock, and the
    radio as it was before you walked in (the club plays KICK 104.5) */
 EWRAM_BSS static int club_show;
-static int club_booth, club_dancer, club_t, club_radio_on, club_station;
+EWRAM_BSS static int club_booth, club_dancer, club_t, club_radio_on, club_station;
 /* club tallies, kept in their own SRAM record (so older saved stats stay valid) */
 EWRAM_BSS static struct { s32 tips, dances; } cst;
 static const s16 resale[6] = { 0, 60, 180, 240, 360, 900 };
@@ -3949,9 +3949,9 @@ static int is_hero(const char *w) { return w && w[0] == 'N' && w[1] == 'I'; }
    runs, 0 with the markers of every open job shown. run_chain: which story it belongs to (NCHAINS: paid work). */
 static int mission, mstate, mtimer, run_chain;
 static int phase;                            /* step within the current job */
-static int job_hold;                         /* a job has just ended here: step away before the next one starts */
-static int paid_job;                         /* 1 + the job whose price you have paid: trying it again is free */
-static int garage_x, garage_y;                 /* the kerb at Roman's Auto */
+EWRAM_BSS static int job_hold;                         /* a job has just ended here: step away before the next one starts */
+EWRAM_BSS static int paid_job;                         /* 1 + the job whose price you have paid: trying it again is free */
+EWRAM_BSS static int garage_x, garage_y;                 /* the kerb at Roman's Auto */
 static int time_left;
 static const int hosp_bx = 2, hosp_by = 3, station_bx = 6, station_by = 6;
 EWRAM_BSS static int hosp_x, hosp_y, station_x, station_y;   /* respawn spots */
@@ -4176,7 +4176,7 @@ static void park_car(int slot, int model, int x, int y, int head, int police)
     c->police = (u8)police; c->dmg = 0; c->burn = 0; c->x = Q8(x); c->y = Q8(y); c->head = Q8(head);
 }
 
-static const char *act_due;                   /* the title of a new act: shown when the scene before it is over */
+EWRAM_BSS static const char *act_due;                   /* the title of a new act: shown when the scene before it is over */
 static void story_start(void);
 static int job_cost(int id);
 static void start_mission(void)
@@ -4211,12 +4211,12 @@ typedef struct { const Page *pg; u8 n; } PageList;
    The last one leaves you something: a business of type gift in that district, or (gift >= 32) outfit gift - 32 */
 typedef struct { u8 first, n, unlock, dist, gift; const char *who, *where; } Chain;
 #define NOWHERE (-32000)
-static int ssub, stimer, scount, swave, sx_dyn, sy_dyn, spress;
+EWRAM_BSS static int ssub, stimer, scount, swave, sx_dyn, sy_dyn, spress;
 EWRAM_BSS static int step_x, step_y, step_h;
 static const Step *cur_step(void);
 
 static u8 ride;                              /* the giver is coming along, but is not in the car yet */
-static const Page *talk_pg; static int talk_n, talk_t;      /* lines still to be said while you drive */
+EWRAM_BSS static const Page *talk_pg; EWRAM_BSS static int talk_n, talk_t;      /* lines still to be said while you drive */
 static void story_clear(void)
 {
     tail_mode = 0; spress = 0; talk_n = 0;
@@ -4984,7 +4984,7 @@ EWRAM_BSS static u16 lamp_start[NBLK], lamp_count[NBLK];
 static int lamp_block(const Lamp *l) { return clampi(l->y >> 10, 0, NB - 1) * NB + clampi(l->x >> 10, 0, NB - 1); }
 static void bucket_lamps(void)
 {
-    EWRAM_BSS static Lamp tmp[MAX_LAMPS];
+    extern u8 car_arena[]; Lamp *const tmp = (Lamp *)(void *)car_arena;      /* (no car's picture is in there yet) */
     EWRAM_BSS static u16 fill[NBLK];
     for (int b = 0; b < NBLK; b++) lamp_count[b] = 0;
     for (int i = 0; i < nlamps; i++) lamp_count[lamp_block(&lamps[i])]++;
@@ -5144,8 +5144,7 @@ static const ModGroup parts[] = {
     {"PAINT", 0, 9, {"FACTORY","SCARLET","COBALT","GOLD","FOREST","GRAPHITE","PEARL","LAGOON","TANGERINE"}, {0},
         {0,100,100,100,100,100,100,100,100}},
     {"WHEELS", 4, 4, {"FACTORY","GUNMETAL","SILVER","BRONZE"}, {0}, {0,150,200,250}},
-    {"BODY", 6, 4, {"FACTORY","STREET","GT WING","RACE KIT"},
-        {"ORIGINAL PANELS","SPLITTER, SILLS, DIFFUSER","RAISED REAR WING","STREET KIT AND GT WING"}, {0,400,700,1200}},
+    {"BODY", 6, 2, {"FACTORY","STREET"}, {"ORIGINAL PANELS","SPLITTER, SILLS, DIFFUSER"}, {0,400}},      /* (rear wings looked bad: gone in v3.22, owner) */
     {"ENGINE", 8, 4, {"FACTORY","STAGE 1","STAGE 2","STAGE 3"},
         {"STANDARD OUTPUT","+10% ACCEL   +3 M/S TOP SPEED","+20% ACCEL   +6 M/S TOP SPEED","+30% ACCEL   +9 M/S TOP SPEED"}, {0,600,1400,2800}},
     {"SUSPENSION", 10, 3, {"FACTORY","SPORT","DRIFT"},
@@ -5166,7 +5165,7 @@ static int tune_cost(unsigned was, unsigned now)       /* only what changes is p
 }
 static void tune_menu(GameHud *h, u16 *target, u16 pressed)
 {
-    static int short_t;                        /* "not enough money" stays up until you change something */
+    EWRAM_BSS static int short_t;                        /* "not enough money" stays up until you change something */
     if (pressed) short_t = 0;
     if (pressed & KEY_B) { h->tuning = 0; h->tune = *target; return; }
     if (pressed & KEY_A) {
@@ -5198,6 +5197,7 @@ static void tune_menu(GameHud *h, u16 *target, u16 pressed)
     h->bill = bill;
 }
 
+#define NO_WING(bits) ((u16)((bits) & ~128))             /* saves from before v3.22 */
 static int valid_setup(u16 bits)
 {
     for (unsigned i = 0; i < GROUPS; i++)
@@ -5399,7 +5399,7 @@ static void load_game(void)                        /* the record in disk (save_r
         int set = d->garage.bay[i] >> 10 & 127;
         if (!set || set > CAR_NSETS || (d->garage.bay[i] & 1023) >= CAR_FIRE) continue;
         garage.bay[i] = d->garage.bay[i];
-        setups.bay[i] = valid_setup(d->setups.bay[i]) ? d->setups.bay[i] : 0;
+        setups.bay[i] = valid_setup(NO_WING(d->setups.bay[i])) ? NO_WING(d->setups.bay[i]) : 0;
     }
     /* back where the game was saved: in the car you saved in, or on foot with no free car. A save made
        on the other map keeps its progress, but you start where a new game does (in the car you had) */
@@ -5408,7 +5408,7 @@ static void load_game(void)                        /* the record in disk (save_r
     int set = d->car - 1;
     if (set >= 0 && set < CAR_NSETS) {
         Car *c = &cars[0];
-        c->mods = valid_setup(d->mods) ? d->mods : 0; c->dmg = d->dmg;
+        c->mods = valid_setup(NO_WING(d->mods)) ? NO_WING(d->mods) : 0; c->dmg = d->dmg;
         c->model = (u16)(CAR_COUPE_BLUE + set * CAR_SET_FRAMES); c->police = 0;
         c->x = pl.x; c->y = pl.y; if (d->map == SAVE_MAP) c->head = Q8(d->head);
         cam_ang = c->head;
@@ -5417,7 +5417,7 @@ static void load_game(void)                        /* the record in disk (save_r
     } else { pl.in_car = -1; cars[0].active = 0; }
 }
 
-static int stats_page, map_page;
+EWRAM_BSS static int stats_page, map_page;
 static void stats_show(void)                       /* fills g_hud.stats_line[] for the STATS page */
 {
     EWRAM_BSS static char lines[16][40];
@@ -5714,6 +5714,7 @@ static void options_menu(u16 pressed)
 }
 
 #include "getin.inc"
+#include "rock.inc"
 /* one car at a time is drawn with its dents: the one you drive, else the nearest that has any. And what hangs from it swings */
 __attribute__((noinline, section(".romcode"))) static void dents_turn(void)
 {
@@ -5877,7 +5878,7 @@ static __attribute__((noinline)) void meta_update(u16 keys, u16 pressed, int dt)
             g_hud.px = plx(); g_hud.py = ply(); g_hud.pang = cam_ang >> 8;
             /* zoom (L out, R in: 4 steps from the whole city to the streets round you), pan with the pad,
                SELECT back to you; it opens zoomed in on you */
-            static int mz, mcx, mcy;
+            EWRAM_BSS static int mz, mcx, mcy;
             int span = hud_map_span(), org = hud_map_origin();
             if (map_page == 1) { map_page = 2; mz = 2; mcx = plx(); mcy = ply(); }
             if ((pressed & KEY_R) && mz < 3) mz++;
@@ -6067,7 +6068,7 @@ static __attribute__((noinline)) int cars_look(u32 *live)
         int x = c->x >> 8, y = c->y >> 8, d = dist_approx(x - px, y - py);
         int rest = c->ai == AI_NONE && c->brk == 0;
 #ifdef HOST
-        assert(!rest || !(c->speed | c->kx | c->ky | c->spin | c->was)); assert(!c->zero);
+        assert(!rest || !(c->speed | c->kx | c->ky | c->spin | c->was));
 #endif
         u32 e = i;
         if (d < M(70)) {
@@ -6404,6 +6405,7 @@ void game_update(u16 keys, int dt)
         think_keys = keys;
         cars_go(live, car_fresh(live, cars_look(live)), dt);
     }
+    rock_turn(dt);
     crowd_dt = dt;                                /* people and cats: game_crowd */
     update_damage(dt);
     int foot_step = 0;
@@ -7250,7 +7252,7 @@ static int scene_cars(int chase, int a, int lights)
         const int on = c->ai != AI_NONE || mine ? (lights ? SPR_LIT : 0) | (c->brk & ~CAR_AWAKE ? SPR_BRAKE : 0) : 0;
         if (!(mine && ((unsigned)(cf & 0x7fff) - 33 < 3 || c == dent_at))) cf = car_view(i, cf, (c->mods & 255) | on);      /* yours: ready-made (render.c chase_pose), or bent (dent_view_now) */
         if (i == crim_car && (frame_no & 8)) cf |= SPR_OUTLINE;           /* carjacker */
-        next_mods = (c->mods & 255) | on | (c == dent_at ? SPR_DENT : 0);
+        next_mods = (c->mods & 255) | on | (c == dent_at ? SPR_DENT : 0) | c->lean << 8;
         if (subject) push_subject(cf, 0); else push(x, y, cf);
         next_mods = 0;
         if (dd >= M(90)) continue;
@@ -7576,6 +7578,7 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     }
     dent_at = dent_look ? &cars[dent_car - 1] : 0;
     Sprite *const first = SCENE_END;
+    rock_scene(cam, chase, a);
     const int nsmoking = scene_cars(chase, a, lights);
     if (dent_at) for (Sprite *s = first; s < SCENE_END; s++) if (s->mods & SPR_DENT) { if (dist_approx((dent_at->x >> 8) - plx(), (dent_at->y >> 8) - ply()) > M(32)) s->mods &= (u16)~SPR_DENT; else s->frame = (u16)dent_view_now(s->frame, &s->mods); break; }
     scene_peds();

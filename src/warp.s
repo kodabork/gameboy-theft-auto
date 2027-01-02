@@ -724,3 +724,70 @@ loose_col:
     bne     2b
 3:  ldr     r4, [sp], #4
     bx      lr
+
+@ void lean_band(u32 *to, const u32 *from, int n, int down, int step, int top, int end): src/lean.inc has the same in C; n >= 1
+    .section .iwram, "ax", %progbits
+    .arm
+    .align 2
+    .global lean_band
+lean_band:
+    push    {r4-r11, lr}
+    add     r12, sp, #36
+    ldmia   r12, {r7, r8, r9}           @ step, top, end
+    mov     r4, r3, asr #10             @ rows down
+    mov     r3, r3, lsl #22             @ and the part of a row: a carry takes it on by one
+    cmp     r7, #0
+    mov     r5, #1
+    movlt   r5, #-1
+    rsblt   r7, r7, #0
+    mvnlt   r3, r3
+    mov     r7, r7, lsl #22
+    orr     r6, r8, r9, lsl #8          @ an entry's rows if the band cuts it at both ends
+    mov     r6, r6, lsl #16
+1:  sub     r10, r8, r4                 @ the band's rows before the move: to those of a column that reaches past both ends
+    sub     r11, r9, r4
+    cmp     r11, #255
+    movgt   r10, #-1                    @ (then none does)
+    mov     r11, r11, lsl #24
+2:  ldr     r12, [r1], #4
+    and     lr, r12, #0xff0000
+    cmp     lr, r10, lsl #16
+    bgt     4f
+    cmp     r12, r11
+    blo     4f
+    sub     r12, r12, lr, lsr #16
+    add     r12, r12, r10
+    mov     r12, r12, lsl #16
+    orr     r12, r6, r12, lsr #16
+3:  str     r12, [r0], #4
+    subs    r2, r2, #1
+    beq     5f
+    adds    r3, r3, r7
+    bcc     2b
+    add     r4, r4, r5
+    b       1b
+4:  str     r11, [sp, #-4]!             @ any other: cut where need be
+    mov     r11, r12, lsr #24
+    cmp     r11, lr, lsr #16            @ (an empty one)
+    add     r11, r11, r4
+    sub     r12, r12, lr, lsr #16       @ where row 0 would be
+    add     lr, r4, lr, lsr #16
+    bls     6f
+    cmp     r11, r9
+    movgt   r11, r9
+    sub     r12, r12, r4
+    cmp     lr, r8
+    movlt   lr, r8
+    add     r12, r12, lr
+    cmp     lr, r11
+    bge     6f
+    mov     r12, r12, lsl #16
+    mov     r12, r12, lsr #16
+    orr     r12, r12, lr, lsl #16
+    orr     r12, r12, r11, lsl #24
+7:  ldr     r11, [sp], #4
+    b       3b
+6:  mov     r12, #0xff0000
+    b       7b
+5:  pop     {r4-r11, lr}
+    bx      lr

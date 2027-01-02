@@ -1105,6 +1105,7 @@ spr_draw:
     b       .Lmods
 .Lpainted:
     tst     r8, #0x20C0                 @ (SPR_DENT: something may hang from it)
+    tsteq   r8, #0xC700                 @ SPR_LEANS, or what you wear
     orreq   r6, r6, r8, lsl #16
     beq     .Lpicture
     ldr     r0, [sp, #S_SPR]            @ with extra body parts (spr_kit)
@@ -1195,15 +1196,44 @@ spr_draw:
     mov     r0, r10
     mov     r1, r6, lsr #16
     add     r2, sp, #S_PIX
-    c_call  car_pixels
+    c_call  spr_columns
+    str     r1, [sp, #S_BANDS]
+    and     r4, r4, #255
+    str     r4, [sp, #S_WIDTH]
     mov     r11, r0
     mov     r10, r5
-    mov     r5, #0
-    str     r5, [sp, #S_BANDS]
     b       .Lbandstart
 
 .Ldone:
     add     sp, sp, #S_SIZE
     pop     {r4-r11, lr}
     bx      lr
+    .ltorg
+
+@ void spr_lean(const SprFrame *f, int sx8, int sb8, int z, int mirrored, unsigned mods): a car that leans, its record in RAM (src/lean.inc)
+    .section .romcode, "ax", %progbits
+    .arm
+    .align 2
+    .global spr_lean
+spr_lean:
+    push    {r4-r11, lr}
+    sub     sp, sp, #S_SIZE
+    ldmia   r0, {r4, r7}                @ w | h << 8 | ox << 16, oy | upx << 16
+    mov     r9, r7, lsr #16
+    mov     r5, r3
+    mov     r3, r1
+    mov     r1, r2
+    ldr     r6, [sp, #S_SIZE + 36]
+    ldr     r2, [sp, #S_SIZE + 40]
+    mov     r6, r6, lsl #15
+    orr     r6, r6, r2, lsl #16
+    ldr     r2, =recip_z
+    ldr     r2, [r2, r5, lsl #2]
+    ldr     r0, =skey_
+    str     r0, [sp, #S_KEY]
+    ldr     r0, =spr_page
+    ldr     r0, [r0]
+    str     r0, [sp, #S_PAGE]
+    ldr     r10, =SPR_RECORDS - 2       @ SPR_PARTS
+    ldr     pc, =.Lsized
     .ltorg
