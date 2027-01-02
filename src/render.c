@@ -2132,11 +2132,12 @@ DENT_ARM static int dent_lamps(int id, int cols, const u32 *col, u8 *out, u32 *l
         if (a >= b) continue;
         const u8 *const d = row + a, *const last = row + b;
         const u32 *q = (const u32 *)((unsigned long)d & ~3ul);
+        int teeth = off ? "\3\2\1\0\1\2\1\0"[x & 7] : 99;                      /* broken: glass is left along the top edge only */
         do {                                                                     /* a car's colours are from 103 on: nothing else in it? */
             while ((const u8 *)(q + 3) < last) { const u32 v0 = q[0], v1 = q[1], v2 = q[2]; if ((~(v0 | v0 << 1) | ~(v1 | v1 << 1) | ~(v2 | v2 << 1)) & 0x80808080) break; q += 3; }
             const u32 v = *q++;
             if (((v | v << 1) & 0x80808080) != 0x80808080)
-                for (u8 *f = (u8 *)q, *c = f - 4; c < f; c++) { const unsigned m = *c; if (m - 1 < 3 && c >= d && c < last) { if (off) { *c = ((x >> 1) + ((c - row) >> 1) * 3) % 7 ? 119 : lamp_off[m - 1]; continue; } *c = to[m - 1]; if (n < DENT_LAMPS) list[++n] = (u32)(c - out) | (m - 1) << 24; } }
+                for (u8 *f = (u8 *)q, *c = f - 4; c < f; c++) { const unsigned m = *c; if (m - 1 < 3 && c >= d && c < last) { if (off) { *c = teeth > 0 ? lamp_off[m - 1] : 119; teeth--; continue; } *c = to[m - 1]; if (n < DENT_LAMPS) list[++n] = (u32)(c - out) | (m - 1) << 24; } }
         } while ((const u8 *)q < last);
     }
     list[0] = n; dent_end.x = x;

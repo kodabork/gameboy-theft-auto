@@ -74,7 +74,7 @@ CAR_ROM void loose_move(int v, int ahead, int left)
         if (!(loose_on >> part & 1)) continue;
         int to, lo, hi, k, damp, shake = v;
         if (i == LP_BONNET) { to = DEG(14) + DEG(v) * 5 / 4; if (to > DEG(33)) to = DEG(33); to -= ahead * 30; lo = DEG(7); hi = DEG(44); k = 26; damp = 22; shake = v * 3; }      /* the wind gets under it */
-        else if (i == LP_BOOT) { to = DEG(38) - DEG(v) / 3 + ahead * 40; lo = DEG(5); hi = DEG(68); k = 24; damp = 20; shake = v * 2; }
+        else if (i == LP_BOOT) { to = DEG(58) - DEG(v) / 2 + ahead * 40; lo = DEG(24); hi = DEG(76); k = 24; damp = 20; shake = v * 2; }
         else if (i < LP_REAR) { to = DEG(36) - DEG(v) / 4 - ahead * 60 + (i == LP_LEFT ? -left : left) * 50; lo = DEG(6); hi = DEG(78); k = 22; damp = 16; shake = v * 2; }
         else if (i < 6) { to = DEG(9); lo = DEG(2); hi = DEG(12); k = 60; damp = 18; }      /* (to the ground: loose_bumper) */
         else { to = DEG(5) + (loose_on >> (i + 2) & 1 ? -left : left) * 9; lo = DEG(1); hi = DEG(15); k = 40; damp = 24; }
@@ -155,7 +155,8 @@ DENT_ARM static void loose_part(LooseView *k, int part, int a, int out)
         const int x = at[0] - (len * c >> 14), y = at[4] + (len * s >> 14), sag = shut ? 0 : 14;
         const P3 p[4] = { { at[0], m * at[4], at[2] }, { x, m * y, at[2] - sag }, { x, m * y, at[3] - sag }, { at[0], m * at[4], at[3] } };
         const int left = m * k->flip > 0;                                        /* as it is in the picture */
-        loose_quad(k, p, 0, 32, 0, 32, tex + (left ? 0 : 1024), tex + (left ? 1024 : 0), 5, (left ? sn : -sn) > 150);
+        /* an open door is outside the car's side: in front of the body if the camera looks at that side, else the body hides it (the camera is 2^20 / kf away) */
+        loose_quad(k, p, 0, 32, 0, 32, tex + (left ? 0 : 1024), tex + (left ? 1024 : 0), 5, ((left ? -sn : sn) << 10) < at[4] * k->kf);
     } else {
         const int front = part == LP_FRONT, sg = front ? 1 : -1, f = loose_on >> (8 + front) & 1 ? 1 : -1, half = at[4], wide = at[1];      /* f: the end that is down */
         k->by = loose_bent(k->set, (P3){ at[0], -f * half * 3 / 4, at[2] });
@@ -300,6 +301,7 @@ DENT_ARM static int loose_hole(int part)
         p[0] = (P3){ at[0], at[4] - 16, at[2] + 14 }; p[1] = (P3){ at[0], 16 - at[4], at[2] + 14 }; p[2] = (P3){ at[0], 16 - at[4], at[3] }; p[3] = (P3){ at[0], at[4] - 16, at[3] }; HOLE();
     }
     const int ax = f == f0 ? 256 : (f0->w << 8) / f->w, ay = f == f0 ? 256 : (f->h << 8) / f0->h;
+    const u8 *const dark = j->shades;
     for (int n = 0; n < v->n; n++) {
         struct { int x0, x1, y, step; } e[4]; int most = -999, least = 999;
         for (int i = 0, o = 3; i < 4; o = i++) {
@@ -315,11 +317,11 @@ DENT_ARM static int loose_hole(int part)
             a = (a - f0->oy) * ay >> 8; b = (b - f0->oy) * ay >> 8;
             if (a < 0) a = 0;
             if (b > j->h) b = j->h;
-            u8 *o = j->out + x * j->h + a; const int tall = b - a;
+            u8 *o = j->out + x * j->h + a; const int tall = b - a, beam = u > least + 4 && u < most - 4 ? j->tall ? 4 : 3 : 0;
             for (int y = 0; y < tall; y++, o++) {
                 static const u8 bay[16] __attribute__((section(".romconst"))) = { 119, 139, 128, 190, 119, 148, 139, 119, 190, 128, 119, 139, 114, 119, 128, 190 };      /* an engine, more or less */
                 if (!*o || *o == 223) continue;
-                *o = part >= LP_REAR ? y == tall >> 1 ? 132 : 119
+                *o = part >= LP_REAR ? beam && y >= tall * 3 >> 3 && y < (tall * 3 >> 3) + beam ? y == tall * 3 >> 3 ? 210 : 132 : dark[dark[*o]]      /* the body behind it, in its shade, and the steel beam */
                    : part == LP_BONNET ? bay[((x * 3 >> 4) * 7 + (y * 3 >> 3) * 5) & 15]
                    : part > LP_BOOT && !n && y > tall >> 2 && y < tall - (tall >> 2) && (y > tall >> 1 || (x >> 3 & 1)) ? 139 : 119;      /* seats */
             }

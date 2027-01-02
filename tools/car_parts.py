@@ -21,6 +21,21 @@ import car_doors as cd
 
 LID = 52                          # degrees the lids are open when their pictures are taken
 DOOR = 60
+# where each car's real bumpers are (car 1 first): top and foot, cm above the road, read off its model. One height for all cut through bodywork
+REAR = (
+    (71, 34), (70, 34), (58, 29), (64, 31), (57, 31), (60, 32), (50, 31), (53, 31), (58, 38), (66, 44), (62, 47), (61, 48),
+    (69, 47), (64, 36), (69, 47), (61, 41), (80, 60), (59, 28), (55, 30), (61, 41), (57, 29), (57, 24), (52, 20), (57, 26),
+    (60, 32), (56, 22), (60, 36), (43, 26), (59, 30), (64, 32), (58, 30), (58, 29), (58, 30), (62, 28), (50, 32), (72, 34),
+    (74, 50), (66, 51), (65, 46), (60, 29), (59, 28), (64, 30), (71, 41), (64, 33), (74, 52), (47, 28), (52, 32), (58, 31),
+    (60, 30), (64, 37), (58, 38), (41, 30), (58, 34), (58, 38), (50, 36), (60, 31), (65, 32), (60, 31), (62, 30), (62, 44),
+    (63, 30), (61, 26), (57, 28), (69, 48), (62, 30), (60, 34), (60, 33), (56, 24), (61, 46),)
+FRONT = (
+    (66, 32), (60, 28), (50, 20), (64, 32), (56, 26), (66, 33), (48, 31), (60, 26), (58, 40), (60, 30), (50, 36), (55, 42),
+    (61, 38), (52, 22), (58, 36), (62, 32), (66, 55), (55, 18), (50, 18), (52, 22), (55, 24), (50, 18), (48, 18), (50, 22),
+    (50, 18), (48, 18), (48, 20), (52, 26), (52, 22), (50, 20), (50, 20), (50, 22), (50, 20), (56, 24), (50, 32), (64, 32),
+    (70, 40), (66, 47), (64, 44), (53, 24), (54, 26), (54, 28), (66, 35), (56, 24), (62, 32), (48, 24), (57, 27), (46, 18),
+    (52, 22), (54, 26), (62, 36), (41, 30), (52, 24), (60, 34), (46, 16), (50, 26), (54, 26), (57, 31), (54, 25), (52, 33),
+    (54, 20), (52, 18), (50, 20), (72, 50), (50, 24), (56, 34), (52, 24), (50, 18), (54, 28),)
 TRIM, RIB = (.13, .13, .14), (.27, .27, .29)
 
 
@@ -113,7 +128,7 @@ def bake(num, geo, car):
         if f - shield > .55 and at(shield) < .72 * H + .1 and at(shield + .12) - at(f) < .6: lids.append(("bonnet", shield + .05, f))
     if pane is not None:
         b = float(solid.min()) + .05
-        if pane - b > .34 and at(pane - .1) < .8 * H and at(pane - .1) - at(b + .03) < .5: lids.append(("boot", pane - .05, b))
+        if 1.5 > pane - b > .34 and at(pane - .1) < .8 * H and at(pane - .1) - at(b + .03) < .5: lids.append(("boot", pane - .05, b))
     for name, hinge, free in lids:
         half = .40 * W
         sg = 1 if free > hinge else -1
@@ -155,14 +170,12 @@ def bake(num, geo, car):
     for name, angle in (("out", -pi / 2 - radians(90 - DOOR) * 0), ("in", pi / 2)):        # its painted side faces left
         # seen from the left: heading -90 degrees shows y > 0; columns from the hinge to the rear edge
         out["door_" + name] = picture(car, full if name == "in" else door, angle, (door_x, y, door_top), along, down, 32, 32)
+    out["door_waist"] = np.float32((door_top - waist) / (door_top - sill))
     out["door_at"] = np.array((door_x, rear_x, door_top, sill, y), "f")
     # the bumpers: a band below the lamps of either end
     for name, end, sg, angle in (("rear", tail, -1, 0), ("front", nose, 1, -pi)):
         wrap = .42
-        body = geo["t"].reshape(-1, 3); body = body[(sg * (end - body[:, 0]) < .3)]
-        foot = max(.16, float(np.percentile(body[:, 2], 1)))
-        high = max(min((.39 if sg > 0 else .44) * H, .84), foot + .2)
-        foot = max(foot, high - .31)
+        high, foot = (v / 100 for v in (FRONT if sg > 0 else REAR)[num - 1])
         g, _ = cd.clip(geo, [((sg, 0, 0), sg * end + .01), ((-sg, 0, 0), -sg * end + wrap), ((0, 0, 1), high), ((0, 0, -1), -foot)])
         g = cd.part(g, g["tag"] != geo.get("rubber", 4))
         face = skin(g, 0, sg, .4)

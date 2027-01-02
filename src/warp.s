@@ -28,7 +28,9 @@
     .set    S_COUNT, S_N + 72
     .set    S_TALL, S_N + 76            @ lines of the net 16 pixels apart (1) or 8 (0)
     .set    S_SAVE, S_N + 80            @ r5-r7
-    .set    S_SIZE, S_N + 92
+    .set    S_LI, S_N + 92              @ the light in the middle of the next stretch, and how it goes on a row
+    .set    S_DLI, S_N + 96
+    .set    S_SIZE, S_N + 100
     .section .fast3, "ax", %progbits
     .arm
     .align 2
@@ -109,26 +111,28 @@ dent_columns:
     mov     r9, r9, lsl r10
     mov     r12, r12, asr #8
     add     r12, r12, r9, lsl #11
-    mov     r9, r7, asr #26
-    cmp     r9, #4                      @ r9: the shade's table, or 0
-    ldrne   r10, [sp, #S_SHADES]
-    subne   r10, r10, #256
-    addne   r9, r10, r9, lsl #8
-    moveq   r9, #0
     mov     lr, r5, lsl #16
-    mov     r10, r0, lsl #16
     mov     r5, r0
-    mov     r0, r9
+    mov     r0, r7                      @ the light above
     mov     r7, r2
-    sub     r2, r1, r6                  @ r0 table, r1 first row, r2 how many
+    sub     r2, r1, r6
     mov     r9, r6
     mov     r6, r1
-    mov     r1, r9
-    mov     r9, r10, lsr #16
+    mov     r1, r9                      @ r1 first row, r2 how many
+    mov     r9, r5, lsl #16
+    mov     r9, r9, lsr #16
     sub     r9, r9, lr, lsr #16         @ how far the picture's column moves, 1/256
     add     r10, r9, #256
     cmp     r10, #512
-    bhi     .Ltilted
+    eorls   r10, r0, r7
+    cmpls   r10, #1 << 26
+    bhs     .Ltilted                    @ slanted, or the light changes on the way
+    mov     r0, r0, asr #26
+    cmp     r0, #4                      @ r0: the shade's table, or 0
+    ldrne   r10, [sp, #S_SHADES]
+    subne   r10, r10, #256
+    addne   r0, r10, r0, lsl #8
+    moveq   r0, #0
     mov     r10, #0
     str     r10, [sp, #S_LEFT]
     add     lr, r9, lr, lsr #15
@@ -233,37 +237,53 @@ dent_columns:
     subs    r2, r2, #1
     bne     .Lshaded
     b       .Lspan_end
-    @ the two rows are in different columns of the picture here: another one every 4 (8) rows
+    @ the two rows are in different columns of the picture here, or in another light: both anew every 4 rows
 .Ltilted:
-    mul     r10, r9, r3
-    ldr     r9, [sp, #S_TALL]
-    add     r9, r9, #7
-    mov     r10, r10, asr r9
-    sub     r9, r9, #5
-    mov     r10, r10, lsl r9
-    str     r10, [sp, #S_DU]
+    ldr     r10, [sp, #S_TALL]
+    mov     r10, r3, lsr r10
+    mul     r9, r10, r9
+    mov     r9, r9, asr #7
+    mov     r9, r9, lsl #2
+    str     r9, [sp, #S_DU]
     mov     lr, lr, lsr #8
-    add     lr, lr, r10, asr #1
+    add     lr, lr, r9, asr #1
+    mov     r0, r0, asr #18
+    rsb     r9, r0, r7, asr #18
+    mul     r9, r10, r9
+    str     r9, [sp, #S_DLI]
+    mov     r0, r0, lsl #15
+    add     r0, r0, r9, lsl #1
+    str     r0, [sp, #S_LI]
     b       .Lpiece
 .Lagain:
     add     r1, sp, #S_AT
     ldmia   r1, {r1, r12, lr}
-    ldr     r10, [sp, #S_DU]
 .Lpiece:
+    ldr     r10, [sp, #S_DU]
     add     r9, lr, r10
     str     r9, [sp, #S_U]
-    ldr     r10, [sp, #S_TALL]
-    add     r10, r10, #2
-    add     r9, r12, r3, lsl r10
+    add     r9, r12, r3, lsl #2
     str     r9, [sp, #S_V]
-    sub     r10, r10, #1
-    mov     r10, r10, lsl #2            @ 4 or 8 rows
-    add     r9, r1, r10
+    add     r9, r1, #4
     str     r9, [sp, #S_AT]
-    sub     r9, r2, r10
+    sub     r9, r2, #4
     str     r9, [sp, #S_LEFT]
-    cmp     r2, r10
-    movgt   r2, r10
+    cmp     r2, #4
+    movgt   r2, #4
+    ldr     r10, [sp, #S_LI]
+    ldr     r9, [sp, #S_DLI]
+    mov     r0, r10, asr #23            @ its shade
+    add     r10, r10, r9, lsl #2
+    str     r10, [sp, #S_LI]
+    cmp     r0, #1
+    movlt   r0, #1
+    cmp     r0, #6
+    movgt   r0, #6
+    cmp     r0, #4
+    ldrne   r10, [sp, #S_SHADES]
+    subne   r10, r10, #256
+    addne   r0, r10, r0, lsl #8
+    moveq   r0, #0
     movs    lr, lr, asr #16
     movmi   lr, #0
     b       .Lspan
@@ -319,28 +339,41 @@ dent_columns:
     orr     r3, r3, r5, lsl #16
     add     r1, r10, r0, lsl #16
     add     r0, r7, r6, lsl #16
-    @ the light
+    @ the light: how the metal is tilted now, from both neighbours, so it goes on evenly from field to field
     mov     r2, r2, asr #24             @ i0
     mov     lr, lr, asr #24             @ i1
-    ldr     r5, [r9, #4]
-    ldr     r6, [r9, #NET_LINE + 4]
-    mov     r5, r5, asr #24             @ j0
-    mov     r6, r6, asr #24             @ j1
-    sub     r7, r2, r5
-    add     r2, r2, r5                  @ s0
-    sub     r9, lr, r6
-    add     lr, lr, r6                  @ s1
-    sub     r5, r2, lr
+    movs    r7, r3, lsl #16
+    ldrne   r5, [r9, #-NET_LINE]
+    movne   r5, r5, asr #24
+    moveq   r5, r2
+    sub     r5, r5, lr
+    ldr     r6, [sp, #S_NX1]
+    cmp     r6, r7, lsr #16
+    ldrgt   r6, [r9, #2 * NET_LINE]
+    movgt   r6, r6, asr #24
+    movle   r6, lr
+    sub     r6, r2, r6
     mov     r5, r5, lsl #2
     add     r5, r5, #1152
-    ldr     r6, [sp, #S_TALL]
-    rsb     r6, r6, #4
-    add     r7, r5, r7, lsl r6
-    add     r9, r5, r9, lsl r6
+    mov     r6, r6, lsl #2
+    add     r6, r6, #1152
+    ldrsb   r7, [r9, #7]                @ j0
+    ldrsb   r9, [r9, #NET_LINE + 7]     @ j1
+    add     r2, r2, r7                  @ s0
+    sub     r7, r2, r7, lsl #1
     cmp     r2, #0
-    subgt   r7, r7, r2, lsl #1          @ l0
+    subgt   r5, r5, r2, lsl #1
+    ldr     r2, [sp, #S_TALL]
+    rsb     r2, r2, #4
+    add     r7, r5, r7, lsl r2          @ l0
+    add     lr, lr, r9                  @ s1
+    sub     r9, lr, r9, lsl #1
     cmp     lr, #0
-    subgt   r9, r9, lr, lsl #1          @ l1
+    subgt   r6, r6, lr, lsl #1
+    add     r9, r6, r9, lsl r2          @ l1
+    cmp     r4, sp
+    moveq   r7, #1152                   @ (the roof keeps its colour)
+    moveq   r9, #1152
     cmp     r7, #256
     movlt   r7, #256
     cmp     r7, #1792

@@ -277,8 +277,10 @@ DENT_CODE void dent_columns(DentJob *j, int n)
                 q->dyu = ((u32)dy << 16) + (u32)du;
                 /* dents tilt the sheet metal: what now looks up is lighter, what looks down darker */
                 const int i0 = NET_IN(p[0]), i1 = NET_IN(p[DENT_ROWS]), j0 = NET_IN(p[1]), j1 = NET_IN(p[DENT_ROWS + 1]);
-                const int side = (i0 + j0 - i1 - j1) * 4 + 1152, s0 = i0 + j0, s1 = i1 + j1;
-                int l0 = (i0 - j0) * (16 >> j->tall) + side - (s0 > 0 ? s0 * 2 : 0), l1 = (i1 - j1) * (16 >> j->tall) + side - (s1 > 0 ? s1 * 2 : 0);
+                const int im = a ? NET_IN(p[-DENT_ROWS]) : i0, ip = a < j->nx - 1 ? NET_IN(p[2 * DENT_ROWS]) : i1;      /* (from both neighbours, so it goes on evenly from field to field) */
+                const int s0 = i0 + j0, s1 = i1 + j1;
+                int l0 = (i0 - j0) * (16 >> j->tall) + (im - i1) * 4 + 1152 - (s0 > 0 ? s0 * 2 : 0), l1 = (i1 - j1) * (16 >> j->tall) + (i0 - ip) * 4 + 1152 - (s1 > 0 ? s1 * 2 : 0);
+                if (!b) l0 = l1 = 1152;                                          /* (the roof keeps its colour) */
                 l0 = dent_clamp(l0, 256, 1791); l1 = dent_clamp(l1, 256, 1791);          /* shades 1 to 6, in 1/256 */
                 const int dl = (l1 - l0) * du >> 9;
                 q->light = (u32)(l0 * 4 + (dl * in >> 4)) << 16 | (dl & 0xffff);
@@ -287,15 +289,17 @@ DENT_CODE void dent_columns(DentJob *j, int n)
             int r1 = (int)((q->yu + (127u << 16)) >> 24); if (r1 > h) r1 = h;
             const u32 yu1 = q->yu;
             if (b && r1 > r0) {
-                const int len = (int)((yu1 >> 16) - (yu0 >> 16)) >> 4, dv = j->recip[len < 9 ? 9 : len > 1020 ? 1020 : len] << j->tall;      /* 20.12 */
+                const int len = (int)((yu1 >> 16) - (yu0 >> 16)) >> 4, rv = j->recip[len < 9 ? 9 : len > 1020 ? 1020 : len], dv = rv << j->tall;      /* 20.12 */
                 int v = ((b - 1) << (15 + j->tall)) + (dv * ((r0 << 8) + 128 - (int)(yu0 >> 16)) >> 8), at = r0, left = r1 - r0, du = (int)(yu1 & 0xffff) - (int)(yu0 & 0xffff), step = left;
                 int u = (int)((yu0 & 0xffff) * 2 + du) << 7;
-                const int shade = light >> 26;
-                const u8 *lut = shade == 4 ? 0 : j->shades + (shade - 1) * 256;
-                if (du > 256 || du < -256) {                                      /* slanted: its column every 4 or 8 rows, in the middle of them */
-                    step = 4 << j->tall; du = du * dv >> (7 + j->tall); u = ((int)(yu0 & 0xffff) << 8) + du * (step / 2);
+                const int li1 = (int)q->light; int li = (light >> 18) << 15, dli = 0;      /* shade in bits 23.. */
+                if (du > 256 || du < -256 || (light ^ li1) >> 26) {               /* slanted, or the light changes on the way: its column and its shade every 4 rows, in the middle of them */
+                    step = 4; du = du * rv >> 7; u = ((int)(yu0 & 0xffff) << 8) + du * 2;
+                    dli = ((li1 >> 18) - (light >> 18)) * rv; li += dli * 2;
                 } else du = 0;                                                   /* else the one in the middle, all the way */
-                for (; left > 0; left -= step, at += step, v += dv * step, u += du * step) {
+                for (; left > 0; left -= step, at += step, v += dv * step, u += du * step, li += dli * 4) {
+                    int shade = li >> 23; if (shade < 1) shade = 1; if (shade > 6) shade = 6;      /* (a field squeezed flat: too far) */
+                    const u8 *lut = shade == 4 ? 0 : j->shades + (shade - 1) * 256;
                     int m = left < step ? left : step, w = v, y = at, su = u >> 16;
                     if (su > j->w - 1) su = j->w - 1;
                     if (su < 0) su = 0;
@@ -381,18 +385,17 @@ DENT_ARM static DentSpot dent_spot(int x, int y, int z)
     #define DENT_IN(s, m) ((((int)(p >> s & 0xfff) * (128 - fx) + (int)(q >> s & 0xfff) * fx) * (128 - fy) + ((int)(p1 >> s & 0xfff) * (128 - fx) + (int)(q1 >> s & 0xfff) * fx) * fy) >> 14)
     return (DentSpot){ DENT_IN(0, 0), DENT_IN(12, 0) };
 }
-/* a line on it, over colours of one kind only: 1 paint, scraped down to the metal, with the shade of its edge under it; 2 glass, cracked; 3 paint, without the shade. gaps: bits left out */
-DENT_ARM static void dent_stroke(DentSpot p, DentSpot q, int kind, u32 gaps)
+/* a line on it, over colours of one kind only: 1 paint, scraped down to the metal, with the shade of its edge under it; 2 glass, cracked; 3 paint, darker; 4 paint, lighter */
+DENT_ARM static void dent_stroke(DentSpot p, DentSpot q, int kind)
 {
-    const DentJob *j = &dent_job; const u8 *kinds = dent_data + DENT_KINDS, *bare = kinds + 256, *dark = j->shades + 256; const int on = kind == 3 ? 1 : kind;
+    const DentJob *j = &dent_job; const u8 *kinds = dent_data + DENT_KINDS, *bare = kind == 1 ? kinds + 256 : j->shades + (kind == 3 ? 256 : 4 * 256), *dark = j->shades + 256; const int on = kind == 2 ? 2 : 1;
     const int w = j->w, h = j->h, dx = q.px - p.px, dy = q.py - p.py, flat = iabs(dx) >= iabs(dy), n = (flat ? iabs(dx) : iabs(dy)) / 16 + 1;
     const int sx = dx * 4096 / n, sy = dy * 4096 / n, wide = j->tall ? 2 : 1;
     int x = p.px << 12, y = p.py << 12;
     for (int i = 0; i <= n; i++, x += sx, y += sy) {
-        if (gaps >> (i >> 2 & 31) & 1) continue;
         const int cx = x >> 16, cy = y >> 16;
         for (int k = 0; k <= wide; k++) {
-            if (kind > 1 && k == wide) break;
+            if (kind > 1 && k && k == wide) break;
             const int u = cx + (flat ? 0 : k), v = cy + (flat ? k : 0);
             if ((unsigned)u >= (unsigned)w || (unsigned)v >= (unsigned)h) continue;
             u8 *o = j->out + u * h + v;
@@ -411,21 +414,18 @@ DENT_CODE static int dent_mark(int n)
         const DentMark *m = &dent_marks[n]; u32 r = m->seed * 1664525u + 1013904223u;
         const int see = m->side == 0 ? k->cs : m->side == 1 ? -k->cs : m->side == 2 ? -across : across;
         if (see < 220) return 1;                                                /* on the far side */
-        /* a scuffed patch, its rows close together and of uneven length, then a scratch or two through it */
-        const int rows = 4 + m->deep / 22, lines = 1 + (m->deep > 70); int shift = 0;
-        for (int i = 0; i < rows + lines; i++) {
+        /* a dent: its upper edge in the shade, the lower one catches the light; then some scratches side by side (owner: no pixely blobs) */
+        #define MARK(along, up) (m->side < 2 ? dent_spot(m->side ? hl : -hl, dent_clamp(m->y * 16 + (along), -hw, hw), m->z * 16 + (up)) : dent_spot(dent_clamp(m->x * 16 + (along) * 3 / 2, -hl, hl), m->side == 2 ? hw : -hw, m->z * 16 + (up)))
+        const int wide = 26 + m->deep / 3, tall = 14 + m->deep / 7;
+        for (int half = 0; half < 2; half++) {
+            const int up = half ? -tall : tall; DentSpot last = MARK(-wide, up >> 2);
+            for (int i = 1; i < 5; i++) { static const s8 ax[5] __attribute__((section(".romconst"))) = { -4, -2, 0, 2, 4 }, ay[5] __attribute__((section(".romconst"))) = { 1, 3, 4, 3, 1 }; const DentSpot p = MARK(wide * ax[i] >> 2, up * ay[i] >> 2); dent_stroke(last, p, half ? 4 : 3); last = p; }
+        }
+        const int lines = 2 + (m->deep > 60), slant = (int)(r >> 20 & 15) - 7;
+        for (int i = 0; i < lines; i++) {
             r = r * 1664525 + 1013904223;
-            const int line = i >= rows, c = 2 * i - rows + 1, round = 256 - c * c * 200 / (rows * rows);
-            const int half = line ? 50 + m->deep / 3 + (int)(r >> 27) : (20 + m->deep / 4) * round * (160 + (int)(r >> 26)) >> 16;
-            const int off = line ? (int)(r >> 20 & 63) - 32 : shift, z = m->z * 16 - (line ? 30 * (i - rows) - 12 : c * 4), slant = line ? (int)(r >> 12 & 31) - 12 : 2;
-            shift += (int)(r >> 18 & 15) - 7;
-            DentSpot p[3];
-            for (int e = 0; e < 3; e++) {
-                const int along = (e - 1) * half + off, up = z + (e - 1) * slant;
-                p[e] = m->side < 2 ? dent_spot(m->side ? hl : -hl, dent_clamp(m->y * 16 + along, -hw, hw), up) : dent_spot(dent_clamp(m->x * 16 + along * 2, -hl, hl), m->side == 2 ? hw : -hw, up);
-            }
-            const int kind = line ? 1 : i == rows - 1 ? 1 : 3;
-            dent_stroke(p[0], p[1], kind, line ? r & r << 7 : 0); dent_stroke(p[1], p[2], kind, line ? r >> 3 & r << 9 : 0);
+            const int from = -wide - 8 + (int)(r >> 26), to = wide + 24 - (int)(r >> 18 & 63), up = (lines - 1 - 2 * i) * 9;
+            dent_stroke(MARK(from, up - slant), MARK(to, up + slant), 1);
         }
         return 1;
     }
@@ -441,12 +441,12 @@ DENT_CODE static int dent_mark(int n)
         const int ca = icos(a) >> 4, sa = isin(a) >> 4, near = far * 5 >> 4;
         #define RAY(d, off) PANE(cy + ((ca * (d) - sa * (off)) >> 10), dent_clamp(cz + (((sa * (d) + ca * (off)) >> 10) * 256) / tall, 0, 256))
         const DentSpot p = RAY(near, kink), q = RAY(far, 0);
-        dent_stroke(c, p, 2, 0); dent_stroke(p, q, 2, 0);
-        if (i && rays > 4) dent_stroke(last, p, 2, 0);
+        dent_stroke(c, p, 2); dent_stroke(p, q, 2);
+        if (i && rays > 4) dent_stroke(last, p, 2);
         if (!i) first = p;
         last = p;
     }
-    if (rays > 4) dent_stroke(last, first, 2, 0);
+    if (rays > 4) dent_stroke(last, first, 2);
     return 0;
 }
 #ifdef HOST
