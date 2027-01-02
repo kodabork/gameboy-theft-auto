@@ -428,6 +428,38 @@ int main(int argc, char **argv)
         printf("Car doors passed: in and out %d times, %d more at once, at most %d turns\n", rode, atonce, longest);
         return 0;
     }
+    if (argc > 1 && !strcmp(argv[1], "dents")) {
+        /* v3.22: every car is knocked about and drawn from all round, near and far, braking, at night, in paint; repaired, it is straight again */
+        { extern unsigned char dent_data[]; FILE *f = fopen("../build/dents.bin", "rb"); assert(f && fread(dent_data, 1, 1 << 20, f) > 100000); fclose(f); }
+        { extern unsigned char mod_data[], spr_pack[]; FILE *f = fopen("../build/mods.bin", "rb"); assert(f && fread(mod_data, 1, 4 << 20, f) > 1000); fclose(f);
+          f = fopen("../build/sprpack.bin", "rb"); assert(f && fread(spr_pack, 1, 1 << 25, f) > 1000); fclose(f); f = fopen("../build/textures.bin", "rb"); assert(f && fread(tex_pixels, 1, sizeof tex_pixels, f) > 1000); fclose(f); }
+        static Sprite sprites[MAX_SPRITES]; static u16 fb[SCR_W * SCR_H + 64]; Camera cam; int n, bent = 0, straight = 0, drawn = 0, lost = 0;
+        static u16 pal2[256]; palette_build(pal2); render_init();
+        while (gstate == GS_DIALOG) { game_update(KEY_A, TICKS / 30); game_update(0, TICKS / 30); }
+        mstate = 0; if (pl.in_car < 0) pl.in_car = 0;
+        const int px = M(2680), py = M(1425);
+        for (int set = 0; set < CAR_NSETS; set++) {
+            for (int i = 0; i < MAX_CARS; i++) cars[i].active = i == pl.in_car;
+            for (int i = 0; i < MAX_PEDS; i++) peds[i].active = 0;
+            Car *c = &cars[pl.in_car]; c->model = (u16)(set * CAR_SET_FRAMES); c->x = Q8(px); c->y = Q8(py); c->vx = c->vy = c->speed = 0; c->mods = set % 3 ? 0 : 1 + set % 7; c->dmg = 500; c->burn = 0;
+            int hl, hw; dims_of(c->model, &hl, &hw); wanted = 0; heat = 0; opt.rain = 0; pl.hp = 100;
+            for (int k = 0; k < 8; k++) { int x, y; car_point(c, k & 1 ? hl : -hl, (k & 2 ? 1 : -1) * hw, &x, &y); car_dent(c, x, y, k & 4 ? 1024 : -1024, k & 1 ? 300 : -300, 5 + k * 4, 240); }
+            dent_bend(99); const int can = !!dent_look; if (can) bent++; else straight++;
+            for (int k = 0; k < 90; k++) {
+                c->head = Q8((k * 190) & 4095); cam_ang = Q8((k * 190 + (k < 60 ? k * 20 : k * 60)) & 4095); c->brk = (c->brk & ~1) | (k >> 3 & 1); st.slept = k / 30 * 9 * 60;
+                c->x = Q8(px); c->y = Q8(py); pl.x = c->x; pl.y = c->y; c->dmg = 500; c->active = 1;
+                game_build_scene(&cam, sprites, &n); memset(fb, 0, sizeof fb); render_prep(&cam, sprites, n); render_frame(fb, &cam, sprites, n);
+                for (int i = SCR_W * SCR_H; i < SCR_W * SCR_H + 64; i++) assert(!fb[i]);
+                int got = 0; for (int i = 0; i < n; i++) got += !!(sprites[i].mods & SPR_DENT); assert(got <= 1 && (can || !got)); drawn += got; lost += can && k > 20 && !got;
+            }
+            c->dmg = 0; game_build_scene(&cam, sprites, &n); assert(!dent_look && !dent_at);
+            for (int i = 0; i < n; i++) assert(!(sprites[i].mods & SPR_DENT));
+        }
+        if (!(straight == 3 && bent == CAR_NSETS - 3 && drawn > bent * 40)) fprintf(stderr, "bent %d straight %d drawn %d lost %d\n", bent, straight, drawn, lost);
+        assert(straight == 3 && bent == CAR_NSETS - 3 && drawn > bent * 40);
+        printf("Dents passed: %d cars bend, %d big trucks do not, %d bent pictures drawn, %d times not at hand\n", bent, straight, drawn, lost);
+        return 0;
+    }
     if (argc > 1 && !strcmp(argv[1], "longrun")) {
         static Sprite sprites[MAX_SPRITES];
         static u32 radar[64 * 8], beam[SCR_H];

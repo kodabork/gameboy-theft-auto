@@ -1809,13 +1809,13 @@ EWRAM_BSS static u32 car_tick;                      /* frames, for car_slot.used
 /* One view at a time is unpacked ahead, a piece a frame and in spare time (car_view, car_unpack) */
 EWRAM_BSS static struct { u32 key; int slot, id; unsigned mods; CarStream s; u8 *pixels, *end, *full; } car_job;
 #include "dent.inc"
-EWRAM_BSS static u32 dent_shown, dent_want;         /* keys: what is on the screen, what should be (0: undamaged) */
+EWRAM_BSS static u32 dent_shown;                    /* the key of the bent picture on the screen (0: undamaged) */
 CAR_ROM void car_cache_clear(void)
 {
     for (int i = 0; i < CAR_SLOTS; i++) car_slot[i].key = 0;
     car_head = 0;
     car_job.key = 0;
-    dent_job.key = 0; dent_shown = 0;
+    dent_job.key = 0; dent_shown = 0;                                           /* (dent_made: looked up before it is used) */
 }
 EWRAM_BSS static u8 car_hint[128];                  /* where each view was last found: saves most of the search (v2.42) */
 CAR_ROM static int car_find(u32 key)
@@ -2075,8 +2075,8 @@ extern int car_room;
 extern const u8 lamp_mark[3];                       /* game.c, too */
 #define DENT_KEY(id, look, mirror) ((u32)((id) + 1) << 8 | (look) | CAR_DENT | DENT_BIT(mirror) | (u32)(dent_look & 255) << 22)
 #define DENT_ID(key) ((int)((key) >> 8 & 0x3fff) - 1)
+#define DENT_SIZE(key) (DENT_ID(key) / CAR_SET_FRAMES * 2 + (DENT_ID(key) % CAR_SET_FRAMES >= 33))      /* the same car at the same distance */
 _Static_assert(CAR_NSETS * CAR_SET_FRAMES < 0x3fff && CAR_SLOTS < 255, "DENT_KEY");
-EWRAM_BSS static u8 dent_turn;                      /* frames since it last turned */
 CAR_ROM static int dent_steps(u32 a, u32 b)          /* how many headings apart */
 {
     int p = DENT_ID(a) % CAR_SET_FRAMES % 33, q = DENT_ID(b) % CAR_SET_FRAMES % 33;
@@ -2090,7 +2090,7 @@ DENT_ARM static void dent_lamps(int id, const u32 *col, u8 *out, u32 *list, cons
 {
     const u8 *tab = mod_data + *(const u32 *)(mod_data + CAR_NSETS * (CAR_SET_FRAMES * 4 + 120) + 11 * 256);
     const u8 *p = tab + ((const u32 *)tab)[id / CAR_SET_FRAMES] + ((const u16 *)(tab + CAR_NSETS * 4))[id];
-    const int w = spr_frames[id].w, h = spr_frames[id].h, more = id % CAR_SET_FRAMES < 33 ? 8 : 5;
+    const int w = spr_frames[id].w, h = spr_frames[id].h, far = dent_reach(id / CAR_SET_FRAMES), more = id % CAR_SET_FRAMES < 33 ? far : far * 3 / 4 + 1;
     u32 n = 0; int x0 = 255, x1 = 0, t = 255, e = 0;
     for (; p[0]; p += 4 + p[3]) {                                                /* the box they are all in */
         if (p[0] != 1) continue;
@@ -2111,12 +2111,15 @@ DENT_ARM static void dent_lamps(int id, const u32 *col, u8 *out, u32 *list, cons
         const u8 *const d = row + a, *const last = row + b;
         const u32 *q = (const u32 *)((unsigned long)d & ~3ul);
         do {
-            const u32 v = *q++;                                                  /* any byte of it 1, 2 or 3? (a car's colours are 0 or from 103 on) */
-            if ((v | v >> 1) & 0x01010101 & ~(v >> 6 | v >> 7))
+            const u32 v = *q++;                                                  /* a car's colours are from 103 on: nothing else in it? */
+            if (((v | v << 1) & 0x80808080) != 0x80808080)
                 for (u8 *f = (u8 *)q, *c = f - 4; c < f; c++) { const unsigned m = *c; if (m - 1 < 3 && c >= d && c < last) { *c = to[m - 1]; if (n < DENT_LAMPS) list[++n] = (u32)(c - out) | (m - 1) << 24; } }
         } while ((const u8 *)q < last);
     }
     list[0] = n;
+#ifdef HOST
+    for (int x = 0; x < w; x++) for (int y = col[x] >> 16 & 255; y < (int)(col[x] >> 24); y++) if (out[x * h + y] - 1u < 3) { extern void abort(void); fprintf(stderr, "a lamp was missed: picture %d, %d %d, %d pixels round it\n", id, x, y, more); abort(); }
+#endif
 }
 CAR_ROM static u32 *dent_list(int id, int slot) { return (u32 *)(car_arena + car_slot[slot].at) + spr_frames[id].w + ((spr_frames[id].w * spr_frames[id].h + 31) >> 2); }
 CAR_ROM static const u8 *lamp_cols(int state, int lit) { return state == 2 ? lamp_mark : state ? lamp_brake : lit ? lamp_run : lamp_off; }
@@ -2129,6 +2132,7 @@ CAR_ROM static int car_ready(int id, unsigned mods);
 #define DENT_MOST 2500
 #endif
 EWRAM_BSS static int car_used;                       /* what car_frame_begin took of this frame's room */
+EWRAM_BSS static u32 dent_made;                       /* the key of the last one made, if it has not been shown yet */
 #define DENT_COL 145                                /* a column, a column of the net, and the rest, in pixels unpacked (car_room, one_off) */
 /* goes on with the view under way, about n pixels' worth of work (1 << 30: all of it). 0: nothing to do */
 CAR_ROM int dent_work(int n)
@@ -2161,8 +2165,16 @@ CAR_ROM int dent_work(int n)
     if (dent_more(whole ? n : n / DENT_COL + 1)) return 1;
     dent_lamps(id, j->col, j->out, dent_list(id, j->slot), lamp_cols(0, look & CAR_LIT));
     car_slot[j->slot].key = key; car_slot[j->slot].brake = 0;
-    j->key = 0;
+    j->key = 0; dent_made = key;
     return 1;
+}
+/* the picture just made is shown if it is nearer to what it should be than the one on the screen (the car may have turned on since) */
+CAR_ROM static void dent_take(u32 want)
+{
+    const u32 k = dent_made;
+    dent_made = 0;
+    if (!k || ((k ^ want) & (255u << 22 | 127)) || DENT_SIZE(k) != DENT_SIZE(want) || car_find(k) < 0) return;
+    if (!dent_shown || car_find(dent_shown) < 0 || DENT_SIZE(dent_shown) != DENT_SIZE(want) || ((dent_shown ^ want) & (255u << 22 | 127)) || dent_steps(k, want) <= dent_steps(dent_shown, want)) dent_shown = k;
 }
 /* which picture of your battered car to show: frame (a picture number | 0x8000 mirrored) is what it should be. Comes back with SPR_DENT in *mods if it is a bent one */
 CAR_ROM int dent_view_now(int frame, u16 *mods)
@@ -2172,11 +2184,11 @@ CAR_ROM int dent_view_now(int frame, u16 *mods)
     *mods &= (u16)~SPR_DENT;
     if (!dent_look || id >= CAR_NSETS * CAR_SET_FRAMES || id % CAR_SET_FRAMES >= 66) { dent_shown = 0; return frame; }      /* (too far away to see) */
     const u32 want = DENT_KEY(id, look, frame >> 15 & 1);
+    dent_take(want);
     const int same = dent_shown && DENT_ID(dent_shown) / CAR_SET_FRAMES == id / CAR_SET_FRAMES && car_find(dent_shown) >= 0;
-    if (want != dent_want) { dent_turn = 0; dent_want = want; } else if (dent_turn < 255) dent_turn++;
     if (car_find(want) >= 0) dent_shown = want;
     else {
-        if (j->key != want && !(j->key && !((j->key ^ want) & (255u << 22 | 127)) && DENT_ID(j->key) / 33 == id / 33 && dent_steps(j->key, want) <= 2)) {      /* one under way that will do is finished first */
+        if (j->key != want && !(j->key && !((j->key ^ want) & (255u << 22 | 127)) && DENT_SIZE(j->key) == DENT_SIZE(want) && dent_steps(j->key, want) <= (dent_shown ? 2 : 6))) {      /* one under way that will do is finished first */
             if (j->key && j->slot >= 0 && car_slot[j->slot].key == (j->key | CAR_JOB)) car_slot[j->slot].key = 0;
             j->key = want; j->slot = -1;
         }
@@ -2191,8 +2203,7 @@ CAR_ROM int dent_view_now(int frame, u16 *mods)
             int n = late < DENT_LATE ? 400 : DENT_MOST, room = car_room - car_used;      /* a share of every frame: the room it has, more if it lags behind */
             if (n < room / 2) n = room > 2 * DENT_MOST ? DENT_MOST : room / 2;      /* (the room is a guess) */
             one_off += n;
-            dent_work(n);
-            if (car_find(want) >= 0) dent_shown = want;
+            dent_work(n); dent_take(want);
         }
     }
     if (!dent_shown) return frame;                                              /* the first knock: as it was, until the bent one is ready */

@@ -12,7 +12,7 @@ An original open-city game for the Game Boy Advance, written from scratch in C a
 and talk your way through a pseudo-3D New York. The story and the look are a nod to GTA IV, but there is no
 Rockstar code and there are no Rockstar assets in it.
 
-Current version: **v3.21**. The newest changes are under [What's new](#whats-new-in-v321).
+Current version: **v3.22**. The newest changes are under [What's new](#whats-new-in-v322).
 
 ## See and hear it
 
@@ -122,6 +122,16 @@ copyright holder (kodabork).
 The vehicle sprites are made from CC BY 4.0 models; their creators are credited in `art/fleet/CREDITS.md` and `art/borough/CREDITS.md`.
 The songs belong to their artists and are used under Creative Commons licences, some of them for non-commercial use only:
 see `art/sound/CREDITS.md`.
+
+## What's new in v3.22
+
+- **Your car bends where you hit something.** Ram a wall and the nose folds up, get rammed from behind and the boot crumples; a side swipe dents the
+  doors. Harder crashes bend deeper, and knocks add up. Behind every picture of a car there is now a hidden 3D shape of it, which the crash pushes in;
+  the same detailed picture is then drawn over the bent shape, so the cars look as good as before.
+- **It works on 66 of the 69 vehicles**, with paint, body kits, lit tail lamps and brake lights. The three biggest trucks are too large for
+  the console's memory and stay straight.
+- **A repair makes it straight again.** Saved and parked cars keep their damage.
+- **Same speed as before:** a battered car runs as smoothly as an undamaged one.
 
 ## What's new in v3.21
 

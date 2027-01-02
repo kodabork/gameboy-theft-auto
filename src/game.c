@@ -6565,11 +6565,13 @@ void push_h(int x, int y, int frame, int h);
 void push_decal(int x, int y, int frame);
 void push_subject(int frame, int h);
 #define SCENE_LIMIT(d) (scn.limit = (d))
+#define SCENE_END scn.next
 #define SCENE_MODS(m) (scn.mods = (m))
 #else
 static Sprite *sp; static int nsp, view_lim, next_mods;
 #define SCENE_LIMIT(d) (view_lim = (d))
 #define SCENE_MODS(m) (next_mods = (m))
+#define SCENE_END (sp + nsp)
 /* how far away (roughly) a place in view is, and in which direction; -1: further than view_lim, or well out of the picture */
 static int view_dist(int x, int y, int *rel_view)
 {
@@ -7541,9 +7543,9 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
         if (!dent_car || !c->active || !c->dmg || car_set_of(c->model) != dent_set) { dent_clear(); dent_car = 0; }
     }
     dent_at = dent_look ? &cars[dent_car - 1] : 0;
-    Sprite *const first = scn.next;
+    Sprite *const first = SCENE_END;
     const int nsmoking = scene_cars(chase, a, lights);
-    if (dent_at) for (Sprite *s = first; s < scn.next; s++) if (s->mods & SPR_DENT) { s->frame = (u16)dent_view_now(s->frame, &s->mods); break; }
+    if (dent_at) for (Sprite *s = first; s < SCENE_END; s++) if (s->mods & SPR_DENT) { s->frame = (u16)dent_view_now(s->frame, &s->mods); break; }
     scene_peds();
     SCENE_LIMIT(M(40));
     for (int i = 0; i < MAX_CATS; i++) {                        /* cats: 8 directions x (sit, walk 0..3) */

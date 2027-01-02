@@ -4,6 +4,23 @@ Everything CLAUDE.md used to hold, word for word, moved here in v3.17. **Newest 
 date, and later versions replace much of what older sections say. CLAUDE.md has the rules and the present state; search
 here (`grep -n "^## " docs/notes/history.md`) for how a part works, what was tried and dropped, and measurements.
 
+## Your car bends (v3.22)
+- **Idea:** for each of the 33 stored headings a net of points (every 8 pixels) holds the depth of the real model (`tools/car_depth.py`, `art/depth`), so each net point is a place on the car. A crash
+  moves an 11 x 5 x 4 grid (`dent_hit`, `dent_slice`: one slice of the 11 at a time, 14k cycles); the net points move with it and today's picture is redrawn between the moved points, lighter or darker by tilt.
+  Without dents the result is pixel-identical (all 69 cars, 22 headings). Level 1 pictures (11 degrees) use the same nets, scaled. Farther ones are not bent.
+- **One view costs** about 350k cycles (1,240k in C at first), so it is made in pieces: `dent_work`, a share of every frame (400 units, `DENT_MOST` 2500 once it lags 3 headings or more) and waiting time. The old
+  view stays until then; one that is ready is shown even if the car has turned on meanwhile (`dent_take`; without it views were made and thrown away in bends). At once only after a camera cut or more than 10 headings.
+- **Large pictures:** net lines 16 pixels apart (`tall`), slanted rows in steps of 8: smoother and a fifth cheaper than 8 and 4. `warp.s` and the C in `dent.inc` must match.
+- **Memory (the trap):** picture, bent picture and the one on the screen share `car_arena` (46 KB) with the traffic. `car_alloc` never gives away `dent_shown`; before, five-star traffic pushed it out and a
+  whole view was made every frame (1,100k cycles). Three trucks (23, 25, 35: up to 27 KB a picture) never fit twice: `car_dent` leaves them straight.
+- **Tail lamps:** marked with colours 1 to 3 in the picture it is made from, found again in the bent one (`dent_lamps`) and listed behind it, so braking only changes those pixels. The search box grows with
+  `dent_far`, how far the rear really moved; a fixed 8 pixels left blue lamps after hard crashes. The PC build aborts if one is missed.
+- `street_test dents`: all cars, eight knocks each, 90 views each, night, paint, braking, repair.
+- Your own undamaged car goes through `car_view` now like the others (but for the starter car's ready-made pictures).
+- **Tried:** `DENT_LATE` 4 and `DENT_MOST` 1800: no gain. Ready-made scaled pictures for every car: about 5k cycles a frame, not worth it.
+- **Measured:** always battered, same drives: starter car 29.5 to 29.7 fps normal, 29.1 five-star; cars 12 and 42 (the largest that bend) 29.4 and 29.6 normal (undamaged v3.21 29.6 and 29.7). Large vehicles at five
+  stars were at 27 to 28 fps in v3.21 already: `spr_draw` +30k and `car_unpack_to` +12k cycles a frame.
+
 ## Club dancers, second set of dances (v3.21)
 - **Dances:** choreographed eight-counts, `tools/dance_steps.py` -> `tools/dance_loops.json` (salsa, disco, jazz with a spin). Keys on the beat for feet, weight, turn and arms; hips, knees, heels, ribs, shoulders and
   head follow from the weight, each a little later. Curves settle on the key without overshoot, so the beat is seen. The elbows come from where they should point (`ARM`).

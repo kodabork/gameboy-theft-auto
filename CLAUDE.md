@@ -79,6 +79,7 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
 | File | What it holds |
 |---|---|
 | `src/game.c` | All game logic: player, cars, traffic, police, people, weapons, jobs, shops, save, menus, what the camera sees. |
+| `src/dent.inc`, `warp.s` | Your car bends in crashes: a hidden 3D grid, the picture redrawn over it (v3.22). `tools/car_depth.py` -> `art/depth` -> `pack_dents.py` -> `build/dents.bin`. |
 | `src/getin.inc` | Car doors: walking there, the camera, the order of pictures (v3.18). |
 | `src/speak.inc` | Who says something and when (v3.19). The lines: `art/sound/voices.txt` -> `tools/make_voices.py` (needs the recordings; its output is committed). |
 | `src/render.c` | Renderer, mode 4, 120x160 logical (sprites and wall textures at 240). Its C routines are the **reference for the assembly** and draw the PC build. |
@@ -98,7 +99,7 @@ LOGO_ROM=/path/to/a/gba/rom/you/own.gba ./build.sh     # writes build/steelharbo
 ## Traps
 - Voices use their own dice (`say_rnd`): `rnd()` there changes every test drive.
 - **Directions:** +x right, +y north (up) on maps; the right of heading (c, s) is (s, -c).
-- **IWRAM:** stack top 0x7E00; `__bss_end` 0x75C0 and the lowest stack seen 0x7858: **free some before adding more.**
+- **IWRAM:** stack top 0x7E00; `__bss_end` 0x75C4 and the lowest stack seen 0x7858: **free some before adding more.**
   Big arrays go to `EWRAM_BSS` (nearly full too), rare code to `.romcode`. Const tables in render, collide or sound land
   in IWRAM.
 - Code also runs from gaps in VRAM (`FAST_CODE`, `.fast0`-`.fast3`): no direct calls between the two VRAM banks.

@@ -39,3 +39,4 @@ cd ../build
 ./street_test boost
 ./street_test longrun
 ./street_test fleet
+./street_test dents

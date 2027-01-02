@@ -1,6 +1,6 @@
 # Roadmap
 
-Where the game stands at **v3.21**, what is still open and what could come next. What each version changed is in
+Where the game stands at **v3.22**, what is still open and what could come next. What each version changed is in
 `README.md`; how things work inside is in `CLAUDE.md`. The older plans are in this file's git history.
 
 ## Where it stands
@@ -21,7 +21,7 @@ shading tables (0.3 MB).
 
 ## Waiting for players
 
-- **v3.16 to v3.21 on a real Game Boy.** They have only been tried in emulators so far.
+- **v3.16 to v3.22 on a real Game Boy.** They have only been tried in emulators so far.
 - **The new controls on foot, the crosshair and free aim:** do they feel right?
 - **Which songs stay.** There were two candidates for every station; the first of each is in the game.
 - **Feedback on v3.13:** is the steering calm enough now, and are the garages easy to find?
@@ -34,11 +34,14 @@ shading tables (0.3 MB).
 - **Officers on foot run straight at you** and can get stuck behind a building. Those who come by car get out near you, so it seldom shows.
 - **The last late frames in five-star chases:** a big tree right in front of the camera, or a long fight with many police cars.
 
+- **Big vehicles in five-star chases:** driving a truck or van with five stars runs at 27 to 28 fps, in v3.21 as well. Their pictures are two to three times as large, both to
+  unpack and to draw. Normal driving with them is at 30.
+
 ## Ideas, not decided
 
 None of these is being built. They wait for the owner to pick one.
 
-- **On the list (owner): a 3D model for the car you drive,** which dents and bends in crashes. First a test to look at
+- Dents for all the other cars, not only yours
 - Two players passing one Game Boy back and forth at bowling, pool and golf
 - Taxi fares
 - Playing finished missions again

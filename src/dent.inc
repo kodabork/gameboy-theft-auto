@@ -44,7 +44,8 @@ static inline __attribute__((always_inline)) int dent_add(int a, int d, int most
 /* A knock at (x, y, z) on car set `set`, pushing toward (nx, ny) (1/1024), `deep` into the body, `wide` round the place; seed: how it crumples.
    The grid takes it a slice at a time (dent_bend, from the car's tail to its nose), in the frames after the crash. */
 EWRAM_BSS static struct { int deep, set, x, y, z, nx, ny, per; u32 seed; int i; } knock;      /* deep: 0 none; per: 2^16 / wide; i: the next slice */
-DENT_CODE void dent_clear(void) { for (u32 *p = (u32 *)dent_grid, *e = (u32 *)(dent_grid + DENT_X); p < e; p++) *p = 0x808080; dent_look = 0; knock.deep = 0; }
+EWRAM_BSS static int dent_far;                      /* the farthest anything in the rear half has moved */
+DENT_CODE void dent_clear(void) { dent_far = 0; for (u32 *p = (u32 *)dent_grid, *e = (u32 *)(dent_grid + DENT_X); p < e; p++) *p = 0x808080; dent_look = 0; knock.deep = 0; }
 DENT_ARM static void dent_slice(void)
 {
     const int i = knock.i, per = knock.per, deep = knock.deep, nx = knock.nx, ny = knock.ny, ends = iabs(nx) > iabs(ny);
@@ -65,9 +66,16 @@ DENT_ARM static void dent_slice(void)
         p->x = (u8)(128 + dent_add(p->x - 128, (push * nx >> 10) + (rough * r2 >> 8), far ? 24 : 90));
         p->y = (u8)(128 + dent_add(p->y - 128, (push * ny >> 10) + (rough * r3 >> 8), far ? 18 : 50));
         p->z = (u8)(128 + dent_add(p->z - 128, (ends && k == DENT_Z - 2 ? push / 3 : 0) + (k ? rough * r1 >> 8 : 0), far ? 14 : 30));      /* the bonnet folds up */
+        if (i <= DENT_X / 2) for (u32 v = *(const u32 *)p ^ 0x808080; v; v >>= 8) { const int d = iabs((s8)v); if (d > dent_far) dent_far = d; }
     }
     knock.seed = seed;
     if (++knock.i == DENT_X) { knock.deep = 0; dent_look++; }
+}
+/* how far the tail lamps may have moved, in pixels of the large pictures at most: where dent_lamps looks for them (the grid: 1/128 m, hl: 1/256 m) */
+static inline __attribute__((always_inline)) int dent_reach(int set)
+{
+    int hl, hw, hh; dent_size(set, &hl, &hw, &hh);
+    return 3 + dent_far * spr_frames[set * CAR_SET_FRAMES + 16].w * 3 / (hl * 2);      /* (half as much again: the near end is drawn larger, and up and across add up) */
 }
 DENT_CODE int dent_bend(int n) { if (!knock.deep) return 0; while (n-- && knock.deep) dent_slice(); return 1; }
 DENT_CODE void dent_hit(int set, int x, int y, int z, int nx, int ny, int deep, int wide, u32 seed)
