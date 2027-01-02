@@ -3694,8 +3694,8 @@ static void shop_update(u16 keys, u16 pressed, int dt)
         /* the dancers keep the beat of the music that plays (1 << 18 of music_phase); without music, 126 a minute */
         EWRAM_BSS static u32 beat_was;
         const u32 ph = music_phase, on = g_snd.music_vol ? (ph - beat_was) & 0x7ffff : (u32)dt * 168 / 5; beat_was = ph;
-        club_t += (int)(on < 0x40000 ? on : 0); if (club_t >= 24 << 18) club_t -= 24 << 18;
-        g_hud.club_fr = (int)(((u32)club_t * 6) >> 18);          /* 0..143: 24 beats, six pictures each */
+        club_t += (int)(on < 0x40000 ? on : 0); if (club_t >= 8 << 18) club_t -= 8 << 18;
+        g_hud.club_fr = (int)(((u32)club_t * 12) >> 18);         /* 0..95: 8 beats, twelve pictures each */
         if (g_hud.floor_mode) {
 #ifdef HOST
             /* The PC preview has no VBlank audio interrupt. */

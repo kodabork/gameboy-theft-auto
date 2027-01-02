@@ -5,10 +5,11 @@ date, and later versions replace much of what older sections say. CLAUDE.md has 
 here (`grep -n "^## " docs/notes/history.md`) for how a part works, what was tried and dropped, and measurements.
 
 ## Club dancers, second set of dances (v3.21)
-- Owner: prettier dances, more hips, no skirts. Takes 60_08 from 23.6 s (pelvis tilt twice that of the first cut), 94_13 and 94_06 (Indian dance), 8 beats each. Found by ranking every loop by pelvis tilt and sway
-  of the hips against feet and shoulders. `hips()` in `tools/mocap_dance.py` carries the recorded sway further (.9 and .45, at most 7 cm); knees follow, feet and shoulders stay.
-- **They looked blocky** because `mh_pose` widens street people at head and shoulders so that they read when small. `figure()` in `mh_dance.py` takes that off again and slims arms, hands, neck, calves and feet by a tenth or so.
-- The skirt's cloth is gone from `mh_dance.py` (v3.20 has it). Asked for and declined: exaggerated, more voluptuous bodies; the build stays natural.
+- **Dances:** CMU 55_02 (lambada, two cuts) and 15_04 (the twist), 8 beats each. First tries (salsa 60_08, Indian dance 94_13 and 94_06) were rejected: "like a seizure", too much arm movement. What works: takes with low
+  acceleration, feet near the floor and much pelvis tilt; `smooth()` keeps only the slow waves of the loop; `arms()` puts the arms in a quiet pose (low or on the hip); `hips()` carries the recorded sway further.
+- Twelve pictures a beat (96 a dance) in the show camera; the stage view uses every second one. `g_hud.club_fr` 0..95.
+- **Look (owner):** no skirt, no sequins ("traditional attire"): two-pieces after a picture from the owner (scooped neck, black edging, double crossed straps), the bottoms with a regular sporty cut. Plus-size (`W8` 1.8) was "too much belly"; now toned, between athletic and soft (`W8` .55, `TONE` -1), with an hourglass shape (end of `figure()`: waist x .84, hips x 1.11). Faces stay those of grown women.
+  Declined: exaggerated, sexualised bodies and girls who look young. `mh_pose` widens street people at head and shoulders; `figure()` takes a part of that off.
 
 ## Club dancers (v3.20)
 - **Motion:** `tools/mocap_dance.py <bvh folder>` cuts loops of a whole number of beats (8, 6, 6) out of CMU takes 60_08, 15_04 and 60_01 -> `tools/dance_mocap.json`, six pictures a beat. Found by

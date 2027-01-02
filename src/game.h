@@ -36,7 +36,7 @@ typedef struct {
     int shop, shop_pose, shop_cash, mini;
     int floor_mode, cue, timing, hits, verdict, streak;
     const char *dj;
-    int club_fr, club_booth, club_dancer;        /* the club: dance frame (six a beat, 144), close view (1 private booth, 2 show camera), which dancer */        /* mini: a minigame is on screen */
+    int club_fr, club_booth, club_dancer;        /* the club: dance frame (twelve a beat, 96), close view (1 private booth, 2 show camera), which dancer */        /* mini: a minigame is on screen */
                  /* shop interior: 1 + type (0 = outside), clerk pose, hold-up cash */
     const char *shop_name, *shop_note, *shop_line, *shop_big;
     const char *stats_line[16]; int stats_n;
