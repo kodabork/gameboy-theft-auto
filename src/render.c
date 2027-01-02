@@ -1309,11 +1309,12 @@ __attribute__((section(".romcode"))) static void check_city(void)
     EWRAM_BSS static Camera last;
     static int bottom, seen;
     extern int door_on;
-    int same = seen && !door_on && C->x == last.x && C->y == last.y && C->c == last.c &&
+    int same = seen && !door_on && !(loose_on & 63) && C->x == last.x && C->y == last.y && C->c == last.c &&
                C->s == last.s && C->h == last.h && C->gh == last.gh &&
                bottom == ground_bottom;
     reuse_city = same && backdrop_valid >= 4;
     save_city = same && backdrop_valid < 4;
+    if (save_city) loose_lost();                                                 /* (loose.inc: the same buffer) */
     if (!same) {
         backdrop_valid = 0;
         seen = 1; last = *C; bottom = ground_bottom;
@@ -1812,6 +1813,7 @@ EWRAM_BSS static u32 car_tick;                      /* frames, for car_slot.used
 /* One view at a time is unpacked ahead, a piece a frame and in spare time (car_view, car_unpack) */
 EWRAM_BSS static struct { u32 key; int slot, id; unsigned mods; CarStream s; u8 *pixels, *end, *full; } car_job;
 #include "dent.inc"
+DENT_ARM static int loose_hole(int part);
 EWRAM_BSS static u32 dent_shown;                    /* the key of the bent picture on the screen (0: undamaged) */
 CAR_ROM void car_cache_clear(void)
 {
@@ -2222,7 +2224,8 @@ CAR_ROM int dent_work(int n)
         if (!whole) return 1;
     }
     if (dent_end.step == DENT_MARK) {
-        while (dent_mark(dent_end.q++)) if (!whole) return 1;
+        while (dent_end.q < 64) { if (!dent_mark(dent_end.q++)) dent_end.q = 64; else if (!whole) return 1; }
+        while (loose_hole(dent_end.q - 64)) if (!whole) return 1;
         dent_lamp_box(id); dent_list(id, j->slot)[0] = 0;
         if (!whole) return 1;
     }
@@ -2297,6 +2300,7 @@ CAR_ROM static const u32 *dent_pixels(int id, unsigned mods, const u8 **pix)
     *pix = out;
     return col;
 }
+#include "loose.inc"
 /* A sprite frame's columns, and its pixels in *pix, up to column last at least. Packed and tuned cars come from the arena. */
 CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix, int last)
 {
@@ -2304,6 +2308,7 @@ CAR_ROM const u32 *car_pixels(int id, unsigned mods, const u8 **pix, int last)
        clothes for it: blue and white blobs, v3.16 to v3.16.1) */
     _Static_assert(!((SPR_LIT | SPR_BRAKE) & 7 << 8), "outfit bits");
     if (id == SPR_KIT) { const Kit *k = &KITS[door_on == 2]; *pix = k->pix[0]; return k->col; }
+    if (id == SPR_PARTS) { *pix = LOOSE->pix; return LOOSE->col; }
     if (id >= CAR_NSETS * CAR_SET_FRAMES && (mods >> 8 & 7)) return wear_pixels(id, mods >> 8 & 7, pix);
     const u32 *cent = (const u32 *)(spr_pack + ((const u32 *)spr_pack)[id]);
     const u32 offset = *cent++;
@@ -2811,7 +2816,12 @@ FAST_CODE(0) __attribute__((THUMB_FN)) void lamp_dot(int sx8, int sb8, int z, in
    the ring in column x runs from just above its top down to the lower of the tops on either side. (It used
    to save, compare and rewrite the whole screen area round the person: 0.8 of a refresh, plus the sky cache.) */
 _Static_assert(SPR_NFRAMES <= SPR_OUTLINE, "sprite frame numbers must stay below the outline flag");
-EWRAM_BSS u16 ol_buf[SCR_W * SCR_H] __attribute__((aligned(4)));   /* a whole-screen buffer: city backdrop, shops, golf */
+#ifdef HOST
+u16 ol_buf[SCR_W * SCR_H + 2048] __attribute__((aligned(8)));      /* (loose.inc: pointers are longer here) */
+#else
+EWRAM_BSS u16 ol_buf[SCR_W * SCR_H] __attribute__((aligned(4)));
+#endif
+   /* a whole-screen buffer: city backdrop, shops, golf */
 __attribute__((noinline, section(".romcode"), THUMB_FN)) static void red_run(int px, int a, int b, int lim)
 {
     if (a < 0) a = 0;
@@ -2998,7 +3008,8 @@ SPR_ROM int spr_focus(const Sprite *s, int sx8, int sb8, int z, int height)
 SPR_ROM void spr_kit(const Sprite *s, int sx8, int sb8, int z)
 {
     spr_blit(s->frame & 0x7FFF, sx8, sb8, z, s->frame >> 15, s->mods & ~192u);
-    draw_body(FB, s->frame, s->mods, (sx8+64)>>7, (sb8+128)>>8, z);
+    if (s->mods & 192) draw_body(FB, s->frame, s->mods, (sx8+64)>>7, (sb8+128)>>8, z);
+    if (s->mods & SPR_DENT) loose_draw(s->frame, s->mods, sx8, sb8, z);
 }
 u32 spr_page;                                      /* the page's address, less what sprites.s adds to it (S_PAGE) */
 struct SprList { const u32 *key; const Sprite *spr; int eye, focus, camh; const NmBld *blds; u32 page; };
@@ -3057,6 +3068,7 @@ static void draw_sprites(const Sprite *spr)
             blit(f, sx8, sb8, z, s->frame >> 15, s->mods);
         }
         if (s->mods & 192) draw_body(FB, s->frame, s->mods, (sx8+64)>>7, (sb8+128)>>8, z);
+        if (s->mods & SPR_DENT) loose_draw(s->frame, s->mods, sx8, sb8, z);
     }
 }
 #endif

@@ -53,11 +53,12 @@ EWRAM_BSS static int dent_far;                      /* the farthest anything in 
 typedef struct { s8 x, y; u8 z, side, deep, seed, pad[2]; } DentMark;
 EWRAM_BSS static DentMark dent_marks[DENT_MARKS];
 EWRAM_BSS static struct { u8 n, window, lamps, seed; } dent_broke;      /* marks; the rear window: 1 cracked, 2 worse; lamps: bit 0 left, bit 1 right */
-EWRAM_BSS static int dent_hurts;                    /* where it was hit, to be saved: 2 bits how hard for the rear, front, left, right; 8, 9 the broken lamps; 10 the front hit was on the right */
+EWRAM_BSS static int dent_hurts;                    /* where it was hit, to be saved: 2 bits how hard for the rear, front, left, right; 8, 9 the broken lamps; 10 the front hit was on the right; 11 to 14 what hangs: the doors, the bumpers (the lids: by how hard) */
 EWRAM_BSS static int dent_count;                    /* the last number given out: never starts again, or a repaired car's next dents would find the pictures of the old ones (DENT_KEY) */
 EWRAM_BSS static int dent_moved;                    /* and since the last new number */
-DENT_CODE void dent_clear(void) { dent_far = 0; for (u32 *p = (u32 *)dent_grid, *e = (u32 *)(dent_grid + DENT_X); p < e; p++) *p = 0x808080; dent_look = 0; dent_moved = 0; knock.deep = 0; *(u32 *)&dent_broke = 0; dent_hurts = 0; }
-DENT_CODE int dent_where(void) { return dent_hurts | dent_broke.lamps << 8; }
+DENT_CODE void dent_clear(void) { dent_far = 0; for (u32 *p = (u32 *)dent_grid, *e = (u32 *)(dent_grid + DENT_X); p < e; p++) *p = 0x808080; dent_look = 0; dent_moved = 0; knock.deep = 0; *(u32 *)&dent_broke = 0; dent_hurts = 0; loose_on = 0; }
+CAR_ROM static void loose_knock(int set, int side, int x, int y, int deep);
+DENT_CODE int dent_where(void) { return dent_hurts | dent_broke.lamps << 8 | (loose_on & 0x3c) << 9; }
 DENT_CODE void dent_lamps_out(int lamps) { dent_broke.lamps = (u8)lamps; }
 /* how far it bends at most, 1/128 m (near the knock; elsewhere), and how crooked: with more than this it looked melted beside the other cars, not hit */
 #ifndef DENT_LIM
@@ -120,6 +121,7 @@ DENT_CODE static void dent_leave(int set, int x, int y, int nx, int ny, int deep
     if (side < 2 && (side ? x < 0 : x > 0)) side = y > 0 ? 2 : 3;            /* (pushed forward by something at the front half, a corner: not a knock from behind) */
     { const int hard = deep < 30 ? 1 : deep < 70 ? 2 : 3, was = dent_hurts >> side * 2 & 3;
       if (hard > was) { dent_hurts += (hard - was) << side * 2; if (side == 1) dent_hurts = (dent_hurts & ~1024) | (y < 0 ? 1024 : 0); } }
+    { const int was = loose_on; loose_knock(set, side, x, y, deep); if (loose_on != was) dent_moved = DENT_SEEN; }
     if (side && deep < 25) return;                                          /* (behind, where you look, every knock counts) */
     if (!side && deep < 30) deep = 30;
     seed = (seed ^ seed >> 15) * 1664525 + 1013904223; seed ^= seed >> 13;

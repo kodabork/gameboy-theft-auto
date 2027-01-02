@@ -73,6 +73,10 @@ fi
 if [ ! -f build/doors.bin ] || [ build/borough.stamp -nt build/doors.bin ] || [ tools/pack_doors.py -nt build/doors.bin ] || [ -n "$(find art/doors -newer build/doors.bin -print -quit)" ]; then
     python3 tools/pack_doors.py src/assets.c build/doors.bin src/doors.h
 fi
+# what a crash tears loose from a car (seconds)
+if [ ! -f build/parts.bin ] || [ src/assets.c -nt build/parts.bin ] || [ tools/pack_parts.py -nt build/parts.bin ] || [ -n "$(find art/parts -newer build/parts.bin -print -quit)" ]; then
+    python3 tools/pack_parts.py src/assets.c build/parts.bin
+fi
 # the shape under the cars' close pictures, for dents (seconds)
 if [ ! -f build/dents.bin ] || [ src/assets.c -nt build/dents.bin ] || [ tools/pack_dents.py -nt build/dents.bin ] || [ -n "$(find art/depth -newer build/dents.bin -print -quit)" ]; then
     python3 tools/pack_dents.py src/assets.c build/sprpack_pairs.bin build/dents.bin

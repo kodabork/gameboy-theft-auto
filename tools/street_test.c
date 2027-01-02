@@ -431,9 +431,10 @@ int main(int argc, char **argv)
     if (argc > 1 && !strcmp(argv[1], "dents")) {
         /* v3.22: every car is knocked about and drawn from all round, near and far, braking, at night, in paint; repaired, it is straight again */
         { extern unsigned char dent_data[]; FILE *f = fopen("../build/dents.bin", "rb"); assert(f && fread(dent_data, 1, 1 << 20, f) > 100000); fclose(f); }
+        { extern unsigned char parts_data[]; FILE *f = fopen("../build/parts.bin", "rb"); assert(f && fread(parts_data, 1, 1 << 20, f) > 50000); fclose(f); }
         { extern unsigned char mod_data[], spr_pack[]; FILE *f = fopen("../build/mods.bin", "rb"); assert(f && fread(mod_data, 1, 4 << 20, f) > 1000); fclose(f);
           f = fopen("../build/sprpack.bin", "rb"); assert(f && fread(spr_pack, 1, 1 << 25, f) > 1000); fclose(f); f = fopen("../build/textures.bin", "rb"); assert(f && fread(tex_pixels, 1, sizeof tex_pixels, f) > 1000); fclose(f); }
-        static Sprite sprites[MAX_SPRITES]; static u16 fb[SCR_W * SCR_H + 64]; Camera cam; int n, bent = 0, straight = 0, drawn = 0, lost = 0;
+        static Sprite sprites[MAX_SPRITES]; static u16 fb[SCR_W * SCR_H + 64]; Camera cam; int n, bent = 0, straight = 0, drawn = 0, lost = 0, hung = 0;
         static u16 pal2[256]; palette_build(pal2); render_init();
         while (gstate == GS_DIALOG) { game_update(KEY_A, TICKS / 30); game_update(0, TICKS / 30); }
         mstate = 0; if (pl.in_car < 0) pl.in_car = 0;
@@ -459,14 +460,22 @@ int main(int argc, char **argv)
                 const int a = c->head >> 8; car_point(c, end * hl, (k % 3 - 1) * hw * 2 / 3, &x, &y); x1 = -end * icos(a) >> 4; y1 = -end * isin(a) >> 4;
                 car_dent(c, x, y, x1, y1, v, 240); dent_bend(99);
                 assert(dent_only_at(end));
-                const int was = car_hurt(c); assert(was && !(was & (end > 0 ? 0x3f3 : 0x4fc)));
+                const int was = car_hurt(c); assert(was && !(was & (end > 0 ? 0x3bf3 : 0x5cfc)));
                 car_dents_again(c, was); assert(car_hurt(c) == was);
             }
-            c->dmg = 0; game_build_scene(&cam, sprites, &n); assert(!dent_look);
+            /* and with everything hanging from it: from all round, at all speeds, in the nets of the address checker; nothing keeps it after a repair */
+            for (int k = 0; can && k < 60; k++) {
+                c->dmg = 300; c->active = 1; if (k % 20 == 0) { c->mods = k / 20 * 2; car_dents_again(c, k == 20 ? 0x55aa : 0x79ff); assert(car_hurt(c) == (k == 20 ? 0x55aa : 0x79ff)); hung += !!(loose_on & 63); }
+                for (int i = 0; i < 6; i++) loose_move(k * 2, k % 7 * 40 - 120, k % 5 * 60 - 120);
+                c->head = Q8((k * 190) & 4095); cam_ang = Q8((k * 190 + k * 67) & 4095); c->x = Q8(px); c->y = Q8(py); pl.x = c->x; pl.y = c->y;
+                game_build_scene(&cam, sprites, &n); memset(fb, 0, sizeof fb); render_prep(&cam, sprites, n); render_frame(fb, &cam, sprites, n);
+                for (int i = SCR_W * SCR_H; i < SCR_W * SCR_H + 64; i++) assert(!fb[i]);
+            }
+            c->dmg = 0; game_build_scene(&cam, sprites, &n); assert(!dent_look && !loose_on);
             for (int i = 0; i < n; i++) assert(!(sprites[i].mods & SPR_DENT));
         }
         if (!(straight == 3 && bent == CAR_NSETS - 3 && drawn > bent * 40)) fprintf(stderr, "bent %d straight %d drawn %d lost %d\n", bent, straight, drawn, lost);
-        assert(straight == 3 && bent == CAR_NSETS - 3 && drawn > bent * 40);
+        assert(straight == 3 && bent == CAR_NSETS - 3 && drawn > bent * 40 && hung == bent * 3);
         printf("Dents passed: %d cars bend, %d big trucks do not, %d bent pictures drawn, %d times not at hand\n", bent, straight, drawn, lost);
         return 0;
     }

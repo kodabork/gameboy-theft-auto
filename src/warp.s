@@ -621,3 +621,25 @@ dent_points:
     pop     {r4-r11, lr}
     bx      lr
     .pool
+
+@ void loose_run(u8 *d, int n, const u8 *tex, u32 u, u32 v, int du, int dv, int wide): a column of a hanging part (src/loose.inc), n >= 1
+    .section .fast0, "ax", %progbits
+    .arm
+    .align 2
+    .global loose_run
+loose_run:
+    push    {r4-r8, lr}
+    add     r12, sp, #24
+    ldmia   r12, {r4-r7}                @ v, du, dv, wide
+1:  mov     r12, r4, lsr #16
+    add     r12, r2, r12, lsl r7
+    ldrb    r12, [r12, r3, lsr #16]
+    add     r3, r3, r5
+    add     r4, r4, r6
+    cmp     r12, #0
+    strbne  r12, [r0]
+    add     r0, r0, #1
+    subs    r1, r1, #1
+    bne     1b
+    pop     {r4-r8, lr}
+    bx      lr

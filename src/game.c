@@ -1249,21 +1249,29 @@ static void car_damage(Car *c, int d, int by_player)
 /* The dents in your car (v3.22): where it was hit and how hard. One car at a time has them, the last one you crashed; a repair (dmg 0) takes them out. */
 EWRAM_BSS static int dent_car, dent_set;                   /* 1 + the car, and its kind */
 EWRAM_BSS SHARED const Car *dent_at;                       /* the car to draw with dents (scene.s) */
+/* The others keep a note of where they were hit (dent_where), and get their dents back when you drive them again or are nearer to them (dents_turn) */
+EWRAM_BSS static struct { u16 hurt, model; } hurts[MAX_CARS];
+__attribute__((noinline, section(".romcode"))) static void hurt_keep(void)
+{
+    if (!dent_car) return;
+    const Car *c = &cars[dent_car - 1];
+    if (c->active && c->dmg && !IS_WRECK(c) && car_set_of(c->model) == dent_set) { hurts[dent_car - 1].hurt = (u16)dent_where(); hurts[dent_car - 1].model = c->model; }
+}
 __attribute__((noinline, section(".romcode"))) static void car_dent(const Car *c, int x, int y, int nx, int ny, int v, int wide)      /* hit at (x, y), pushed toward (nx, ny) / 1024 at v m/s */
 {
     const int set = car_set_of(c->model);
     if (set < 0 || v < 5) return;
     { const SprFrame *f = &spr_frames[set * CAR_SET_FRAMES + 16]; if (f->w * f->h > 17000) return; }      /* the three biggest trucks: picture and bent picture do not fit into car_arena together */
-    if (dent_car != c - cars + 1 || dent_set != set) { dent_clear(); dent_car = c - cars + 1; dent_set = set; }
+    if (dent_car != c - cars + 1 || dent_set != set) { hurt_keep(); dent_clear(); dent_car = c - cars + 1; dent_set = set; }
     const int a = c->head >> 8, ca = icos(a), sa = isin(a), dx = x - (c->x >> 8), dy = y - (c->y >> 8), h = car_lamps[set][4];
     int deep = (v - 3) * 7; if (deep > 110) deep = 110;
     dent_hit(set, (dx * ca + dy * sa) >> 10, (dy * ca - dx * sa) >> 10, h * 7, (nx * ca + ny * sa) >> 14, (ny * ca - nx * sa) >> 14, deep, wide + v * 8, (u32)(x * 31 + y * 17 + v));
 }
 /* a car that was saved or parked in the garage with its damage: the dents it had, by side (owner: nothing at the back from a crash at the front) */
-static int car_hurt(const Car *c) { return dent_car == c - cars + 1 && dent_set == car_set_of(c->model) && c->dmg ? dent_where() : 0; }
+static int car_hurt(const Car *c) { const int i = (int)(c - cars); return !c->dmg ? 0 : dent_car == i + 1 && dent_set == car_set_of(c->model) ? dent_where() : hurts[i].model == c->model ? hurts[i].hurt : 0; }
 __attribute__((noinline, section(".romcode"))) static void car_dents_again(Car *c, int hurt)
 {
-    dent_clear(); dent_car = 0;
+    hurt_keep(); dent_clear(); dent_car = 0;
     int hl, hw; dims_of(c->model, &hl, &hw);
     const int a = c->head >> 8, ca = icos(a), sa = isin(a);
     for (int k = 0; k < 4; k++) {                           /* rear, front, left, right */
@@ -1272,9 +1280,8 @@ __attribute__((noinline, section(".romcode"))) static void car_dents_again(Car *
         car_dent(c, (c->x >> 8) + ((f * ca - l * sa) >> 14), (c->y >> 8) + ((f * sa + l * ca) >> 14), (nf * ca - nl * sa) >> 14, (nf * sa + nl * ca) >> 14, hard == 1 ? 6 : hard == 2 ? 10 : 15, 240);
         dent_bend(99);
     }
-    if (dent_car) dent_lamps_out(hurt >> 8 & 3);
+    if (dent_car) { dent_lamps_out(hurt >> 8 & 3); loose_set(dent_set, hurt); }
 }
-
 /* where you can stand beside a car: at the left door, the right one, behind it or in front of it (v3.2.2: with a wall
    at both doors you could not get out of a burning car, and dying in one put you inside the wall). 0: nowhere, so on the car's own spot */
 static int step_out(const Car *c, int *ox, int *oy)
@@ -4163,6 +4170,7 @@ static void park_car(int slot, int model, int x, int y, int head, int police)
         int best = free_slot();
         cars[best] = *c; pl.in_car = best;
         if (dent_car == slot + 1) dent_car = best + 1;
+        hurts[best] = hurts[slot]; hurts[slot].hurt = 0;
     }
     c->active = 1; c->mods = 0; c->model = (u16)model; c->ai = AI_NONE; c->brk |= CAR_AWAKE; c->speed = 0; c->vx = c->vy = 0; c->kx = c->ky = c->spin = 0;
     c->police = (u8)police; c->dmg = 0; c->burn = 0; c->x = Q8(x); c->y = Q8(y); c->head = Q8(head);
@@ -5706,6 +5714,25 @@ static void options_menu(u16 pressed)
 }
 
 #include "getin.inc"
+/* one car at a time is drawn with its dents: the one you drive, else the nearest that has any. And what hangs from it swings */
+__attribute__((noinline, section(".romcode"))) static void dents_turn(void)
+{
+    EWRAM_BSS static int look, vx, vy;
+    if (++look >= MAX_CARS) look = 0;
+    if (hurts[look].hurt && (!cars[look].active || !cars[look].dmg || IS_WRECK(&cars[look]) || cars[look].model != hurts[look].model)) hurts[look].hurt = 0;
+    const int in = pl.in_car, i = in >= 0 && dent_car != in + 1 && hurts[in].hurt ? in : look;
+    if (dent_car != i + 1 && dent_car != in + 1 && hurts[i].hurt && cars[i].active && cars[i].dmg && cars[i].model == hurts[i].model) {
+        const Car *c = &cars[i], *o = &cars[dent_car ? dent_car - 1 : 0];
+        if (i == in || !dent_car || !dent_look || dist_approx((c->x >> 8) - plx(), (c->y >> 8) - ply()) + M(6) < dist_approx((o->x >> 8) - plx(), (o->y >> 8) - ply())) car_dents_again(&cars[i], hurts[i].hurt);
+    }
+    if (!dent_car) return;
+    const Car *c = &cars[dent_car - 1]; const int a = c->head >> 8, ca = icos(a) >> 4, sa = isin(a) >> 4, mine = in == dent_car - 1;
+    const int x = mine ? c->vx >> 2 : 0, y = mine ? c->vy >> 2 : 0, dx = clampi(x - vx, -30000, 30000), dy = clampi(y - vy, -30000, 30000);      /* 1/1024 m/s */
+    vx = x; vy = y;
+    loose_move(((x >> 4) * ca + (y >> 4) * sa) >> 16, ((dx * ca + dy * sa) >> 10) * 15 >> 5, ((dy * ca - dx * sa) >> 10) * 15 >> 5);
+    loose_hide = getin.on && door_on > 0 && getin.car == dent_car - 1 ? 2 + getin.side : 0;
+}
+
 
 static __attribute__((noinline)) void meta_update(u16 keys, u16 pressed, int dt)
 {
@@ -7540,8 +7567,9 @@ void game_build_scene(Camera *cam, Sprite *out, int *nout)
     car_frame_begin();
     if (getin.on && door_on > 0 && chase) push_subject(SPR_OUTLINE | PED_PLAYER | (getin.side ? 0x8000 : 0), 0);      /* the open door and who is at it: render.c blit_outline */
 #ifdef DEBUG_DENT                                          /* test builds: whatever you drive is battered, always */
-    if (pl.in_car >= 0 && car_set_of(cars[pl.in_car].model) >= 0 && dent_car != pl.in_car + 1) { Car *c = &cars[pl.in_car]; if (c->dmg < 600) c->dmg = 600; car_dents_again(c, 0x1aa); c->dmg = 1; }
+    if (pl.in_car >= 0 && car_set_of(cars[pl.in_car].model) >= 0 && dent_car != pl.in_car + 1) { Car *c = &cars[pl.in_car]; if (c->dmg < 600) c->dmg = 600; car_dents_again(c, 0x79ff); c->dmg = 1; }
 #endif
+    dents_turn();
     if (dent_look) {                                           /* repaired, gone or another car by now? */
         const Car *c = &cars[dent_car - 1];
         if (!dent_car || !c->active || !c->dmg || car_set_of(c->model) != dent_set) { dent_clear(); dent_car = 0; }

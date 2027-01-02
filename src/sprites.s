@@ -1104,7 +1104,7 @@ spr_draw:
     ldr     r2, [r2, r5, lsl #2]
     b       .Lmods
 .Lpainted:
-    tst     r8, #192
+    tst     r8, #0x20C0                 @ (SPR_DENT: something may hang from it)
     orreq   r6, r6, r8, lsl #16
     beq     .Lpicture
     ldr     r0, [sp, #S_SPR]            @ with extra body parts (spr_kit)

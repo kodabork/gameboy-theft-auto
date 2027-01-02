@@ -438,6 +438,7 @@ int main(int ac, char **av)
     int seed = ac > 1 ? atoi(av[1]) : 1, all = ac > 3 && av[3][0] == 'a', from = ac > 4 ? atoi(av[4]) : 0, njobs = ac > 5 ? atoi(av[5]) : 999;
     choose = ac > 2 ? atoi(av[2]) : 0; pic = ac > 6 ? av[6] : 0; rs = seed * 7919 + 1; trace = getenv("TRACE") ? atoi(getenv("TRACE")) : 0; setvbuf(stdout, 0, _IOLBF, 0);
     { FILE *f = fopen("../build/doors.bin", "rb"); if (f) { fread(door_data, 1, 1 << 18, f); fclose(f); } }
+    { extern unsigned char parts_data[]; FILE *f = fopen("../build/parts.bin", "rb"); if (f) { fread(parts_data, 1, 1 << 20, f); fclose(f); } }
     { extern unsigned char dent_data[]; FILE *f = fopen("../build/dents.bin", "rb"); if (f) { fread(dent_data, 1, 1 << 20, f); fclose(f); } }
     { extern unsigned char mod_data[], spr_pack[]; FILE *f = fopen("../build/mods.bin", "rb"); if (f) { fread(mod_data, 1, 4 << 20, f); fclose(f); }
       f = fopen("../build/sprpack.bin", "rb"); fread(spr_pack, 1, 1 << 25, f); fclose(f); f = fopen("../build/textures.bin", "rb"); fread(tex_pixels, 1, sizeof tex_pixels, f); fclose(f); }

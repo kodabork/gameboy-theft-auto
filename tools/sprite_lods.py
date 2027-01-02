@@ -17,6 +17,7 @@ import car_pack
 from share_columns import compact
 
 SHADOW = 223
+PARTS = -100, -100, 200, 150    # what hangs from a wrecked car (src/loose.inc)
 KIT = -80, -64, 88, 90          # pack_doors.py prints how far its pictures reach
 
 
@@ -129,9 +130,9 @@ def append(pack, lines, header, pal, lut):
                     people = "people" in path.name         # packed: only the one or two beside the camera are unpacked
                     rows[frame][5] |= add(z[key], ox, oy, upx, "people" if people else "near", people or "legs" in path.name)
     # the last record: an empty picture with room for an open car door and whoever gets in (v3.18, render.c door_compose: its columns are put together in EWRAM)
-    x, y, w, h = KIT
-    rows.append([w, h, x, y, 139, 0])
-    extra.append(record(np.zeros((h, w), np.uint8)))
+    for x, y, w, h in (PARTS, KIT):
+        rows.append([w, h, x, y, 139, 0])
+        extra.append(record(np.zeros((h, w), np.uint8)))
     # a longer offset table moves everything behind it
     shift = 4 * len(extra)
     tables = struct.unpack_from("<%dI" % count, pack)

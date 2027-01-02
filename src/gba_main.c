@@ -632,7 +632,7 @@ int main(void)
         Camera cam; int nobj;
         int city = !g_hud.shop && !g_hud.mini && !g_hud.map && !g_hud.garage_open;
 #ifdef NEWMAP
-        if (!city) backdrop_valid = 0;   /* golf shares the backing store */
+        if (!city) { backdrop_valid = 0; loose_lost(); }   /* golf shares the backing store */
         ground_bottom = g_hud.dlg_l1 && g_hud.cutscene ? 107 : SCR_H;
 #endif
         if (city) game_build_scene(&cam, sprs, &nobj); else nobj = 0;
