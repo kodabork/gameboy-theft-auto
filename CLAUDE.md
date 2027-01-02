@@ -51,7 +51,8 @@ grep its name there.** New findings go there; only what every session must know 
   free aim is smooth but quick. Tap R = car, hold R = free aim.
 
 **Sound:** everything is a recording. No synthesised tones, beeps or test tones, nothing repetitive. Engines: no wind
-noise, whoosh or warble (the present ones are approved).
+noise, whoosh or warble (the present ones are approved). Voices: no effects, radio or
+  loudspeaker voices ("robot voices, get rid of those"), and every line must fit the moment it is said in.
 
 **Play**
 - Every car is left-hand drive. Niko uses the nearer door (on the right sometimes a passenger sits there too), but always gets out at the driver's.

@@ -48,14 +48,9 @@ comes from which recording is in `voices.txt`). **Keep this table: most of them 
 | Who | By | Source | Licence |
 |---|---|---|---|
 | passers-by, drivers, some officers (p001 to p107) | the 107 speakers of EARS; Julius Richter, Yi-Chiao Wu, Steven Krenn, Simon Welker, Bunlong Lay, Shinji Watanabe, Alexander Richard, Timo Gerkmann | [EARS: An Anechoic Fullband Speech Dataset](https://github.com/facebookresearch/ears_dataset) | [CC-BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) |
-| officers, dispatcher (`tw/`) | XCVG Systems | [Tactical Weapons and Tactics sound pack](https://opengameart.org/content/tactical-weapons-and-tactics-sound-pack) | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
-| officers (`tr/`) | Angus Macnaughton | [Sci-Fi Trooper Voice Pack](https://opengameart.org/content/sci-fi-trooper-voice-pack-54-lines) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
-| dispatcher | tim.kahn | [109834](https://freesound.org/s/109834/) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
-| officers | theuncertainman | [397108](https://freesound.org/s/397108/), [402642](https://freesound.org/s/402642/) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
-| officer | mousepatrol | [405273](https://freesound.org/s/405273/) | [CC-BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
-| officer | pyro13djt | [331936](https://freesound.org/s/331936/) | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
-| officer | dersuperanton | [436151](https://freesound.org/s/436151/) | [CC-BY 3.0](https://creativecommons.org/licenses/by/3.0/) |
-| officers, loudspeaker, radio | tekgnosis, conleec, thef1like, dragonboi50120, ciaranm758 | 144702, 159749, 427418, 427422, 592684, 422839 on freesound.org | CC0 |
+| officer (arrest and orders) | tekgnosis | [144702](https://freesound.org/s/144702/) | CC0 |
+| officers | Robinhood76 | [60521](https://freesound.org/s/60521/) | [CC-BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) |
+| officers | balloonhead, vanceparley, awchacon, thef1like | [351875](https://freesound.org/s/351875/), [364952](https://freesound.org/s/364952/), [412868](https://freesound.org/s/412868/), [591282](https://freesound.org/s/591282/), [427418](https://freesound.org/s/427418/) | CC0 |
 
 ## Effects
 

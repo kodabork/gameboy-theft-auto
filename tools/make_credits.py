@@ -36,8 +36,8 @@ songs = []
 ENGINES = ['*ENGINES RECORDED BY', '', 'SOUNDHOLDER', '', 'YLEARKISTO', 'IKBENRAAR', 'ENGINEMUSIC', '', 'DEZORIS', 'BIHOLAO', '', '', 'FLORIANREICHELT', 'EDITBOY23', '', '', '', 'FREESOUND.ORG', 'CHANGED FOR THIS GAME', '', '', '', '', '']
 # the voices: EARS and most of the others ask for it too
 VOICES = ['*VOICES', '', '', 'THE 107 SPEAKERS OF EARS', '', '', 'JULIUS RICHTER', 'YI-CHIAO WU', '', 'STEVEN KRENN', 'SIMON WELKER', '', '', '', '', 'BUNLONG LAY', 'SHINJI WATANABE', '', '', 'ALEXANDER RICHARD', 'TIMO GERKMANN', '', '', '',
-          '*POLICE VOICES', '', '', 'XCVG SYSTEMS', 'ANGUS MACNAUGHTON', '', 'TIM.KAHN', 'THEUNCERTAINMAN', '', '', '', 'MOUSEPATROL', 'PYRO13DJT', 'DERSUPERANTON', '', '', '', 'TEKGNOSIS', 'CONLEEC', 'THEF1LIKE', '', '', 'DRAGONBOI50120', 'CIARANM758', '', '',
-          '', 'CUT FOR THIS GAME', '', '', '', '', '']
+          '*POLICE VOICES', '', '', 'TEKGNOSIS', 'ROBINHOOD76', '', 'BALLOONHEAD', 'VANCEPARLEY', '', '', '', 'AWCHACON', 'THEF1LIKE', '', '', '',
+          'CUT FOR THIS GAME', '', '', '', '', '']
 for i, (a, t) in enumerate(music.items()):
     if i % 4 == 0: songs += ['', '', '*MUSIC BY', '', '']
     songs += [a] + list(dict.fromkeys(t)) + ['', '']

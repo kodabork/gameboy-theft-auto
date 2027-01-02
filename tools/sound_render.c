@@ -31,7 +31,7 @@ int main(int n, char **v)
         for (int i = 0; i < (int)(sizeof says / sizeof *says); i++) {
             g_snd.say = i + 1; g_snd.say_vol = 250; long loud = 0, q = 0;
             do { if (q & 16) while (voice_ahead()); sfx_tick(); mix(buf); for (int k = 0; k < FR; k++) { fputc(buf[k], o); loud += abs(buf[k]); } q++; } while (g_snd.saying && q < 400);
-            if (q < (says[i].frames & 0x7FFF) || q > (says[i].frames & 0x7FFF) + 10 || loud / q / FR < 4) { printf("line %d: %ld refreshes instead of %d, loudness %ld\n", i, q, says[i].frames & 0x7FFF, loud / q / FR); return 1; }
+            if (q < says[i].frames || q > says[i].frames + 10 || loud / q / FR < 4) { printf("line %d: %ld refreshes instead of %d, loudness %ld\n", i, q, says[i].frames, loud / q / FR); return 1; }
         }
         printf("%d lines said\n", (int)(sizeof says / sizeof *says)); return 0;
     }

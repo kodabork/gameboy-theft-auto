@@ -308,13 +308,14 @@ int main(int argc, char **argv)
         /* on foot in front of a car that cannot go on */
         pl.in_car = -1; me->active = 0; CLEAR(); pl.x = Q8(px + M(5)); pl.y = Q8(py); held_t = 0; QUIET();
         for (int f = 0; f < 300; f++) { Car *c = AT(&cars[SLOT_MISSION], 0); c->ai = AI_TRAFFIC; pl.x = Q8(px + M(5)); pl.y = Q8(py); TURN(0); }
-        HEARD(VOICE_RAGE, "a car you stand in front of");
+        HEARD(VOICE_BLOCK, "a car you stand in front of"); assert(!dbg_said[VOICE_RAGE]);
         /* somebody you walk past; then you punch them, then a shot */
         CLEAR(); hello_t = 0; QUIET();
         #define SOMEBODY() do { Ped *p = &peds[0]; *p = (Ped){ 0 }; p->active = 1; p->type = P_CIV; p->model = civ_models[2]; p->hp = 100; p->state = S_WALK; p->x = pl.x + Q8(M(1.5)); p->y = pl.y; } while (0)
         for (int f = 0; f < 60; f++) { SOMEBODY(); TURN(0); }
         HEARD(VOICE_HELLO, "somebody you walk past");
-        QUIET(); SOMEBODY(); hit_ped(&peds[0], 5, 0); HEARD(VOICE_HURT, "somebody you hit");
+        QUIET(); pl.weapon = 0; SOMEBODY(); hit_ped(&peds[0], 5, 0); HEARD(VOICE_HURT, "somebody you hit");
+        QUIET(); pl.weapon = 1; SOMEBODY(); hit_ped(&peds[0], 5, 0); HEARD(VOICE_CRY, "somebody you shoot"); assert(!dbg_said[VOICE_HURT]); pl.weapon = 0;
         QUIET(); SOMEBODY(); panic(plx(), ply(), M(40)); HEARD(VOICE_SCARE, "somebody near a shot");
         /* a car taken with the driver in it */
         CLEAR(); QUIET(); { Car *c = AT(&cars[SLOT_MISSION], 0); c->ai = AI_TRAFFIC; pl.x = Q8(px); pl.y = Q8(py - M(2.5)); door_use(); }
@@ -322,9 +323,14 @@ int main(int argc, char **argv)
         HEARD(VOICE_JACK, "a driver you pull out");
         /* chased in the car, caught on foot */
         QUIET(); for (int f = 0; f < 30 * 90; f++) { wanted = 2; wanted_cool = lost_t = 0; if (pl.in_car >= 0) cars[pl.in_car].dmg = 0; pl.arrest_t = 0; TURN(pl.in_car < 0 ? KEY_R * !(f & 31) : f / 90 % 3 ? KEY_A : KEY_A | KEY_LEFT); }
-        HEARD(VOICE_COPCAR, "the police car behind you"); HEARD(VOICE_RADIO, "its radio");
+        HEARD(VOICE_COPCAR, "the police car behind you");
         if (pl.in_car >= 0) { cars[pl.in_car].vx = cars[pl.in_car].vy = cars[pl.in_car].speed = 0; toggle_car(); }
         CLEAR(); pl.x = Q8(px); pl.y = Q8(py);
+        for (int armed = 1; armed >= 0; armed--) {          /* nobody tells a man on foot to stop his car, or one without a gun to drop it */
+            QUIET(); pl.owned = 31; pl.ammo[1] = 50;
+            for (int f = 0; f < 30 * 60; f++) { wanted = 1; wanted_cool = lost_t = 0; pl.arrest_t = 0; pl.weapon = (u8)armed; if (f % 200 == 0) { CLEAR(); SOMEBODY(); peds[0].type = P_COP; peds[0].state = S_CHASE; } TURN(0); }
+            assert(!dbg_said[VOICE_COPCAR]); HEARD(armed ? VOICE_GUN : VOICE_COP, armed ? "an officer to an armed man" : "an officer to an unarmed man"); if (!armed) assert(!dbg_said[VOICE_GUN]);
+        }
         QUIET(); for (int f = 0; f < 30 * 120 && pl.dead_t <= 0; f++) { wanted = 1; wanted_cool = lost_t = 0; if (!dbg_said[VOICE_COP]) pl.arrest_t = 0; if (f == 300) { SOMEBODY(); peds[0].type = P_COP; peds[0].state = S_CHASE; } TURN(0); }
         HEARD(VOICE_COP, "an officer on foot"); HEARD(VOICE_BUST, "the one who arrests you");
         /* a hard crash with somebody watching: the driver is you, so it is the watcher who speaks */

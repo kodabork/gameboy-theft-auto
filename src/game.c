@@ -1792,7 +1792,7 @@ static __attribute__((noinline)) void ouch(const Ped *p)
 {
     const int x = p->x >> 8, y = p->y >> 8;
     hit_sound(x, y);
-    if (p->type == P_CIV) speak(VOICE_HURT, is_woman(p->model), x, y, SAY_NORMAL);
+    if (p->type == P_CIV) speak(pl.in_car < 0 && pl.weapon ? VOICE_CRY : VOICE_HURT, is_woman(p->model), x, y, SAY_NORMAL);     /* shot: a cry; punched or nudged: they say so */
 }
 static void kill_ped(Ped *p, int vx, int vy, int by_player, int fling_m)
 {

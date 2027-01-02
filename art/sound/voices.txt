@@ -1,54 +1,49 @@
 # What people say (tools/make_voices.py; credits in CREDITS.md): kind, man or woman, recording, from, to (seconds), words
-# p001.. are the speakers of EARS, fs/ freesound.org, tw/ "Tactical Weapons and Tactics", tr/ "Sci-Fi Trooper Voice Pack"
-RAGE   M p001_emo_anger_freeform 1.76 2.80 Don't cut me off in traffic!
+# p001.. are the speakers of EARS, fs/ freesound.org. No effects voices, no loudspeaker or radio filter (owner: "robot voices, get rid of those")
+# RAGE you ran into them, BLOCK you stand in their way, SCARE shots and explosions, HURT struck, CRY shot, JACK their car is taken, WOW saw you crash, ROB the till,
+# HELLO walking past, BUST arrested, COP on foot to you on foot, GUN the same when you hold a gun, COPCAR to you in a car. Every line must fit every time its kind is used.
 RAGE   M p004_emo_anger_freeform 5.96 6.72 Are you kidding me?
 RAGE   M p004_emo_anger_freeform 7.42 8.84 Dude, you need to watch where you're going.
-RAGE   M p016_emo_anger_freeform 4.06 5.92 We could've gotten in an accident, dumbass!
-RAGE   M p016_emo_anger_freeform 10.04 11.44 So many shitty drivers.
-RAGE   M p017_emo_anger_freeform 9.58 10.70 Get out of my way.
-RAGE   M p019_emo_anger_freeform 9.58 10.14 What is he doing?
 RAGE   M p022_emo_anger_freeform 0.46 1.96 What is so hard about driving?
 RAGE   M p038_emo_anger_freeform 1.04 2.00 God dammit!
-RAGE   M p054_emo_anger_freeform 0.66 2.22 Ah sheesh, another ticket.
 RAGE   M p095_emo_anger_freeform 0.96 2.70 What are you doing, man?
 RAGE   M p095_emo_anger_freeform 3.00 4.08 Learn how to drive!
-RAGE   M p097_emo_anger_freeform 0.80 2.14 What the hell is wrong with you?
-RAGE   M p097_emo_anger_freeform 2.22 2.94 Don't you know how to drive?
-RAGE   M p097_emo_anger_freeform 9.78 10.48 Get out of my way.
+RAGE   M p097_emo_anger_freeform 0.80 2.94 What the hell is wrong with you? Don't you know how to drive?
 RAGE   M p101_emo_anger_freeform 5.48 6.86 What kind of driving are you doing?
 RAGE   M p101_emo_anger_freeform 10.30 11.54 You're driving all crazy.
-RAGE   M p102_emo_anger_freeform 10.64 11.80 Why don't you cut me off?
-RAGE   M p040_emo_anger_freeform 7.64 8.94 If you're going to be on your phone...
-RAGE   M p010_emo_anger_freeform 11.02 12.04 Get out of the way
 RAGE   M p018_emo_anger_freeform 12.78 14.06 Where'd you get your driver's license?
-RAGE   M p018_emo_anger_freeform 5.10 6.86 Are you picking your own traffic rules today?
-RAGE   M p018_emo_anger_freeform 14.30 15.26 A cracker jack box?
-RAGE   M p023_emo_anger_freeform 9.20 10.30 You're all morons!
-RAGE   M p065_emo_anger_freeform 3.68 4.68 What's the matter with you?
-RAGE   M p085_emo_anger_freeform 3.64 4.38 Learn to drive.
+RAGE   M p065_emo_anger_freeform 3.68 4.90 What's the matter with you?
+RAGE   M p085_emo_anger_freeform 3.64 4.66 Learn to drive.
 RAGE   M p087_emo_anger_freeform 0.00 1.64 What do you think you're doing?
-RAGE   M p087_emo_anger_freeform 1.96 3.46 I can't believe you just cut me off.
 RAGE   M p081_emo_anger_freeform 5.80 6.86 What is your problem?
 RAGE   W p006_emo_anger_freeform 2.56 3.74 What is your problem?
-RAGE   W p011_emo_anger_freeform 0.82 2.54 Go! Go! Move!
-RAGE   W p012_emo_anger_freeform 4.88 6.36 Hurry up, you jerk!
-RAGE   W p012_emo_anger_freeform 6.68 7.76 Move out of the way!
-RAGE   W p014_emo_anger_freeform 2.16 3.62 I have the right of way.
-RAGE   W p015_emo_anger_freeform 0.00 1.84 Come on, you jag-off!
-RAGE   W p026_emo_anger_freeform 1.44 2.96 Did you not just see that red light?
 RAGE   W p032_emo_anger_freeform 0.36 1.46 What is wrong with you?
-RAGE   W p036_emo_anger_freeform 4.84 5.42 Get out of the way!
-RAGE   W p050_emo_anger_freeform 3.06 4.26 You can't just cut me off.
-RAGE   W p056_emo_anger_freeform 6.08 7.38 Use your blinker!
 RAGE   W p062_emo_anger_freeform 2.20 3.92 You slammed into my only car?
-RAGE   W p103_emo_anger_freeform 2.18 4.18 Get moving, get off your phone already.
-RAGE   W p064_emo_anger_freeform 8.16 9.08 Come on, move.
-RAGE   W p066_emo_anger_freeform 4.68 6.56 Get out of my way. Come on. Move it.
-RAGE   W p092_emo_anger_freeform 11.14 12.12 And he just cut me off!
+RAGE   W p058_emo_anger_freeform 0.00 1.34 Are you serious?
+RAGE   W p096_emo_anger_freeform 0.94 1.88 Are you kidding me?
+RAGE   W p100_emo_anger_freeform 5.12 6.44 Learn to drive, people.
+RAGE   W p056_emo_anger_freeform 11.88 12.38 What the hell?
+RAGE   W p026_emo_anger_freeform 0.44 1.28 What the heck?
+BLOCK  M p017_emo_anger_freeform 9.58 10.70 Get out of my way.
+BLOCK  M p097_emo_anger_freeform 9.78 10.48 Get out of my way.
+BLOCK  M p010_emo_anger_freeform 11.02 12.04 Get out of the way
+BLOCK  W p012_emo_anger_freeform 4.88 6.36 Hurry up, you jerk!
+BLOCK  W p012_emo_anger_freeform 6.68 7.76 Move out of the way!
+BLOCK  W p014_emo_anger_freeform 2.16 3.62 I have the right of way.
+BLOCK  W p015_emo_anger_freeform 0.00 1.84 Come on, you jag-off!
+BLOCK  W p036_emo_anger_freeform 4.84 5.42 Get out of the way!
+BLOCK  W p064_emo_anger_freeform 8.16 9.08 Come on, move.
+BLOCK  W p066_emo_anger_freeform 4.68 6.56 Get out of my way. Come on. Move it.
+BLOCK  W p011_emo_anger_freeform 0.82 2.54 Go! Go! Move!
+BLOCK  M p090_emo_anger_freeform 0.00 1.54 Get out of the way.
+BLOCK  M p061_emo_anger_freeform 2.18 2.80 Get out of the road.
+BLOCK  M p064_emo_anger_freeform 1.22 2.16 Get off the road.
+BLOCK  M p001_emo_anger_freeform 0.00 1.32 Come on, man!
+BLOCK  M p097_emo_anger_freeform 9.38 10.48 Move it. Get out of my way.
+BLOCK  W p100_emo_anger_freeform 3.40 4.70 Get out of the way.
+BLOCK  W p056_emo_anger_freeform 2.42 4.10 Come on! Come on!
 SCARE  M p087_emo_fear_freeform 7.28 8.22 I better call the police!
 SCARE  M p101_emo_fear_freeform 0.46 1.56 What the hell was that?
-SCARE  M p018_emo_fear_freeform 1.90 2.74 What was that noise?
-SCARE  M p091_emo_fear_freeform 2.22 3.00 Did you hear that noise?
 SCARE  M p018_interjection_anger 3.92 4.72 Oh my God!
 SCARE  M p101_interjection_anger 2.72 3.46 Oh my God!
 SCARE  M p022_interjection_anger 4.44 5.42 Oh my God!
@@ -58,19 +53,15 @@ SCARE  M p060_interjection_anger 5.72 6.62 Oh my God!
 SCARE  M p038_interjection_anger 13.90 15.02 Jesus Christ!
 SCARE  M p091_interjection_anger 14.52 15.46 Jesus Christ!
 SCARE  M p087_emo_pain_freeform 9.52 10.80 Oh my god!
-SCARE  M p046_emo_pain_freeform 0.70 1.74 Oh, man.
 SCARE  M p102_nonverbal_screaming 3.44 4.24 (scream)
 SCARE  M p077_nonverbal_screaming 3.03 3.81 (scream)
 SCARE  M p016_nonverbal_screaming 6.46 7.07 (scream)
 SCARE  M p099_emo_fear_freeform 8.58 9.18 call the police.
 SCARE  M p090_emo_fear_freeform 14.16 15.94 Someone help call the police.
-SCARE  M p025_emo_fear_freeform 5.56 8.08 the police are here, hide
 SCARE  W p058_emo_fear_freeform 13.26 14.16 Should we call the cops?
 SCARE  W p058_emo_fear_freeform 14.54 15.68 What is going on?
 SCARE  W p050_emo_fear_freeform 7.62 8.74 no, no, no, no.
 SCARE  W p092_emo_fear_freeform 0.42 1.46 What was that?
-SCARE  W p098_emo_fear_freeform 2.62 3.76 I know you hear that!
-SCARE  W p033_emo_fear_freeform 4.42 5.54 Who is that?
 SCARE  W p075_interjection_anger 3.12 4.30 Oh my God!
 SCARE  W p100_interjection_anger 3.72 4.74 Oh my God!
 SCARE  W p059_interjection_anger 5.58 6.72 Oh my God!
@@ -85,24 +76,19 @@ SCARE  W p048_nonverbal_screaming 1.47 2.06 (scream)
 SCARE  W p035_nonverbal_screaming 0.54 1.54 (scream)
 SCARE  W p034_nonverbal_screaming 6.34 7.34 (scream)
 SCARE  W p052_nonverbal_yelling 2.21 2.87 (yell)
-SCARE  W p035_emo_fear_freeform 8.94 9.58 Run away. Run away.
-SCARE  W p104_emo_fear_freeform 6.18 7.92 I'm going to call the cops right now.
-SCARE  W p037_emo_fear_freeform 8.72 9.60 We've got to run.
+SCARE  W p035_emo_fear_freeform 8.94 10.02 Run away! Run away! Run away!
+SCARE  W p104_emo_fear_freeform 5.72 7.92 I think I'm going to call the cops right now.
+SCARE  W p037_emo_fear_freeform 8.72 9.48 We've got to run.
 SCARE  W p093_emo_fear_freeform 7.18 8.44 I'm gonna call the police.
 HURT   M p001_emo_pain_freeform 2.08 2.88 Damn it!
 HURT   M p001_emo_pain_freeform 5.74 6.84 Oh, that hurt so much!
-HURT   M p001_emo_pain_freeform 9.34 9.92 Ah
 HURT   M p038_emo_pain_freeform 6.62 7.12 Shit!
 HURT   M p038_emo_pain_freeform 8.08 9.66 Ugh, that hurts.
 HURT   M p060_emo_pain_freeform 2.94 3.60 God damn!
 HURT   M p060_emo_pain_freeform 7.22 7.80 Oh, that hurts.
 HURT   M p087_emo_pain_freeform 0.00 1.08 Oh!
-HURT   M p091_emo_pain_freeform 7.50 8.92 Oh, that was so painful.
 HURT   M p095_emo_pain_freeform 0.64 1.12 Ouch!
-HURT   M p095_emo_pain_freeform 0.64 2.36 Ouch! I can't believe this!
 HURT   M p081_emo_pain_freeform 0.94 1.38 Ow!
-HURT   M p101_emo_pain_freeform 4.04 5.54 Boy, that's some pain there.
-HURT   M p054_emo_pain_freeform 0.72 1.62 Ah, geez.
 HURT   M p022_interjection_greetings 4.22 4.54 Hey!
 HURT   M p060_interjection_greetings 4.80 5.14 Hey!
 HURT   M p087_interjection_greetings 3.50 3.84 Hey!
@@ -114,14 +100,28 @@ HURT   W p024_emo_pain_freeform 0.00 0.80 Ow!
 HURT   W p024_emo_pain_freeform 1.24 2.34 Oh my god that hurt.
 HURT   W p044_emo_pain_freeform 0.00 1.04 Ow!
 HURT   W p056_emo_pain_freeform 8.56 9.16 Ow!
-HURT   W p059_emo_pain_freeform 0.52 1.86 Ow, shoot
 HURT   W p075_emo_pain_freeform 0.84 1.32 Ow
 HURT   W p104_emo_pain_freeform 0.00 0.80 Ow!
 HURT   W p092_interjection_greetings 6.76 7.10 Hey!
 HURT   W p070_interjection_greetings 3.40 3.86 Hey!
 HURT   W p034_interjection_greetings 4.30 4.82 Hey!
 HURT   W p032_emo_anger_freeform 0.36 1.46 What is wrong with you?
-JACK   M p001_emo_anger_freeform 12.76 13.98 This is not my fault!
+HURT   M p065_emo_anger_freeform 3.68 4.90 What's the matter with you?
+CRY    M p001_emo_pain_freeform 9.34 9.92 Ah
+CRY    M p087_emo_pain_freeform 0.00 1.08 Oh!
+CRY    M p081_emo_pain_freeform 0.94 1.38 Ow!
+CRY    M p095_emo_pain_freeform 0.64 1.12 Ouch!
+CRY    M p102_nonverbal_screaming 3.44 4.24 (scream)
+CRY    M p077_nonverbal_screaming 3.03 3.81 (scream)
+CRY    M p016_nonverbal_screaming 6.46 7.07 (scream)
+CRY    W p014_emo_pain_freeform 0.00 0.96 Ow!
+CRY    W p024_emo_pain_freeform 0.00 0.80 Ow!
+CRY    W p044_emo_pain_freeform 0.00 1.04 Ow!
+CRY    W p075_emo_pain_freeform 0.84 1.32 Ow
+CRY    W p024_nonverbal_screaming 3.47 3.97 (scream)
+CRY    W p021_nonverbal_screaming 3.91 4.71 (scream)
+CRY    W p028_nonverbal_screaming 0.69 1.24 (scream)
+CRY    W p048_nonverbal_screaming 1.47 2.06 (scream)
 JACK   M p001_emo_anger_freeform 0.00 1.32 Come on, man!
 JACK   M p018_interjection_anger 2.00 2.72 God damn it!
 JACK   M p101_interjection_anger 1.44 2.26 God damn it!
@@ -133,20 +133,20 @@ JACK   M p101_interjection_anger 10.42 11.16 Jesus Christ!
 JACK   M p022_interjection_anger 15.24 15.92 Jesus Christ!
 JACK   M p095_emo_anger_freeform 0.96 2.70 What are you doing, man?
 JACK   M p087_emo_anger_freeform 6.76 7.60 I'm calling the cops.
-JACK   M p087_emo_anger_freeform 6.76 8.50 I'm calling the cops. What a jerk.
 JACK   M p074_emo_anger_freeform 7.20 8.04 I'm calling the cops.
-JACK   M p087_emo_anger_freeform 3.88 4.62 This is wrong.
 JACK   M p018_emo_anger_freeform 1.00 2.62 Oh, for the love of God
-JACK   W p034_emo_anger_freeform 13.50 14.66 What is the matter?
 JACK   W p056_emo_anger_freeform 11.88 12.38 What the hell?
-JACK   W p056_emo_anger_freeform 2.42 4.10 Come on! Come on!
 JACK   W p050_emo_anger_freeform 13.62 15.00 Are you kidding me?
-JACK   W p062_emo_anger_freeform 10.02 11.94 No, my god, get out of my way!
 JACK   W p083_emo_anger_freeform 3.48 4.36 Why would you do that?
 JACK   W p026_emo_anger_freeform 0.44 1.28 What the heck?
 JACK   W p014_interjection_anger 2.84 4.02 God damn it!
 JACK   W p075_interjection_anger 1.40 2.50 God damn it!
 JACK   W p024_interjection_anger 1.34 2.06 God damn it!
+JACK   M p010_emo_distress_freeform 5.58 6.34 Leave me alone.
+JACK   W p050_emo_fear_freeform 7.62 8.74 No, no, no, no.
+JACK   W p033_emo_pain_freeform 4.80 5.40 Help!
+JACK   W p083_emo_anger_freeform 1.60 2.48 Are you serious?
+JACK   W p104_emo_fear_freeform 5.72 7.92 I think I'm going to call the cops right now.
 WOW    M p018_interjection_anger 12.46 13.28 Holy moly!
 WOW    M p038_interjection_anger 11.14 11.88 Holy moly!
 WOW    M p022_interjection_anger 12.18 13.30 Holy moly!
@@ -158,7 +158,7 @@ WOW    M p094_interjection_greetings 9.84 10.46 Whoa!
 WOW    M p019_interjection_greetings 9.22 9.80 Whoa!
 WOW    M p065_interjection_greetings 10.74 11.12 Whoa!
 WOW    M p038_interjection_greetings 11.26 11.78 Whoa!
-WOW    M p049_emo_anger_freeform 2.10 2.78 This guy can't even drive.
+WOW    M p049_emo_anger_freeform 1.58 2.72 Look at this guy. This guy can't even drive.
 WOW    W p014_interjection_anger 12.50 13.18 Holy moly!
 WOW    W p100_interjection_anger 10.98 11.76 Holy moly!
 WOW    W p075_interjection_anger 14.34 15.48 Holy moly!
@@ -167,104 +167,82 @@ WOW    W p100_interjection_greetings 10.54 11.04 Whoa!
 WOW    W p026_interjection_greetings 8.28 8.64 Whoa!
 WOW    W p024_interjection_greetings 11.78 12.32 Whoa!
 WOW    W p008_interjection_greetings 16.76 17.22 Whoa!
-WOW    W p056_emo_pain_freeform 6.08 7.10 Oh, what?
-ROB    M p087_emo_fear_freeform 4.88 6.70 I don't know if they're gonna hurt me.
 ROB    M p076_interjection_anger 2.70 3.42 Oh my god!
 ROB    M p040_emo_pain_freeform 12.18 13.24 Oh my god.
-ROB    M p087_emo_fear_freeform 7.28 8.22 I better call the police!
-ROB    M p097_emo_fear_freeform 7.56 8.18 He has a gun.
 ROB    M p010_emo_distress_freeform 5.58 6.34 leave me alone.
-ROB    M p009_emo_distress_freeform 7.48 10.38 Please just give me like five minutes, please
-ROB    W p104_emo_pain_freeform 3.42 4.38 Boy, that really hurts.
 ROB    W p050_emo_fear_freeform 7.62 8.74 No, no, no, no.
-ROB    W p026_emo_pain_freeform 6.74 7.58 I just wanna cry.
 ROB    W p037_emo_pain_freeform 4.42 5.16 Oh my god.
 ROB    W p021_emo_fear_freeform 12.24 12.92 I'm so scared.
 ROB    W p048_emo_fear_freeform 12.16 13.12 I'm scared to death.
-ROB    W p069_emo_distress_freeform 9.06 10.20 I don't want to get in trouble.
 ROB    W p066_emo_distress_freeform 10.60 11.54 Someone has to help me.
-HELLO  M p017_emo_anger_freeform 2.32 4.30 She pulled right in front of me and then hit her brakes?
-HELLO  M p017_emo_pain_freeform 7.38 9.26 Oh, why do you keep putting that there?
-HELLO  M p095_emo_anger_freeform 10.32 11.40 I'm so sick of this.
-HELLO  M p018_emo_distress_freeform 19.00 19.96 I am so stressed out.
-HELLO  M p018_emo_distress_freeform 7.44 8.10 It's Friday.
-HELLO  M p101_emo_distress_freeform 3.94 5.22 My car broke down
-HELLO  M p101_emo_distress_freeform 11.40 12.08 I'm just overwhelmed.
-HELLO  M p016_emo_distress_freeform 5.06 5.80 What happened?
-HELLO  M p010_emo_distress_freeform 4.70 6.34 Give me a moment, leave me alone.
-HELLO M p101_interjection_greetings 1.94 2.34 Hey
-HELLO  M p095_emo_anger_freeform 11.66 12.82 I just started walking everywhere.
-HELLO  M p102_emo_anger_freeform 7.74 8.80 It could not get any better.
-HELLO  M p038_emo_anger_freeform 2.68 3.78 I hate traffic!
-HELLO  W p072_emo_anger_freeform 11.28 12.18 I'm always late.
-HELLO  W p030_emo_anger_freeform 3.82 4.92 I'm tired of sitting here.
-HELLO  W p059_emo_anger_freeform 5.46 6.50 I need to get to work.
-HELLO  W p045_emo_distress_freeform 0.00 1.54 Please give me a break.
-HELLO  W p062_emo_distress_freeform 7.00 8.02 I'm just so stressed.
-HELLO  W p070_emo_distress_freeform 9.36 10.18 I'm overwhelmed.
-HELLO  W p011_emo_distress_freeform 11.26 11.88 Where is everyone?
+ROB    M p087_interjection_anger 6.06 7.28 Oh my God!
+ROB    M p091_interjection_anger 14.52 15.46 Jesus Christ!
+ROB    M p101_interjection_anger 2.72 3.46 Oh my God!
+HELLO  M p018_interjection_greetings 0.00 1.00 Hi!
+HELLO  M p095_interjection_greetings 0.00 0.78 Hi!
+HELLO  M p065_interjection_greetings 0.00 0.96 Hi!
+HELLO  M p022_interjection_greetings 2.22 3.00 Hello!
+HELLO  M p031_interjection_greetings 1.32 1.72 Hello!
+HELLO  M p039_interjection_greetings 1.80 2.30 Hello.
+HELLO  M p043_interjection_greetings 1.38 1.82 Hello.
+HELLO  M p071_interjection_greetings 1.70 2.08 Hello!
+HELLO  M p094_interjection_greetings 1.50 1.96 Hello!
+HELLO  M p105_interjection_greetings 2.38 2.86 Hello.
+HELLO  M p107_interjection_greetings 1.74 2.10 Hello!
+HELLO  M p016_interjection_greetings 2.56 2.78 Hey.
+HELLO  M p101_interjection_greetings 1.96 2.24 Hey.
+HELLO  M p031_interjection_greetings 2.70 2.90 Hey!
+HELLO  W p021_interjection_greetings 0.00 1.10 Hi!
+HELLO  W p069_interjection_greetings 0.00 1.06 Hi!
+HELLO  W p075_interjection_greetings 0.00 1.18 Hi.
+HELLO  W p027_interjection_greetings 1.40 1.84 Hello.
+HELLO  W p030_interjection_greetings 1.58 1.92 Hello!
+HELLO  W p033_interjection_greetings 1.94 2.60 Hello!
+HELLO  W p037_interjection_greetings 2.00 2.46 Hello!
+HELLO  W p044_interjection_greetings 1.56 1.88 Hello!
+HELLO  W p052_interjection_greetings 1.24 1.64 Hello.
+HELLO  W p055_interjection_greetings 1.66 2.18 Hello.
+HELLO  W p066_interjection_greetings 1.58 2.04 Hello!
+HELLO  W p082_interjection_greetings 1.98 2.62 Hello.
+HELLO  W p104_interjection_greetings 1.82 2.18 Hello!
+HELLO  W p078_interjection_greetings 1.92 2.20 Hey.
+HELLO  W p100_interjection_greetings 2.94 3.16 Hey!
 BUST   M fs/144702 4.16 6.02 You are going to be placed under arrest.
 BUST   M fs/144702 22.40 24.44 You are going to be placed under arrest.
 BUST   M fs/144702 6.68 8.20 You have the right to remain silent.
 BUST   M fs/144702 8.66 11.70 Anything you say can and will be used against you in a court of law.
 BUST   M fs/144702 12.12 13.32 You have the right to an attorney.
 BUST   M fs/144702 17.28 18.94 Sir, watch your head as you enter the vehicle.
-COP    M fs/144702 0.70 1.30 drop your weapon,
-COP    M fs/144702 1.48 2.44 put your hands on your head
-COP    M fs/144702 2.70 3.54 get down on the ground.
-COP    M fs/144702 19.36 20.42 Sir, drop your weapon,
-COP    M fs/144702 21.36 22.02 get down on the ground.
-COP    M fs/427418 5.04 6.38 Get down!
-COP    M fs/427422 16.70 19.86 stay down, stay down,
-COP    M fs/331936 0.00 0.82 Do you give up now?
-COP    M fs/331936 9.16 10.34 Do you give up now?
-COP    M tw/xpolice 0.00 1.48 Police on the ground
-COP    M tw/xodown 0.00 1.02 Officer down!
-COP    M tw/chief_1 17.62 18.44 Come on, get moving!
-COP    M tr/move 0.00 0.56 MOVE!
-COP    M tr/get_down 0.00 0.62 Get down!
-COP    M tr/over_there 0.00 0.68 Over there!
-COP    M tr/hurry 0.00 0.48 Hurry!
-COP    M tr/reloading 0.00 0.72 Reloading.
-COP    M tr/we_ve_been_hit 0.00 0.64 We've been hit!
-COP    M tr/requesting_reinforcements 0.00 1.30 Requesting reinforcements.
-COP    M fs/436151 0.00 0.66 Cover me!
-COP    M fs/405273 1.70 2.44 Reloading,
-COP    M fs/405273 5.86 6.40 give me a sec,
-COP    M fs/402642 0.80 3.10 Go! Go! Go!
-COP    M p049_emo_anger_freeform 3.08 3.48 get over here.
-COP    M p049_emo_anger_freeform 0.38 1.44 What do you think you're doing?
-COP    M p064_emo_anger_freeform 8.22 9.08 on, move.
-COP    M p095_emo_anger_freeform 0.96 2.70 What are you doing man?
-COP    M p065_emo_fear_freeform 7.24 8.02 he's got a gun.
-COPCAR M fs/159749 0.30 1.10 You, pull over,
-COPCAR M fs/159749 2.00 2.80 pull over to the side,
-COPCAR M fs/159749 2.00 5.00 pull over to the side, pull over
-COPCAR M fs/159749 6.95 7.80 pull over now,
-COPCAR M fs/159749 8.80 9.60 move your vehicle over,
-COPCAR M fs/159749 10.85 11.70 pull it over.
-COPCAR M p086_emo_anger_freeform 8.96 10.24 slow down man.
-COPCAR M p061_emo_anger_freeform 2.18 2.80 Get out of the road.
-COPCAR M p064_emo_anger_freeform 1.22 2.16 get off the road.
-COPCAR M p010_emo_anger_freeform 1.90 2.58 Get out of the way.
+BUST   M fs/144702 13.54 16.66 If you cannot afford an attorney, one will be appointed for you.
+BUST   M fs/144702 36.64 37.72 You have the right to an attorney.
+COP    M fs/144702 1.50 2.44 Put your hands on your head.
+COP    M fs/144702 26.20 27.30 Put your hands on your head.
+COP    M fs/144702 2.80 3.54 Get down on the ground.
+COP    M fs/144702 27.45 28.38 Get down on the ground.
+COP    M fs/144702 31.80 32.38 Get down on the ground.
+COP    M fs/144702 4.16 6.02 You are going to be placed under arrest.
+COP    M fs/427418 5.18 6.38 Get down! Get down!
+COP    M fs/364952 0.00 1.28 Stop right there!
+COP    M fs/364952 4.10 5.76 Stop right there.
+COP    M fs/351875 0.00 0.80 Get back here!
+COP    M fs/60521 0.00 0.64 Stop!
+COP    M fs/412868 4.86 6.08 Dammit, I said stop!
+COP    M p049_emo_anger_freeform 3.08 3.48 Get over here.
+COP    M p049_emo_anger_freeform 0.38 1.32 What do you think you're doing?
+GUN    M fs/144702 0.00 1.32 Sir, drop your weapon.
+GUN    M fs/144702 0.66 2.44 Drop your weapon, put your hands on your head.
+GUN    M fs/144702 25.25 26.04 Drop your weapon.
+GUN    M fs/144702 29.38 31.24 Drop your weapon, put your hands on your head.
+GUN    M fs/144702 19.60 21.10 Drop your weapon, put your hands on your head.
+GUN    M p065_emo_fear_freeform 7.36 8.02 He's got a gun.
+GUN    M p097_emo_fear_freeform 7.56 8.18 He has a gun.
+COPCAR M fs/60521 0.00 0.64 Stop!
+COPCAR M fs/60521 1.44 1.96 Stop!
+COPCAR M fs/591282 0.00 0.46 Stop!
+COPCAR M fs/412868 2.74 3.58 Stop now!
+COPCAR M fs/412868 4.86 6.08 Dammit, I said stop!
+COPCAR M fs/412868 9.20 10.06 Man, stop.
+COPCAR M fs/364952 0.00 1.28 Stop right there!
+COPCAR M fs/351875 0.00 0.80 Get back here!
+COPCAR M p086_emo_anger_freeform 8.86 10.24 Hey, slow down, man.
 COPCAR W p093_emo_anger_freeform 7.56 8.22 Slow down!
-COPCAR W p036_emo_anger_freeform 4.84 5.42 Get out of the way!
-COPCAR W p082_emo_anger_freeform 0.46 1.66 get out of the way
-RADIO  M fs/422839 0.00 1.44 Dispatch 8610
-RADIO  M fs/592684 0.00 2.18 I got a drunk driver here in front of me,
-RADIO  M fs/592684 2.26 4.62 I'm gonna pull him over and go ahead and see what's up.
-RADIO  M fs/397108 0.00 1.28 target is down
-RADIO  M tw/fact_d1 8.60 9.82 Tactical teams moving in.
-RADIO  M tw/fact_d1 3.40 4.20 suspect located
-RADIO  M tw/frat_d1 0.00 1.54 We have reports of an active shooter
-RADIO  M tw/frat_d1 4.36 6.98 all tactical units converge and respond immediately.
-RADIO  M tw/frat_d3 4.64 5.60 pull back immediately
-RADIO  M tw/lair_d1 0.00 1.14 Armed robbery underway
-RADIO  M tw/lair_d1 9.82 11.06 Uh, where are you guys?
-RADIO  M tr/target_acquired 0.00 1.24 Targets acquired.
-RADIO  M tr/affirmative 0.00 0.80 Affirmative.
-RADIO M tr/negative 0.00 0.80 Negative.
-RADIO  M tr/medical_assistance_required 0.00 1.62 Medical assistance required.
-RADIO  M tr/there_do_you_see_it 0.00 1.48 There, do you see it?
-RADIO  W fs/109834 0.00 2.10 Be advised all available units.
-RADIO  W fs/109834 8.56 9.76 All units converge.

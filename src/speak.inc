@@ -16,7 +16,7 @@ static int is_woman(int model) { return model == PED_WOMAN_A || model == PED_WOM
 
 __attribute__((noinline)) static int speak(int kind, int woman, int x, int y, int prio)
 {
-    const int far = kind >= VOICE_COPCAR ? M(70) : M(34), d = dist_approx(x - plx(), y - ply());
+    const int far = kind == VOICE_COPCAR ? M(70) : M(34), d = dist_approx(x - plx(), y - ply());
     if (d >= far || g_snd.sfx_vol == 0) return 0;
     if (say_t > 0 ? prio <= say_prio : say_pause > 0 && prio < SAY_URGENT) return 0;
     if (!voice_lines[kind][woman].n) woman ^= 1;
@@ -71,10 +71,13 @@ static __attribute__((noinline)) void speak_update(int dt)
             const Car *c = &cars[SLOT_POLICE0 + i]; if (!c->active || !c->police || !c->crew || IS_WRECK(c)) continue;
             const int d = dist_approx((c->x >> 8) - x, (c->y >> 8) - y); if (d < dc) { dc = d; car = i; }
         }
+        /* to somebody in a car they call to stop; to somebody on foot to give up, and to drop the gun only if there is one */
         int ok = 0;
-        if (foot >= 0 && car >= 0 && (say_rnd() & 3) < (pl.in_car >= 0 ? 3 : 1)) foot = -1;          /* both: now one, now the other */
-        if (foot >= 0) ok = speak(VOICE_COP, 0, peds[foot].x >> 8, peds[foot].y >> 8, SAY_NORMAL);
-        else if (car >= 0) ok = speak(say_rnd() % 5 < 2 ? VOICE_RADIO : VOICE_COPCAR, say_rnd() % 6 == 0, cars[SLOT_POLICE0 + car].x >> 8, cars[SLOT_POLICE0 + car].y >> 8, SAY_NORMAL);
+        if (pl.in_car >= 0) {
+            const int w = say_rnd() % 6 == 0;
+            if (car >= 0) ok = speak(VOICE_COPCAR, w, cars[SLOT_POLICE0 + car].x >> 8, cars[SLOT_POLICE0 + car].y >> 8, SAY_NORMAL);
+            else if (foot >= 0) ok = speak(VOICE_COPCAR, 0, peds[foot].x >> 8, peds[foot].y >> 8, SAY_NORMAL);
+        } else if (foot >= 0) ok = speak(pl.weapon > 0 && (say_rnd() & 3) ? VOICE_GUN : VOICE_COP, 0, peds[foot].x >> 8, peds[foot].y >> 8, SAY_NORMAL);
         if (ok) cop_say_t = (4 * TICKS + (int)(say_rnd() % (5 * TICKS)));
         return;
     }
@@ -90,12 +93,12 @@ static __attribute__((noinline)) void speak_update(int dt)
         int hl, hw; dims_of(c->model, &hl, &hw);                  /* a van stops as far off as a small car, but its middle is further away */
         if (on > M(1) && on < hl + M(7) && iabs(off) < hw + M(0.7)) {
             held = 1;
-            if (held_t > 2 * TICKS && speak(VOICE_RAGE, i & 1, c->x >> 8, c->y >> 8, SAY_NORMAL)) held_t = -3 * TICKS;
+            if (held_t > 2 * TICKS && speak(VOICE_BLOCK, i & 1, c->x >> 8, c->y >> 8, SAY_NORMAL)) held_t = -3 * TICKS;
         }
     }
     if (!held) held_t = 0; else if (held_t < 8 * TICKS) held_t += 16 * dt;
-    /* somebody you walk past, now and then */
-    if (pl.in_car < 0 && hello_t <= 0) {
+    /* somebody you walk past says hello, now and then; not to a man with a gun in his hand */
+    if (pl.in_car < 0 && hello_t <= 0 && !pl.weapon) {
         const int i = speaker_near(x, y, M(3));
         if (i >= 0 && peds[i].state == S_WALK && speak(VOICE_HELLO, is_woman(peds[i].model), peds[i].x >> 8, peds[i].y >> 8, SAY_IDLE)) hello_t = (14 * TICKS + (int)(say_rnd() % (20 * TICKS)));
     }

@@ -11,12 +11,12 @@ every side job.
 | | Now | Limit |
 |---|---|---|
 | Frame rate | 30 fps; the latest full measurements (v3.19, emulated) had 0.5% late frames in normal driving, 3.5% in five-star chases | 30 fps, with an even rhythm |
-| ROM | 30.1 million bytes | 32 million bytes |
+| ROM | 29.9 million bytes | 32 million bytes |
 | Fast memory (IWRAM) | nearly full | 1,056 bytes between the data and the deepest stack seen |
 | Main memory (EWRAM) | 237 KB | 256 KB |
 | Picture numbers | 16,382 (Roman's, Dee's and Marta's distant ones were reused in v3.16.1 and v3.17) | 16,384 |
 
-About 1.9 MB of ROM is free. What could still be packed without any loss: the height and collision maps (0.2 MB) and the street
+About 2.1 MB of ROM is free. What could still be packed without any loss: the height and collision maps (0.2 MB) and the street
 shading tables (0.3 MB).
 
 ## Waiting for players
