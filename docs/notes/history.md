@@ -4,6 +4,12 @@ Everything CLAUDE.md used to hold, word for word, moved here in v3.17. **Newest 
 date, and later versions replace much of what older sections say. CLAUDE.md has the rules and the present state; search
 here (`grep -n "^## " docs/notes/history.md`) for how a part works, what was tried and dropped, and measurements.
 
+## Club dancers, second set of dances (v3.21)
+- Owner: prettier dances, more hips, no skirts. Takes 60_08 from 23.6 s (pelvis tilt twice that of the first cut), 94_13 and 94_06 (Indian dance), 8 beats each. Found by ranking every loop by pelvis tilt and sway
+  of the hips against feet and shoulders. `hips()` in `tools/mocap_dance.py` carries the recorded sway further (.9 and .45, at most 7 cm); knees follow, feet and shoulders stay.
+- **They looked blocky** because `mh_pose` widens street people at head and shoulders so that they read when small. `figure()` in `mh_dance.py` takes that off again and slims arms, hands, neck, calves and feet by a tenth or so.
+- The skirt's cloth is gone from `mh_dance.py` (v3.20 has it). Asked for and declined: exaggerated, more voluptuous bodies; the build stays natural.
+
 ## Club dancers (v3.20)
 - **Motion:** `tools/mocap_dance.py <bvh folder>` cuts loops of a whole number of beats (8, 6, 6) out of CMU takes 60_08, 15_04 and 60_01 -> `tools/dance_mocap.json`, six pictures a beat. Found by
   comparing pose and speed at start and end over all takes; what is left of the difference (also in heading) is spread over the loop. The poser sorts left and right by y, so bodies are posed

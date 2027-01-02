@@ -1,7 +1,7 @@
 # The club's dancers (v3.20): recordings of real dancers (tools/dance_mocap.json, cut by mocap_dance.py) on MakeHuman bodies.
 # Everything moves as recorded: weight over the standing leg, knees, hips against shoulders, arms, head. Skirt and hair are
 # simulated as cloth, so they come after the body, swing out in a turn and settle again.
-# Costumes (owner: swimsuits): sporty two-pieces, a broad swim top and high-waisted bottoms: red with a wrap skirt, silver, green and gold.
+# Costumes (owner: swimsuits): sporty two-pieces, a broad swim top and high-waisted bottoms: red and gold, silver, green and gold.
 #   python3 tools/mh_dance.py out.png        contact sheet
 import json
 import os
@@ -13,6 +13,7 @@ import sprites_people
 from sprites_people import OUTFITS
 import mh_street
 from mh_street import StreetMH, CAST
+import mh_pose
 from mh_pose import joints, BONES, axis_rot
 from humanmesh import Loft
 
@@ -58,6 +59,28 @@ def rigid(A, B):
     return R, b - R @ a
 
 
+def figure(P):
+    """a dancer's proportions: street people are widened at head and shoulders to read when small, and have sturdy limbs (rest pose, any scale)"""
+    P = P.copy(); P[:, 2] -= P[:, 2].min(); H = P[:, 2].max(); h = P[:, 2] / H; J = mh_pose.joints(P); at = lambda b: J[BONES[b]['head']]
+    ease = lambda x, a, b: np.clip((x - a) / (b - a), 0, 1) ** 2 * (3 - 2 * np.clip((x - a) / (b - a), 0, 1)); Q = P.copy(); REG = mh_pose.REG
+    for s, sg in (('L', 1), ('R', -1)):
+        own = np.sign(P[:, 1]) == sg; sh, el, wr = at('upperarm01.' + s), at('lowerarm01.' + s), at('wrist.' + s); leg = at('upperleg01.' + s), at('lowerleg01.' + s), at('foot.' + s)
+        arm = own & ((np.abs(P[:, 1]) > abs(sh[1])) & (h > .35)) & (REG != 'legs')
+        for (a, b), k in (((sh, el), .86), ((el, wr), .88)):                 # slimmer arms, full width again at the shoulder
+            d = b - a; t = ((P - a) @ d) / (d @ d); m = arm & (t > 0) & (t <= 1 if b is el else t <= 1.02); w = ease(t[m], 0, .3) if b is el else 1
+            ax = a + t[m, None] * d; Q[m] = ax + (P[m] - ax) * (1 - (1 - k) * np.reshape(w, (-1, 1)) if b is el else k)
+        d = unit(wr - el); m = arm & ((P - wr) @ d > .02 * np.linalg.norm(wr - el)); Q[m] = wr + (P[m] - wr) * .88      # hands
+        m = own & (h < leg[1][2] / H) & (h > leg[2][2] / H); t = (P[m, 2] - leg[2][2]) / (leg[1][2] - leg[2][2]); ax = leg[2] + t[:, None] * (leg[1] - leg[2])
+        Q[m] = ax + (P[m] - ax) * (1 - .10 * ease(1 - t, 0, .3))[:, None]; m = own & (h <= leg[2][2] / H); Q[m, :2] = leg[2][:2] + (P[m, :2] - leg[2][:2]) * .90      # calves, feet
+    z = h; y = np.abs(Q[:, 1]); Q[:, 1] -= np.sign(Q[:, 1]) * .016 * H * ease(z, .68, .78) * ease(y / H, .03, .10)      # shoulders
+    Q[:, 1] /= np.interp(z, [0, .5, .8, .91, 1], [1, 1, 1.03, 1.07, 1.07])                                              # most of the widening off again
+    nk = ease(z, .835, .855) * (1 - ease(z, .865, .885)); c = P[(z > .84) & (z < .87) & (np.abs(P[:, 1]) < .06 * H)].mean(0); Q[:, :2] -= (Q[:, :2] - [c[0], 0]) * (.10 * nk)[:, None]      # neck
+    return Q
+
+
+_to_game = mh_pose.to_game
+
+
 class Dancer(StreetMH):
     def __init__(self, who, k):
         StreetMH.__init__(self, WHO[who], 0.0, mode='idle')
@@ -65,7 +88,10 @@ class Dancer(StreetMH):
 
     def body(self):
         """the dressed body alone, and what carries cloth and hair"""
-        StreetMH.build(self); h = self.height; n = len(self.rest); z = self.rest.mean(1)[:, 2]; R = self.rest.reshape(-1, 3); Q = self.tris[:n].reshape(-1, 3)
+        mh_pose.to_game = lambda V: figure(_to_game(V))
+        try: StreetMH.build(self)
+        finally: mh_pose.to_game = _to_game
+        h = self.height; n = len(self.rest); z = self.rest.mean(1)[:, 2]; R = self.rest.reshape(-1, 3); Q = self.tris[:n].reshape(-1, 3)
         pick = lambda a, b: np.repeat((z > a * h) & (z < b * h), 3)
         m = pick(.53, .60) & (np.abs(R[:, 1]) < .2); self.hips = rigid(R[m], Q[m]); m = pick(.90, 1.01); self.head = rigid(R[m], Q[m])
         m = pick(.66, .78) & (np.abs(R[:, 1]) < .15); self.chest = rigid(R[m], Q[m]); self.bones = J = joints(self.Q)
@@ -76,12 +102,6 @@ class Dancer(StreetMH):
         i = cKDTree(self.Q).query(self.tris[:n].reshape(-1, 3))[1]; v = self.vtags[i]
         d = np.select([v == 'top', v == 'legs', v == 'shoes'], [.0115, .0165, .006], 0.)
         self.tris[:n] -= self.vn[:n].reshape(-1, 3, 3) * d.reshape(-1, 3, 1)
-        if self.who == 0:                                         # slim legs under the skirt
-            T = self.tris[:n].astype(float); u = self.rest[..., 2] / h; w = np.clip((u - .28) / .1, 0, 1) * (self.tags[:n] == 'legs')[:, None]
-            for i, (hp, kn, _) in enumerate(self.limbs):
-                m = (self.tags[:n] == 'legs') & (np.sign(self.rest.mean(1)[:, 1]) == (1 if i == 0 else -1)); q = T[m]; ax = unit(kn - hp); c = hp + ((q - hp) @ ax)[..., None] * ax
-                T[m] = c + (q - c) * (1 - .22 * w[m])[..., None]
-            self.tris[:n] = T
         return self
 
     def build(self):
@@ -100,19 +120,19 @@ class Dancer(StreetMH):
         # make-up that still reads at the size of a few pixels: brows, lashes, bright eyes, lips, a little colour on the cheeks
         face = (tag == 'face') & (x > .035); u, v = side - .033, z - 1.645; spot = lambda m, c, k: rgb.__setitem__(face & m, rgb[face & m] * (1 - k) + np.array(c) * k)
         bl = face * np.exp(-((side - .045) / .018) ** 2 - ((z - 1.607) / .016) ** 2) * .30; rgb[:] = rgb * (1 - bl[:, None]) + np.array((.86, .34, .34)) * bl[:, None]
-        spot((np.abs(v - .0255 + u * u * 22) < .0030) & (np.abs(u) < .019), o['hair'] * .9, .75)
-        spot((u / .0165) ** 2 + (v / .0088) ** 2 < 1, (.05, .03, .04), .9)
-        spot((u / .0135) ** 2 + ((v + .0015) / .0060) ** 2 < 1, (.92, .90, .88), 1)
-        spot((np.abs(u) < .0062) & (np.abs(v) < .0072), ((.22, .12, .05), (.16, .08, .04), (.10, .28, .20))[self.who], 1)
+        spot((np.abs(v - .0255 + u * u * 24) < .0025) & (np.abs(u) < .019), o['hair'] * .9, .75)
+        spot((u / .0180) ** 2 + (v / .0104) ** 2 < 1, (.05, .03, .04), .9)
+        spot((u / .0150) ** 2 + ((v + .0016) / .0076) ** 2 < 1, (.92, .90, .88), 1)
+        spot((u / .0074) ** 2 + (v / .0084) ** 2 < 1, ((.22, .12, .05), (.16, .08, .04), (.10, .28, .20))[self.who], 1)
         smile = z - 1.5715 - (side / .026) ** 2 * .0085
         spot((side < .027) & (np.abs(smile) < .0092 * np.sqrt(np.clip(1 - (side / .027) ** 2, 0, 1))), ((.74, .10, .15), (.70, .14, .26), (.78, .22, .26))[self.who], .85)
         spot((side < .017) & (np.abs(smile) < .0026), (.95, .92, .88), 1)
         line = (np.isin(tag, ('face', 'skin')) & (z > 1.60) & (z > np.interp(side, (0, .035, .062, .075), (1.706, 1.700, 1.672, 1.625)) + np.clip(x - .05, -.05, 0) * .6)) & (side < .078)
         if self.who != 1: rgb[line] = o['hair']                                  # an even hairline; the mesh alone gives a saw
         rgb[sk] = o['top'] * 1.05; rgb[hem | edge] = trim
-        if self.who > 0: rgb[top & (side > .125) & (z < 1.3)] = trim             # a stripe down the sides
+        rgb[top & (side > .125) & (z < 1.3)] = trim             # a stripe down the sides
         raw = rgb.copy(); rgb = self.street_light(rgb, n, view, ao)
-        f = (tag == 'face') * .45; rgb = rgb * (1 - f[:, None]) + raw * 1.02 * f[:, None]        # the stage light softens the shadows in the face
+        f = (tag == 'face') * .55; rgb = rgb * (1 - f[:, None]) + raw * 1.02 * f[:, None]        # the stage light softens the shadows in the face
         sequins = top & ~edge                   # sequins: each catches the light at its own angle
         cell = np.floor(np.where(sk[:, None], p, np.stack([x, y, z], 1)) * 75); q = np.sin(cell @ np.array((12.9898, 78.233, 37.719))) * 43758.5453; q -= np.floor(q)
         gl = np.clip(np.sin(q * 6.28 + n @ np.array((9., 11., 7.))) - .82, 0, 1) * 2.4
@@ -170,18 +190,13 @@ def loop(who):
     W = [spin(a) for a in C['yaw']]; S = [np.append(p, 0) for p in C['at']]; room = lambda k, x: x @ W[k].T + S[k]
     lead = {}
     r = F[0].rest.reshape(-1, 3)
-    if who == 0:                                                  # the wrap skirt
-        m = 28; down, flare = (.27, .12); an = np.arange(m) * 2 * np.pi / m; z = .575 * h; ring = r[(np.abs(r[:, 2] - z) < .025) & (np.abs(r[:, 1]) < .2)]; a = np.arctan2(ring[:, 1], ring[:, 0])
-        d = np.array([np.hypot(*ring[np.abs((a - q + np.pi) % (2 * np.pi) - np.pi) < .25].T[:2]).max() for q in an]) + .018; rows = np.linspace(0, 1, 10)
-        G = np.stack([np.stack([(d + flare * t) * np.cos(an), (d + flare * t) * np.sin(an), np.full(m, z - down * t)], 1) for t in rows])
-        lead['skirt'] = (Cloth(G, True, 1.5), 'hips', G[0])
     top = r[:, 2].max(); mid = r[r[:, 2] > top - .2].mean(0)
     if who == 0:                                             # loose hair down the back (the cut round the head moves with it)
-        an = np.linspace(-1, 1, 11) * (1.3 if who == 0 else .9) + np.pi; l = .30 if who == 0 else .17
+        an = np.linspace(-1, 1, 11) * (1.3 if who == 0 else .9) + np.pi; l = .40
         G = np.stack([np.stack([mid[0] - .01 + .085 * np.cos(an), .083 * np.sin(an), np.full(11, top - .17 - l * t)], 1) for t in np.linspace(0, 1, 7)])
         lead['hair'] = (Cloth(G, False, 1.15, 3.), 'head', G[0])
     elif who == 2:                                                # a ponytail
-        b = np.array((mid[0] - .10, 0, top - .07)); G = np.stack([np.stack([b + V(-.02 - .02 * t, y, -.34 * t) for y in (-.012, .012)]) for t in np.linspace(0, 1, 9)])
+        b = np.array((mid[0] - .10, 0, top - .07)); G = np.stack([np.stack([b + V(-.02 - .02 * t, y, -.44 * t) for y in (-.012, .012)]) for t in np.linspace(0, 1, 9)])
         lead['hair'] = (Cloth(G, False, 1.1, 2.5), 'head', G[0])
     sub = 10; dt = 1 / FPS / sub
     limbs = [[[room(k, p) for p in l] for l in F[k].limbs] for k in range(n)]
@@ -196,10 +211,7 @@ def loop(who):
                 for what, (c, part, G0) in lead.items():
                     L = [[mix(np.array(p), np.array(o)) for p, o in zip(a, b)] for a, b in zip(limbs[k], limbs[q])]; B = [mix(a, b) for a, b in zip(back[k], back[q])]
                     def hit(x):
-                        if what == 'skirt':
-                            x = capsule(x, L[0][0] + V(0, 0, .03), L[1][0] + V(0, 0, .03), .118); x = capsule(x, B[5], B[6], .108)
-                            for a, b, e in L: x = capsule(x, a, a + (b - a) * .45, .110); x = capsule(x, a, b, .100); x = capsule(x, b, e, .075)
-                        else:
+                        if True:
                             x = capsule(x, B[0], B[1], .135); x = capsule(x, B[2], B[3], .075); x = capsule(x, B[1], B[4], .07); x = capsule(x, B[4], B[4] + V(0, 0, .001), .088)
                             R_, s_ = [mix(a, b) for a, b in zip(face[k], face[q])]; l = (x - s_) @ R_; e = np.maximum(l[..., 0] - (mid[0] - .045), 0); x = x - e[..., None] * R_[:, 0]      # never round to the face
                         return x
@@ -216,7 +228,7 @@ def loop(who):
             nn = t - c; nn /= np.linalg.norm(nn, axis=-1, keepdims=True); R_, s_ = f.head; T.append(t @ R_.T + s_); N.append(nn @ R_.T); G.append(np.array(['hair'] * len(t)))
         for w, g in f.extra.items():
             if w == 'hair' and who == 2:
-                t, tg = [], []; Loft(t, tg).add(g.mean(1), [(0, .022, .020), (.3, .036, .030), (.75, .030, .024), (1, .006, .006)], 'hair', n=10); t = np.array(t)
+                t, tg = [], []; Loft(t, tg).add(g.mean(1), [(0, .022, .020), (.3, .042, .035), (.75, .034, .028), (1, .006, .006)], 'hair', n=10); t = np.array(t)
                 nn = np.cross(t[:, 1] - t[:, 0], t[:, 2] - t[:, 0]); nn /= np.maximum(np.linalg.norm(nn, axis=1, keepdims=True), 1e-9); nn = np.repeat(nn[:, None], 3, 1)
             else: t, nn, d = sheet(g, w == 'skirt')
             T.append(t); N.append(nn); G.append(np.where(d > .84, 'hem', w) if w == 'skirt' else np.array([w] * len(t)))

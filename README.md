@@ -12,7 +12,7 @@ An original open-city game for the Game Boy Advance, written from scratch in C a
 and talk your way through a pseudo-3D New York. The story and the look are a nod to GTA IV, but there is no
 Rockstar code and there are no Rockstar assets in it.
 
-Current version: **v3.20**. The newest changes are under [What's new](#whats-new-in-v320).
+Current version: **v3.21**. The newest changes are under [What's new](#whats-new-in-v321).
 
 ## See and hear it
 
@@ -122,6 +122,13 @@ copyright holder (kodabork).
 The vehicle sprites are made from CC BY 4.0 models; their creators are credited in `art/fleet/CREDITS.md` and `art/borough/CREDITS.md`.
 The songs belong to their artists and are used under Creative Commons licences, some of them for non-commercial use only:
 see `art/sound/CREDITS.md`.
+
+## What's new in v3.21
+
+- **New dances in the clubs:** a salsa with a lot more hip movement for Rosa, and two flowing routines with open arms and turns for Stella and Jade,
+  all from recordings of real dancers.
+- **Dancers' proportions** instead of blocky ones: slimmer shoulders and arms, a finer neck, smaller hands and feet.
+- **Softer faces and longer hair,** and matching two-piece swimsuits for all three.
 
 ## What's new in v3.20
 

@@ -1,6 +1,6 @@
 # Roadmap
 
-Where the game stands at **v3.20**, what is still open and what could come next. What each version changed is in
+Where the game stands at **v3.21**, what is still open and what could come next. What each version changed is in
 `README.md`; how things work inside is in `CLAUDE.md`. The older plans are in this file's git history.
 
 ## Where it stands
@@ -21,7 +21,7 @@ shading tables (0.3 MB).
 
 ## Waiting for players
 
-- **v3.16 to v3.20 on a real Game Boy.** They have only been tried in emulators so far.
+- **v3.16 to v3.21 on a real Game Boy.** They have only been tried in emulators so far.
 - **The new controls on foot, the crosshair and free aim:** do they feel right?
 - **Which songs stay.** There were two candidates for every station; the first of each is in the game.
 - **Feedback on v3.13:** is the steering calm enough now, and are the garages easy to find?
